@@ -1,8 +1,9 @@
 """Application-service backends owned by :class:`zara.runtime.host.RuntimeHost`.
 
 RuntimeHost owns lifecycle, threading, turn correlation, and cancellation.
-Backends own the application services used to execute a turn. LangGraph is the
-canonical conversational backend.
+Backends own the application services used to execute a turn. LangGraph remains
+the default conversational backend; the experimental fork may opt into
+Prolog-RLM explicitly.
 """
 
 from __future__ import annotations
@@ -495,8 +496,19 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             manager.exit_conversation()
 
 
-def create_runtime_backend(config=None, *, semantic_first: bool = False) -> RuntimeBackend:
-    """Create Zara's canonical conversational backend."""
+def create_runtime_backend(
+    config=None,
+    *,
+    semantic_first: bool = False,
+    principal=None,
+    prolog_engine=None,
+    router=None,
+) -> RuntimeBackend:
+    """Create the configured conversational backend.
+
+    ``langgraph`` remains the default. ``prolog_rlm`` exists only on the
+    experimental fork and still executes effects through Zara-owned services.
+    """
 
     if config is None:
         from zara.config import get_config
@@ -504,29 +516,43 @@ def create_runtime_backend(config=None, *, semantic_first: bool = False) -> Runt
         config = get_config()
 
     backend_name = str(config.get("agent", "backend", "langgraph")).strip().lower()
-    if backend_name != "langgraph":
-        raise ValueError(
-            f"Unsupported agent backend {backend_name!r}; choose 'langgraph'"
+    if backend_name == "langgraph":
+        def manager_factory():
+            from zara.agent import AgentManager
+
+            return AgentManager(
+                config=config,
+                principal=principal,
+                prolog_engine=prolog_engine,
+            )
+
+        return LangGraphRuntimeBackend(
+            manager_factory,
+            router=router,
+            semantic_first=semantic_first,
         )
 
-    def manager_factory():
-        from zara.agent import AgentManager
+    if backend_name == "prolog_rlm":
+        from .prolog_rlm_backend import PrologRLMRuntimeBackend
 
-        return AgentManager(config=config)
+        return PrologRLMRuntimeBackend(
+            config,
+            principal=principal,
+            prolog_engine=prolog_engine,
+            router=router,
+        )
 
-    return LangGraphRuntimeBackend(
-        manager_factory,
-        semantic_first=semantic_first,
+    raise ValueError(
+        f"Unsupported agent backend {backend_name!r}; choose 'langgraph' or 'prolog_rlm'"
     )
 
 
 class AgentRuntimeBackend(RuntimeBackend):
-    """Backward-compatible facade over Zara's canonical LangGraph backend.
+    """Backward-compatible facade over Zara's configured backend.
 
-    RuntimeHost historically constructed ``AgentRuntimeBackend`` directly. The
-    facade preserves that API while keeping backend construction in one place.
-    Supplying ``manager_factory`` explicitly remains supported for tests and
-    embedders.
+    Supplying ``manager_factory`` explicitly preserves the historical LangGraph
+    test/embedding seam. Without one, backend selection is delegated to
+    :func:`create_runtime_backend`.
     """
 
     def __init__(
@@ -546,6 +572,7 @@ class AgentRuntimeBackend(RuntimeBackend):
         else:
             self._delegate = create_runtime_backend(
                 config,
+                router=router,
                 semantic_first=semantic_first,
             )
 
