@@ -37,7 +37,8 @@ def build_manager(tmp_path, executor, **overrides):
         "harnesses": overrides.pop("harnesses", {}),
     }
     config.update(overrides)
-    return CodingSessionManager(config, executor=executor.run), project
+    executor_arg = executor.run if executor is not None else None
+    return CodingSessionManager(config, executor=executor_arg), project
 
 
 @pytest.mark.asyncio
@@ -382,6 +383,169 @@ async def test_configured_harness_override_is_used(tmp_path):
     await manager.send(session.session_id, "hi")
 
     assert executor.calls[0]["argv"][:2] == ["oc", "ask"]
+
+
+@pytest.mark.asyncio
+async def test_real_executor_runs_prompt_as_final_argv(tmp_path):
+    from zara.coding.sessions import _run_subprocess
+
+    manager, _ = build_manager(tmp_path, None)
+    manager._executor = _run_subprocess
+    script = tmp_path / "fakeharness"
+    script.write_text("#!/bin/sh\necho \"turn: $3\"\n")
+    script.chmod(0o755)
+    manager._harnesses = {
+        "fake": {
+            "interactive": ["true"],
+            "headless_prefix": [str(script)],
+            "new_session_args": ["--sid", "{session}"],
+            "resume_args": ["--cont", "{session}"],
+        }
+    }
+
+    session = await manager.start(project="proj", harness="fake")
+    first = await manager.send(session.session_id, "hello over argv")
+    second = await manager.send(session.session_id, "second turn")
+
+    assert "turn: hello over argv" in first
+    assert "turn: second turn" in second
+
+
+@pytest.mark.asyncio
+async def test_prompts_reach_the_process_as_data_not_shell(tmp_path):
+    from zara.coding.sessions import _run_subprocess
+
+    manager, project = build_manager(tmp_path, None)
+    manager._executor = _run_subprocess
+    script = tmp_path / "fakeharness"
+    script.write_text("#!/bin/sh\necho \"$3\"\n")
+    script.chmod(0o755)
+    manager._harnesses = {
+        "fake": {
+            "interactive": ["true"],
+            "headless_prefix": [str(script)],
+            "new_session_args": ["--sid", "{session}"],
+            "resume_args": ["--cont", "{session}"],
+        }
+    }
+    session = await manager.start(project="proj", harness="fake")
+
+    output = await manager.send(
+        session.session_id, "$(touch pwned); rm -rf ~"
+    )
+
+    assert not (tmp_path / "proj" / "pwned").exists()
+    assert "$(touch pwned); rm -rf ~" in output
+
+
+@pytest.mark.asyncio
+async def test_tmux_read_command_failure_raises(tmp_path):
+    executor = FakeExecutor(results=[(0, "", ""), (1, "", "no such session")])
+    manager, _ = build_manager(tmp_path, executor)
+    session = await manager.start(project="proj", tmux=True)
+
+    with pytest.raises(CodingAgentError, match="tmux command failed"):
+        await manager.read(session.session_id)
+
+
+@pytest.mark.asyncio
+async def test_tmux_read_timeout_raises(tmp_path):
+    class TimeoutOnCapture(FakeExecutor):
+        async def run(self, argv, cwd, timeout):
+            if argv[1] == "capture-pane":
+                raise TimeoutError()
+            return await super().run(argv, cwd, timeout)
+
+    manager, _ = build_manager(tmp_path, TimeoutOnCapture())
+    session = await manager.start(project="proj", tmux=True)
+
+    with pytest.raises(CodingAgentError, match="timed out"):
+        await manager.read(session.session_id)
+
+
+@pytest.mark.asyncio
+async def test_tmux_kill_failure_records_error_but_stops(tmp_path):
+    executor = FakeExecutor(results=[(0, "", ""), (1, "", "no server running")])
+    manager, _ = build_manager(tmp_path, executor)
+    session = await manager.start(project="proj", tmux=True)
+
+    await manager.stop(session.session_id)
+
+    assert session.state is CodingSessionState.STOPPED
+    assert "no server running" in session.error
+
+
+@pytest.mark.asyncio
+async def test_tmux_start_timeout_marks_failed(tmp_path):
+    class TimeoutExecutor(FakeExecutor):
+        async def run(self, argv, cwd, timeout):
+            raise TimeoutError()
+
+    manager, _ = build_manager(tmp_path, TimeoutExecutor())
+
+    session = await manager.start(project="proj", tmux=True)
+
+    assert session.state is CodingSessionState.FAILED
+    assert "timed out" in session.error
+
+
+@pytest.mark.asyncio
+async def test_tmux_kill_timeout_raises(tmp_path):
+    class TimeoutOnKill(FakeExecutor):
+        async def run(self, argv, cwd, timeout):
+            if argv[1] == "kill-session":
+                raise TimeoutError()
+            return await super().run(argv, cwd, timeout)
+
+    manager, _ = build_manager(tmp_path, TimeoutOnKill())
+    session = await manager.start(project="proj", tmux=True)
+
+    with pytest.raises(CodingAgentError, match="tmux kill timed out"):
+        await manager.stop(session.session_id)
+
+
+@pytest.mark.asyncio
+async def test_stop_project_stops_only_that_project(tmp_path):
+    executor = FakeExecutor()
+    manager, project = build_manager(tmp_path, executor)
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+    manager._projects["other"] = str(other_dir)
+    first = await manager.start(project="proj")
+    second = await manager.start(project="other")
+
+    stopped = await manager.stop_project("proj")
+
+    assert stopped == [first.session_id]
+    assert second.state is CodingSessionState.READY
+
+
+@pytest.mark.asyncio
+async def test_stop_project_without_sessions_fails_closed(tmp_path):
+    manager, _ = build_manager(tmp_path, FakeExecutor())
+
+    with pytest.raises(CodingAgentError, match="no active coding session"):
+        await manager.stop_project("proj")
+
+
+@pytest.mark.asyncio
+async def test_custom_harness_new_and_resume_args_both_apply(tmp_path):
+    executor = FakeExecutor(results=[(0, "one", ""), (0, "two", "")])
+    manager, _ = build_manager(tmp_path, executor)
+    manager._harnesses = {
+        "resumeonly": {
+            "interactive": ["re"],
+            "headless_prefix": ["re", "ask"],
+            "new_session_args": ["--new", "{session}"],
+            "resume_args": ["--cont", "{session}"],
+        }
+    }
+    session = await manager.start(project="proj", harness="resumeonly")
+    await manager.send(session.session_id, "first")
+    await manager.send(session.session_id, "second")
+
+    assert "--new" in executor.calls[0]["argv"]
+    assert "--cont" in executor.calls[1]["argv"]
 
 
 @pytest.mark.asyncio

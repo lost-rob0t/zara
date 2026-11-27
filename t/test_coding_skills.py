@@ -70,6 +70,32 @@ def configured_manager():
     configure_manager(None)
 
 
+def test_stop_code_session_reports_no_session_failures(configured_manager):
+    configured_manager.fail = CodingAgentError("no active coding session for 'proj'")
+
+    async def failing_stop(project):
+        raise configured_manager.fail
+
+    configured_manager.stop_project = failing_stop
+    assert "no active coding session" in stop_code_session(["proj"])
+
+
+def test_skill_without_manager_raises_useful_error():
+    configure_manager(None)
+    with pytest.raises(RuntimeError, match="not configured"):
+        list_code_sessions([])
+
+
+def test_skill_inside_event_loop_directs_to_agent_tools():
+    configure_manager(FakeManager())
+
+    async def call_skill_in_loop():
+        return start_code_session(["proj"])
+
+    with pytest.raises(RuntimeError, match="agent tools"):
+        asyncio.run(call_skill_in_loop())
+
+
 def test_coding_skills_form_one_gated_surface():
     registry = PythonSkillRegistry()
     registry.set_coding_enabled(False)
