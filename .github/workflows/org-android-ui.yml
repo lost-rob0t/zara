@@ -22,8 +22,8 @@ on:
       - "version.properties"
 
 concurrency:
-  group: org-android-ui-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: heavy-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 
 jobs:
   org-android-ui:
@@ -32,6 +32,7 @@ jobs:
     timeout-minutes: 45
     env:
       SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx1536m
 
     steps:
       - name: Check out exact PR head

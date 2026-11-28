@@ -10,6 +10,10 @@ concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+concurrency:
+  group: heavy-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: false
+
 jobs:
   test:
     name: test
