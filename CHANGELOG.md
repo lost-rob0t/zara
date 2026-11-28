@@ -12,6 +12,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- Tools & Privacy settings now include a data-access permissions menu: readable and writable directory roots are listed, addable through a directory picker, and removable per entry, alongside a max file size control. Edits persist as validated TOML arrays in the canonical `[file_tools]` configuration (with `~`/env expansion and repository-relative roots unchanged), so the agent's file access stays explicit and owner-controlled.
 - Assistant settings now offer a real model picker: an editable per-provider preset list (grounded on Zara's defaults and the z.ai coding-plan preset) with a "Provider default" entry, custom model ids preserved across provider switches, and free-text always accepted.
 - Assistant replies now default to Emacs Org mode markup that the desktop chat renders natively (headings, lists, tables, links, inline markers, and SRC code blocks with copy buttons); Markdown remains fully supported. The markup contract is controlled by the new `kb_config:reply_format/1` Prolog fact (org by default), and the agent prompt is injected with the matching formatting instructions at run time.
 - AI replies now carry common chat function buttons: Copy puts the reply on the clipboard, and Regenerate resubmits the last user message as a fresh turn (ignored while a turn is already active).

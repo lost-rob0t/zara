@@ -351,3 +351,40 @@ def test_provider_switch_repopulates_model_presets_and_keeps_custom(tmp_path):
         assert "z-ai/glm-4.6" in presets
     finally:
         dispose(window)
+
+
+def test_tools_page_exposes_data_access_roots_editor(tmp_path):
+    window, _, _, _ = make_window(tmp_path)
+    try:
+        readable = window.setting_widgets["file_tools.readable_roots"]
+        writable = window.setting_widgets["file_tools.writable_roots"]
+        max_bytes = window.setting_widgets["file_tools.max_bytes"]
+        assert readable.roots() == ["."], "default config ships repo-root readability"
+        assert writable.roots() == ["."]
+        assert max_bytes.value() == 20000
+    finally:
+        dispose(window)
+
+
+def test_roots_editor_adds_removes_and_saves(tmp_path):
+    window, config_path, _, _ = make_window(tmp_path)
+    try:
+        readable = window.setting_widgets["file_tools.readable_roots"]
+        data_dir = tmp_path / "project-data"
+        data_dir.mkdir()
+        readable.add_root(str(data_dir))
+        readable.add_root(str(data_dir))
+        assert readable.roots() == [".", str(data_dir)], "duplicates are ignored"
+
+        writable = window.setting_widgets["file_tools.writable_roots"]
+        writable.add_root(str(tmp_path / "out"))
+        writable.list_widget.setCurrentRow(0)
+        writable.remove_selected()
+        assert writable.roots() == [str(tmp_path / "out")]
+
+        window.save_settings()
+        text = config_path.read_text(encoding="utf-8")
+        assert f'"{data_dir}"' in text
+        assert 'writable_roots = ["' in text and '["."]\\n' not in text
+    finally:
+        dispose(window)

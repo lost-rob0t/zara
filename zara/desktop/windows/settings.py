@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -104,6 +105,66 @@ _FACT_LABELS = {
     "todo_context_mode": "TODO context mode",
     "verb_intent": "Intent mapping",
 }
+
+
+class RootsList(QWidget):
+    """Owner data-access roots editor: add directories, remove selections."""
+
+    def __init__(
+        self,
+        items: list[str],
+        title: str,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.list_widget = QListWidget()
+        self.list_widget.setObjectName("zaraRootsList")
+        self.list_widget.setAccessibleName(title)
+        self.list_widget.setToolTip(title)
+        for item in items:
+            self.list_widget.addItem(str(item))
+
+        self.add_button = QPushButton("Add directory…")
+        self.add_button.setObjectName("zaraSecondaryAction")
+        self.add_button.setAccessibleName(f"{title}: add directory")
+        self.add_button.clicked.connect(self._add_from_dialog)
+        self.remove_button = QPushButton("Remove selected")
+        self.remove_button.setObjectName("zaraSecondaryAction")
+        self.remove_button.setAccessibleName(f"{title}: remove selected root")
+        self.remove_button.clicked.connect(self.remove_selected)
+
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.addWidget(self.add_button)
+        buttons.addWidget(self.remove_button)
+        buttons.addStretch(1)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.addWidget(self.list_widget)
+        layout.addLayout(buttons)
+
+    def roots(self) -> list[str]:
+        return [
+            self.list_widget.item(index).text()
+            for index in range(self.list_widget.count())
+        ]
+
+    def add_root(self, path: str) -> None:
+        path = str(path).strip()
+        if not path or path in self.roots():
+            return
+        self.list_widget.addItem(path)
+
+    def remove_selected(self) -> None:
+        for item in self.list_widget.selectedItems():
+            self.list_widget.takeItem(self.list_widget.row(item))
+
+    def _add_from_dialog(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "Add directory")
+        if chosen:
+            self.add_root(chosen)
 
 
 class ThemePreviewButton(QPushButton):
@@ -404,6 +465,10 @@ class SettingsWindow(QWidget):
         form.addRow(label, widget)
         return widget
 
+    def _roots_setting(self, form: QFormLayout, key: str, label: str) -> RootsList:
+        widget = RootsList([str(item) for item in self._value(key, []) or []], label)
+        return self._register(form, key, label, widget)  # type: ignore[return-value]
+
     def _line_setting(self, form: QFormLayout, key: str, label: str, default: str = "") -> QLineEdit:
         widget = QLineEdit(str(self._value(key, default)))
         return self._register(form, key, label, widget)  # type: ignore[return-value]
@@ -667,6 +732,18 @@ class SettingsWindow(QWidget):
             ("latency.enabled", "Latency metrics", True),
         ):
             self._check_setting(form, key, label, default)
+
+        hint = QLabel(
+            "File tools read and write only inside these roots. "
+            "Relative roots resolve against the repository root; "
+            "~ and environment variables expand. Restart Zara to apply."
+        )
+        hint.setObjectName("zaraSettingsHint")
+        hint.setWordWrap(True)
+        form.addRow("Data access", hint)
+        self._roots_setting(form, "file_tools.readable_roots", "Readable roots")
+        self._roots_setting(form, "file_tools.writable_roots", "Writable roots")
+        self._spin_setting(form, "file_tools.max_bytes", "Max file size (bytes)", 20000, 1, 100000000)
         return page
 
     def _prolog_page(self) -> QWidget:
@@ -859,6 +936,8 @@ class SettingsWindow(QWidget):
         return page
 
     def _setting_value(self, widget: QWidget) -> Any:
+        if isinstance(widget, RootsList):
+            return widget.roots()
         if isinstance(widget, QLineEdit):
             return widget.text()
         if isinstance(widget, QPlainTextEdit):
