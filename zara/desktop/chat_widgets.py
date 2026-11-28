@@ -6,7 +6,7 @@ import math
 import re
 from typing import Optional
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetrics, QKeyEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -57,15 +57,69 @@ class _MessageBody(QTextBrowser):
         self.setFixedHeight(max(32, min(self._maximum_body_height, target)))
 
 
+class BottomPinScroller(QObject):
+    """Keep a scroll area pinned to its bottom until the user scrolls away.
+
+    Layout churn above the viewport (composer growth, streaming content,
+    message body re-fits) changes the scrollbar range without a scroll
+    command; a pinned viewport follows every range change instead of
+    drifting up. Scrolling away unpins, scrolling back to the bottom
+    repins.
+    """
+
+    def __init__(
+        self,
+        scroll_area,
+        *,
+        tolerance: int = 16,
+        parent: Optional[QObject] = None,
+    ) -> None:
+        super().__init__(parent or scroll_area)
+        self._scroll_area = scroll_area
+        self._tolerance = tolerance
+        self._pinned = True
+        bar = self._bar()
+        bar.valueChanged.connect(self._on_value_changed)
+        bar.rangeChanged.connect(self._on_range_changed)
+
+    @property
+    def pinned(self) -> bool:
+        return self._pinned
+
+    def _bar(self):
+        return self._scroll_area.verticalScrollBar()
+
+    def _on_value_changed(self, value: int) -> None:
+        bar = self._bar()
+        self._pinned = value >= bar.maximum() - self._tolerance
+
+    def _on_range_changed(self, _minimum: int, maximum: int) -> None:
+        if self._pinned:
+            self._bar().setValue(maximum)
+
+    def scroll_to_bottom(self) -> None:
+        """Re-pin and jump to the bottom now and after pending layout."""
+        self._pinned = True
+        bar = self._bar()
+        bar.setValue(bar.maximum())
+        QTimer.singleShot(0, lambda: self._bar().setValue(self._bar().maximum()))
+
+
 class ChatComposer(QPlainTextEdit):
     """Multiline composer: Enter submits, Shift+Enter inserts a newline."""
 
     submit_requested = Signal()
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        minimum_height: int = 32,
+    ) -> None:
         super().__init__(parent)
-        self._preferred_height = 32
-        self._minimum_composer_height = 32
+        self._preferred_height = minimum_height
+        self._minimum_composer_height = minimum_height
+        self.setMinimumHeight(minimum_height)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.document().documentLayout().documentSizeChanged.connect(self._fit_document)
         self.textChanged.connect(self._fit_document)
@@ -91,8 +145,8 @@ class ChatComposer(QPlainTextEdit):
             return
         super().keyPressEvent(event)
 
-    def _fit_document(self) -> None:
-        line_count = max(1, self.document().blockCount())
+    def _fit_document(self, *_args) -> None:
+        line_count = max(1, self.document().lineCount())
         text_height = line_count * self.fontMetrics().lineSpacing()
         target = max(self._minimum_composer_height, text_height + 12)
         preferred_height = min(self.maximumHeight(), target)
@@ -120,6 +174,8 @@ class ComposerActionButton(QPushButton):
     def set_action_mode(self, mode: str) -> None:
         if mode not in {"send", "stop"}:
             raise ValueError(f"unsupported composer action mode: {mode}")
+        if mode == self.action_mode:
+            return
         self.setProperty("actionMode", mode)
         if mode == "stop":
             icon = self.style().standardIcon(QStyle.StandardPixmap.SP_MediaStop)
@@ -140,7 +196,8 @@ class MessageWidget(QFrame):
         super().__init__(parent)
         self.setObjectName("zaraMessage")
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self._message = message
+        self._message: Optional[MessageRecord] = None
+        self._rendered_signature: Optional[tuple[MessageRole, str]] = None
         self.code_copy_buttons: list[QPushButton] = []
         self.code_blocks: list[str] = []
         self.body_text = ""
@@ -194,7 +251,20 @@ class MessageWidget(QFrame):
         return self._message
 
     def set_message(self, message: MessageRecord) -> None:
+        # ConversationState mutates MessageRecord instances in place, so
+        # record equality cannot detect changes; compare immutable snapshots.
+        signature = (message.role, message.content)
+        content_unchanged = signature == self._rendered_signature
+        visible_unchanged = (
+            content_unchanged
+            and self._message is not None
+            and message.status == self._message.status
+            and message.error == self._message.error
+        )
         self._message = message
+        if visible_unchanged:
+            return
+        self._rendered_signature = signature
         self.setProperty("messageRole", message.role.value)
         message_kind = "activity" if message.role is MessageRole.TOOL else "chat"
         self.setProperty("messageKind", message_kind)
@@ -209,7 +279,8 @@ class MessageWidget(QFrame):
         self.status_label.setVisible(bool(self.status_label.text()))
         self.error_label.setText(message.error)
         self.error_label.setVisible(bool(message.error))
-        self._render_content(message, body_text)
+        if not content_unchanged:
+            self._render_content(message, body_text)
         self.setAccessibleName(f"{role_text or 'You'} message")
         self.layout().setAlignment(
             self.bubble,
@@ -365,4 +436,4 @@ class MessageWidget(QFrame):
         }[status]
 
 
-__all__ = ["ChatComposer", "ComposerActionButton", "MessageWidget"]
+__all__ = ["BottomPinScroller", "ChatComposer", "ComposerActionButton", "MessageWidget"]

@@ -4,6 +4,12 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Fixed
+
+- The desktop chat viewport no longer drifts upward while typing: the conversation stays pinned to the bottom as the composer grows or replies stream in, streaming no longer yanks the view away when you scroll up to read history, and returning to the bottom re-pins it.
+- The desktop composer now grows with soft-wrapped long lines (not just explicit newlines), expands up to roughly eleven lines before capping, and shrinks back after clearing.
+- Typing in the desktop chatbox no longer triggers a per-keystroke restyle storm: the composer send/stop control only re-renders when its mode actually changes, and message bubbles skip redundant content rebuilds when nothing visible changed.
+
 ### Added
 
 - Android remote model settings now offer the Z.AI GLM coding-plan endpoint as an explicit provider with a one-tap preset (endpoint plus GLM model) and an enforced coding purpose. Every provider profile now carries an explicit Chat/Coding purpose, and direct-provider chat turns use it instead of always sending a general request, so coding-plan subscriptions power Zara chat without route ambiguity.

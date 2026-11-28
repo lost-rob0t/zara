@@ -17,7 +17,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from zara.desktop.chat_widgets import ChatComposer, ComposerActionButton, MessageWidget
+from zara.desktop.chat_widgets import (
+    BottomPinScroller,
+    ChatComposer,
+    ComposerActionButton,
+    MessageWidget,
+)
 from zara.desktop.conversation import ConversationService, ConversationUpdate
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.state import DesktopStatus, INITIAL_STATUS
@@ -211,6 +216,7 @@ class QuickCopilotWindow(QWidget):
         self.message_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.message_scroll.setWidgetResizable(True)
         self.message_scroll.setWidget(self.message_container)
+        self._bottom_pin = BottomPinScroller(self.message_scroll)
 
         self.composer = QuickComposer()
         self.composer.setPlaceholderText("Ask Zara…")
@@ -271,10 +277,12 @@ class QuickCopilotWindow(QWidget):
         self.command_error_label.hide()
         self._rendered_message_ids = None
         self.sync_from_shared_state()
+        self._scroll_to_bottom()
 
     def new_chat(self) -> None:
         state = self.conversations.create_conversation()
         self.bind_conversation(state.conversation.id)
+        self._scroll_to_bottom()
         self.conversation_changed.emit(
             ConversationUpdate(
                 conversation_id=state.conversation.id,
@@ -302,6 +310,7 @@ class QuickCopilotWindow(QWidget):
         self.composer.clear()
         self.command_error_label.hide()
         self.sync_from_shared_state()
+        self._scroll_to_bottom()
         self.conversation_changed.emit(update)
         self.bridge.submit(command)
 
@@ -346,7 +355,6 @@ class QuickCopilotWindow(QWidget):
                     widget.set_message(message)
         self._update_provider_label()
         self._sync_controls()
-        self._scroll_to_bottom()
 
     def handle_command_completed(self, receipt: object) -> None:
         request_id = getattr(receipt, "request_id", None)
@@ -509,12 +517,7 @@ class QuickCopilotWindow(QWidget):
         self._cancel_conversation_id = None
 
     def _scroll_to_bottom(self) -> None:
-        QTimer.singleShot(
-            0,
-            lambda: self.message_scroll.verticalScrollBar().setValue(
-                self.message_scroll.verticalScrollBar().maximum()
-            ),
-        )
+        self._bottom_pin.scroll_to_bottom()
 
     def _saved_geometry(self) -> Optional[QRect]:
         value = self._settings.value(_GEOMETRY_KEY)

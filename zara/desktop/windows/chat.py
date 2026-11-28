@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -21,7 +21,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from zara.desktop.chat_widgets import ChatComposer, ComposerActionButton, MessageWidget
+from zara.desktop.chat_widgets import (
+    BottomPinScroller,
+    ChatComposer,
+    ComposerActionButton,
+    MessageWidget,
+)
 from zara.desktop.conversation import ConversationService, ConversationUpdate
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.state import DesktopStatus, INITIAL_STATUS
@@ -146,11 +151,11 @@ class FullChatWindow(QWidget):
         self.message_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.message_scroll.setWidgetResizable(True)
         self.message_scroll.setWidget(self.message_container)
+        self._bottom_pin = BottomPinScroller(self.message_scroll)
 
-        self.composer = ChatComposer()
+        self.composer = ChatComposer(minimum_height=70)
         self.composer.setPlaceholderText("Message Zara…")
-        self.composer.setMinimumHeight(70)
-        self.composer.setMaximumHeight(130)
+        self.composer.setMaximumHeight(200)
         self.action_button = ComposerActionButton()
         self.action_button.setEnabled(False)
 
@@ -160,7 +165,7 @@ class FullChatWindow(QWidget):
 
         self.composer_shell = QFrame()
         self.composer_shell.setObjectName("zaraComposerShell")
-        self.composer_shell.setMaximumHeight(138)
+        self.composer_shell.setMaximumHeight(216)
         composer_row = QHBoxLayout(self.composer_shell)
         composer_row.setContentsMargins(8, 8, 8, 8)
         composer_row.setSpacing(8)
@@ -337,6 +342,7 @@ class FullChatWindow(QWidget):
         self.command_error_label.hide()
         self._render_update(update)
         self._sync_controls()
+        self._scroll_to_bottom()
         self.conversation_changed.emit(update)
         self.bridge.submit(command)
 
@@ -455,7 +461,6 @@ class FullChatWindow(QWidget):
             self.title_label.setText(state.conversation.title)
             self._update_provider_label()
             self.refresh_history()
-        self._scroll_to_bottom()
 
     def _render_current(self) -> None:
         while self.message_layout.count():
@@ -527,12 +532,7 @@ class FullChatWindow(QWidget):
                 return
 
     def _scroll_to_bottom(self) -> None:
-        QTimer.singleShot(
-            0,
-            lambda: self.message_scroll.verticalScrollBar().setValue(
-                self.message_scroll.verticalScrollBar().maximum()
-            ),
-        )
+        self._bottom_pin.scroll_to_bottom()
 
 
 __all__ = ["FullChatWindow"]
