@@ -16,7 +16,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
-- Forgejo CI no longer blocks every job with a Forgejo-unsupported `permissions:` field; the field is removed from all workflows so Forgejo's default job token applies, restoring the test, deep-regression, shared-mic, android, evidence, and agentic-gate gates (plus release publishing) on git.starintel.actor.
+- Forgejo CI is unblocked and runnable again: the Forgejo-unsupported `permissions:` field is removed from all workflows so the default job token applies (restoring test, deep-regression, shared-mic, android, evidence, and agentic-gate), unmirrored actions are pinned to their upstream GitHub URLs so the Nix install and emulator-runner steps resolve, distro-container jobs install node before checkout, gates are staged so no stage exceeds the runner pool's proven concurrency, and job timeouts match real runner duration.
 
 ## 0.4.0-alpha
 
