@@ -379,12 +379,16 @@ class ComposerActionButton(QPushButton):
 class MessageWidget(QFrame):
     """Render one message without requiring WebEngine or rebuilding its siblings."""
 
+    regenerate_requested = Signal(str)
+
     def __init__(self, message: MessageRecord, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("zaraMessage")
         self.setFrameShape(QFrame.Shape.NoFrame)
         self._message: Optional[MessageRecord] = None
         self._rendered_signature: Optional[tuple[MessageRole, str]] = None
+        self._expanded = False
+        self._content_available = True
         self.code_copy_buttons: list[QPushButton] = []
         self.code_blocks: list[str] = []
         self.body_text = ""
@@ -405,6 +409,15 @@ class MessageWidget(QFrame):
         self.error_label.setWordWrap(True)
 
         header = QHBoxLayout()
+        self.expand_toggle = QPushButton("+")
+        self.expand_toggle.setObjectName("zaraExpandActivity")
+        self.expand_toggle.setAccessibleName("Expand activity")
+        self.expand_toggle.setToolTip("Expand tool activity")
+        self.expand_toggle.setVisible(False)
+        self.expand_toggle.clicked.connect(
+            lambda _checked=False: self.set_expanded(not self._expanded)
+        )
+        header.addWidget(self.expand_toggle)
         header.addWidget(self.role_label)
         header.addStretch(1)
         header.addWidget(self.status_label)
@@ -421,6 +434,26 @@ class MessageWidget(QFrame):
         bubble_layout.addLayout(header)
         bubble_layout.addWidget(self.content_widget)
         bubble_layout.addWidget(self.error_label)
+
+        self.reply_actions = QWidget()
+        self.reply_actions.setObjectName("zaraReplyActions")
+        actions_row = QHBoxLayout(self.reply_actions)
+        actions_row.setContentsMargins(0, 0, 0, 0)
+        actions_row.setSpacing(6)
+        self.copy_button = QPushButton("Copy")
+        self.copy_button.setObjectName("zaraMessageAction")
+        self.copy_button.setAccessibleName("Copy reply")
+        self.copy_button.setToolTip("Copy this reply")
+        self.copy_button.clicked.connect(self._copy_reply)
+        self.regenerate_button = QPushButton("Regenerate")
+        self.regenerate_button.setObjectName("zaraMessageAction")
+        self.regenerate_button.setAccessibleName("Regenerate reply")
+        self.regenerate_button.setToolTip("Ask Zara again with the same message")
+        self.regenerate_button.clicked.connect(self._request_regenerate)
+        actions_row.addStretch(1)
+        actions_row.addWidget(self.copy_button)
+        actions_row.addWidget(self.regenerate_button)
+        bubble_layout.addWidget(self.reply_actions)
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
@@ -462,12 +495,16 @@ class MessageWidget(QFrame):
         self.body_text = body_text
         self.role_label.setText(role_text)
         self.role_label.setVisible(message.role is not MessageRole.USER)
+        self.reply_actions.setVisible(message.role is MessageRole.ASSISTANT)
+        if message.role is not MessageRole.TOOL:
+            self._expanded = True
         self.status_label.setText(self._status_text(message.role, message.status))
         self.status_label.setVisible(bool(self.status_label.text()))
         self.error_label.setText(message.error)
         self.error_label.setVisible(bool(message.error))
         if not content_unchanged:
             self._render_content(message, body_text)
+        self._apply_expansion()
         self.setAccessibleName(f"{role_text or 'You'} message")
         self.layout().setAlignment(
             self.bubble,
@@ -480,8 +517,33 @@ class MessageWidget(QFrame):
         refresh_dynamic_style(self.bubble)
         refresh_dynamic_style(self.status_label)
 
+    def set_expanded(self, expanded: bool) -> None:
+        """Expand or collapse this message's detail body (tool activity)."""
+        self._expanded = bool(expanded)
+        self._apply_expansion()
+
+    def _apply_expansion(self) -> None:
+        is_tool = self._message.role is MessageRole.TOOL
+        self.expand_toggle.setVisible(is_tool)
+        if not is_tool:
+            self.content_widget.setVisible(True)
+            return
+        expanded = self._expanded
+        self.expand_toggle.setText("–" if expanded else "+")
+        self.expand_toggle.setAccessibleName("Collapse activity" if expanded else "Expand activity")
+        self.expand_toggle.setToolTip(
+            "Collapse tool activity" if expanded else "Expand tool activity"
+        )
+        self.content_widget.setVisible(expanded and self._content_available)
+
     def copy_code(self, index: int) -> None:
         QApplication.clipboard().setText(self.code_blocks[index])
+
+    def _copy_reply(self) -> None:
+        QApplication.clipboard().setText(self._message.content)
+
+    def _request_regenerate(self) -> None:
+        self.regenerate_requested.emit(self._message.id)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
@@ -496,17 +558,19 @@ class MessageWidget(QFrame):
                 widget.deleteLater()
         self.code_copy_buttons.clear()
         self.code_blocks.clear()
-        self.content_widget.show()
 
-        if message.role is MessageRole.TOOL and content.lower() in {
-            "queued",
-            "running",
-            "waiting for approval",
-            "completed",
-            "failed",
-            "cancelled",
-        }:
-            self.content_widget.hide()
+        self._content_available = not (
+            message.role is MessageRole.TOOL
+            and content.lower() in {
+                "queued",
+                "running",
+                "waiting for approval",
+                "completed",
+                "failed",
+                "cancelled",
+            }
+        )
+        if not self._content_available:
             return
 
         if message.role is MessageRole.ASSISTANT:

@@ -24,7 +24,7 @@ from zara.desktop.chat_widgets import (
     ComposerActionButton,
     MessageWidget,
 )
-from zara.desktop.conversation import ConversationService, ConversationUpdate
+from zara.desktop.conversation import ConversationService, ConversationUpdate, MessageRole
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.state import DesktopStatus, INITIAL_STATUS
 from zara.desktop.theme import refresh_dynamic_style
@@ -125,6 +125,7 @@ class QuickCopilotWindow(QWidget):
         self._cancel_request_id: Optional[str] = None
         self._cancel_conversation_id: Optional[str] = None
         self._submit_request_id: Optional[str] = None
+        self._tool_activity_expanded = False
 
         self.setObjectName("zaraQuickCopilot")
         self.setWindowTitle("Ask Zara")
@@ -148,6 +149,10 @@ class QuickCopilotWindow(QWidget):
         self.expand_button = QPushButton("History")
         self.expand_button.setObjectName("zaraSecondaryAction")
         self.expand_button.setAccessibleName("Change conversation view")
+        self.thoughts_button = QPushButton("Expand thoughts")
+        self.thoughts_button.setObjectName("zaraThoughtsToggle")
+        self.thoughts_button.setAccessibleName("Expand all tool activity")
+        self.thoughts_button.setToolTip("Expand or collapse every tool call and thought")
         self.settings_button = QPushButton("Settings")
         self.settings_button.setObjectName("zaraSecondaryAction")
         self.settings_button.setAccessibleName("Open settings")
@@ -164,6 +169,7 @@ class QuickCopilotWindow(QWidget):
         header.addWidget(self.provider_label)
         header.addWidget(self.new_chat_button)
         header.addWidget(self.expand_button)
+        header.addWidget(self.thoughts_button)
         header.addWidget(self.settings_button)
 
         self.runtime_status_label = QLabel()
@@ -257,6 +263,7 @@ class QuickCopilotWindow(QWidget):
         self.action_button.clicked.connect(self._activate_composer_action)
         self.new_chat_button.clicked.connect(self.new_chat)
         self.expand_button.clicked.connect(self._request_expand)
+        self.thoughts_button.clicked.connect(self.toggle_all_tool_activity)
         self.settings_button.clicked.connect(self.settings_requested.emit)
 
         self.set_status(INITIAL_STATUS)
@@ -300,6 +307,33 @@ class QuickCopilotWindow(QWidget):
         text = self.composer.toPlainText().strip()
         if not text and not self.attach_bar.files():
             return
+        self._submit_turn_text(text)
+
+    def regenerate_from_message(self, message_id: str) -> None:
+        """Resubmit the latest user turn on explicit request from a reply."""
+        state = self.conversations.get_state(self.current_conversation_id)
+        last_user = state.latest_message(role=MessageRole.USER)
+        if last_user is None:
+            return
+        self._submit_turn_text(last_user.content)
+
+    def toggle_all_tool_activity(self) -> None:
+        """Expand or collapse every tool call and thought in this surface."""
+        self._tool_activity_expanded = not self._tool_activity_expanded
+        for widget in self._message_widgets.values():
+            if widget.message.role is MessageRole.TOOL:
+                widget.set_expanded(self._tool_activity_expanded)
+        self._sync_thoughts_button()
+
+    def _sync_thoughts_button(self) -> None:
+        expanded = self._tool_activity_expanded
+        full = "Collapse thoughts" if expanded else "Expand thoughts"
+        self.thoughts_button.setText("Thoughts" if self.width() < 720 else full)
+        self.thoughts_button.setAccessibleName(
+            "Collapse all tool activity" if expanded else "Expand all tool activity"
+        )
+
+    def _submit_turn_text(self, text: str) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
         if state.active_turn_id or self.conversations.has_pending_request(self.current_conversation_id):
             return
@@ -443,11 +477,13 @@ class QuickCopilotWindow(QWidget):
         self.composer.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
 
     def _apply_header_density(self) -> None:
-        narrow = self.width() < 560
+        compact = self.width() < 560
+        narrow = self.width() < 720
         self.brand_label.hide()
-        self.runtime_status_label.setVisible(not narrow)
-        self.new_chat_button.setText("New" if narrow else "New chat")
-        self.settings_button.setText("..." if narrow else "Settings")
+        self.runtime_status_label.setVisible(not compact)
+        self.new_chat_button.setText("New" if compact else "New chat")
+        self.settings_button.setText("..." if compact else "Settings")
+        self._sync_thoughts_button()
 
     def _request_expand(self) -> None:
         self.expand_requested.emit(self.current_conversation_id)
@@ -483,6 +519,8 @@ class QuickCopilotWindow(QWidget):
             self.empty_state.hide()
         for message in messages:
             widget = MessageWidget(message)
+            widget.regenerate_requested.connect(self.regenerate_from_message)
+            widget.set_expanded(self._tool_activity_expanded)
             self._message_widgets[message.id] = widget
             self.message_layout.addWidget(widget)
         self._rendered_message_ids = tuple(message.id for message in messages)

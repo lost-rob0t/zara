@@ -28,7 +28,7 @@ from zara.desktop.chat_widgets import (
     ComposerActionButton,
     MessageWidget,
 )
-from zara.desktop.conversation import ConversationService, ConversationUpdate
+from zara.desktop.conversation import ConversationService, ConversationUpdate, MessageRole
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.state import DesktopStatus, INITIAL_STATUS
 from zara.desktop.theme import refresh_dynamic_style
@@ -61,6 +61,7 @@ class FullChatWindow(QWidget):
         self._message_widgets: dict[str, MessageWidget] = {}
         self._cancel_request_id: Optional[str] = None
         self._cancel_conversation_id: Optional[str] = None
+        self._tool_activity_expanded = False
 
         self.setObjectName("zaraFullChat")
         self.setWindowTitle("Zara")
@@ -115,6 +116,10 @@ class FullChatWindow(QWidget):
 
         self.restart_button = QPushButton("Restart Runtime")
         self.diagnostics_button = QPushButton("Diagnostics")
+        self.thoughts_button = QPushButton("Expand thoughts")
+        self.thoughts_button.setObjectName("zaraThoughtsToggle")
+        self.thoughts_button.setAccessibleName("Expand all tool activity")
+        self.thoughts_button.setToolTip("Expand or collapse every tool call and thought")
         self.restart_button.setObjectName("zaraSecondaryAction")
         self.diagnostics_button.setObjectName("zaraSecondaryAction")
 
@@ -125,6 +130,7 @@ class FullChatWindow(QWidget):
         header_top.setSpacing(10)
         header_top.addWidget(self.title_label, 1)
         header_top.addWidget(self.provider_label)
+        header_top.addWidget(self.thoughts_button)
 
         self.status_frame = QFrame()
         self.status_frame.setObjectName("zaraRuntimeRail")
@@ -209,6 +215,7 @@ class FullChatWindow(QWidget):
         self.action_button.clicked.connect(self._activate_composer_action)
         self.restart_button.clicked.connect(self.restart_requested.emit)
         self.diagnostics_button.clicked.connect(self.diagnostics_requested.emit)
+        self.thoughts_button.clicked.connect(self.toggle_all_tool_activity)
         self.settings_button.clicked.connect(self.settings_requested.emit)
 
         if self._manage_runtime_events:
@@ -332,6 +339,32 @@ class FullChatWindow(QWidget):
         text = self.composer.toPlainText().strip()
         if not text and not self.attach_bar.files():
             return
+        self._submit_turn_text(text)
+
+    def regenerate_from_message(self, message_id: str) -> None:
+        """Resubmit the latest user turn on explicit request from a reply."""
+        state = self.conversations.get_state(self.current_conversation_id)
+        last_user = state.latest_message(role=MessageRole.USER)
+        if last_user is None:
+            return
+        self._submit_turn_text(last_user.content)
+
+    def toggle_all_tool_activity(self) -> None:
+        """Expand or collapse every tool call and thought in this surface."""
+        self._tool_activity_expanded = not self._tool_activity_expanded
+        for widget in self._message_widgets.values():
+            if widget.message.role is MessageRole.TOOL:
+                widget.set_expanded(self._tool_activity_expanded)
+        self._sync_thoughts_button()
+
+    def _sync_thoughts_button(self) -> None:
+        expanded = self._tool_activity_expanded
+        self.thoughts_button.setText("Collapse thoughts" if expanded else "Expand thoughts")
+        self.thoughts_button.setAccessibleName(
+            "Collapse all tool activity" if expanded else "Expand all tool activity"
+        )
+
+    def _submit_turn_text(self, text: str) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
         if state.active_turn_id or self.conversations.has_pending_request(self.current_conversation_id):
             return
@@ -464,6 +497,8 @@ class FullChatWindow(QWidget):
                 widget = self._message_widgets.get(message_id)
                 if widget is None:
                     widget = MessageWidget(message)
+                    widget.regenerate_requested.connect(self.regenerate_from_message)
+                    widget.set_expanded(self._tool_activity_expanded)
                     self._message_widgets[message_id] = widget
                     self.message_layout.addWidget(widget)
                 else:
@@ -484,6 +519,8 @@ class FullChatWindow(QWidget):
         state = self.conversations.get_state(self.current_conversation_id)
         for message in state.messages:
             widget = MessageWidget(message)
+            widget.regenerate_requested.connect(self.regenerate_from_message)
+            widget.set_expanded(self._tool_activity_expanded)
             self._message_widgets[message.id] = widget
             self.message_layout.addWidget(widget)
         self.title_label.setText(state.conversation.title)

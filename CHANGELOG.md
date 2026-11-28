@@ -12,6 +12,8 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- AI replies now carry common chat function buttons: Copy puts the reply on the clipboard, and Regenerate resubmits the last user message as a fresh turn (ignored while a turn is already active).
+- Tool calls and thoughts collapse into compact activity chips by default: a per-message toggle expands each one manually, and an "Expand thoughts" header button expands or collapses every activity chip at once — manual per-item toggles still win on the fly, new activity follows the current mode, and the button label adapts to narrow headers without clipping.
 - The desktop composer can attach small text files: an Attach button opens a file picker, chosen files appear as removable chips that wrap without scrollbars, and attachment content is embedded in the submitted message with explicit named markers. Up to 8 files of 20 KB each are accepted (matching the file-tool policy), unreadable or oversized files are reported instead of silently attached, and an attachment that disappears before sending blocks the turn with a clear error.
 - The desktop Copilot header now has a history panel toggle: hide the chat history sidebar while staying in the expanded window (full-width chat), and Zara remembers the choice across sessions.
 - Android remote model settings now offer the Z.AI GLM coding-plan endpoint as an explicit provider with a one-tap preset (endpoint plus GLM model) and an enforced coding purpose. Every provider profile now carries an explicit Chat/Coding purpose, and direct-provider chat turns use it instead of always sending a general request, so coding-plan subscriptions power Zara chat without route ambiguity.
