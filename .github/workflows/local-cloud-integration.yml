@@ -8,9 +8,6 @@ on:
       - integrate/full-local-cloud-20260921
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 concurrency:
   group: local-cloud-integration-${{ github.ref }}
   cancel-in-progress: true

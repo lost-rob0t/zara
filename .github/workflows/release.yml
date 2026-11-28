@@ -27,9 +27,6 @@ on:
       - android/org-home/build.gradle.kts
       - .github/workflows/release.yml
 
-permissions:
-  contents: write
-
 jobs:
   validate-version-context:
     name: validate strict version context

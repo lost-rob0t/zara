@@ -21,9 +21,6 @@ on:
       - ".github/workflows/org-android-ui.yml"
       - "version.properties"
 
-permissions:
-  contents: read
-
 concurrency:
   group: org-android-ui-${{ github.event.pull_request.number }}
   cancel-in-progress: true
