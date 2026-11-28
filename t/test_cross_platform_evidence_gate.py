@@ -241,6 +241,18 @@ def test_ci_artifact_steps_are_best_effort_on_forgejo() -> None:
             )
 
 
+def test_ci_runs_one_heavy_instance_per_change() -> None:
+    # A pushed PR branch fires both the push event and the PR synchronize
+    # event with different concurrency groups, which duplicated every heavy
+    # suite and self-contended the single weak shared runner (the 22m-vs-7m
+    # symptom and the transient test-job failures of 2026-11-28). Branch CI
+    # is covered by the PR run; master keeps direct push runs.
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    assert workflow.count(
+        "if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'"
+    ) == 5
+
+
 def test_android_interop_fixtures_allow_cold_nix_readiness() -> None:
     # On the shared runner the fixture's nix develop can still be copying
     # store paths from cache.nixos.org when a ~60s window closes; readiness
