@@ -49,7 +49,7 @@ jobs:
           fi
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: https://github.com/cachix/install-nix-action@v31
 
       - name: Run all tests
         run: nix develop -c bash scripts/test-all.sh
@@ -118,7 +118,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: https://github.com/cachix/install-nix-action@v31
 
       - name: Run full Python suite under adversarial runtime settings
         run: nix develop -c python -m pytest -q -o faulthandler_timeout=15 t/
@@ -226,7 +226,7 @@ jobs:
           }
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: https://github.com/cachix/install-nix-action@v31
 
       - name: Load update-compatible Android signing key for rolling master builds
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -361,7 +361,7 @@ jobs:
 
       - name: Capture Android screenshot evidence and verify Zara Code install
         id: android_acceptance
-        uses: reactivecircus/android-emulator-runner@v2
+        uses: https://github.com/reactivecircus/android-emulator-runner@v2
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         with:
@@ -498,7 +498,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: https://github.com/cachix/install-nix-action@v31
 
       - name: Re-run formal proof after live-app gates
         run: |

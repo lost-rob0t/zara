@@ -33,7 +33,7 @@ jobs:
           }
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: https://github.com/cachix/install-nix-action@v31
 
       - name: Resolve strict version context
         id: version
