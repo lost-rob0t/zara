@@ -283,6 +283,9 @@
 
                 # Copy the zara Python module
                 cp -r $src/zara $out/lib/python/
+                # Bytecode caches embed source mtimes, so the per-package
+                # copies differ and collide in the combined buildEnv.
+                find $out/lib/python -type d -name '__pycache__' -exec rm -rf {} +
 
                 ${if withProlog then ''
                   # Copy canonical runtime resources with structure intact.
