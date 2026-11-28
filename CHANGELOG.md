@@ -15,6 +15,8 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 - Tools & Privacy settings now include a data-access permissions menu: readable and writable directory roots are listed, addable through a directory picker, and removable per entry, alongside a max file size control. Edits persist as validated TOML arrays in the canonical `[file_tools]` configuration (with `~`/env expansion and repository-relative roots unchanged), so the agent's file access stays explicit and owner-controlled.
 - Assistant settings now offer a real model picker: an editable per-provider preset list (grounded on Zara's defaults and the z.ai coding-plan preset) with a "Provider default" entry, custom model ids preserved across provider switches, and free-text always accepted.
+- Zara now speaks ZARA-EXPERT/1 natively in conversation: the agent gets `expert_list`, `expert_describe`, `expert_match`, `expert_activate`, `expert_invoke`, `expert_status`, `expert_explain`, and `expert_deactivate` tools over the one canonical expert registry, seeded from the shared descriptor fixture with the deterministic Prolog todo expert wired as its first real handler. Invocations are generation-fenced and fail closed with typed protocol errors; `[experts] enabled = true` ships on by default and can be turned off in config.
+- Zara can read and write expert packs out of the box: `expert_read_file`, `expert_write_file`, `expert_diff_file`, and `expert_list_dir` are scoped to the resolved expert roots only (project `.zara/experts/`, the user XDG `zarathushtra/experts/` dir, and configured `[experts] extra_roots` such as the dotfiles expert library), so authoring expert KBs needs no general file-tool access. Missing or symlinked roots are skipped at startup instead of failing it.
 - Assistant replies now default to Emacs Org mode markup that the desktop chat renders natively (headings, lists, tables, links, inline markers, and SRC code blocks with copy buttons); Markdown remains fully supported. The markup contract is controlled by the new `kb_config:reply_format/1` Prolog fact (org by default), and the agent prompt is injected with the matching formatting instructions at run time.
 - AI replies now carry common chat function buttons: Copy puts the reply on the clipboard, and Regenerate resubmits the last user message as a fresh turn (ignored while a turn is already active).
 - Tool calls and thoughts collapse into compact activity chips by default: a per-message toggle expands each one manually, and an "Expand thoughts" header button expands or collapses every activity chip at once — manual per-item toggles still win on the fly, new activity follows the current mode, and the button label adapts to narrow headers without clipping.
@@ -27,6 +29,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 ### Changed
 
 - The default voice output is now the new `llamacpp` TTS provider, which shells the local `llama-tts` binary (Pocket TTS GGUF) and runs fully on the GPU through Vulkan — measured at ~1 GiB VRAM and several times faster than realtime on AMD RADV, with optional voice cloning from a reference clip. The previous local/Edge/Qwen3 providers remain selectable, and `qwen` still aliases to `qwen3`.
+
+### Fixed
+
+- Forgejo CI is unblocked and runnable again: the Forgejo-unsupported `permissions:` field is removed from all workflows so the default job token applies (restoring test, deep-regression, shared-mic, android, evidence, and agentic-gate), unmirrored actions are pinned to their upstream GitHub URLs so the Nix install and emulator-runner steps resolve, distro-container jobs install node before checkout, gates are staged so no stage exceeds the runner pool's proven concurrency, and job timeouts match real runner duration.
 
 ## 0.4.0-alpha
 
