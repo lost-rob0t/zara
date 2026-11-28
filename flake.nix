@@ -376,6 +376,9 @@
 
           zarathushtra = pkgs.buildEnv {
             name = "zarathushtra-full";
+            # Every package ships the same zara module tree; collision
+            # detection on bytecode caches must not fail the environment.
+            ignoreCollisions = true;
             paths = [ zara-cli zara-server zara-desktop zara-prolog zara-wake zara-dictate ];
           };
 
