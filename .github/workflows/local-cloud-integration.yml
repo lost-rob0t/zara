@@ -8,9 +8,6 @@ on:
       - integrate/full-local-cloud-20260921
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 concurrency:
   group: local-cloud-integration-${{ github.ref }}
   cancel-in-progress: true
@@ -52,7 +49,7 @@ jobs:
           python3 -m unittest discover -s t -p test_android_local_session_api_contract.py -v
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: https://github.com/cachix/install-nix-action@v31
 
       - name: Run canonical Android gate
         shell: bash
