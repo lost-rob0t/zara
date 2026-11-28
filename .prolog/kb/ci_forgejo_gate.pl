@@ -24,6 +24,52 @@ regression_test(artifact_steps_best_effort, 't/test_cross_platform_evidence_gate
 regression_test(evidence_without_artifact_transport, 't/test_cross_platform_evidence_gate.py::test_ci_dual_surface_validation_does_not_depend_on_artifact_transport').
 regression_test(cold_nix_readiness_window, 't/test_cross_platform_evidence_gate.py::test_android_interop_fixtures_allow_cold_nix_readiness').
 
+% Push + PR double execution: a pushed PR branch fires BOTH the push event
+% and the PR synchronize event with different concurrency groups, doubling
+% every heavy suite on one weak runner (the contention behind four transient
+% test-job failures on 2026-11-28). All five ci.yml jobs are now gated to
+% pull_request || refs/heads/master (commit 3f923013); branch CI is covered
+% by the PR run, master keeps direct pushes. Pinned by
+% test_ci_runs_one_heavy_instance_per_change.
+double_execution(push_event_plus_pr_event, self_contended_weak_runner).
+single_instance_gate('pull_request || refs/heads/master').
+
+% Slow-runner timing-window family: three distinct, remotely-verified
+% constraints, each widened only on remote failure evidence, none weakening
+% an assertion (deadlocks stay bounded by faulthandler_timeout=15).
+timing_window(zara1_protocol_outer_wall, '120s -> 900s', commit('2369b998'), verified_run(232, phase_7_pass)).
+timing_window(zara1_tool_approvals_outer_wall, '120s -> 900s', commit('2369b998'), verified_run(232, phase_8_pass)).
+timing_window(production_host_lifecycle, 'start/shutdown/join 5s -> 60s', commit('7c7c732d'), verified_run(232, phase_8_pass)).
+timing_window(mcp_test_fixture_connect, '5s -> 30s, request 2s -> 10s', commit('42362e72'), verification_pending).
+
+% Failure self-reporting: the test job tees the gate log to ARTIFACT_DIR and,
+% on failure, posts phase markers + log tail to issue #383 via the Actions
+% token (commit 950f8303, enriched d58a6581). Forgejo v17 has NO job-log API
+% route (all /logs endpoints 404) and no artifact backend, so this comment
+% channel is the only machine-readable failure evidence. Verified: four
+% reports landed 2026-11-28 (runs 226, 230, 232, 238).
+failure_evidence_channel(issue_comment_via_actions_token).
+failure_evidence_pattern('tee log + grep markers/error lines + tail, POST /issues/383/comments').
+
+% forgejo-runner exec pitfalls (verified 2026-11-28): it is NOT a faithful
+% reproduction of the real runner context. The mock pull_request event made
+% every ungated step evaluate '' -> false and skip; the default container is
+% node:20-bullseye (not the label's catthehacker image); FORGEJO_API_URL is
+% the relative '/api/v1', crashing node actions with ERR_INVALID_URL; and
+% exec cannot run while the daemon service holds ~/.cache/actcache/bolt.db
+% (single-writer lock, Open timeout) - stop forgejo-runner-repo.service first.
+exec_mode_not_faithful(mock_event_skips_steps).
+exec_mode_not_faithful(default_image_node20_bullseye).
+exec_mode_not_faithful(relative_api_url_breaks_node_actions).
+exec_mode_bolt_db_conflicts_with_running_daemon.
+
+% Run lookup pitfall: the org workflow and the CI workflow share the commit
+% title for one push, so run lookup BY TITLE returns the wrong run (bit twice:
+% runs 16057, 16113 are org runs that shadow CI runs). Identify CI runs by
+% JOBS (a run containing a job named 'test'), never by title.
+run_lookup_by_title(collides_across_workflows).
+run_lookup_by_jobs(reliable).
+
 % The shared runner is local: forgejo-runner 13.1.0, user unit
 % forgejo-runner-repo.service, capacity 1, labels [nix host ubuntu-latest],
 % job workdirs under ~/.cache/act. Wedge symptom: one "connection reset
