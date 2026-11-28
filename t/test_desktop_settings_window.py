@@ -7,7 +7,7 @@ import threading
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QApplication, QScrollArea
+from PySide6.QtWidgets import QApplication, QComboBox, QScrollArea
 
 from zara.config import DEFAULT_CONFIG_TOML, ZaraConfig
 from zara.desktop.theme import apply_desktop_theme
@@ -116,7 +116,7 @@ def test_theme_previews_live_and_save_persists_all_changed_settings(tmp_path):
     try:
         theme = window.setting_widgets["desktop.theme"]
         theme.setCurrentIndex(theme.findData("dotfiles-outrun"))
-        window.setting_widgets["llm.model"].setText("qwen3:14b")
+        window.setting_widgets["llm.model"].setCurrentText("qwen3:14b")
         window.setting_widgets["agent.max_steps"].setValue(17)
         qt_app.processEvents()
         assert previews[-1] == "dotfiles-outrun"
@@ -304,5 +304,50 @@ def test_connections_page_exposes_pairing_flow_without_raw_key_fields(tmp_path):
         ).read_text(encoding="utf-8")
         assert "pair_client(" in source
         assert "curve_secret_key" not in source
+    finally:
+        dispose(window)
+
+
+def test_model_selection_is_editable_picker_with_presets(tmp_path):
+    window, _, _, _ = make_window(tmp_path)
+    try:
+        model = window.setting_widgets["llm.model"]
+        assert isinstance(model, QComboBox)
+        assert model.isEditable(), "model picker must accept custom model ids"
+        assert model.itemData(0) == "", "first entry must be the provider default"
+        presets = [model.itemData(i) for i in range(model.count())]
+        assert "llama3.2:latest" in presets, "ollama presets must be offered"
+        assert model.currentData() == "", "default config selects provider default"
+    finally:
+        dispose(window)
+
+
+def test_custom_model_text_saves_to_config(tmp_path):
+    window, config_path, _, _ = make_window(tmp_path)
+    try:
+        model = window.setting_widgets["llm.model"]
+        model.setCurrentText("glm-4.6")
+        window.save_settings()
+        assert 'model = "glm-4.6"' in config_path.read_text(encoding="utf-8")
+    finally:
+        dispose(window)
+
+
+def test_provider_switch_repopulates_model_presets_and_keeps_custom(tmp_path):
+    window, _, _, _ = make_window(tmp_path)
+    try:
+        model = window.setting_widgets["llm.model"]
+        provider = window.setting_widgets["llm.provider"]
+        model.setCurrentText("my-custom-model")
+
+        provider.setCurrentIndex(provider.findData("anthropic"))
+        presets = [model.itemData(i) for i in range(model.count())]
+        assert "claude-sonnet-4-20250514" in presets, "anthropic presets on switch"
+        assert "my-custom-model" in presets, "custom model must survive the switch"
+        assert model.currentText() == "my-custom-model"
+
+        provider.setCurrentIndex(provider.findData("openrouter"))
+        presets = [model.itemData(i) for i in range(model.count())]
+        assert "z-ai/glm-4.6" in presets
     finally:
         dispose(window)

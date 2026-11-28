@@ -71,6 +71,25 @@ _CATEGORIES = (
     "Advanced",
 )
 
+# Curated starting points per provider; the picker stays editable so any
+# model id works. Grounded on the repo defaults (kb/config.pl, agent
+# fallbacks) and the z.ai coding-plan preset.
+_MODEL_PRESETS = {
+    "ollama": ("llama3.2:latest", "llama3", "mistral"),
+    "openai": ("gpt-4", "gpt-4o", "gpt-4o-mini", "glm-4.6"),
+    "anthropic": (
+        "claude-sonnet-4-20250514",
+        "claude-3-5-sonnet-20241022",
+        "claude-opus-4-5-20251101",
+    ),
+    "openrouter": (
+        "anthropic/claude-sonnet-4.5",
+        "openai/gpt-4o-mini",
+        "z-ai/glm-4.6",
+        "deepseek/deepseek-chat",
+    ),
+}
+
 _FACT_LABELS = {
     "app_mapping": "App mapping",
     "direct_app": "Direct app",
@@ -440,6 +459,50 @@ class SettingsWindow(QWidget):
         widget.setCurrentIndex(max(0, selected))
         return self._register(form, key, label, widget)  # type: ignore[return-value]
 
+    def _fill_model_choices(self, widget: QComboBox, provider: str) -> None:
+        widget.clear()
+        widget.addItem("Provider default", "")
+        for model in _MODEL_PRESETS.get(provider, ()):
+            widget.addItem(model, model)
+
+    def _model_setting(
+        self,
+        form: QFormLayout,
+        key: str,
+        provider_key: str,
+        label: str,
+    ) -> QComboBox:
+        widget = QComboBox()
+        widget.setEditable(True)
+        widget.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        widget.setAccessibleName("Model")
+        self._fill_model_choices(widget, str(self._value(provider_key, "ollama")))
+        current = str(self._value(key, "") or "").strip()
+        if current:
+            index = widget.findData(current)
+            if index < 0:
+                widget.insertItem(1, current, current)
+                index = 1
+            widget.setCurrentIndex(index)
+        self._register(form, key, label, widget)
+        provider_widget = self.setting_widgets.get(provider_key)
+        if isinstance(provider_widget, QComboBox):
+            provider_widget.currentIndexChanged.connect(
+                lambda _index: self._on_provider_model_changed(widget, provider_widget)
+            )
+        return widget
+
+    def _on_provider_model_changed(self, model_widget: QComboBox, provider_widget: QComboBox) -> None:
+        provider = str(provider_widget.currentData() or "ollama")
+        keep = model_widget.currentText().strip()
+        self._fill_model_choices(model_widget, provider)
+        if keep and keep != "Provider default":
+            index = model_widget.findData(keep)
+            if index < 0:
+                model_widget.insertItem(1, keep, keep)
+                index = 1
+            model_widget.setCurrentIndex(index)
+
     def _appearance_page(self) -> QWidget:
         page, form = self._page("Appearance", "Choose one complete theme. The preview applies to every open Zara surface immediately.")
         theme = self._combo_setting(
@@ -480,7 +543,7 @@ class SettingsWindow(QWidget):
     def _assistant_page(self) -> QWidget:
         page, form = self._page("Assistant", "Provider, model, conversation depth, and agent behavior.")
         self._combo_setting(form, "llm.provider", "Provider", [("Ollama", "ollama"), ("OpenAI", "openai"), ("Anthropic", "anthropic"), ("OpenRouter", "openrouter")], "ollama")
-        self._line_setting(form, "llm.model", "Model")
+        self._model_setting(form, "llm.model", "llm.provider", "Model")
         self._line_setting(form, "llm.endpoint", "Endpoint")
         self._spin_setting(form, "llm.history_limit", "History messages", 20, 1, 500)
         self._spin_setting(form, "agent.max_steps", "Maximum tool steps", 10, 1, 100)
@@ -801,6 +864,11 @@ class SettingsWindow(QWidget):
         if isinstance(widget, QPlainTextEdit):
             return widget.toPlainText()
         if isinstance(widget, QComboBox):
+            if widget.isEditable():
+                index = widget.findText(widget.currentText())
+                if index < 0:
+                    return widget.currentText().strip()
+                return widget.itemData(index)
             return widget.currentData()
         if isinstance(widget, QCheckBox):
             return widget.isChecked()
