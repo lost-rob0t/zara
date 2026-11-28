@@ -227,6 +227,10 @@ jobs:
     needs: [test, shared-mic]
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # The evidence workflow may run its own Gradle build concurrently on
+    # this single host; cap the daemon so the pair stays under host memory.
+    env:
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3g
 
     steps:
       - name: Check out repository
