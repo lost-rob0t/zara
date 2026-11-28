@@ -205,6 +205,50 @@ def test_ci_generates_android_screenshots_and_validates_both_surfaces() -> None:
     assert "android-ui-evidence" in workflow
     assert "Validate dual-surface screenshot evidence" in workflow
     assert "scripts/validate-ui-evidence.py" in workflow
+    # The dual-surface validation runs inside the Android job: the desktop
+    # fixtures render deterministically from the exact source SHA, so the
+    # gate never depends on an artifact transport (Forgejo cannot serve
+    # @v4 artifacts).
+    assert "render_copilot_fixtures" in workflow
+    assert "--desktop artifacts/ui/manifest.json" in workflow
+    assert "--android android/app/build/reports/device/manifest.json" in workflow
+
+
+def test_ci_dual_surface_validation_does_not_depend_on_artifact_transport() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+
+    # The standalone evidence job validated artifact downloads that Forgejo
+    # can never deliver; the validator must live inside the Android job and
+    # no job may gate on a `evidence` dependency.
+    assert "\n  evidence:" not in workflow
+    assert "Download desktop screenshot evidence" not in workflow
+    assert "Download Android screenshot evidence" not in workflow
+    agentic_gate = workflow.split("agentic-gate:", 1)[1]
+    assert "- evidence" not in agentic_gate
+
+
+def test_ci_artifact_steps_are_best_effort_on_forgejo() -> None:
+    # upload-artifact@v4 aborts with GHESNotSupportedError on Forgejo after
+    # every test has passed, silently vetoing green runs. Every artifact
+    # action must therefore be continue-on-error.
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    lines = workflow.splitlines()
+    for number, line in enumerate(lines):
+        if "actions/upload-artifact@v4" in line or "actions/download-artifact@v4" in line:
+            window = "\n".join(lines[number + 1:number + 3])
+            assert "continue-on-error: true" in window, (
+                f"artifact action at line {number + 1} must be continue-on-error"
+            )
+
+
+def test_android_interop_fixtures_allow_cold_nix_readiness() -> None:
+    # On the shared runner the fixture's nix develop can still be copying
+    # store paths from cache.nixos.org when a ~60s window closes; readiness
+    # loops must give cold starts several minutes.
+    for script in ("scripts/test-android.sh", "scripts/test-android-emulator-install.sh"):
+        text = (ROOT / script).read_text(encoding="utf-8")
+        assert "seq 1 7200" in text
+        assert "seq 1 1200\n" not in text
 
 
 def test_ci_refreshes_android_command_line_tools_before_emulator_provisioning() -> None:

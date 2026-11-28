@@ -394,6 +394,31 @@ jobs:
             serial="emulator-5554"
             bash scripts/test-android-emulator-install.sh "$serial" "$SOURCE_SHA"
 
+      - name: Validate dual-surface screenshot evidence
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          # Desktop fixtures render deterministically from the exact source SHA,
+          # so this job can prove both surfaces locally without relying on the
+          # artifact transport, which Forgejo cannot provide via @v4 actions.
+          nix develop -c python - <<'PY'
+          import os
+          from pathlib import Path
+
+          from zara.desktop.ui_fixtures import render_copilot_fixtures
+
+          render_copilot_fixtures(
+              Path("artifacts/ui"),
+              source_commit=os.environ["SOURCE_SHA"],
+          )
+          PY
+          nix develop -c python scripts/validate-ui-evidence.py \
+            --source-sha "$SOURCE_SHA" \
+            --desktop artifacts/ui/manifest.json \
+            --android android/app/build/reports/device/manifest.json
+
       - name: Upload Android UI evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -473,49 +498,11 @@ jobs:
           path: android/wear-app/build/outputs/apk/debug/wear-app-debug.apk
           if-no-files-found: warn
 
-  evidence:
-    name: dual-surface screenshot evidence
-    needs:
-      - test
-      - android
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-
-      - name: Download desktop screenshot evidence
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: regression-artifacts
-          path: evidence/desktop
-
-      - name: Download Android screenshot evidence
-        uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: android-ui-evidence
-          path: evidence/android
-
-      - name: Validate dual-surface screenshot evidence
-        run: |
-          python scripts/validate-ui-evidence.py \
-            --source-sha "$SOURCE_SHA" \
-            --desktop evidence/desktop/ui/manifest.json \
-            --android evidence/android/manifest.json
-
   agentic-gate:
     name: agentic formal + live app gate
     needs:
       - test
       - android
-      - evidence
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
