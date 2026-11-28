@@ -12,6 +12,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- Assistant replies now default to Emacs Org mode markup that the desktop chat renders natively (headings, lists, tables, links, inline markers, and SRC code blocks with copy buttons); Markdown remains fully supported. The markup contract is controlled by the new `kb_config:reply_format/1` Prolog fact (org by default), and the agent prompt is injected with the matching formatting instructions at run time.
 - AI replies now carry common chat function buttons: Copy puts the reply on the clipboard, and Regenerate resubmits the last user message as a fresh turn (ignored while a turn is already active).
 - Tool calls and thoughts collapse into compact activity chips by default: a per-message toggle expands each one manually, and an "Expand thoughts" header button expands or collapses every activity chip at once — manual per-item toggles still win on the fly, new activity follows the current mode, and the button label adapts to narrow headers without clipping.
 - The desktop composer can attach small text files: a "+" button in the prompt area opens a file picker, chosen files appear as removable chips that wrap without scrollbars, and attachment content is embedded in the submitted message with explicit named markers. Up to 8 files of 20 KB each are accepted (matching the file-tool policy), unreadable or oversized files are reported instead of silently attached, and an attachment that disappears before sending blocks the turn with a clear error.

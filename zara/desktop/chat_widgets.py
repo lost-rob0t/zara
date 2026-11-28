@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from zara.desktop.attachments import MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_FILES, compose_turn_text
 from zara.desktop.conversation import MessageRecord, MessageRole, MessageStatus
+from zara.desktop.org_markup import detect_markup, org_to_html, split_org_blocks
 from zara.desktop.theme import refresh_dynamic_style
 
 _FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
@@ -578,7 +579,7 @@ class MessageWidget(QFrame):
             return
 
         if message.role is MessageRole.ASSISTANT:
-            self._render_markdown_with_code(content or "...")
+            self._render_reply_markup(content or "...")
             return
 
         text = _MessageBody(maximum_height=220)
@@ -587,6 +588,23 @@ class MessageWidget(QFrame):
         else:
             text.setMarkdown(content)
         self.content_layout.addWidget(text)
+
+    def _render_reply_markup(self, content: str) -> None:
+        """Render assistant content in Org mode or Markdown, per its markers."""
+
+        if detect_markup(content) == "org":
+            for kind, payload, language in split_org_blocks(content):
+                if kind == "code":
+                    self._add_code_block(language, payload)
+                else:
+                    self._add_html(org_to_html(payload))
+            return
+        self._render_markdown_with_code(content)
+
+    def _add_html(self, html_text: str) -> None:
+        view = _MessageBody()
+        view.setHtml(html_text)
+        self.content_layout.addWidget(view)
 
     def _render_markdown_with_code(self, content: str) -> None:
         cursor = 0
