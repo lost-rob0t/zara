@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from zara.desktop.chat_widgets import (
+    AttachmentBar,
     BottomPinScroller,
     ChatComposer,
     ComposerActionButton,
@@ -225,6 +226,8 @@ class QuickCopilotWindow(QWidget):
         self.setFocusProxy(self.composer)
         self.action_button = ComposerActionButton()
         self.action_button.setEnabled(False)
+        self.attach_bar = AttachmentBar()
+        self.attach_bar.error_reported.connect(self._show_command_error)
 
         buttons = QVBoxLayout()
         buttons.addWidget(self.action_button)
@@ -245,6 +248,7 @@ class QuickCopilotWindow(QWidget):
         layout.addWidget(self.header_frame)
         layout.addWidget(self.command_error_label)
         layout.addWidget(self.message_scroll, 1)
+        layout.addWidget(self.attach_bar)
         layout.addWidget(self.composer_shell)
 
         self.composer.submit_requested.connect(self.submit_current_text)
@@ -294,20 +298,27 @@ class QuickCopilotWindow(QWidget):
 
     def submit_current_text(self) -> None:
         text = self.composer.toPlainText().strip()
-        if not text:
+        if not text and not self.attach_bar.files():
             return
         state = self.conversations.get_state(self.current_conversation_id)
         if state.active_turn_id or self.conversations.has_pending_request(self.current_conversation_id):
             return
 
-        command = SubmitTurn(text=text, conversation_id=self.current_conversation_id)
+        try:
+            turn_text = self.attach_bar.composed_text(text)
+        except ValueError as error:
+            self._show_command_error(str(error))
+            return
+
+        command = SubmitTurn(text=turn_text, conversation_id=self.current_conversation_id)
         _, update = self.conversations.add_user_message(
             self.current_conversation_id,
-            text,
+            turn_text,
             request_id=command.request_id,
         )
         self._submit_request_id = command.request_id
         self.composer.clear()
+        self.attach_bar.clear()
         self.command_error_label.hide()
         self.sync_from_shared_state()
         self._scroll_to_bottom()
@@ -515,6 +526,10 @@ class QuickCopilotWindow(QWidget):
                 state.cancel_request_id = None
         self._cancel_request_id = None
         self._cancel_conversation_id = None
+
+    def _show_command_error(self, message: str) -> None:
+        self.command_error_label.setText(message)
+        self.command_error_label.show()
 
     def _scroll_to_bottom(self) -> None:
         self._bottom_pin.scroll_to_bottom()

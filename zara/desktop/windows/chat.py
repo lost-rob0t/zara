@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from zara.desktop.chat_widgets import (
+    AttachmentBar,
     BottomPinScroller,
     ChatComposer,
     ComposerActionButton,
@@ -158,6 +159,8 @@ class FullChatWindow(QWidget):
         self.composer.setMaximumHeight(200)
         self.action_button = ComposerActionButton()
         self.action_button.setEnabled(False)
+        self.attach_bar = AttachmentBar()
+        self.attach_bar.error_reported.connect(self._show_command_error)
 
         composer_buttons = QVBoxLayout()
         composer_buttons.addWidget(self.action_button)
@@ -181,6 +184,7 @@ class FullChatWindow(QWidget):
         conversation_layout.addWidget(self.status_frame)
         conversation_layout.addWidget(self.command_error_label)
         conversation_layout.addWidget(self.message_scroll, 1)
+        conversation_layout.addWidget(self.attach_bar)
         conversation_layout.addWidget(self.composer_shell)
 
         self.splitter = QSplitter()
@@ -326,19 +330,26 @@ class FullChatWindow(QWidget):
 
     def submit_current_text(self) -> None:
         text = self.composer.toPlainText().strip()
-        if not text:
+        if not text and not self.attach_bar.files():
             return
         state = self.conversations.get_state(self.current_conversation_id)
         if state.active_turn_id or self.conversations.has_pending_request(self.current_conversation_id):
             return
 
-        command = SubmitTurn(text=text, conversation_id=self.current_conversation_id)
+        try:
+            turn_text = self.attach_bar.composed_text(text)
+        except ValueError as error:
+            self._show_command_error(str(error))
+            return
+
+        command = SubmitTurn(text=turn_text, conversation_id=self.current_conversation_id)
         _, update = self.conversations.add_user_message(
             self.current_conversation_id,
-            text,
+            turn_text,
             request_id=command.request_id,
         )
         self.composer.clear()
+        self.attach_bar.clear()
         self.command_error_label.hide()
         self._render_update(update)
         self._sync_controls()
@@ -530,6 +541,10 @@ class FullChatWindow(QWidget):
                 self.history_list.setCurrentItem(item)
                 self.history_list.blockSignals(False)
                 return
+
+    def _show_command_error(self, message: str) -> None:
+        self.command_error_label.setText(message)
+        self.command_error_label.show()
 
     def _scroll_to_bottom(self) -> None:
         self._bottom_pin.scroll_to_bottom()

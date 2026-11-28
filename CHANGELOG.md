@@ -12,6 +12,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- The desktop composer can attach small text files: an Attach button opens a file picker, chosen files appear as removable chips that wrap without scrollbars, and attachment content is embedded in the submitted message with explicit named markers. Up to 8 files of 20 KB each are accepted (matching the file-tool policy), unreadable or oversized files are reported instead of silently attached, and an attachment that disappears before sending blocks the turn with a clear error.
 - The desktop Copilot header now has a history panel toggle: hide the chat history sidebar while staying in the expanded window (full-width chat), and Zara remembers the choice across sessions.
 - Android remote model settings now offer the Z.AI GLM coding-plan endpoint as an explicit provider with a one-tap preset (endpoint plus GLM model) and an enforced coding purpose. Every provider profile now carries an explicit Chat/Coding purpose, and direct-provider chat turns use it instead of always sending a general request, so coding-plan subscriptions power Zara chat without route ambiguity.
 - Long-horizon agent tasks now ship enabled: the voice agent can create, run, and track multiple concurrent tasks, task lifecycle events carry the human-readable goal, and Zara speaks terse spoken summaries ("Plants research done.", "needs approval") as tasks finish. Spoken task status is configurable via `[tasks] status_announcements`.

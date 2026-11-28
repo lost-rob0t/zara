@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import math
 import re
+from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QSize, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetrics, QKeyEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
@@ -22,6 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from zara.desktop.attachments import MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_FILES, compose_turn_text
 from zara.desktop.conversation import MessageRecord, MessageRole, MessageStatus
 from zara.desktop.theme import refresh_dynamic_style
 
@@ -156,6 +160,189 @@ class ChatComposer(QPlainTextEdit):
         self.setMinimumHeight(preferred_height)
         self.resize(self.width(), preferred_height)
         self.updateGeometry()
+
+
+class ChipFlowLayout(QLayout):
+    """Left-to-right wrapping layout for short chips; never scrolls."""
+
+    def __init__(self, parent: Optional[QWidget] = None, *, spacing: int = 6) -> None:
+        super().__init__(parent)
+        self._items: list = []
+        self._spacing = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item) -> None:  # noqa: N802 - Qt API
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index):  # noqa: N802 - Qt API
+        if 0 <= index < len(self._items):
+            return self._items[index]
+        return None
+
+    def takeAt(self, index):  # noqa: N802 - Qt API
+        if 0 <= index < len(self._items):
+            return self._items.pop(index)
+        return None
+
+    def expandingDirections(self) -> Qt.Orientation:  # noqa: N802 - Qt API
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt API
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt API
+        return self._do_layout(QRect(0, 0, width, 0), test_only=True)
+
+    def setGeometry(self, rect: QRect) -> None:  # noqa: N802 - Qt API
+        super().setGeometry(rect)
+        self._do_layout(rect, test_only=False)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:  # noqa: N802 - Qt API
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        size += QSize(margins.left() + margins.right(), margins.top() + margins.bottom())
+        return size
+
+    def _do_layout(self, rect: QRect, *, test_only: bool) -> int:
+        margins = self.contentsMargins()
+        effective = rect.adjusted(
+            margins.left(), margins.top(), -margins.right(), -margins.bottom()
+        )
+        x = effective.x()
+        y = effective.y()
+        line_height = 0
+        for item in self._items:
+            hint = item.sizeHint()
+            next_x = x + hint.width() + self._spacing
+            if next_x - self._spacing > effective.right() + 1 and line_height > 0:
+                x = effective.x()
+                y = y + line_height + self._spacing
+                next_x = x + hint.width() + self._spacing
+                line_height = 0
+            if not test_only:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+            x = next_x
+            line_height = max(line_height, hint.height())
+        return y + line_height - rect.y() + margins.bottom()
+
+
+class AttachmentBar(QWidget):
+    """Composer attachment picker with removable wrapping chips, no scrollbars."""
+
+    error_reported = Signal(str)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("zaraAttachmentBar")
+        self._files: list[str] = []
+        self._remove_buttons: dict[str, QPushButton] = {}
+
+        self.attach_button = QPushButton("Attach")
+        self.attach_button.setObjectName("zaraSecondaryAction")
+        self.attach_button.setAccessibleName("Attach files")
+        self.attach_button.setToolTip(f"Attach up to {MAX_ATTACHMENT_FILES} small text files")
+
+        self.file_label = QLabel()
+        self.file_label.setObjectName("zaraAttachmentFiles")
+        self.file_label.setWordWrap(True)
+
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        row.addWidget(self.attach_button, 0)
+        row.addWidget(self.file_label, 1)
+
+        self.chips_host = QWidget(self)
+        self.chips_host.setLayout(ChipFlowLayout(self.chips_host))
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addLayout(row)
+        layout.addWidget(self.chips_host)
+
+        self.attach_button.clicked.connect(self._attach_from_dialog)
+
+    def files(self) -> tuple[str, ...]:
+        return tuple(self._files)
+
+    def remove_button(self, path: str) -> QPushButton:
+        return self._remove_buttons[path]
+
+    def clear(self) -> None:
+        for button in self._remove_buttons.values():
+            button.deleteLater()
+        self._remove_buttons.clear()
+        self._files.clear()
+        self.file_label.clear()
+
+    def composed_text(self, base_text: str) -> str:
+        return compose_turn_text(base_text, self._files)
+
+    def add_files(self, paths) -> None:
+        for path in paths:
+            candidate = str(path)
+            if candidate in self._files:
+                continue
+            if len(self._files) >= MAX_ATTACHMENT_FILES:
+                self.error_reported.emit(
+                    f"attachment limit is {MAX_ATTACHMENT_FILES} files"
+                )
+                return
+            try:
+                stat = Path(candidate).stat()
+            except OSError as error:
+                self.error_reported.emit(f"Attachment cannot be read: {error}")
+                continue
+            if stat.st_size > MAX_ATTACHMENT_BYTES:
+                self.error_reported.emit(
+                    f"Attachment {Path(candidate).name} is too large "
+                    f"({stat.st_size} bytes, limit {MAX_ATTACHMENT_BYTES})"
+                )
+                continue
+            self._files.append(candidate)
+            self._add_chip(candidate)
+        self._sync_label()
+
+    def _add_chip(self, path: str) -> None:
+        name = Path(path).name
+        chip = QPushButton(f"{name} ×")
+        chip.setObjectName("zaraAttachmentChip")
+        chip.setToolTip(f"Remove attachment {name}")
+        chip.setAccessibleName(f"Remove attachment {name}")
+        chip.clicked.connect(lambda _checked=False, target=path: self._remove(target))
+        self._remove_buttons[path] = chip
+        self.chips_host.layout().addWidget(chip)
+
+    def _remove(self, path: str) -> None:
+        button = self._remove_buttons.pop(path, None)
+        if button is not None:
+            button.deleteLater()
+        if path in self._files:
+            self._files.remove(path)
+        self._sync_label()
+
+    def _sync_label(self) -> None:
+        if self._files:
+            names = ", ".join(Path(path).name for path in self._files)
+            self.file_label.setText(f"Attached: {names}")
+        else:
+            self.file_label.clear()
+
+    def _attach_from_dialog(self) -> None:
+        self.add_files(self._choose_files())
+
+    def _choose_files(self) -> list[str]:
+        selected, _filter = QFileDialog.getOpenFileNames(self, "Attach files")
+        return list(selected)
 
 
 class ComposerActionButton(QPushButton):
@@ -436,4 +623,11 @@ class MessageWidget(QFrame):
         }[status]
 
 
-__all__ = ["BottomPinScroller", "ChatComposer", "ComposerActionButton", "MessageWidget"]
+__all__ = [
+    "AttachmentBar",
+    "BottomPinScroller",
+    "ChatComposer",
+    "ChipFlowLayout",
+    "ComposerActionButton",
+    "MessageWidget",
+]
