@@ -61,6 +61,7 @@ jobs:
       - name: Retain exact source and diagnostic evidence
         if: always()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: local-cloud-diagnostics-${{ github.sha }}
           path: |
@@ -73,6 +74,7 @@ jobs:
       - name: Retain phone and LLM service debug APKs
         if: success()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: local-cloud-apks-${{ github.sha }}
           path: |
