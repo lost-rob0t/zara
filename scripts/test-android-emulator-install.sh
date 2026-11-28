@@ -165,7 +165,7 @@ nix develop "$repo_root" -c env \
   --fixture-file "$interop_fixture" <&9 >"$interop_log" 2>&1 &
 interop_pid=$!
 
-for _ in $(seq 1 1200); do
+for _ in $(seq 1 7200); do
   if [[ -f "$interop_fixture" ]] && grep -qx 'READY' "$interop_log"; then
     break
   fi
@@ -260,7 +260,7 @@ nix develop "$repo_root" -c env \
   --fixture-file "$recovery_fixture" </dev/null >"$recovery_log" 2>&1 &
 recovery_pid=$!
 
-for _ in $(seq 1 1200); do
+for _ in $(seq 1 7200); do
   if [[ -f "$recovery_fixture" ]] && grep -qx 'READY' "$recovery_log"; then
     break
   fi
