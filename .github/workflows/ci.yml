@@ -142,6 +142,21 @@ jobs:
       image: ${{ matrix.image }}
 
     steps:
+      # JS actions (actions/checkout) need node; raw distro images do not
+      # ship it, so install it with a plain run step before any uses: step.
+      - name: Install node for JS actions
+        shell: bash
+        run: |
+          set -euxo pipefail
+          command -v node >/dev/null 2>&1 && exit 0
+          if command -v apt-get >/dev/null 2>&1; then
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y --no-install-recommends nodejs
+          else
+            pacman -Syu --noconfirm nodejs
+          fi
+
       - name: Install distro audio stack
         shell: bash
         run: |
