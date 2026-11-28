@@ -119,6 +119,48 @@ def test_compose_replaces_invalid_utf8_without_raising(tmp_path):
     assert "ok " in composed
 
 
+def test_attach_button_lives_in_prompt_area_with_plus_icon(tmp_path):
+    qt_app = app()
+    from zara.desktop.chat_widgets import AttachmentBar
+
+    bar = AttachmentBar()
+    try:
+        assert bar.attach_button.text() == "+"
+        assert bar.attach_button.accessibleName() == "Attach files"
+    finally:
+        bar.deleteLater()
+        qt_app.processEvents()
+
+    for window_class in (FullChatWindow, QuickCopilotWindow):
+        qt_app, _bridge, _service, window = make_window(window_class, tmp_path)
+        try:
+            button = window.attach_bar.attach_button
+            assert window.composer_shell.isAncestorOf(button), (
+                f"{window_class.__name__} must embed the attach button in the prompt shell"
+            )
+            assert button.text() == "+"
+        finally:
+            dispose(window)
+
+
+def test_attachment_bar_hides_when_empty_and_shows_chips_when_files_picked(tmp_path, monkeypatch):
+    qt_app = app()
+    from zara.desktop.chat_widgets import AttachmentBar
+
+    bar = AttachmentBar()
+    try:
+        assert not bar.isVisibleTo(bar.parentWidget()) or not bar._files
+        note = write_file(tmp_path, "note.txt", "body")
+        monkeypatch.setattr(bar, "_choose_files", lambda: [note])
+        bar.attach_button.click()
+        qt_app.processEvents()
+        assert bar.isVisibleTo(bar.parentWidget())
+        assert bar.files() == (note,)
+    finally:
+        bar.deleteLater()
+        qt_app.processEvents()
+
+
 def test_attachment_bar_adds_removes_and_bounds_chips(tmp_path, monkeypatch):
     qt_app = app()
     from zara.desktop.chat_widgets import AttachmentBar

@@ -241,12 +241,19 @@ class QuickCopilotWindow(QWidget):
 
         self.composer_shell = QFrame()
         self.composer_shell.setObjectName("zaraComposerShell")
-        self.composer_shell.setMaximumHeight(102)
-        composer_row = QHBoxLayout(self.composer_shell)
-        composer_row.setContentsMargins(8, 8, 8, 8)
+        self.composer_shell.setMaximumHeight(220)
+        shell_layout = QVBoxLayout(self.composer_shell)
+        shell_layout.setContentsMargins(8, 8, 8, 8)
+        shell_layout.setSpacing(4)
+        shell_layout.addWidget(self.attach_bar)
+        composer_row = QHBoxLayout()
         composer_row.setSpacing(8)
+        composer_row.addWidget(
+            self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignBottom
+        )
         composer_row.addWidget(self.composer, 1)
         composer_row.addLayout(buttons)
+        shell_layout.addLayout(composer_row)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 18)
@@ -254,7 +261,6 @@ class QuickCopilotWindow(QWidget):
         layout.addWidget(self.header_frame)
         layout.addWidget(self.command_error_label)
         layout.addWidget(self.message_scroll, 1)
-        layout.addWidget(self.attach_bar)
         layout.addWidget(self.composer_shell)
 
         self.composer.submit_requested.connect(self.submit_current_text)

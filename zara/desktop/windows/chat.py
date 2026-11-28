@@ -174,12 +174,19 @@ class FullChatWindow(QWidget):
 
         self.composer_shell = QFrame()
         self.composer_shell.setObjectName("zaraComposerShell")
-        self.composer_shell.setMaximumHeight(216)
-        composer_row = QHBoxLayout(self.composer_shell)
-        composer_row.setContentsMargins(8, 8, 8, 8)
+        self.composer_shell.setMaximumHeight(320)
+        shell_layout = QVBoxLayout(self.composer_shell)
+        shell_layout.setContentsMargins(8, 8, 8, 8)
+        shell_layout.setSpacing(4)
+        shell_layout.addWidget(self.attach_bar)
+        composer_row = QHBoxLayout()
         composer_row.setSpacing(8)
+        composer_row.addWidget(
+            self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignBottom
+        )
         composer_row.addWidget(self.composer, 1)
         composer_row.addLayout(composer_buttons)
+        shell_layout.addLayout(composer_row)
 
         conversation = QWidget()
         conversation.setObjectName("zaraConversationSurface")
@@ -190,7 +197,6 @@ class FullChatWindow(QWidget):
         conversation_layout.addWidget(self.status_frame)
         conversation_layout.addWidget(self.command_error_label)
         conversation_layout.addWidget(self.message_scroll, 1)
-        conversation_layout.addWidget(self.attach_bar)
         conversation_layout.addWidget(self.composer_shell)
 
         self.splitter = QSplitter()

@@ -235,7 +235,11 @@ class ChipFlowLayout(QLayout):
 
 
 class AttachmentBar(QWidget):
-    """Composer attachment picker with removable wrapping chips, no scrollbars."""
+    """Composer attachment state: removable wrapping chips, no scrollbars.
+
+    The attach ("+") button is owned here but embedded by the windows in
+    the prompt row; the chip strip hides itself while no files are chosen.
+    """
 
     error_reported = Signal(str)
 
@@ -245,20 +249,17 @@ class AttachmentBar(QWidget):
         self._files: list[str] = []
         self._remove_buttons: dict[str, QPushButton] = {}
 
-        self.attach_button = QPushButton("Attach")
-        self.attach_button.setObjectName("zaraSecondaryAction")
+        self.attach_button = QPushButton("+")
+        self.attach_button.setObjectName("zaraAttachButton")
         self.attach_button.setAccessibleName("Attach files")
-        self.attach_button.setToolTip(f"Attach up to {MAX_ATTACHMENT_FILES} small text files")
+        self.attach_button.setToolTip(
+            f"Attach up to {MAX_ATTACHMENT_FILES} small text files"
+        )
+        self.attach_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
         self.file_label = QLabel()
         self.file_label.setObjectName("zaraAttachmentFiles")
         self.file_label.setWordWrap(True)
-
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(6)
-        row.addWidget(self.attach_button, 0)
-        row.addWidget(self.file_label, 1)
 
         self.chips_host = QWidget(self)
         self.chips_host.setLayout(ChipFlowLayout(self.chips_host))
@@ -266,10 +267,11 @@ class AttachmentBar(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        layout.addLayout(row)
+        layout.addWidget(self.file_label)
         layout.addWidget(self.chips_host)
 
         self.attach_button.clicked.connect(self._attach_from_dialog)
+        self._sync_label()
 
     def files(self) -> tuple[str, ...]:
         return tuple(self._files)
@@ -334,8 +336,10 @@ class AttachmentBar(QWidget):
         if self._files:
             names = ", ".join(Path(path).name for path in self._files)
             self.file_label.setText(f"Attached: {names}")
+            self.setVisible(True)
         else:
             self.file_label.clear()
+            self.setVisible(False)
 
     def _attach_from_dialog(self) -> None:
         self.add_files(self._choose_files())
