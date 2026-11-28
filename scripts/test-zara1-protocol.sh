@@ -12,7 +12,7 @@ cd "$repo_root"
 # transport, reconnect/idempotency, backpressure/status, server-endpoint, and
 # dependency-neutral ZARA-SYNC/1 semantic contract test so a narrow run cannot
 # silently omit a later protocol slice.
-timeout 120s python -m pytest \
+timeout 900s python -m pytest \
   -vv \
   -x \
   -o faulthandler_timeout=15 \

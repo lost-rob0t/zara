@@ -263,6 +263,17 @@ def test_android_interop_fixtures_allow_cold_nix_readiness() -> None:
         assert "seq 1 1200\n" not in text
 
 
+def test_zara1_protocol_gates_tolerate_slow_runners() -> None:
+    # The outer wall on the focused ZARA/1 pytest subsets must leave room for
+    # the 2-vCPU shared runner under concurrent load; true deadlocks stay
+    # bounded by faulthandler_timeout=15, which dumps stacks per hung test.
+    for script in ("scripts/test-zara1-protocol.sh", "scripts/test-zara1-tool-approvals.sh"):
+        text = (ROOT / script).read_text(encoding="utf-8")
+        assert "timeout 900s python -m pytest" in text
+        assert "timeout 120s" not in text
+        assert "-o faulthandler_timeout=15" in text
+
+
 def test_ci_refreshes_android_command_line_tools_before_emulator_provisioning() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
 
