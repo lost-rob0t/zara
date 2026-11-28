@@ -234,6 +234,9 @@ class FakeConfig:
     def get_tool_config(self):
         return {}
 
+    def get_experts_config(self):
+        return {"enabled": False, "extra_roots": []}
+
     def get_coding_agents_config(self):
         if self._with_getter is not None:
             return self._with_getter
