@@ -126,7 +126,7 @@ jobs:
 
   shared-mic:
     name: shared mic / ${{ matrix.name }}
-    needs: test
+    needs: [test, deep-regression]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -220,7 +220,7 @@ jobs:
 
   android:
     name: android + wear gate
-    needs: test
+    needs: [test, shared-mic]
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
