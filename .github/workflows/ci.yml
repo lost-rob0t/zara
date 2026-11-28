@@ -72,9 +72,17 @@ jobs:
             echo '```'
             grep -E "=== Phase|PASS:|FAIL:|ALL PHASES PASSED|SOME PHASES FAILED" "$ARTIFACT_DIR/test-all.log" | tail -40 || true
             echo '```'
+            echo "Last scripts reached in phase 11:"
+            echo '```'
+            grep -E "running scripts/" "$ARTIFACT_DIR/test-all.log" | tail -4 || true
+            echo '```'
+            echo "Failure/error lines:"
+            echo '```'
+            grep -nE "FAIL:|FAILED|Error:|ERROR:|Traceback|exit" "$ARTIFACT_DIR/test-all.log" | tail -20 || true
+            echo '```'
             echo "Log tail:"
             echo '```'
-            tail -c 3000 "$ARTIFACT_DIR/test-all.log" || true
+            tail -c 6000 "$ARTIFACT_DIR/test-all.log" || true
             echo '```'
           } > /tmp/failure-report.md
           body=$(python3 -c 'import json; print(json.dumps({"body": open("/tmp/failure-report.md", encoding="utf-8").read()}))')
