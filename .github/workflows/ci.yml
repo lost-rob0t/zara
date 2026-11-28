@@ -6,10 +6,9 @@ on:
       - master
   pull_request:
 
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
+# One heavy pipeline at a time per PR: this group is shared with
+# org-android-ui.yml so its Gradle/evidence run queues behind the test
+# suite instead of colliding on the shared runner host.
 concurrency:
   group: heavy-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: false
