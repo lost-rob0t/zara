@@ -6,9 +6,6 @@ on:
       - master
   workflow_dispatch:
 
-permissions:
-  contents: write
-
 jobs:
   build-android-latest:
     name: build exact master Android APKs
@@ -36,7 +33,7 @@ jobs:
           }
 
       - name: Install Nix
-        uses: cachix/install-nix-action@v31
+        uses: https://github.com/cachix/install-nix-action@v31
 
       - name: Resolve strict version context
         id: version

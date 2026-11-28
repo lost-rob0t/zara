@@ -6,6 +6,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- Android remote model settings now offer the Z.AI GLM coding-plan endpoint as an explicit provider with a one-tap preset (endpoint plus GLM model) and an enforced coding purpose. Every provider profile now carries an explicit Chat/Coding purpose, and direct-provider chat turns use it instead of always sending a general request, so coding-plan subscriptions power Zara chat without route ambiguity.
 - Long-horizon agent tasks now ship enabled: the voice agent can create, run, and track multiple concurrent tasks, task lifecycle events carry the human-readable goal, and Zara speaks terse spoken summaries ("Plants research done.", "needs approval") as tasks finish. Spoken task status is configurable via `[tasks] status_announcements`.
 - The desktop pet is now a visual task notifier: running tasks show a pulsing working-dots indicator (static under reduced motion), and completion, failure, and approval-gated tasks raise an auto-dismissing bubble with the task goal ("Deploy done.", "Run needs approval."), mirroring the spoken status. Task activity is tracked in its own pet slot so it never disturbs the conversational activity indicator.
 
@@ -13,6 +14,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 - Conversational questions are no longer hijacked into the todo screen: utterances like "show off your prolog skills", "list experts", "set up bluetooth", "edit the prolog file", or "export the report to pdf" now reach the conversational agent instead of deterministically resolving to a todo skill. Explicit todo requests ("show todos", "list tasks", "set reminder ...", "edit todo ...", "export todos ...") still resolve exactly as before.
 - The default voice output is now the new `llamacpp` TTS provider, which shells the local `llama-tts` binary (Pocket TTS GGUF) and runs fully on the GPU through Vulkan — measured at ~1 GiB VRAM and several times faster than realtime on AMD RADV, with optional voice cloning from a reference clip. The previous local/Edge/Qwen3 providers remain selectable, and `qwen` still aliases to `qwen3`.
+
+### Fixed
+
+- Forgejo CI is unblocked and runnable again: the Forgejo-unsupported `permissions:` field is removed from all workflows so the default job token applies (restoring test, deep-regression, shared-mic, android, evidence, and agentic-gate), unmirrored actions are pinned to their upstream GitHub URLs so the Nix install and emulator-runner steps resolve, distro-container jobs install node before checkout, gates are staged so no stage exceeds the runner pool's proven concurrency, and job timeouts match real runner duration.
 
 ## 0.4.0-alpha
 
