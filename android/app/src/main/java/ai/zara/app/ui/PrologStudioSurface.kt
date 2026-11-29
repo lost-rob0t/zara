@@ -20,6 +20,13 @@ import ai.zara.app.runtime.LocalQueryResult
 import ai.zara.app.runtime.LocalServerPhase
 import ai.zara.app.runtime.LocalServerState
 import ai.zara.ui.theme.ZaraSemanticTokens
+import ai.zara.ui.icon.CheckCircleIcon
+import ai.zara.ui.icon.CodeIcon
+import ai.zara.ui.icon.FolderIcon
+import ai.zara.ui.icon.GraphIcon
+import ai.zara.ui.icon.InfoIcon
+import ai.zara.ui.icon.TerminalIcon
+import ai.zara.ui.icon.ThoughtIcon
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
@@ -36,6 +43,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -49,6 +57,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
@@ -63,13 +74,14 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-private enum class StudioPane(val label: String) {
-    Editor("IDE"),
-    Expert("Expert"),
-    Syntax("Syntax"),
-    Advanced("KB"),
-    Graph("Graph"),
-    Learn("Learn"),
+private enum class StudioPane(val label: String, val icon: ImageVector) {
+    Console("Console", TerminalIcon),
+    Editor("IDE", CodeIcon),
+    Expert("Expert", ThoughtIcon),
+    Syntax("Syntax", CheckCircleIcon),
+    Advanced("KB", FolderIcon),
+    Graph("Graph", GraphIcon),
+    Learn("Learn", InfoIcon),
 }
 
 @Composable
@@ -117,11 +129,19 @@ internal fun PrologStudioSurface(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             StudioPane.entries.forEach { destination ->
-                StudioTab(destination.label, destination == pane) { paneName = destination.name }
+                StudioTab(destination.label, destination.icon, destination == pane) { paneName = destination.name }
             }
         }
 
         when (pane) {
+            StudioPane.Console -> ConsolePane(
+                query = query,
+                queryResult = queryResult,
+                operationBusy = operationBusy,
+                runtimeReady = localState.phase == LocalServerPhase.READY,
+                onQuery = { query = it },
+                onRunQuery = { onRunQuery(query) },
+            )
             StudioPane.Editor -> EditorPane(
                 sources = sources,
                 selected = selected,
@@ -165,6 +185,7 @@ internal fun PrologStudioSurface(
                 onDeleteSource = onDeleteSource,
                 onImportWorkspace = onImportWorkspace,
                 onExportWorkspace = onExportWorkspace,
+                browser = LogicWorkspace.browse(sources, localState.loadedSources),
             )
             StudioPane.Graph -> GraphPane(document)
             StudioPane.Learn -> TutorialPane(
@@ -183,7 +204,7 @@ internal fun PrologStudioSurface(
 }
 
 @Composable
-private fun StudioTab(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun StudioTab(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
     val tokens = LocalZaraTokens.current
     Surface(
         onClick = onClick,
@@ -191,12 +212,96 @@ private fun StudioTab(label: String, selected: Boolean, onClick: () -> Unit) {
         border = BorderStroke(1.dp, if (selected) tokens.borderActive else tokens.border),
         shape = MaterialTheme.shapes.large,
     ) {
-        Text(
-            label,
-            modifier = Modifier.padding(horizontal = 15.dp, vertical = 9.dp),
-            color = if (selected) tokens.text else tokens.textMuted,
-            fontFamily = FontFamily.Monospace,
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = if (selected) tokens.accentCyan else tokens.textMuted,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                label,
+                color = if (selected) tokens.text else tokens.textMuted,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConsolePane(
+    query: String,
+    queryResult: LocalQueryResult?,
+    operationBusy: Boolean,
+    runtimeReady: Boolean,
+    onQuery: (String) -> Unit,
+    onRunQuery: () -> Unit,
+) {
+    val tokens = LocalZaraTokens.current
+    val lines = QueryConsole.lines(
+        query = query,
+        result = queryResult,
+        busy = operationBusy,
+        runtimeReady = runtimeReady,
+    )
+    SectionCard("QUERY CONSOLE") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQuery,
+                modifier = Modifier.weight(1f),
+                enabled = !operationBusy,
+                placeholder = { Text("parent(alice, Result)", color = tokens.textMuted) },
+                singleLine = true,
+                colors = studioFieldColors(),
+            )
+            TextButton(
+                onClick = onRunQuery,
+                enabled = !operationBusy && query.isNotBlank() && runtimeReady,
+                modifier = Modifier.semantics { contentDescription = "Run query" },
+            ) {
+                Icon(
+                    ai.zara.ui.icon.SendIcon,
+                    contentDescription = null,
+                    tint = if (runtimeReady && query.isNotBlank()) tokens.primary else tokens.textMuted,
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        SelectionContainer {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                lines.forEach { line ->
+                    when (line) {
+                        is QueryConsoleLine.QueryEcho -> Text(
+                            line.text,
+                            color = tokens.accentCyan,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        is QueryConsoleLine.Solution -> Text(
+                            "${line.index}. ${line.text}",
+                            color = tokens.text,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        is QueryConsoleLine.Notice -> Text(
+                            line.text,
+                            color = tokens.textMuted,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -447,6 +552,7 @@ private fun AdvancedKbPane(
     onDeleteSource: (String) -> Unit,
     onImportWorkspace: (String) -> Unit,
     onExportWorkspace: () -> String,
+    browser: WorkspaceBrowserModel,
 ) {
     var selected by rememberSaveable { mutableStateOf(sources.firstOrNull()?.name.orEmpty()) }
     var renameTo by rememberSaveable { mutableStateOf("") }
@@ -454,6 +560,57 @@ private fun AdvancedKbPane(
     var boxOne by rememberSaveable { mutableStateOf("member(Result, [one, two])") }
     var boxTwo by rememberSaveable { mutableStateOf("triage_explain(alice, Result)") }
     val tokens = LocalZaraTokens.current
+    SectionCard("WORKSPACE BROWSER") {
+        if (browser.sources.isEmpty()) {
+            MutedNotice("No sources yet — create one in the IDE.")
+        } else {
+            browser.sources.forEach { summary ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        if (summary.loaded) ai.zara.ui.icon.CheckCircleIcon else ai.zara.ui.icon.HourglassIcon,
+                        contentDescription = null,
+                        tint = if (summary.loaded) tokens.success else tokens.textMuted,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        summary.name,
+                        modifier = Modifier.weight(1f),
+                        color = tokens.text,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "${summary.facts}F ${summary.rules}R",
+                        color = tokens.textMuted,
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    if (summary.diagnostics > 0) {
+                        Text(
+                            "${summary.diagnostics}!",
+                            color = tokens.warning,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            browser.predicates.forEach { entry ->
+                Text(
+                    "?- ${entry.indicator}   ${entry.sourceName}:${entry.line}",
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp),
+                    color = tokens.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelSmall,
+                )
+            }
+        }
+    }
     SectionCard("KNOWLEDGE BASE MANAGEMENT") {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             sources.forEach { source ->
