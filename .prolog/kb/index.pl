@@ -8,6 +8,7 @@
 :- ensure_loaded(desktop_prolog_ide).
 :- ensure_loaded(prolog_rlm_sidecar).
 :- ensure_loaded(code_environment).
+:- ensure_loaded(slice_contract).
 :- ensure_loaded(expert_tools_surface).
 :- ensure_loaded(ci_forgejo_gate).
 :- consult('kb/voice_output_tts.pl').
