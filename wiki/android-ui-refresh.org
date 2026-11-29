@@ -1,0 +1,42 @@
+#+title: Zara Android UI refresh (2026-11)
+#+subtitle: Voice loop, activity blocks, projects drawer, logic console — slices and evidence
+
+* Milestone
+
+Delivered under the MACHINE-SPIRIT/2 durable work contract
+(`.prolog/kb/slice_contract.pl`): milestone `android_ui_refresh_2026_11`,
+six slices, 24 tasks, every task with `done/3` commit+evidence provenance,
+enforced by `t/test_prolog_todo_contract.py` (CI queries the ledger via
+swipl). CI fails while any task of an active milestone is open.
+
+* What changed
+
+| Slice | Delivered |
+|-------+-----------|
+| 1 | `tool.*` wire decode (fixes remote turns failing when tools ran), pure TurnActivityTracker (thoughts = narration between tools; commands = tool runs), conversation store v3 with bounded activity, live streaming projection |
+| 2 | 39-vector shared icon system (one file per icon, registry + distinctness contracts), icon-first chrome, virtualized bottom-anchored chat list with stable keys, streaming typing indicator, collapsed "n thoughts · m commands ran" chip expanding to thought/command blocks |
+| 3 | Pure VoiceLoopStateMachine (idle/listening/transcribing/thinking/speaking/error; hands-free re-listen; barge-in), orb-first VoiceSurface, mic dictation into the draft (never auto-send), assistant overlay orb (VoiceOrbView) |
+| 4 | Drawer PROJECTS section with expandable per-project chat drawers, selection routing to project-scoped Chat |
+| 5 | Logic query Console pane (echo + bounded solutions + honest notices) and Workspace Browser (load state, fact/rule counts, predicates with source:line) |
+| 6 | VoicePresenter registry + Prolog config selection (`effective(voice_renderer, Result)`), VRM extension point documented in [[file:android-voice-renderer-seam.org][android-voice-renderer-seam.org]] |
+
+* Evidence at merge head (ce40e79a)
+
+- 944 :app + :shared-ui JVM tests green; focused TDD red/green per slice.
+- Full `scripts/test-android.sh` gate green: semantic parity (40 canonical
+  cases), stock-server interop, pinned native Trealla build, and 16 debug
+  APKs (app, code-editor, termux-bridge, llm-serve + adversary, org fleet,
+  wear, wear-voice) with secret inspection.
+- Python gates: contract, changelog, desktop mobile parity.
+- Deterministic desktop fixture renders (13 canonical states) regenerate at
+  any head via `zara/desktop/ui_fixtures.py`; Android device screenshot
+  evidence is produced by the CI emulator acceptance job (320dp, font scale,
+  Outrun/Light, IME composer) per DESIGN.md's matrix.
+
+* Honest data notes
+
+- "Thoughts" are the assistant's visible narration segments between tool
+  runs; hidden model reasoning is deliberately not on the wire.
+- Remote assistant deltas previously dropped; they now stream live.
+- The unpaired pairing shell (dead code) was removed; QR pairing lives in
+  Settings ▸ Connection.

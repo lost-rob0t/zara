@@ -68,7 +68,7 @@ def test_connect_text_command_uses_zara_client_boundary(monkeypatch):
     )
 
     class FakeClient:
-        def __init__(self, endpoint):
+        def __init__(self, endpoint, curve_client=None):
             calls.append(("construct", endpoint))
 
         def start(self):
@@ -102,7 +102,7 @@ def test_connect_text_command_uses_zara_client_boundary(monkeypatch):
 
 def test_connect_failure_is_reported_without_silent_standalone_fallback(monkeypatch, capsys):
     class FailingClient:
-        def __init__(self, endpoint):
+        def __init__(self, endpoint, curve_client=None):
             self.endpoint = endpoint
 
         def start(self):
@@ -148,7 +148,7 @@ def test_connect_text_waits_for_matching_completion_and_prints_response(monkeypa
     )
 
     class FakeClient:
-        def __init__(self, endpoint):
+        def __init__(self, endpoint, curve_client=None):
             calls.append(("construct", endpoint))
 
         def start(self):
@@ -179,7 +179,7 @@ def test_connect_text_waits_for_matching_completion_and_prints_response(monkeypa
 
 def test_connect_constructor_failure_is_bounded_and_never_falls_back(monkeypatch, capsys):
     class FailingClient:
-        def __init__(self, endpoint):
+        def __init__(self, endpoint, curve_client=None):
             raise RuntimeError(f"invalid daemon endpoint: {endpoint}")
 
     import zara.console as console_module
