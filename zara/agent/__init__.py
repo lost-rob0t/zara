@@ -222,7 +222,28 @@ class AgentManager:
         )
 
     def _build_system_prompt(self):
-        return build_agent_system_prompt(self.config)
+        return build_agent_system_prompt(self.config, reply_format=self._reply_format())
+
+    def _reply_format(self) -> Optional[str]:
+        """Consult the kb reply_format/1 fact; None leaves the base prompt."""
+
+        engine = getattr(self, "prolog_engine", None)
+        query = getattr(engine, "query_once", None)
+        if not callable(query):
+            return None
+        try:
+            result = query("kb_config:reply_format(Format)")
+        except Exception as error:  # noqa: BLE001 - format hint must never break turns
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "[AgentNode] reply_format query failed: %s", error
+            )
+            return None
+        if not result:
+            return None
+        reply_format = str(result.get("Format", "")).strip().lower()
+        return reply_format or None
 
     def _create_llm_client(self, llm_config: Dict[str, Any]):
         provider = llm_config.get("provider", "ollama")

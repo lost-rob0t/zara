@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tomllib
+from pathlib import Path
 
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -93,3 +94,45 @@ def test_unknown_legacy_theme_loads_and_visually_falls_back(tmp_path):
     apply_desktop_theme(qt_app, config.get("desktop", "theme"))
 
     assert qt_app.property("zaraTheme") == "outrun"
+
+
+def test_file_tool_data_access_roots_round_trip(tmp_path):
+    config = make_config(tmp_path)
+    document = SettingsDocument(config)
+
+    document.update(
+        {
+            "file_tools.readable_roots": ["/srv/data", "~/notes"],
+            "file_tools.writable_roots": ["/srv/out"],
+            "file_tools.max_bytes": 40000,
+        }
+    )
+    text = config.config_file.read_text(encoding="utf-8")
+    assert 'readable_roots = ["/srv/data", "~/notes"]' in text
+    assert 'writable_roots = ["/srv/out"]' in text
+    assert "max_bytes = 40000" in text
+
+    reloaded = ZaraConfig(str(config.config_file))
+    file_config = reloaded.get_file_tool_config(tmp_path)
+    assert file_config["readable_roots"] == [Path("/srv/data"), Path.home() / "notes"]
+    assert file_config["writable_roots"] == [Path("/srv/out")]
+    assert file_config["max_bytes"] == 40000
+
+
+def test_file_tool_data_access_rejects_invalid_values(tmp_path):
+    config = make_config(tmp_path)
+    document = SettingsDocument(config)
+
+    with pytest.raises(SettingsValidationError):
+        document.update({"file_tools.readable_roots": "not-a-list"})
+    with pytest.raises(SettingsValidationError):
+        document.update({"file_tools.readable_roots": [42]})
+    with pytest.raises(SettingsValidationError):
+        document.update({"file_tools.readable_roots": ["", "/ok"]})
+    with pytest.raises(SettingsValidationError):
+        document.update({"file_tools.max_bytes": 0})
+    with pytest.raises(SettingsValidationError):
+        document.update({"file_tools.max_bytes": "many"})
+
+    text = config.config_file.read_text(encoding="utf-8")
+    assert 'readable_roots = ["."]' in text, "rejected edits must not touch the file"
