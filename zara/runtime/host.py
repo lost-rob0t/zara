@@ -371,7 +371,9 @@ class RuntimeHost:
                     await self._start_plugins()
                     await self._bind_configured_memory_provider()
                     await self._start_task_runner()
-                    await self._require_backend().finalize_tools()
+                    finalize_tools = getattr(self._require_backend(), "finalize_tools", None)
+                    if callable(finalize_tools):
+                        await finalize_tools()
                 except Exception as error:
                     startup_error = error
                     with self._state_lock:
@@ -1102,7 +1104,9 @@ class RuntimeHost:
         try:
             await self._bind_configured_memory_provider()
             await self._start_task_runner()
-            await self._require_backend().finalize_tools()
+            finalize_tools = getattr(self._require_backend(), "finalize_tools", None)
+            if callable(finalize_tools):
+                await finalize_tools()
         except Exception:
             with self._state_lock:
                 self._state = RuntimeHostState.DEGRADED
