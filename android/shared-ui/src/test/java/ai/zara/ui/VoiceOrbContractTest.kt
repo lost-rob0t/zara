@@ -17,10 +17,20 @@ class VoiceOrbContractTest {
         reducedGlow = false,
     )
 
-    @Test fun `every loop state has its own orb colors`() {
+    @Test fun `every loop state has its own orb color pair`() {
         val themes = OrbState.entries.map { VoiceOrbTheme.of(it, tokens, reducedGlow = false) }
-        assertEquals(OrbState.entries.size, themes.map { it.ring }.toSet().size)
-        assertEquals(OrbState.entries.size, themes.map { it.core }.toSet().size)
+        val pairs = themes.map { it.ring to it.core }
+        assertEquals(
+            "every state needs a visually distinct ring/core pair",
+            OrbState.entries.size,
+            pairs.toSet().size,
+        )
+        val transcribing = VoiceOrbTheme.of(OrbState.Transcribing, tokens, reducedGlow = false)
+        assertEquals(
+            "transcribing shifts toward the violet family, away from the listening cyan",
+            tokens.focus,
+            transcribing.core,
+        )
     }
 
     @Test fun `every state announces itself to accessibility`() {

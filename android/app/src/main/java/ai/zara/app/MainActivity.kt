@@ -47,6 +47,7 @@ import ai.zara.app.voice.VoiceLoopState
 import ai.zara.app.voice.VoiceRendererConfig
 import ai.zara.app.voice.VoiceRendererRegistry
 import ai.zara.app.voice.VoiceLoopStateMachine
+import ai.zara.app.voice.VoiceLoopPreferenceStore
 import ai.zara.app.voice.VoiceStreamState
 import ai.zara.ui.theme.ZaraTheme
 import ai.zara.ui.health.HealthGoalMetric
@@ -105,7 +106,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var localVoiceController: LocalAssistantVoiceController
     private val localVoiceFence = AssistantLifecycleFence()
     private lateinit var dictationController: DictationController
-    private val voiceLoop = VoiceLoopStateMachine(handsFree = true)
+    private val voiceLoop = VoiceLoopStateMachine(handsFree = VoiceLoopPreferenceStore.DEFAULT_HANDS_FREE)
+    private lateinit var voiceLoopPreferences: VoiceLoopPreferenceStore
     private var runtimeState by mutableStateOf(RuntimeState.initial())
     private var operationBusy by mutableStateOf(false)
     private var runtimeMode by mutableStateOf(RuntimeMode.Auto)
@@ -128,6 +130,7 @@ class MainActivity : ComponentActivity() {
     private var voiceLoopError by mutableStateOf<String?>(null)
     private var dictationDraft by mutableStateOf<String?>(null)
     private var dictationActive by mutableStateOf(false)
+    private var symbolicMode by mutableStateOf(false)
     private var voiceRendererId by mutableStateOf(VoiceRendererRegistry.DEFAULT_RENDERER)
     private var voiceRendererQueried = false
     private var enrollmentPublicKey by mutableStateOf<String?>(null)
@@ -238,6 +241,8 @@ class MainActivity : ComponentActivity() {
         val themePreferenceStore = ThemePreferenceStore(File(filesDir, "theme.bin"))
         var selectedTheme by mutableStateOf(themePreferenceStore.load())
         val runtimeModeStore = RuntimeModePreferenceStore(File(filesDir, "runtime-mode.bin"))
+        voiceLoopPreferences = VoiceLoopPreferenceStore(File(filesDir, "voice-loop.bin"))
+        onVoiceLoopEvent(VoiceLoopEvent.SetHandsFree(voiceLoopPreferences.loadHandsFree()))
         runtimeMode = runtimeModeStore.load()
         val embeddingPreferenceStore = LocalEmbeddingPreferenceStore.create(applicationContext)
         val embeddingPreferenceLoad = embeddingPreferenceStore.load()
@@ -503,8 +508,21 @@ class MainActivity : ComponentActivity() {
                 dictationDraft = dictationDraft,
                 voiceRendererId = voiceRendererId,
                 onQueryVoiceRenderer = ::queryVoiceRenderer,
+                symbolicMode = symbolicMode,
+                onToggleSymbolicMode = {
+                    val next = !symbolicMode
+                    symbolicMode = next
+                    executionPolicyController.select(
+                        if (next) ConversationExecutionPolicy.PURE_SYMBOLIC else ConversationExecutionPolicy.STANDARD,
+                    )
+                },
                 onToggleVoiceHandsFree = { enabled ->
                     onVoiceLoopEvent(VoiceLoopEvent.SetHandsFree(enabled))
+                    try {
+                        voiceLoopPreferences.saveHandsFree(enabled)
+                    } catch (error: Exception) {
+                        operationError = UiOperationFailure.summarize(error)
+                    }
                 },
                 onVoiceOrbTap = ::onVoiceOrbTap,
                 onMicToggle = ::onDictationToggle,

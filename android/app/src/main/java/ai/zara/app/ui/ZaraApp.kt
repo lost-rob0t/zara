@@ -52,6 +52,7 @@ import ai.zara.ui.icon.HourglassIcon
 import ai.zara.ui.icon.InfoIcon
 import ai.zara.ui.icon.MenuIcon
 import ai.zara.ui.icon.MicIcon
+import ai.zara.ui.icon.MicOffIcon
 import ai.zara.ui.icon.MoreVertIcon
 import ai.zara.ui.icon.PauseCircleIcon
 import ai.zara.ui.icon.PluginIcon
@@ -62,7 +63,7 @@ import ai.zara.ui.icon.StopIcon
 import ai.zara.ui.icon.SwapIcon
 import ai.zara.ui.icon.TerminalIcon
 import ai.zara.ui.icon.ThoughtIcon
-import ai.zara.ui.icon.ToolIcon
+import ai.zara.ui.icon.VoiceModeIcon
 import ai.zara.ui.icon.VoiceOrbIcon
 import ai.zara.ui.icon.WaveformIcon
 import ai.zara.ui.voice.OrbState
@@ -246,6 +247,8 @@ fun ZaraApp(
     dictationDraft: String?,
     voiceRendererId: String,
     onQueryVoiceRenderer: () -> Unit,
+    symbolicMode: Boolean,
+    onToggleSymbolicMode: () -> Unit,
     onToggleVoiceHandsFree: (Boolean) -> Unit,
     onVoiceOrbTap: () -> Unit,
     onMicToggle: (() -> Unit)?,
@@ -342,7 +345,9 @@ fun ZaraApp(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val systemDark = isSystemInDarkTheme()
-    val tokens = themeTokens(selectedTheme, systemDark, reducedGlow = false)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val reducedGlow = remember(context) { ReducedMotion.isReduced(context) }
+    val tokens = themeTokens(selectedTheme, systemDark, reducedGlow = reducedGlow)
 
     BackHandler(enabled = !drawerState.isOpen && navigation.back() != null) {
         navigation.back()?.let { navigation = it }
@@ -467,6 +472,8 @@ fun ZaraApp(
                                                     onCopyChatErrorDetails = onCopyChatErrorDetails,
                                                     onCancelTextReply = onCancelTextReply,
                                                     onVoiceMode = { navigation = navigation.selectRoute(AppRoute.Voice) },
+                                                    symbolicMode = symbolicMode,
+                                                    onToggleSymbolicMode = onToggleSymbolicMode,
                                                     dictating = dictating,
                                                     onMicToggle = onMicToggle,
                                                     dictationDraft = dictationDraft,
@@ -674,9 +681,17 @@ private fun ZaraTopBar(
                 color = tokens.textMuted,
                 style = MaterialTheme.typography.labelLarge,
             )
-            StatusDot(if (localState.phase == LocalServerPhase.READY) tokens.success else tokens.warning)
-            Spacer(Modifier.size(6.dp))
-            StatusDot(connectionAccent(tokens, state.server))
+            Row(
+                modifier = Modifier
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Local runtime ${localState.phase.name.lowercase()}, " +
+                            "remote connection ${state.server::class.simpleName?.lowercase()}"
+                    },
+            ) {
+                StatusDot(if (localState.phase == LocalServerPhase.READY) tokens.success else tokens.warning)
+                Spacer(Modifier.size(6.dp))
+                StatusDot(connectionAccent(tokens, state.server))
+            }
             Spacer(Modifier.size(8.dp))
             ZaraSigil(size = 34.dp)
         }
@@ -1090,7 +1105,12 @@ private fun ConversationDrawerRow(
                         contentDescription = "Actions for ${conversation.title}"
                     },
                 ) {
-                    Text("⋮", color = tokens.textMuted)
+                    Icon(
+                        MoreVertIcon,
+                        contentDescription = null,
+                        tint = tokens.textMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
                 DropdownMenu(
                     expanded = menuExpanded,
@@ -1227,6 +1247,8 @@ private fun ChatSurface(
     onCopyChatErrorDetails: (String) -> Boolean,
     onCancelTextReply: () -> Unit,
     onVoiceMode: () -> Unit,
+    symbolicMode: Boolean,
+    onToggleSymbolicMode: () -> Unit,
     padding: PaddingValues,
     dictating: Boolean = false,
     onMicToggle: (() -> Unit)? = null,
@@ -1344,8 +1366,8 @@ private fun ChatSurface(
             onValueChange = { input = it },
             ready = ready,
             operationBusy = operationBusy,
-            dictating = dictating,
-            onMicToggle = onMicToggle,
+            symbolicMode = symbolicMode,
+            onToggleSymbolicMode = onToggleSymbolicMode,
             onVoiceMode = onVoiceMode,
             onSend = {
                 val message = input.trim()
@@ -1355,6 +1377,8 @@ private fun ChatSurface(
                 }
             },
             onCancelReply = onCancelTextReply,
+            dictating = dictating,
+            onMicToggle = onMicToggle,
         )
         Text(
             chatFooter(
@@ -1426,6 +1450,8 @@ private fun CompactComposer(
     onValueChange: (String) -> Unit,
     ready: Boolean,
     operationBusy: Boolean,
+    symbolicMode: Boolean,
+    onToggleSymbolicMode: () -> Unit,
     onVoiceMode: () -> Unit,
     onCancelReply: () -> Unit,
     onSend: () -> Unit,
@@ -1438,24 +1464,26 @@ private fun CompactComposer(
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (onMicToggle != null) {
-            IconButton(
-                onClick = onMicToggle,
-                enabled = ready,
-                modifier = Modifier.semantics {
-                    contentDescription = if (dictating) "Stop dictation" else "Dictate message"
-                }.testTag("zara.composer.dictate"),
-            ) {
-                Icon(
-                    MicIcon,
-                    contentDescription = null,
-                    tint = when {
-                        dictating -> tokens.accentCyan
-                        !ready -> tokens.textMuted.copy(alpha = 0.4f)
-                        else -> tokens.textMuted
-                    },
-                )
-            }
+        IconButton(
+            onClick = onMicToggle ?: {},
+            enabled = ready && onMicToggle != null && !dictating,
+            modifier = Modifier.semantics {
+                contentDescription = when {
+                    dictating -> "Stop dictation"
+                    onMicToggle == null -> "Dictation unavailable on this device"
+                    else -> "Dictate message"
+                }
+            }.testTag("zara.composer.dictate"),
+        ) {
+            Icon(
+                if (onMicToggle == null) MicOffIcon else MicIcon,
+                contentDescription = null,
+                tint = when {
+                    dictating -> tokens.accentCyan
+                    onMicToggle == null || !ready -> tokens.textMuted.copy(alpha = 0.4f)
+                    else -> tokens.textMuted
+                },
+            )
         }
         OutlinedTextField(
             value = value,
@@ -1477,6 +1505,23 @@ private fun CompactComposer(
             colors = fieldColors(),
         )
         IconButton(
+            onClick = onToggleSymbolicMode,
+            enabled = ready && !operationBusy,
+            modifier = Modifier.semantics {
+                contentDescription = if (symbolicMode) {
+                    "Symbolic mode on — runs the symbolic runtime only"
+                } else {
+                    "Symbolic mode off — tap to run the symbolic runtime only"
+                }
+            }.testTag("zara.composer.tool-mode"),
+        ) {
+            Icon(
+                CodeIcon,
+                contentDescription = null,
+                tint = if (symbolicMode) tokens.accentMagenta else tokens.textMuted,
+            )
+        }
+        IconButton(
             onClick = onVoiceMode,
             enabled = ready,
             modifier = Modifier.semantics {
@@ -1484,7 +1529,7 @@ private fun CompactComposer(
             }.testTag("zara.composer.voice-mode"),
         ) {
             Icon(
-                WaveformIcon,
+                VoiceModeIcon,
                 contentDescription = null,
                 tint = if (ready) tokens.accentCyan else tokens.textMuted,
             )
@@ -1587,8 +1632,7 @@ private fun ActivityBlocks(state: TurnActivityBlocksState, modifier: Modifier = 
                         } else {
                             contentDescription = "Expand activity"
                         }
-                    },
-                color = tokens.textMuted,
+                    },                color = tokens.textMuted,
                 fontFamily = FontFamily.Monospace,
                 fontSize = 10.sp,
                 letterSpacing = 0.8.sp,
@@ -1625,7 +1669,14 @@ private fun ActivityBlocks(state: TurnActivityBlocksState, modifier: Modifier = 
                     )
                     Text(
                         kind.label(),
-                        modifier = Modifier.padding(start = 8.dp),
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .semantics {
+                                val command = kind as? TurnActivityBlock.Kind.Command
+                                if (command != null) {
+                                    contentDescription = "Command ${command.toolName} ${command.state.name.lowercase()}"
+                                }
+                            },
                         color = if (kind is TurnActivityBlock.Kind.Thought) tokens.textMuted else tokens.text,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 11.sp,

@@ -68,14 +68,14 @@ class DictationControllerTest {
         assertFalse(controller.active)
     }
 
-    @Test fun `cancel discards the session draft`() {
+    @Test fun `cancel discards only the spoken part and keeps typed text`() {
         val engine = FakeDictationEngine(startOk = true)
         val controller = DictationController(engine)
         controller.start("keep")
         controller.onPartial("drop")
         controller.cancel()
         assertFalse(controller.active)
-        assertEquals("", controller.draft)
+        assertEquals("keep", controller.draft)
         assertTrue(engine.cancelled)
     }
 }

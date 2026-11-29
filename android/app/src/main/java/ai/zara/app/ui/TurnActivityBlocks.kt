@@ -54,11 +54,18 @@ fun TurnActivityBlock.CommandState.icon(): ImageVector = when (this) {
 fun TurnActivityBlock.Kind.label(): String = when (this) {
     is TurnActivityBlock.Kind.Thought -> text
     is TurnActivityBlock.Kind.Command -> when (state) {
-        TurnActivityBlock.CommandState.Queued -> toolName
-        TurnActivityBlock.CommandState.Waiting -> "$toolName — waiting for approval"
-        TurnActivityBlock.CommandState.Running -> toolName
-        TurnActivityBlock.CommandState.Succeeded -> toolName
-        TurnActivityBlock.CommandState.Failed -> "$toolName — ${detail ?: "failed"}"
-        TurnActivityBlock.CommandState.Cancelled -> "$toolName — cancelled"
+        TurnActivityBlock.CommandState.Queued -> humanizedToolName
+        TurnActivityBlock.CommandState.Waiting -> "$humanizedToolName — waiting for approval"
+        TurnActivityBlock.CommandState.Running -> humanizedToolName
+        TurnActivityBlock.CommandState.Succeeded -> humanizedToolName
+        TurnActivityBlock.CommandState.Failed -> "$humanizedToolName — ${detail ?: "failed"}"
+        TurnActivityBlock.CommandState.Cancelled -> "$humanizedToolName — cancelled"
     }
 }
+
+/** Visible wording for humans ("web_search" -> "Web search"); raw id stays in semantics. */
+val TurnActivityBlock.Kind.Command.humanizedToolName: String
+    get() = toolName.split('_', '-', '.')
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
+        .ifBlank { toolName }

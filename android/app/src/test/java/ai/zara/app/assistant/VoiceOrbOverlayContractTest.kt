@@ -10,8 +10,14 @@ class VoiceOrbOverlayContractTest {
 
     @Test fun `overlay orb renders every loop state with distinct palettes`() {
         val palettes = OrbState.entries.map { VoiceOrbPalette.of(it, reducedGlow = false) }
-        assertEquals(OrbState.entries.size, palettes.map { it.ring }.toSet().size)
-        assertEquals(OrbState.entries.size, palettes.map { it.core }.toSet().size)
+        val pairs = palettes.map { it.ring to it.core }
+        assertEquals(OrbState.entries.size, pairs.toSet().size)
+        val transcribing = VoiceOrbPalette.of(OrbState.Transcribing, reducedGlow = false)
+        assertEquals(
+            "transcribing leans violet, not the listening cyan",
+            0xFFB56DFF.toInt(),
+            transcribing.core,
+        )
     }
 
     @Test fun `reduced glow keeps hierarchy without bloom`() {

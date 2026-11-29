@@ -63,8 +63,9 @@ class DictationController(private val engine: DictationEngine) {
     fun cancel() {
         if (!active) return
         active = false
-        draft = ""
+        draft = baseDraft
         baseDraft = ""
+        partial = null
         engine.cancel()
     }
 

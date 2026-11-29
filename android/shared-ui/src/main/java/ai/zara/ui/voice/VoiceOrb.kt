@@ -52,7 +52,7 @@ data class VoiceOrbTheme(
             val base = when (state) {
                 OrbState.Idle -> OrbColors(tokens.borderActive, tokens.textMuted)
                 OrbState.Listening -> OrbColors(tokens.accentCyan, tokens.accentCyan)
-                OrbState.Transcribing -> OrbColors(tokens.secondary, tokens.secondary)
+                OrbState.Transcribing -> OrbColors(tokens.secondary, tokens.focus)
                 OrbState.Thinking -> OrbColors(tokens.focus, tokens.focus)
                 OrbState.Speaking -> OrbColors(tokens.accentMagenta, tokens.accentMagenta)
                 OrbState.Error -> OrbColors(tokens.error, tokens.error)

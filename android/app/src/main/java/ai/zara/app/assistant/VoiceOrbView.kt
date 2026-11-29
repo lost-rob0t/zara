@@ -112,7 +112,7 @@ data class VoiceOrbPalette(
             val (ring, core) = when (state) {
                 OrbState.Idle -> BORDER_ACTIVE to TEXT_MUTED
                 OrbState.Listening -> ACCENT_CYAN to ACCENT_CYAN
-                OrbState.Transcribing -> SECONDARY to SECONDARY
+                OrbState.Transcribing -> SECONDARY to FOCUS
                 OrbState.Thinking -> FOCUS to FOCUS
                 OrbState.Speaking -> ACCENT_MAGENTA to ACCENT_MAGENTA
                 OrbState.Error -> ERROR to ERROR

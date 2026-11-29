@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 val ZaraIconRegistry: Map<String, ImageVector> = mapOf(
     "Menu" to MenuIcon,
     "MoreVert" to MoreVertIcon,
+    "VoiceMode" to VoiceModeIcon,
     "ChatBubble" to ChatBubbleIcon,
     "Code" to CodeIcon,
     "Heart" to HeartIcon,
@@ -49,6 +50,7 @@ val ZaraIconRegistry: Map<String, ImageVector> = mapOf(
 val ZaraIconPathData: Map<String, String> = mapOf(
     "Menu" to "M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z",
     "MoreVert" to "M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z",
+    "VoiceMode" to "M12 2a10 10 0 100 20 10 10 0 000-20zm0 2.5a7.5 7.5 0 110 15 7.5 7.5 0 010-15zm0 4.5a3 3 0 100 6 3 3 0 000-6z",
     "ChatBubble" to "M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2z",
     "Code" to "M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z",
     "Heart" to "M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z",
