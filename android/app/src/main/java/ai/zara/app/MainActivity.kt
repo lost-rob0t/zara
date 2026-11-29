@@ -27,6 +27,8 @@ import ai.zara.app.samsunghealth.HealthPrologExport
 import ai.zara.app.samsunghealth.OpenPgpHealthExporter
 import ai.zara.app.samsunghealth.SamsungHealthUiController
 import ai.zara.app.samsunghealth.SamsungHealthUiState
+import ai.zara.app.runtime.RuntimeMode
+import ai.zara.app.runtime.RuntimeState
 import ai.zara.app.runtime.ServerConnection
 import ai.zara.app.telemetry.ZaraFailures
 import ai.zara.app.telemetry.ZaraOperation
@@ -37,6 +39,13 @@ import ai.zara.app.ui.ZaraApp
 import ai.zara.app.update.Changelog
 import ai.zara.app.update.ChangelogSeenStore
 import ai.zara.app.voice.ManualVoiceState
+import ai.zara.app.voice.AndroidSpeechDictationEngine
+import ai.zara.app.voice.DictationController
+import ai.zara.app.voice.VoiceLoopEvent
+import ai.zara.app.voice.VoiceLoopEvents
+import ai.zara.app.voice.VoiceLoopState
+import ai.zara.app.voice.VoiceLoopStateMachine
+import ai.zara.app.voice.VoiceStreamState
 import ai.zara.ui.theme.ZaraTheme
 import ai.zara.ui.health.HealthGoalMetric
 import ai.zara.ui.health.HealthGoalTarget
@@ -46,7 +55,9 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.speech.SpeechRecognizer
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -91,6 +102,17 @@ class MainActivity : ComponentActivity() {
     private lateinit var conversationStore: ConversationStore
     private lateinit var localVoiceController: LocalAssistantVoiceController
     private val localVoiceFence = AssistantLifecycleFence()
+    private lateinit var dictationController: DictationController
+    private val voiceLoop = VoiceLoopStateMachine(handsFree = true)
+    private var runtimeState by mutableStateOf(RuntimeState.initial())
+    private var operationBusy by mutableStateOf(false)
+    private var runtimeMode by mutableStateOf(RuntimeMode.Auto)
+    private val microphonePermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        reconcileMicrophonePermission(granted)
+        if (!granted) operationError = "Microphone permission denied"
+    }
     private var conversationState by mutableStateOf(ConversationState())
     private var microphonePermissionGranted by mutableStateOf(false)
     private var operationError by mutableStateOf<String?>(null)
@@ -98,6 +120,12 @@ class MainActivity : ComponentActivity() {
     private var voiceState by mutableStateOf<ManualVoiceState>(ManualVoiceState.Idle)
     private var localVoiceActive by mutableStateOf(false)
     private var localVoiceStatus by mutableStateOf<String?>(null)
+    private var voiceLoopState by mutableStateOf(VoiceLoopState.Idle)
+    private var voiceLoopTranscript by mutableStateOf<String?>(null)
+    private var voiceLoopHandsFree by mutableStateOf(true)
+    private var voiceLoopError by mutableStateOf<String?>(null)
+    private var dictationDraft by mutableStateOf<String?>(null)
+    private var dictationActive by mutableStateOf(false)
     private var enrollmentPublicKey by mutableStateOf<String?>(null)
     private var pinnedServerPublicKey by mutableStateOf<String?>(null)
     private var pairingDialog by mutableStateOf<PairingDialogState?>(null)
@@ -149,8 +177,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         appSession = (application as ZaraApplication).appSession
-        localVoiceController = LocalAssistantVoiceController(
-            applicationContext,
+        localVoiceController = LocalAssistantVoiceController(            applicationContext,
             appSession,
             localVoiceFence,
         ) { status ->
@@ -158,8 +185,18 @@ class MainActivity : ComponentActivity() {
                 localVoiceStatus = status
                 localVoiceActive =
                     status.startsWith("Listening") || status.startsWith("Heard:")
+                onVoiceLoopEvent(VoiceLoopEvents.fromLocalStatus(status))
             }
         }
+        dictationController = DictationController(AndroidSpeechDictationEngine {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext)
+            ) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(applicationContext)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(applicationContext)
+            }
+        })
         samsungHealthController = SamsungHealthUiController(
             plugin = (application as ZaraApplication).samsungHealthPlugin,
             publish = { state -> runOnUiThread { samsungHealthState = state } },
@@ -185,8 +222,7 @@ class MainActivity : ComponentActivity() {
         enrollmentPublicKey = appSession.enrollmentPublicKeyZ85()
         pinnedServerPublicKey = appSession.pinnedServerPublicKeyZ85()
 
-        var runtimeState by mutableStateOf(appSession.state())
-        var operationBusy by mutableStateOf(false)
+        runtimeState = appSession.state()
         var voiceStreamState by mutableStateOf(appSession.voiceStreamState())
         var voiceStreamFailure by mutableStateOf(appSession.voiceStreamFailure())
         var localServerState by mutableStateOf(appSession.localServerState())
@@ -198,7 +234,7 @@ class MainActivity : ComponentActivity() {
         val themePreferenceStore = ThemePreferenceStore(File(filesDir, "theme.bin"))
         var selectedTheme by mutableStateOf(themePreferenceStore.load())
         val runtimeModeStore = RuntimeModePreferenceStore(File(filesDir, "runtime-mode.bin"))
-        var runtimeMode by mutableStateOf(runtimeModeStore.load())
+        runtimeMode = runtimeModeStore.load()
         val embeddingPreferenceStore = LocalEmbeddingPreferenceStore.create(applicationContext)
         val embeddingPreferenceLoad = embeddingPreferenceStore.load()
         var localEmbedding by mutableStateOf(embeddingPreferenceLoad.configuration)
@@ -223,12 +259,6 @@ class MainActivity : ComponentActivity() {
         }
         appSession.setRuntimeMode(runtimeMode)
 
-        val microphonePermission = registerForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted ->
-            reconcileMicrophonePermission(granted)
-            if (!granted) operationError = "Microphone permission denied"
-        }
         val assistantRoleRequest = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
         ) {
@@ -283,6 +313,7 @@ class MainActivity : ComponentActivity() {
         }
         appSession.setVoiceStreamObserver { streamState, failure ->
             runOnUiThread {
+                VoiceLoopEvents.fromStreamTransition(voiceStreamState, streamState, failure).forEach(::onVoiceLoopEvent)
                 voiceStreamState = streamState
                 voiceStreamFailure = failure
             }
@@ -458,10 +489,19 @@ class MainActivity : ComponentActivity() {
                 operationBusy = operationBusy,
                 microphonePermissionGranted = microphonePermissionGranted,
                 voiceState = voiceState,
-                localVoiceActive = localVoiceActive,
-                localVoiceStatus = localVoiceStatus,
                 voiceStreamState = voiceStreamState,
                 voiceStreamFailure = voiceStreamFailure,
+                voiceLoopState = voiceLoopState,
+                voiceLoopTranscript = voiceLoopTranscript,
+                voiceLoopError = voiceLoopError,
+                voiceLoopHandsFree = voiceLoopHandsFree,
+                dictating = dictationActive,
+                dictationDraft = dictationDraft,
+                onToggleVoiceHandsFree = { enabled ->
+                    onVoiceLoopEvent(VoiceLoopEvent.SetHandsFree(enabled))
+                },
+                onVoiceOrbTap = ::onVoiceOrbTap,
+                onMicToggle = ::onDictationToggle,
                 selectedTheme = selectedTheme,
                 localServerState = localServerState,
                 prologSources = prologSources,
@@ -484,9 +524,13 @@ class MainActivity : ComponentActivity() {
                 },
                 onTestLocalSpeech = {
                     localSpeechState = localSpeechState.copy(phase = LocalTtsPhase.SPEAKING, failure = null)
+                    onVoiceLoopEvent(VoiceLoopEvent.ReplyStarted)
                     appSession.speakLocal("Zara offline speech is working on this device.").whenComplete { _, _ ->
                         appSession.localTtsState().whenComplete { state, _ ->
-                            runOnUiThread { if (!isDestroyed && state != null) localSpeechState = state }
+                            runOnUiThread {
+                                if (!isDestroyed && state != null) localSpeechState = state
+                                onVoiceLoopEvent(VoiceLoopEvents.fromTtsPhase(state?.phase ?: LocalTtsPhase.STOPPED))
+                            }
                         }
                     }
                 },
@@ -605,7 +649,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 },
-                onScanPairingQr = ::scanPairingQr,
                 onCreateIdentity = {
                     operationError = null
                     try {
@@ -648,6 +691,7 @@ class MainActivity : ComponentActivity() {
                         operationError = UiOperationFailure.summarize(error)
                     }
                 },
+                onScanPairingQr = ::scanPairingQr,
                 onNewConversation = {
                     operationError = null
                     try {
@@ -769,45 +813,11 @@ class MainActivity : ComponentActivity() {
                         assistantRoleRequest.launch(intent)
                     }
                 },
-                onStartVoice = {
-                    operationError = null
-                    if (shouldUseRemoteVoiceTransport(runtimeMode, runtimeState)) {
-                        operationBusy = true
-                        appSession.pressToTalk(microphonePermissionGranted).whenComplete { _, error ->
-                            runOnUiThread {
-                                operationBusy = false
-                                operationError = error?.let(UiOperationFailure::summarize)
-                                voiceState = appSession.voiceState()
-                            }
-                        }
-                    } else {
-                        try {
-                            localVoiceController.start(microphonePermissionGranted)
-                            localVoiceActive = true
-                        } catch (error: Throwable) {
-                            localVoiceActive = false
-                            operationError = UiOperationFailure.summarize(error)
-                        }
-                    }
-                },
-                onStopVoice = {
-                    operationError = null
-                    if (localVoiceActive) {
-                        localVoiceController.stop()
-                        localVoiceActive = false
-                    } else {
-                        operationBusy = true
-                        appSession.releasePushToTalk().whenComplete { _, error ->
-                            runOnUiThread {
-                                operationBusy = false
-                                operationError = error?.let(UiOperationFailure::summarize)
-                                voiceState = appSession.voiceState()
-                            }
-                        }
-                    }
-                },
+                onStartVoice = ::onStartVoiceInternal,
+                onStopVoice = ::onStopVoiceInternal,
                 onCancelVoice = {
                     operationError = null
+                    onVoiceLoopEvent(VoiceLoopEvent.Cancel)
                     if (localVoiceActive) {
                         localVoiceController.cancel()
                         localVoiceActive = false
@@ -986,6 +996,99 @@ class MainActivity : ComponentActivity() {
         refreshLocalSpeech()
     }
 
+    private fun onVoiceLoopEvent(event: VoiceLoopEvent?) {
+        if (event == null) return
+        runOnUiThread {
+            voiceLoop.on(event)
+            voiceLoopState = voiceLoop.state
+            voiceLoopTranscript = voiceLoop.partialTranscript
+            voiceLoopHandsFree = voiceLoop.handsFree
+            voiceLoopError = voiceLoop.lastError
+        }
+    }
+
+    private fun onVoiceOrbTap() {
+        when (voiceLoop.state) {
+            VoiceLoopState.Idle, VoiceLoopState.Error -> {
+                if (!microphonePermissionGranted) {
+                    operationError = null
+                    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                    return
+                }
+                onStartVoiceInternal()
+            }
+            VoiceLoopState.Listening -> onStopVoiceInternal()
+            VoiceLoopState.Speaking -> {
+                onVoiceLoopEvent(VoiceLoopEvent.UserBargeIn)
+                appSession.interruptVoicePlayback()
+                appSession.stopLocalSpeech()
+            }
+            VoiceLoopState.Transcribing, VoiceLoopState.Thinking -> Unit
+        }
+    }
+
+    private fun onDictationToggle() {
+        if (dictationController.active) {
+            dictationDraft = dictationController.stop()
+            dictationActive = false
+            return
+        }
+        if (!microphonePermissionGranted) {
+            operationError = null
+            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (dictationController.start(dictationDraft.orEmpty())) {
+            dictationActive = true
+        } else {
+            operationError = "Dictation could not start on this device."
+        }
+    }
+
+    private fun onStartVoiceInternal() {
+        operationError = null
+        onVoiceLoopEvent(VoiceLoopEvent.StartListening)
+        if (shouldUseRemoteVoiceTransport(runtimeMode, runtimeState)) {
+            operationBusy = true
+            appSession.pressToTalk(microphonePermissionGranted).whenComplete { _, error ->
+                runOnUiThread {
+                    operationBusy = false
+                    operationError = error?.let(UiOperationFailure::summarize)
+                    voiceState = appSession.voiceState()
+                    if (error != null) onVoiceLoopEvent(VoiceLoopEvent.Error(operationError.orEmpty()))
+                }
+            }
+        } else {
+            try {
+                localVoiceController.start(microphonePermissionGranted)
+                localVoiceActive = true
+            } catch (error: Throwable) {
+                localVoiceActive = false
+                operationError = UiOperationFailure.summarize(error)
+                onVoiceLoopEvent(VoiceLoopEvent.Error(operationError.orEmpty()))
+            }
+        }
+    }
+
+    private fun onStopVoiceInternal() {
+        operationError = null
+        onVoiceLoopEvent(VoiceLoopEvent.StopCapture)
+        if (localVoiceActive) {
+            localVoiceController.stop()
+            localVoiceActive = false
+        } else {
+            operationBusy = true
+            appSession.releasePushToTalk().whenComplete { _, error ->
+                runOnUiThread {
+                    operationBusy = false
+                    operationError = error?.let(UiOperationFailure::summarize)
+                    voiceState = appSession.voiceState()
+                    if (error != null) onVoiceLoopEvent(VoiceLoopEvent.Error(operationError.orEmpty()))
+                }
+            }
+        }
+    }
+
     override fun onStop() {
         localSpeechUiGeneration += 1
         if (::appSession.isInitialized) {
@@ -1140,6 +1243,7 @@ class MainActivity : ComponentActivity() {
                 if (isDestroyed || token != localSpeechUiGeneration) return@runOnUiThread
                 localSpeechState = state ?: LocalTtsState(LocalTtsPhase.UNAVAILABLE,
                     failure = "Offline speech is unavailable. Check Android speech settings.")
+                onVoiceLoopEvent(VoiceLoopEvents.fromTtsPhase(localSpeechState.phase))
             }
         }
     }

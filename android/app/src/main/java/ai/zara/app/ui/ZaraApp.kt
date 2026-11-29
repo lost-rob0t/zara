@@ -32,12 +32,14 @@ import ai.zara.app.update.UpdatePhase
 import ai.zara.app.update.UpdateChannel
 import ai.zara.app.update.UpdateState
 import ai.zara.app.voice.ManualVoiceState
+import ai.zara.app.voice.VoiceLoopState
 import ai.zara.app.voice.VoiceStreamState
 import ai.zara.ui.icon.AutoRenewIcon
 import ai.zara.ui.icon.BoltIcon
 import ai.zara.ui.icon.ChatBubbleIcon
 import ai.zara.ui.icon.CheckCircleIcon
 import ai.zara.ui.icon.ClockIcon
+import ai.zara.ui.icon.CloseIcon
 import ai.zara.ui.icon.CodeIcon
 import ai.zara.ui.icon.ContrastIcon
 import ai.zara.ui.icon.ErrorIcon
@@ -62,6 +64,8 @@ import ai.zara.ui.icon.ThoughtIcon
 import ai.zara.ui.icon.ToolIcon
 import ai.zara.ui.icon.VoiceOrbIcon
 import ai.zara.ui.icon.WaveformIcon
+import ai.zara.ui.voice.OrbState
+import ai.zara.ui.voice.VoiceOrb
 import ai.zara.ui.theme.ZaraSemanticTokens
 import ai.zara.ui.theme.ZaraTheme
 import ai.zara.ui.theme.themeTokens
@@ -128,6 +132,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -230,10 +235,17 @@ fun ZaraApp(
     operationBusy: Boolean,
     microphonePermissionGranted: Boolean,
     voiceState: ManualVoiceState,
-    localVoiceActive: Boolean,
-    localVoiceStatus: String?,
     voiceStreamState: VoiceStreamState?,
     voiceStreamFailure: String?,
+    voiceLoopState: VoiceLoopState,
+    voiceLoopTranscript: String?,
+    voiceLoopError: String?,
+    voiceLoopHandsFree: Boolean,
+    dictating: Boolean,
+    dictationDraft: String?,
+    onToggleVoiceHandsFree: (Boolean) -> Unit,
+    onVoiceOrbTap: () -> Unit,
+    onMicToggle: (() -> Unit)?,
     selectedTheme: ZaraTheme,
     localServerState: LocalServerState,
     prologSources: List<PrologSource>,
@@ -265,6 +277,7 @@ fun ZaraApp(
     onPinServer: (String) -> Unit,
     onReplaceServerPin: (String) -> Unit,
     onConnect: (String) -> Unit,
+    onScanPairingQr: () -> Unit,
     onNewConversation: () -> Unit,
     onSelectConversation: (String) -> Unit,
     onToggleConversationPinned: (String, Boolean) -> Unit,
@@ -440,6 +453,9 @@ fun ZaraApp(
                                                     onCopyChatErrorDetails = onCopyChatErrorDetails,
                                                     onCancelTextReply = onCancelTextReply,
                                                     onVoiceMode = { navigation = navigation.selectRoute(AppRoute.Voice) },
+                                                    dictating = dictating,
+                                                    onMicToggle = onMicToggle,
+                                                    dictationDraft = dictationDraft,
                                                     padding = padding,
                                                 )
                                             }
@@ -473,9 +489,6 @@ fun ZaraApp(
                                             AppSurface.Voice -> VoiceSurface(
                                                 state = runtimeState,
                                                 microphonePermissionGranted = microphonePermissionGranted,
-                                                voiceState = voiceState,
-                                                localVoiceActive = localVoiceActive,
-                                                localVoiceStatus = localVoiceStatus,
                                                 runtimeMode = runtimeMode,
                                                 localServerReady = localServerState.phase == LocalServerPhase.READY,
                                                 cloudModelReady = cloudModelState.config.enabled && cloudModelState.apiKeyConfigured,
@@ -483,10 +496,16 @@ fun ZaraApp(
                                                 voiceStreamFailure = voiceStreamFailure,
                                                 operationError = operationError,
                                                 operationBusy = operationBusy,
+                                                voiceLoopState = voiceLoopState,
+                                                loopTranscript = voiceLoopTranscript,
+                                                loopError = voiceLoopError,
+                                                handsFree = voiceLoopHandsFree,
                                                 onRequestMicrophonePermission = onRequestMicrophonePermission,
                                                 onStartVoice = onStartVoice,
                                                 onStopVoice = onStopVoice,
                                                 onCancelVoice = onCancelVoice,
+                                                onOrbTap = onVoiceOrbTap,
+                                                onToggleHandsFree = onToggleVoiceHandsFree,
                                                 padding = padding,
                                             )
                                             AppSurface.Projects -> ProjectsSurface(
@@ -522,6 +541,7 @@ fun ZaraApp(
                                                 microphonePermissionGranted = microphonePermissionGranted,
                                                 onRequestMicrophonePermission = onRequestMicrophonePermission,
                                                 onConnect = onConnect,
+                                                onScanPairingQr = onScanPairingQr,
                                                 state = runtimeState,
                                                 localServerState = localServerState,
                                                 updateState = updateState,
@@ -1052,6 +1072,7 @@ private fun ChatSurface(
     padding: PaddingValues,
     dictating: Boolean = false,
     onMicToggle: (() -> Unit)? = null,
+    dictationDraft: String? = null,
 ) {
     var input by rememberSaveable { mutableStateOf("") }
     val remoteReady = state.server is ServerConnection.Connected &&
@@ -1060,6 +1081,11 @@ private fun ChatSurface(
     val ready = conversation != null && (remoteReady || localReady)
     val tokens = LocalZaraTokens.current
     val items = chatListItems(conversation)
+    if (dictationDraft != null) {
+        LaunchedEffect(dictationDraft) {
+            input = dictationDraft
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -1475,9 +1501,6 @@ private fun ChatErrorDetailsAction(details: String?, onCopy: (String) -> Boolean
 private fun VoiceSurface(
     state: RuntimeState,
     microphonePermissionGranted: Boolean,
-    voiceState: ManualVoiceState,
-    localVoiceActive: Boolean,
-    localVoiceStatus: String?,
     runtimeMode: RuntimeMode,
     localServerReady: Boolean,
     cloudModelReady: Boolean,
@@ -1485,65 +1508,147 @@ private fun VoiceSurface(
     voiceStreamFailure: String?,
     operationError: String?,
     operationBusy: Boolean,
+    voiceLoopState: VoiceLoopState,
+    loopTranscript: String?,
+    loopError: String?,
+    handsFree: Boolean,
     onRequestMicrophonePermission: () -> Unit,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
     onCancelVoice: () -> Unit,
+    onOrbTap: () -> Unit,
+    onToggleHandsFree: (Boolean) -> Unit,
     padding: PaddingValues,
 ) {
-    val capturing = localVoiceActive || voiceState is ManualVoiceState.Capturing
     val tokens = LocalZaraTokens.current
-    ScreenBody(padding) {
-        ScreenTitle("Voice", "Local-first capture and playback")
-        SectionCard("RUNTIME") {
-            KeyValueRow("mode", runtimeMode.name.lowercase())
-            KeyValueRow("connection", connectionLabel(state.server))
-            KeyValueRow("microphone", if (capturing) "capturing" else "idle")
-            KeyValueRow("permission", if (microphonePermissionGranted) "granted" else "required")
-            localVoiceStatus?.let { KeyValueRow("voice", it) }
-        }
-        voiceStreamState?.let { stream ->
-            SectionCard("STREAM") {
-                if (stream.transcriptStreamId != null) {
-                    Text(
-                        stream.transcriptText,
-                        color = tokens.text,
-                        style = MaterialTheme.typography.bodyLarge,
+    val loopReady = canStartManualVoice(
+        state = state,
+        microphonePermissionGranted = microphonePermissionGranted,
+        mode = runtimeMode,
+        localServerReady = localServerReady,
+        cloudModelReady = cloudModelReady,
+    )
+    val orbActive = voiceLoopState != VoiceLoopState.Idle && voiceLoopState != VoiceLoopState.Error
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(padding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clickable(enabled = !operationBusy && (loopReady || orbActive)) { onOrbTap() }
+                    .testTag("zara.voice.orb"),
+                contentAlignment = Alignment.Center,
+            ) {
+                VoiceOrb(
+                    state = voiceLoopState.toOrbState(),
+                    tokens = tokens,
+                    reducedGlow = false,
+                    size = 220.dp,
+                )
+                Icon(
+                    when {
+                        voiceLoopState == VoiceLoopState.Listening -> StopIcon
+                        orbActive -> WaveformIcon
+                        else -> MicIcon
+                    },
+                    contentDescription = null,
+                    tint = tokens.text,
+                    modifier = Modifier.size(46.dp),
+                )
+            }
+            Text(
+                voiceLoopState.name.lowercase(),
+                modifier = Modifier.padding(top = 18.dp),
+                color = tokens.accentCyan,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                letterSpacing = 3.sp,
+            )
+            Text(
+                loopTranscript?.takeIf { it.isNotBlank() } ?: "tap the orb and speak",
+                modifier = Modifier
+                    .padding(top = 10.dp)
+                    .fillMaxWidth(),
+                color = if (loopTranscript?.isNotBlank() == true) tokens.text else tokens.textMuted,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 4,
+            )
+            Row(
+                modifier = Modifier.padding(top = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                IconButton(
+                    onClick = { onToggleHandsFree(!handsFree) },
+                    modifier = Modifier
+                        .semantics { contentDescription = if (handsFree) "Hands-free loop on" else "Hands-free loop off" }
+                        .testTag("zara.voice.hands-free"),
+                ) {
+                    Icon(
+                        if (handsFree) AutoRenewIcon else PauseCircleIcon,
+                        contentDescription = null,
+                        tint = if (handsFree) tokens.accentCyan else tokens.textMuted,
                     )
                 }
-                KeyValueRow("speaker", stream.audio?.let { "${it.sampleRate} Hz mono" } ?: "idle")
+                IconButton(
+                    onClick = onCancelVoice,
+                    enabled = orbActive,
+                    modifier = Modifier.semantics { contentDescription = "Cancel voice session" },
+                ) {
+                    Icon(CloseIcon, contentDescription = null, tint = tokens.textMuted)
+                }
+                IconButton(
+                    onClick = onStopVoice,
+                    enabled = voiceLoopState == VoiceLoopState.Listening,
+                    modifier = Modifier.semantics { contentDescription = "Stop and send" },
+                ) {
+                    Icon(StopIcon, contentDescription = null, tint = tokens.primary)
+                }
+            }
+            when {
+                !microphonePermissionGranted -> {
+                    Spacer(Modifier.size(10.dp))
+                    PrimaryAction("Grant microphone permission", !operationBusy, onRequestMicrophonePermission)
+                }
+                !loopReady && !orbActive -> {
+                    Spacer(Modifier.size(10.dp))
+                    MutedNotice(
+                        "Voice needs a ready local symbolic runtime, an authenticated Zara server, " +
+                            "or an enabled Remote model provider for the selected mode.",
+                    )
+                }
+            }
+            loopError?.let {
+                Spacer(Modifier.size(10.dp))
+                ErrorBanner(it)
+            }
+            voiceStreamFailure?.let {
+                Spacer(Modifier.size(10.dp))
+                ErrorBanner(it)
+            }
+            operationError?.let {
+                Spacer(Modifier.size(10.dp))
+                ErrorBanner(it)
             }
         }
-        voiceStreamFailure?.let { ErrorBanner(it) }
-        when {
-            !microphonePermissionGranted -> PrimaryAction(
-                "Grant microphone permission",
-                !operationBusy && !capturing,
-                onRequestMicrophonePermission,
-            )
-            !canStartManualVoice(
-                state = state,
-                microphonePermissionGranted = microphonePermissionGranted,
-                mode = runtimeMode,
-                localServerReady = localServerReady,
-                cloudModelReady = cloudModelReady,
-            ) && !capturing ->
-                MutedNotice("Voice needs a ready local symbolic runtime, an authenticated Zara server, or an enabled Remote model provider for the selected mode.")
-            capturing -> {
-                PrimaryAction("Stop & send", !operationBusy, onStopVoice)
-                SecondaryAction("Cancel", !operationBusy, onCancelVoice)
-            }
-            else -> PrimaryAction("Start talking", !operationBusy, onStartVoice)
-        }
-        operationError?.let { ErrorBanner(it) }
     }
 }
+
+private fun VoiceLoopState.toOrbState(): OrbState = OrbState.valueOf(name)
 
 @Composable
 private fun ConnectionControls(
     state: RuntimeState,
     operationBusy: Boolean,
     onConnect: (String) -> Unit,
+    onScanPairingQr: () -> Unit = {},
 ) {
     var endpoint by rememberSaveable {
         mutableStateOf(state.configuredProfile?.endpoint.orEmpty())
@@ -1574,6 +1679,7 @@ private fun ConnectionControls(
                 !operationBusy,
             onClick = { onConnect(endpoint) },
         )
+        SecondaryAction("Scan pairing QR", !operationBusy, onScanPairingQr)
     }
 }
 
@@ -1583,6 +1689,7 @@ private fun SettingsSurface(
     microphonePermissionGranted: Boolean,
     onRequestMicrophonePermission: () -> Unit,
     onConnect: (String) -> Unit,
+    onScanPairingQr: () -> Unit = {},
     state: RuntimeState,
     localServerState: LocalServerState,
     updateState: UpdateState,
@@ -1860,7 +1967,7 @@ private fun SettingsSurface(
                         KeyValueRow("endpoint", it)
                     }
                 }
-                ConnectionControls(state, operationBusy, onConnect)
+                ConnectionControls(state, operationBusy, onConnect, onScanPairingQr)
             }
             AppRoute.Updates -> {
                 SectionCard("SELF UPDATE") {

@@ -1258,7 +1258,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         }
     }
 
-    private fun interruptVoicePlayback() {
+    internal fun interruptVoicePlayback() {
         localAi.stopSpeech()
         try {
             voiceStreamSink.interrupt()
