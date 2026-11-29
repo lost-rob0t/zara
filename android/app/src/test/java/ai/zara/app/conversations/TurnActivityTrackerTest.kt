@@ -1,0 +1,100 @@
+package ai.zara.app.conversations
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class TurnActivityTrackerTest {
+
+    @Test fun `deltas between tool runs close into thought blocks`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.Delta("Let me look that up"))
+        tracker.observe(TurnActivityEvent.ToolStarted("run-1", "web_search"))
+        tracker.observe(TurnActivityEvent.Delta("Found it, summarizing"))
+
+        val blocks = tracker.blocks()
+        assertEquals(2, blocks.size)
+        assertEquals(TurnActivityBlock.Kind.Thought("Let me look that up"), blocks[0].kind)
+        assertEquals(
+            TurnActivityBlock.Kind.Command("run-1", "web_search", TurnActivityBlock.CommandState.Running),
+            blocks[1].kind,
+        )
+        assertEquals("Let me look that upFound it, summarizing", tracker.streamingText())
+    }
+
+    @Test fun `tool transitions update the same command block in place`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.ToolQueued("run-1", "web_search"))
+        tracker.observe(TurnActivityEvent.ToolStarted("run-1", "web_search"))
+        tracker.observe(TurnActivityEvent.ToolQueued("run-2", "run_shell"))
+        tracker.observe(TurnActivityEvent.ToolWaiting("run-2", "run_shell", "Allow shell?"))
+        tracker.observe(TurnActivityEvent.ToolCompleted("run-2", "run_shell", success = true))
+        tracker.observe(TurnActivityEvent.ToolFailed("run-1", "web_search", "timeout"))
+
+        val blocks = tracker.blocks()
+        assertEquals(2, blocks.size)
+        assertEquals(
+            TurnActivityBlock.Kind.Command("run-1", "web_search", TurnActivityBlock.CommandState.Failed, "timeout"),
+            blocks[0].kind,
+        )
+        assertEquals(
+            TurnActivityBlock.Kind.Command("run-2", "run_shell", TurnActivityBlock.CommandState.Succeeded),
+            blocks[1].kind,
+        )
+    }
+
+    @Test fun `cancelled command carries its reason`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.ToolStarted("run-1", "web_search"))
+        tracker.observe(TurnActivityEvent.ToolCancelled("run-1", "web_search", "user"))
+        assertEquals(
+            TurnActivityBlock.Kind.Command("run-1", "web_search", TurnActivityBlock.CommandState.Cancelled, "user"),
+            tracker.blocks().single().kind,
+        )
+    }
+
+    @Test fun `blank segments never become thoughts`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.Delta("   "))
+        tracker.observe(TurnActivityEvent.ToolStarted("run-1", "web_search"))
+        assertEquals(1, tracker.blocks().size)
+    }
+
+    @Test fun `summary counts both kinds with singular forms`() {
+        assertEquals(null, TurnActivityTracker.summary(emptyList()))
+        assertEquals("1 command ran", TurnActivityTracker.summary(listOf(commandBlock())))
+        assertEquals("2 thoughts", TurnActivityTracker.summary(listOf(thoughtBlock("a"), thoughtBlock("b"))))
+        assertEquals(
+            "2 thoughts · 3 commands ran",
+            TurnActivityTracker.summary(
+                listOf(thoughtBlock("a"), thoughtBlock("b"), commandBlock(), commandBlock(), commandBlock()),
+            ),
+        )
+        assertEquals(
+            "1 thought · 1 command ran",
+            TurnActivityTracker.summary(listOf(thoughtBlock("a"), commandBlock())),
+        )
+    }
+
+    @Test fun `blocks are capped and never grow unbounded`() {
+        val tracker = TurnActivityTracker()
+        repeat(TurnActivityTracker.MAX_BLOCKS + 10) { index ->
+            tracker.observe(TurnActivityEvent.Delta("thought $index"))
+            tracker.observe(TurnActivityEvent.ToolStarted("run-$index", "web_search"))
+        }
+        assertEquals(TurnActivityTracker.MAX_BLOCKS, tracker.blocks().size)
+    }
+
+    @Test fun `thought text is bounded`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.Delta("x".repeat(TurnActivityTracker.MAX_THOUGHT_CHARS + 5_000)))
+        tracker.observe(TurnActivityEvent.ToolStarted("run-1", "web_search"))
+        val thought = tracker.blocks().first().kind as TurnActivityBlock.Kind.Thought
+        assertEquals(TurnActivityTracker.MAX_THOUGHT_CHARS, thought.text.length)
+    }
+
+    private fun thoughtBlock(text: String) = TurnActivityBlock(0, TurnActivityBlock.Kind.Thought(text))
+
+    private fun commandBlock() =
+        TurnActivityBlock(0, TurnActivityBlock.Kind.Command("run-1", "web_search", TurnActivityBlock.CommandState.Succeeded))
+}

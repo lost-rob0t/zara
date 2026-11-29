@@ -27,8 +27,11 @@ class FakeConfig:
                     "transport": "stdio",
                     "command": sys.executable,
                     "args": [str(FIXTURE)],
-                    "connect_timeout": 5.0,
-                    "request_timeout": 2.0,
+                    # Slow-runner headroom: spawning this fixture (fresh
+                    # Python + imports) exceeds 5s on the 2-vCPU shared CI
+                    # container under concurrent load.
+                    "connect_timeout": 30.0,
+                    "request_timeout": 10.0,
                 }
             }
         }

@@ -6,13 +6,59 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- Desktop Connections settings gain "Pair Remote device": the desktop hosts a short-lived pairing window for any mesh device with a scannable QR code, the exact steps, the advertised endpoint data, a countdown, six-digit code verification with approve/reject, and operator nicknames ("Pixel 9", "Kitchen display") that persist with the enrolled device in the security state. Renaming paired devices is available from the same page.
+- File access is now permissioned per chat: every conversation runs under Full access, Sandbox, Read-only, or Ask. The global default lives in `[file_tools] mode` (default `sandbox`), chats can override it through revision-safe UI changes that survive restarts, Ask routes every file write through the existing approval prompt, Read-only refuses writes, and guest/service-plugin turns never exceed the configured `guest_ceiling` (default `readonly`). Model output and remote peers can never change the mode.
+- The agent file toolset gained `edit_file` (exact-text replacement that refuses ambiguous matches unless `replace_all` is set, atomic write), `find_files` (glob search bounded to readable roots), and `search_text` (literal or regex content search with bounded results), all under the same per-chat gating.
+- The desktop Copilot chat gains a per-chat file access selector: when Zara owns the runtime in-process, the composer header shows the effective mode (Ask / Sandbox / Read-only / Full access) for the open conversation, applies revision-safe changes, surfaces conflicts honestly, and follows conversation switches; without runtime ownership the selector stays hidden rather than pretending to control a remote daemon.
+### Added
+
+- Android voice mode is rebuilt around a real voice loop with a speaking orb: the orb shows idle, listening, transcribing, thinking, speaking, and error states, hands-free mode re-listens automatically after every spoken reply, and barge-in interrupts playback. The assistant-role system overlay now renders the same pulsing orb instead of a text-and-button shell.
+- Android composer has a mic dictation button that types speech directly into the chat box (partials stream live, finals merge with the existing draft, never auto-sent) and a rings button that opens voice mode.
+- Assistant replies now stream into the chat as they are generated, with a typing indicator while the model works.
+- Assistant turns collapse their work into a "n thoughts · m commands ran" chip that expands into the model's narration segments and per-tool rows with live queued/running/success/failure states and reasons; tool activity streams in live and persists per conversation.
+- The Android navigation drawer now has a Projects section: folder-icon rows with an active highlight expand into each project's recent chats; opening one routes to Chat scoped to that project with its breadcrumb.
+- The Android Logic workspace gains a first-class query console (query echo, bounded numbered solutions, honest running/empty notices) and a workspace browser showing each source's load state, fact/rule counts, diagnostics, and predicates with source:line provenance.
+- Voice-mode rendering is pluggable: an orb is the default presenter, and alternate renderers (for a future VRM avatar) can register and be selected through Prolog config (`effective(voice_renderer, Result)`) with safe fallback. See `wiki/android-voice-renderer-seam.org`.
+- Android ships a dedicated 39-icon monochrome vector set (navigation routes, activity states, voice controls); top bar, drawer, rails, route tabs, composer, and the Logic studio are icon-first with labeled accessibility.
+
+### Changed
+
+- Android chat messages render in a virtualized bottom-anchored list keyed by turn, replacing the full-scroll re-render; empty-state hero collapses after the first turn as before.
+
+### Fixed
+
+- Remote Android turns previously failed outright when the server ran tools (`tool.*` wire events were unsupported); they now decode, render as commands, and complete normally.
+- Remote assistant deltas were previously dropped, so replies only appeared when complete; they now stream live.
+- The dead unpaired pairing shell is removed; the pairing QR entry point lives in Settings ▸ Connection.
+
+### Added
+
+- Zara now speaks ZARA-EXPERT/1 natively in conversation: the agent gets `expert_list`, `expert_describe`, `expert_match`, `expert_activate`, `expert_invoke`, `expert_status`, `expert_explain`, and `expert_deactivate` tools over the one canonical expert registry, seeded from the shared descriptor fixture with the deterministic Prolog todo expert wired as its first real handler. Invocations are generation-fenced and fail closed with typed protocol errors; `[experts] enabled = true` ships on by default and can be turned off in config.
+- Zara can read and write expert packs out of the box: `expert_read_file`, `expert_write_file`, `expert_diff_file`, and `expert_list_dir` are scoped to the resolved expert roots only (project `.zara/experts/`, the user XDG `zarathushtra/experts/` dir, and configured `[experts] extra_roots` such as the dotfiles expert library), so authoring expert KBs needs no general file-tool access. Missing or symlinked roots are skipped at startup instead of failing it.
 - Android remote model settings now offer the Z.AI GLM coding-plan endpoint as an explicit provider with a one-tap preset (endpoint plus GLM model) and an enforced coding purpose. Every provider profile now carries an explicit Chat/Coding purpose, and direct-provider chat turns use it instead of always sending a general request, so coding-plan subscriptions power Zara chat without route ambiguity.
+- Coding agent sessions: Zara can start, drive, and stop external coding agents (opencode, Claude Code, or custom harnesses) in tracked sessions — voice intents ("code zarathushtra", "close zarathushtra", "code sessions"), five agent tools for prompt-and-read driving, and managed headless turns or interactive tmux launches. Harness definitions are declarative and config-overridable, with voice-friendly session ids like `session-1a2b3c4d`. The subsystem is gated by `[coding_agents] enabled` (default off).
 - Long-horizon agent tasks now ship enabled: the voice agent can create, run, and track multiple concurrent tasks, task lifecycle events carry the human-readable goal, and Zara speaks terse spoken summaries ("Plants research done.", "needs approval") as tasks finish. Spoken task status is configurable via `[tasks] status_announcements`.
 - The desktop pet is now a visual task notifier: running tasks show a pulsing working-dots indicator (static under reduced motion), and completion, failure, and approval-gated tasks raise an auto-dismissing bubble with the task goal ("Deploy done.", "Run needs approval."), mirroring the spoken status. Task activity is tracked in its own pet slot so it never disturbs the conversational activity indicator.
 
 ### Changed
 
+- Conversational questions are no longer hijacked into the todo screen: utterances like "show off your prolog skills", "list experts", "set up bluetooth", "edit the prolog file", or "export the report to pdf" now reach the conversational agent instead of deterministically resolving to a todo skill. Explicit todo requests ("show todos", "list tasks", "set reminder ...", "edit todo ...", "export todos ...") still resolve exactly as before.
+- The connected CLI can attach bounded UTF-8 stdin context with `--context-stdin`, using explicit authorized acquisition and cleanup through the existing daemon protocol.
+
+- Local runtime clients can explicitly acquire and revoke pasted text context through typed commands, with bounded private payloads and metadata-only receipts.
+- Explicitly acquired text snapshots can supply bounded, expiring context through the runtime, with principal/conversation isolation, turn cleanup and no attachment text in transcript history.
+- Agent context now bounds complete turns, isolates task context, supports atomic compaction with bounded summary work across restarts, and selects declarative Python/Prolog skills with metadata-only browser entries.
+- Memory can be explicitly supplied by a service plugin through the canonical runtime. Missing or failed selected providers block turns; principal binding, memory tools and daemon session persistence share one provider.
+- Service plugins now finish startup before building configured tools. Failed tool setup stops the service and cleans owned resources while preserving existing tools.
+- Zara Desktop now includes a full Prolog IDE workspace with approved-source navigation, syntax highlighting, dirty and cursor state, bounded find/replace, validation diagnostics, guided fact management, and a query console with history, bounded results, and honest stale-result cancellation. IDE queries use the canonical runtime through an admin-gated ZARA/1 command instead of creating a second Prolog engine or blocking Qt's main thread.
+- Zara Desktop now mirrors the Android app's design language: Outrun is the default, the Android Outrun, StarIntel, Midnight, Terminal, and Light themes are available in desktop settings, and chat, history, composer, status, tool activity, and Org surfaces share the same semantic colors, borders, spacing, and rounded hierarchy. Existing desktop themes remain selectable.
 - The default voice output is now the new `llamacpp` TTS provider, which shells the local `llama-tts` binary (Pocket TTS GGUF) and runs fully on the GPU through Vulkan — measured at ~1 GiB VRAM and several times faster than realtime on AMD RADV, with optional voice cloning from a reference clip. The previous local/Edge/Qwen3 providers remain selectable, and `qwen` still aliases to `qwen3`.
+
+### Fixed
+
+- Forgejo CI is unblocked and runnable again: the Forgejo-unsupported `permissions:` field is removed from all workflows so the default job token applies (restoring test, deep-regression, shared-mic, android, evidence, and agentic-gate), unmirrored actions are pinned to their upstream GitHub URLs so the Nix install and emulator-runner steps resolve, distro-container jobs install node before checkout, gates are staged so no stage exceeds the runner pool's proven concurrency, and job timeouts match real runner duration.
+- Forgejo CI can now complete a whole pipeline run: `actions/upload-artifact@v4` aborts with `GHESNotSupportedError` on Forgejo after every test has passed, so artifact uploads and downloads are best-effort (`continue-on-error`) across all workflows instead of vetoing green runs; the Android gate's ZaraServer interop fixtures tolerate cold Nix store copies with ~6-minute readiness windows; and the dual-surface screenshot evidence validation now runs inside the Android job itself, rendering the deterministic desktop fixtures at the exact source SHA locally, replacing the artifact-download `evidence` job that could never receive artifacts on Forgejo.
+- When a second `zara-server` refuses to start because another instance already owns the runtime lease, the error now identifies the actual owner: the holder's PID, start time, and full command line are read from the lock file metadata and `/proc`, so journal lines like "another zara-server owns ..." immediately name the blocking process instead of leaving an unattributable crash loop.
 
 ## 0.4.0-alpha
 
