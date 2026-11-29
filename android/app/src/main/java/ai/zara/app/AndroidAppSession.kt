@@ -1,5 +1,9 @@
 package ai.zara.app
 
+import android.net.Uri
+
+import ai.zara.app.model.CloudModelHistory
+
 import ai.zara.app.assistant.AndroidAssistantRolePlatform
 import ai.zara.app.assistant.AssistantRoleController
 import ai.zara.app.assistant.AssistantRoleVoiceGuard
@@ -8,6 +12,7 @@ import ai.zara.app.auth.AndroidEnrollmentRepository
 import ai.zara.app.auth.EnrollmentRepository
 import ai.zara.app.auth.EnrollmentState
 import ai.zara.app.auth.JeroMqCurveKeyCodec
+import ai.zara.app.conversations.TurnActivityBlock
 import ai.zara.app.device.AndroidAppLauncher
 import ai.zara.app.device.AndroidUriLauncher
 import ai.zara.app.device.DeviceCapabilityRegistry
@@ -16,11 +21,17 @@ import ai.zara.app.device.OpenUriAdapter
 import ai.zara.app.device.RegistryDeviceActionHandler
 import ai.zara.app.diagnostics.DiagnosticsSnapshot
 import ai.zara.app.diagnostics.DiagnosticsV2
+import ai.zara.app.diagnostics.ChatErrorDetails
 import ai.zara.app.diagnostics.LocalRuntimeDiagnostics
 import ai.zara.app.localai.LocalAiServiceClient
 import ai.zara.app.localai.LocalAiState
 import ai.zara.app.localai.LocalGenerationRequest
+import ai.zara.app.localai.LocalModelMetadata
+import ai.zara.app.localai.LocalModelSpec
 import ai.zara.app.localai.LocalTtsState
+import ai.zara.app.model.AndroidCloudModelStorage
+import ai.zara.app.model.CloudModelConfig
+import ai.zara.app.model.CloudModelState
 import ai.zara.app.runtime.AndroidTextSessionController
 import ai.zara.app.runtime.AssistantRole
 import ai.zara.app.runtime.AudioOutputFormat
@@ -86,6 +97,7 @@ import ai.zara.app.voice.VoiceStreamState
 import android.content.Context
 import android.content.Intent
 import java.io.File
+import java.io.InputStream
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ExecutorService
@@ -108,13 +120,18 @@ class AndroidAppSession(context: Context) : AutoCloseable {
     )
     private val localServer: LocalZaraServer
     private val localAi = LocalAiServiceClient(context)
+    private val cloudAi = AndroidCloudModelStorage.coordinator(
+        File(context.noBackupFilesDir, "zara/cloud-model"),
+    )
     @Volatile private var latestVoiceStreamState: VoiceStreamState? = null
     @Volatile private var latestVoiceStreamFailure: String? = null
     @Volatile private var latestAudioRoute: AudioRouteSnapshot? = null
     @Volatile private var voiceStreamObserver: ((VoiceStreamState?, String?) -> Unit)? = null
     @Volatile private var runtimeStateObserver: ((RuntimeState) -> Unit)? = null
     @Volatile private var playbackRuntimeSessionId: String? = null
-    @Volatile private var runtimeMode: RuntimeMode = RuntimeMode.Auto
+    @Volatile private var runtimeMode: RuntimeMode = ai.zara.app.ui.RuntimeModePreferenceStore(
+        File(context.filesDir, "runtime-mode.bin"),
+    ).load()
     private val telemetry = SessionTelemetry()
     @Volatile private var lastObservedRuntimeState: RuntimeState? = null
     private val voiceExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
@@ -260,6 +277,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
     }
 
     private fun restoreRemoteSession(profile: ServerProfile?) {
+        if (runtimeMode == RuntimeMode.Local || runtimeMode == RuntimeMode.Symbolic) return
         if (profile == null) return
         if (state().enrollment != EnrollmentReadiness.Ready) return
         telemetry.journal().record(
@@ -335,9 +353,26 @@ class AndroidAppSession(context: Context) : AutoCloseable {
 
     fun setRuntimeMode(mode: RuntimeMode) {
         val previous = runtimeMode
-        if (mode == RuntimeMode.Local && previous != RuntimeMode.Local) {
+        if (previous == mode) return
+
+        val enteringStrictLocal =
+            mode in setOf(RuntimeMode.Symbolic, RuntimeMode.Local) &&
+                previous !in setOf(RuntimeMode.Symbolic, RuntimeMode.Local)
+        if (enteringStrictLocal) {
             controller.suspendRemoteForLocalMode()
         }
+        if (previous == RuntimeMode.Remote && mode != RuntimeMode.Remote) {
+            cloudAi.cancelActive()
+        }
+        if (previous == RuntimeMode.Local && mode != RuntimeMode.Local) {
+            localAi.cancelGeneration()
+        }
+        if (enteringStrictLocal && voice.state() is ManualVoiceState.Capturing) {
+            runCatching { voice.cancel() }
+                .onFailure { diagnostics.record("runtime_mode.voice_cancel.failed", emptyMap(), it) }
+            assistantVoiceGuard.onCaptureStopped()
+        }
+
         runtimeMode = mode
         diagnostics.record(
             "runtime_mode.changed",
@@ -352,6 +387,66 @@ class AndroidAppSession(context: Context) : AutoCloseable {
     }
 
     fun localAiState(): CompletableFuture<LocalAiState> = localAi.state()
+
+    fun localAiModels(): CompletableFuture<List<LocalModelSpec>> = localAi.models()
+
+    fun installLocalModel(
+        source: InputStream,
+        metadata: LocalModelMetadata,
+    ): CompletableFuture<LocalModelSpec> = localAi.installModel(source, metadata)
+
+    fun installLocalModel(uri: Uri, metadata: LocalModelMetadata): CompletableFuture<LocalModelSpec> =
+        localAi.installModel(uri, metadata)
+
+    fun selectLocalModel(
+        id: String,
+        version: String,
+    ): CompletableFuture<LocalAiState> = localAi.selectModel(id, version)
+
+    fun unloadLocalModel(): CompletableFuture<LocalAiState> = localAi.unloadModel()
+
+    fun cloudModelState(): CloudModelState = cloudAi.state()
+
+    fun cloudModelReady(): Boolean =
+        cloudAi.state().let { it.config.enabled && it.apiKeyConfigured }
+
+    fun configureCloudModel(
+        config: CloudModelConfig,
+        apiKey: String? = null,
+    ): CloudModelState {
+        val previous = cloudAi.state().config
+        if (previous.provider != config.provider || previous.endpoint != config.endpoint) {
+            cloudAi.clearApiKey()
+        }
+        var state = cloudAi.configure(config)
+        apiKey?.trim()?.takeIf(String::isNotEmpty)?.let {
+            state = cloudAi.setApiKey(it)
+        }
+        diagnostics.record(
+            "cloud_model.configured",
+            mapOf(
+                "enabled" to state.config.enabled,
+                "provider" to state.config.provider.wireName,
+                "endpoint" to state.config.endpoint,
+                "model" to state.config.model,
+                "api_key_configured" to state.apiKeyConfigured,
+            ),
+        )
+        return state
+    }
+
+    fun checkCloudModelConnection(): CompletableFuture<ai.zara.app.model.CloudModelState> = cloudAi.checkConnection()
+
+    fun cancelModelReply() { cloudAi.cancelActive(); localAi.cancelGeneration() }
+
+    fun clearCloudModelApiKey(): CloudModelState {
+        val state = cloudAi.clearApiKey()
+        diagnostics.record(
+            "cloud_model.api_key_cleared",
+            mapOf("provider" to state.config.provider.wireName),
+        )
+        return state
+    }
 
     fun exportDiagnostics(): String {
         val server = localServer.state()
@@ -374,14 +469,14 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         )
         val runtimeState = state()
         val localAiPhase = when {
-            runtimeMode == RuntimeMode.Remote -> "not_applicable"
+            runtimeMode == RuntimeMode.Remote || runtimeMode == RuntimeMode.Symbolic -> "not_applicable"
             aiState != null -> aiState.phase.name.lowercase()
             else -> "unknown"
         }
-        val localAiNote = if (runtimeMode == RuntimeMode.Remote) {
-            "remote-only mode never starts the local model"
-        } else {
-            null
+        val localAiNote = when (runtimeMode) {
+            RuntimeMode.Remote -> "remote-only mode never starts the local model"
+            RuntimeMode.Symbolic -> "symbolic-only mode forbids all model inference"
+            else -> null
         }
         val snapshot = DiagnosticsSnapshot(
             version = BuildConfig.VERSION_NAME,
@@ -397,7 +492,9 @@ class AndroidAppSession(context: Context) : AutoCloseable {
             voiceStages = telemetry.voiceStages().values.toList(),
             localAiPhase = localAiPhase,
             localAiNote = localAiNote,
-            localAiGeneration = if (runtimeMode == RuntimeMode.Remote) null else (aiState?.generation ?: -1),
+            localAiGeneration = if (
+                runtimeMode == RuntimeMode.Remote || runtimeMode == RuntimeMode.Symbolic
+            ) null else (aiState?.generation ?: -1),
             localAiModel = aiState?.model?.let { "${it.id}@${it.version}" },
             localServerPhase = server.phase.name.lowercase(),
             localServerGeneration = server.generation,
@@ -443,9 +540,52 @@ class AndroidAppSession(context: Context) : AutoCloseable {
 
     fun clearDiagnostics() {
         diagnostics.clear()
+        telemetry.tracker.clear()
+        telemetry.journal().clear()
+    }
+
+    fun captureChatError(
+        error: Throwable?,
+        conversationId: String,
+        turnId: String?,
+        runtimeModeName: String,
+        requestId: String? = null,
+        code: String? = null,
+        secondaryError: Throwable? = null,
+        events: List<String> = listOf("chat.turn.failed"),
+    ): String {
+        ChatErrorDetails.retainedFailure(error)?.let { return it }
+        val classified = error?.let { ZaraFailures.classify(it, ZaraOperation.SUBMIT) }
+        val local = code?.startsWith("local.") == true || runtimeModeName in setOf("local", "symbolic")
+        val failureCode = code ?: if (local) "local.turn.failed" else classified?.code ?: "chat.turn.failed"
+        val failureTurnId = turnId ?: classified?.turnId
+        val failureRequestId = classified?.requestId ?: requestId
+        val server = localServer.state()
+        if (local) {
+            telemetry.onLocalFailure(
+                ZaraFailure(
+                    subsystem = ZaraSubsystem.PROLOG, operation = ZaraOperation.SUBMIT,
+                    phase = events.firstOrNull(), code = failureCode,
+                    message = "Local turn failed (${ChatErrorDetails.causeCode(error)})",
+                    causeClass = classified?.causeClass ?: "unavailable", serverCode = null,
+                    retryable = null, recovery = ai.zara.app.telemetry.ZaraRecovery.UNKNOWN,
+                    connectionGeneration = null, requestId = failureRequestId, turnId = failureTurnId,
+                ),
+            )
+        }
+        return ChatErrorDetails.capture(
+            version = BuildConfig.VERSION_NAME, versionCode = BuildConfig.VERSION_CODE,
+            sourceSha = BuildConfig.SOURCE_SHA, runtimeMode = runtimeModeName,
+            conversationId = conversationId, turnId = failureTurnId, requestId = failureRequestId,
+            code = failureCode, error = error, secondaryError = secondaryError, events = events,
+            localServerPhase = if (local) server.phase.name.lowercase() else null,
+            localServerGeneration = if (local) server.generation else null,
+        )
     }
 
     fun localTtsState(): CompletableFuture<LocalTtsState> = localAi.ttsState()
+
+    fun refreshLocalSpeech(): CompletableFuture<LocalTtsState> = localAi.refreshSpeech()
 
     fun speakLocal(text: String): CompletableFuture<Unit> = localAi.speak(text)
 
@@ -608,32 +748,46 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         text: String,
         localConversationId: String = "local-device",
         remoteConversationId: String? = null,
+        cloudHistory: CloudModelHistory? = null,
+        onText: (String) -> Unit = {},
+        onTurnStream: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)? = null,
     ): CompletableFuture<TextTurnResult> {
         val remoteConnected = state().server is ServerConnection.Connected
+        val cloudEnabled = cloudAi.state().config.enabled
         diagnostics.record(
             "text.submit",
             mapOf(
                 "length" to text.length,
                 "mode" to runtimeMode.name.lowercase(),
                 "remote_connected" to remoteConnected,
+                "cloud_provider_enabled" to cloudEnabled,
                 "local_server_phase" to localServer.state().phase.name.lowercase(),
             ),
         )
         when (runtimeMode) {
+            RuntimeMode.Symbolic -> return submitLocalText(
+                text,
+                localConversationId,
+                allowModelFallback = false,
+            )
             RuntimeMode.Local -> return submitLocalText(text, localConversationId)
             RuntimeMode.Remote -> {
-                if (!remoteConnected) {
-                    val failure = RemoteUnavailableException()
-                    recordRemotePreconditionFailure(failure)
-                    return CompletableFuture.failedFuture(failure)
+                if (remoteConnected) {
+                    return submitRemoteText(text, remoteConversationId, onTurnStream)
                 }
-                return submitRemoteText(text, remoteConversationId)
+                if (cloudEnabled) {
+                    return submitCloudModelText(text, localConversationId, cloudHistory, onText)
+                }
+                val failure = RemoteUnavailableException()
+                recordRemotePreconditionFailure(failure)
+                return CompletableFuture.failedFuture(failure)
             }
             RuntimeMode.Auto -> return submitAutoRemoteFirst(
                 text = text,
                 remoteConnected = remoteConnected,
                 localConversationId = localConversationId,
                 remoteConversationId = remoteConversationId,
+                onTurnStream = onTurnStream,
             )
         }
     }
@@ -643,6 +797,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         remoteConnected: Boolean,
         localConversationId: String = "local-device",
         remoteConversationId: String? = null,
+        onTurnStream: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)? = null,
     ): CompletableFuture<TextTurnResult> {
         val query = text.trim()
         val explicitSymbolic =
@@ -660,7 +815,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
                 "auto.remote_preferred",
                 mapOf("remote_connected" to true),
             )
-            return submitRemoteText(text, remoteConversationId)
+            return submitRemoteText(text, remoteConversationId, onTurnStream)
         }
 
         diagnostics.record(
@@ -668,6 +823,45 @@ class AndroidAppSession(context: Context) : AutoCloseable {
             mapOf("remote_connected" to false),
         )
         return submitLocalText(text, localConversationId)
+    }
+
+    private fun submitCloudModelText(
+        text: String,
+        conversationId: String = "cloud-model",
+        history: CloudModelHistory? = null,
+        onText: (String) -> Unit = {},
+    ): CompletableFuture<TextTurnResult> {
+        val state = cloudAi.state()
+        diagnostics.record(
+            "cloud_model.generate.begin",
+            mapOf(
+                "provider" to state.config.provider.wireName,
+                "model" to state.config.model,
+                "prompt_length" to text.length,
+            ),
+        )
+        return cloudAi.generate(
+            prompt = text,
+            purpose = state.config.purpose,
+            history = history?.forConversation(conversationId).orEmpty(),
+            onText = onText,
+        ).thenApply { generated ->
+            diagnostics.record(
+                "cloud_model.generate.complete",
+                mapOf(
+                    "provider" to generated.identity.provider.wireName,
+                    "model" to generated.identity.model,
+                    "elapsed_ms" to generated.elapsedMs,
+                    "output_length" to generated.text.length,
+                ),
+            )
+            TextTurnResult(
+                conversationId = conversationId,
+                turnId = UUID.randomUUID().toString(),
+                text = generated.text,
+                success = generated.text.isNotBlank(),
+            )
+        }
     }
 
     private fun recordRemotePreconditionFailure(error: Throwable) {
@@ -682,7 +876,9 @@ class AndroidAppSession(context: Context) : AutoCloseable {
     private fun submitRemoteText(
         text: String,
         conversationId: String? = null,
+        onTurnStream: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)? = null,
     ): CompletableFuture<TextTurnResult> {
+        controller.setTurnStreamListener(onTurnStream)
         val future = controller.submitText(text, conversationId)
         future.whenComplete { result, error ->
             if (error != null) {
@@ -707,21 +903,30 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         projectId: String,
         conversationId: String?,
         localConversationId: String = "local-project:$projectId",
+        cloudHistory: CloudModelHistory? = null,
+        onText: (String) -> Unit = {},
+        onTurnStream: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)? = null,
     ): CompletableFuture<TextTurnResult> {
         val normalizedProjectId = projectId.trim()
         require(normalizedProjectId.isNotEmpty()) { "Project id is required" }
         require(normalizedProjectId.length <= 128) { "Project id is too long" }
         require(normalizedProjectId.none(Char::isISOControl)) { "Project id contains control characters" }
         val remoteConnected = state().server is ServerConnection.Connected
+        val cloudEnabled = cloudAi.state().config.enabled
         return when (runtimeMode) {
+            RuntimeMode.Symbolic -> submitLocalText(
+                text,
+                localConversationId,
+                allowModelFallback = false,
+            )
             RuntimeMode.Local -> submitLocalText(text, localConversationId)
-            RuntimeMode.Remote -> {
-                if (!remoteConnected) {
+            RuntimeMode.Remote -> when {
+                remoteConnected -> submitRemoteText(text, conversationId, onTurnStream)
+                cloudEnabled -> submitCloudModelText(text, localConversationId, cloudHistory, onText)
+                else -> {
                     val failure = RemoteUnavailableException()
                     recordRemotePreconditionFailure(failure)
                     CompletableFuture.failedFuture(failure)
-                } else {
-                    submitRemoteText(text, conversationId)
                 }
             }
             RuntimeMode.Auto -> submitAutoRemoteFirst(
@@ -729,6 +934,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
                 remoteConnected = remoteConnected,
                 localConversationId = localConversationId,
                 remoteConversationId = conversationId,
+                onTurnStream = onTurnStream,
             )
         }
     }
@@ -736,7 +942,21 @@ class AndroidAppSession(context: Context) : AutoCloseable {
     internal fun submitLocalText(
         text: String,
         conversationId: String = "local-device",
+        allowModelFallback: Boolean = true,
     ): CompletableFuture<TextTurnResult> {
+        val runtimeModeAtSubmit = runtimeMode.name.lowercase()
+        fun captureLocalFailure(future: CompletableFuture<TextTurnResult>): CompletableFuture<TextTurnResult> =
+            future.handle { result, error ->
+                if (error != null) {
+                    val details = captureChatError(
+                        error = error, conversationId = conversationId, turnId = null,
+                        runtimeModeName = runtimeModeAtSubmit, code = "local.turn.failed",
+                        events = listOf("local_symbolic.failed"),
+                    )
+                    throw ChatErrorDetails.RetainedFailure(details, error)
+                }
+                result
+            }
         val query = text.trim()
         val catalog = PrologWorkspaceCatalog.from(prologWorkspace.listSources())
         val explicitSymbolic =
@@ -757,7 +977,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
                         mapOf("length" to query.length),
                         error,
                     )
-                    return CompletableFuture.failedFuture(error)
+                    return captureLocalFailure(CompletableFuture.failedFuture(error))
                 }
                 localServer.query(command.query)
             }
@@ -784,13 +1004,13 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         )
 
         if (explicitSymbolic) {
-            return future.thenApply { result ->
+            return captureLocalFailure(future.thenApply { result ->
                 diagnostics.record(
                     "local_symbolic.complete",
                     mapOf("route" to route, "terms" to result.terms.size),
                 )
                 localPrologTurn(result, conversationId)
-            }
+            })
         }
 
         return recoverLocalNaturalLanguageTurn(
@@ -818,11 +1038,34 @@ class AndroidAppSession(context: Context) : AutoCloseable {
                         mapOf("route" to route),
                     )
                 }
-                generateLocalModelTurn(
-                    query = query,
-                    symbolicFailure = error,
-                    conversationId = conversationId,
-                )
+                if (!allowModelFallback) {
+                    diagnostics.record(
+                        "local_symbolic.model_fallback_forbidden",
+                        mapOf(
+                            "route" to route,
+                            "symbolic_failure" to (error != null),
+                        ),
+                    )
+                    CompletableFuture.completedFuture(
+                        TextTurnResult(
+                            conversationId = conversationId,
+                            turnId = UUID.randomUUID().toString(),
+                            text = if (error != null) {
+                                "The local symbolic runtime failed in Symbolic mode. No model fallback was attempted."
+                            } else {
+                                "No deterministic local rule matched in Symbolic mode. No model fallback was attempted."
+                            },
+                            success = false,
+                        )
+                    )
+                } else {
+                    generateLocalModelTurn(
+                        query = query,
+                        symbolicFailure = error,
+                        conversationId = conversationId,
+                        runtimeModeAtSubmit = runtimeModeAtSubmit,
+                    )
+                }
             },
         )
     }
@@ -831,6 +1074,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         query: String,
         symbolicFailure: Throwable?,
         conversationId: String,
+        runtimeModeAtSubmit: String,
     ): CompletableFuture<TextTurnResult> {
         diagnostics.record(
             "local_model.generate.begin",
@@ -853,13 +1097,25 @@ class AndroidAppSession(context: Context) : AutoCloseable {
                     ),
                     failure,
                 )
+                val failedTurnId = UUID.randomUUID().toString()
                 TextTurnResult(
                     conversationId = conversationId,
-                    turnId = UUID.randomUUID().toString(),
+                    turnId = failedTurnId,
+                    errorDetails = captureChatError(
+                        error = symbolicFailure ?: failure,
+                        secondaryError = if (symbolicFailure != null) failure else null,
+                        conversationId = conversationId, turnId = failedTurnId,
+                        runtimeModeName = runtimeModeAtSubmit,
+                        code = if (symbolicFailure != null) "local.symbolic.failed" else "local.model.unavailable",
+                        events = listOf(
+                            if (symbolicFailure != null) "local_symbolic.failed" else "local_symbolic.no_match",
+                            "local_model.generate.failed",
+                        ),
+                    ),
                     text = if (symbolicFailure != null) {
-                        "The local symbolic runtime failed and no verified local model completed this turn. Diagnostics captured the failure; open Diagnostics and tap Copy diagnostics."
+                        "The local symbolic runtime failed and no verified local model completed this turn. Copy error details below to share the failure."
                     } else {
-                        "No deterministic local rule matched and no verified local model is ready. Open Diagnostics to inspect or share the local runtime log."
+                        "No deterministic local rule matched and no verified local model is ready. Copy error details below to inspect or share this turn’s failure."
                     },
                     success = false,
                 )
@@ -1002,7 +1258,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         }
     }
 
-    private fun interruptVoicePlayback() {
+    internal fun interruptVoicePlayback() {
         localAi.stopSpeech()
         try {
             voiceStreamSink.interrupt()
@@ -1053,6 +1309,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         }
         localServer.close()
         localAi.close()
+        cloudAi.close()
         if (routeFailure != null) throw routeFailure
     }
 }

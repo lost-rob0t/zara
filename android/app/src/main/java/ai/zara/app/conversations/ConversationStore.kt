@@ -1,5 +1,6 @@
 package ai.zara.app.conversations
 
+import ai.zara.app.diagnostics.ChatErrorDetails
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -13,7 +14,9 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-private const val CONVERSATION_STORE_MAGIC = "ZARA-CONVERSATIONS/1"
+private const val CONVERSATION_STORE_MAGIC = "ZARA-CONVERSATIONS/3"
+private const val LEGACY_CONVERSATION_STORE_MAGIC = "ZARA-CONVERSATIONS/2"
+private const val OLDEST_CONVERSATION_STORE_MAGIC = "ZARA-CONVERSATIONS/1"
 private const val MAX_CONVERSATION_STORE_BYTES = 4 * 1024 * 1024
 private const val MAX_CONVERSATIONS = 256
 private const val MAX_TURNS_PER_CONVERSATION = 512
@@ -22,6 +25,11 @@ private const val MAX_CONVERSATION_ID_CHARS = 128
 private const val MAX_PROJECT_ID_CHARS = 128
 private const val MAX_REMOTE_CONVERSATION_ID_CHARS = 256
 private const val MAX_TEXT_CHARS = 64 * 1024
+private const val MAX_ACTIVITY_BLOCKS = 64
+private const val MAX_ACTIVITY_THOUGHT_CHARS = 4_096
+private const val MAX_ACTIVITY_ID_CHARS = 256
+private const val MAX_ACTIVITY_NAME_CHARS = 128
+private const val MAX_ACTIVITY_DETAIL_CHARS = 512
 private const val DEFAULT_TITLE = "New chat"
 private const val INTERRUPTED_MESSAGE = "Interrupted before completion."
 
@@ -86,6 +94,8 @@ data class ConversationTurn(
     val userText: String,
     val assistantText: String? = null,
     val success: Boolean? = null,
+    val errorDetails: String? = null,
+    val activity: List<TurnActivityBlock> = emptyList(),
 )
 
 data class ConversationRecord(
@@ -244,8 +254,15 @@ class ConversationStore(
         assistantText: String,
         success: Boolean,
         remoteConversationId: String? = null,
+        errorDetails: String? = null,
+        activity: List<TurnActivityBlock> = emptyList(),
     ): ConversationState {
         ensureHealthy()
+        require(errorDetails == null || !success) { "Successful turns cannot contain error details" }
+        require(errorDetails == null || errorDetails.toByteArray(StandardCharsets.UTF_8).size in 1..ChatErrorDetails.MAX_BYTES) {
+            "Error details exceed the bounded diagnostic limit"
+        }
+        val normalizedActivity = normalizeActivity(activity)
         val response = normalizeText(assistantText, "Assistant text", allowBlank = true)
         val normalizedRemoteId = normalizeOptionalId(
             remoteConversationId,
@@ -258,7 +275,7 @@ class ConversationStore(
             val pending = conversation.turns[index]
             check(pending.success == null) { "Conversation has no running turn" }
             val turns = conversation.turns.toMutableList()
-            turns[index] = pending.copy(assistantText = response, success = success)
+            turns[index] = pending.copy(assistantText = response, success = success, errorDetails = errorDetails, activity = normalizedActivity)
             conversation.copy(
                 remoteConversationId = normalizedRemoteId ?: conversation.remoteConversationId,
                 status = if (success) ConversationStatus.Success else ConversationStatus.Failed,
@@ -269,8 +286,8 @@ class ConversationStore(
     }
 
     @Synchronized
-    fun failTurn(conversationId: String, message: String): ConversationState =
-        completeTurn(conversationId, message, success = false)
+    fun failTurn(conversationId: String, message: String, errorDetails: String? = null): ConversationState =
+        completeTurn(conversationId, message, success = false, errorDetails = errorDetails)
 
     private fun updateConversation(
         conversationId: String,
@@ -306,7 +323,12 @@ class ConversationStore(
         }
         return try {
             DataInputStream(FileInputStream(file).buffered()).use { input ->
-                require(input.readUTF() == CONVERSATION_STORE_MAGIC)
+                val format = input.readUTF()
+                require(
+                    format == CONVERSATION_STORE_MAGIC ||
+                        format == LEGACY_CONVERSATION_STORE_MAGIC ||
+                        format == OLDEST_CONVERSATION_STORE_MAGIC
+                )
                 val selectedConversationId =
                     input.readBoundedString(MAX_CONVERSATION_ID_CHARS).ifEmpty { null }
                 val count = input.readInt()
@@ -314,7 +336,7 @@ class ConversationStore(
                 var recoveredRunningTurn = false
                 val conversations = buildList(count) {
                     repeat(count) {
-                        val conversation = input.readConversation()
+                        val conversation = input.readConversation(format != OLDEST_CONVERSATION_STORE_MAGIC, format == CONVERSATION_STORE_MAGIC)
                         if (conversation.status == ConversationStatus.Running) {
                             recoveredRunningTurn = true
                         }
@@ -337,7 +359,7 @@ class ConversationStore(
         }
     }
 
-    private fun DataInputStream.readConversation(): ConversationRecord {
+    private fun DataInputStream.readConversation(hasErrorDetails: Boolean, hasActivity: Boolean): ConversationRecord {
         val id = normalizeId(readBoundedString(MAX_CONVERSATION_ID_CHARS))
         val title = normalizeTitle(readBoundedString(MAX_TITLE_CHARS))
         val pinned = readBoolean()
@@ -374,7 +396,10 @@ class ConversationStore(
                     else -> error("Invalid turn status: $raw")
                 }
                 require((success == null) == (assistantText == null))
-                add(ConversationTurn(userText, assistantText, success))
+                val details = if (hasErrorDetails && readBoolean()) readBoundedString(ChatErrorDetails.MAX_BYTES) else null
+                require(details == null || (success == false && details.toByteArray(StandardCharsets.UTF_8).size in 1..ChatErrorDetails.MAX_BYTES))
+                val activity = if (hasActivity) readActivity() else emptyList()
+                add(ConversationTurn(userText, assistantText, success, details, activity))
             }
         }
         return ConversationRecord(
@@ -388,6 +413,64 @@ class ConversationStore(
             createdAtEpochMs = createdAt,
             updatedAtEpochMs = updatedAt,
         )
+    }
+
+    private fun DataInputStream.readActivity(): List<TurnActivityBlock> {
+        val count = readInt()
+        require(count in 0..MAX_ACTIVITY_BLOCKS)
+        return buildList(count) {
+            repeat(count) {
+                val ordinal = size
+                when (readBoundedString(16)) {
+                    "thought" -> {
+                        val text = readBoundedString(MAX_ACTIVITY_THOUGHT_CHARS)
+                        require(text.isNotBlank())
+                        add(TurnActivityBlock(ordinal, TurnActivityBlock.Kind.Thought(text)))
+                    }
+                    "command" -> {
+                        val toolRunId = normalizeOptionalId(readBoundedString(MAX_ACTIVITY_ID_CHARS), MAX_ACTIVITY_ID_CHARS, "Tool run id")
+                            ?: throw IllegalStateException("Tool run id is required")
+                        val toolName = readBoundedString(MAX_ACTIVITY_NAME_CHARS)
+                        require(toolName.isNotBlank())
+                        val state = TurnActivityBlock.CommandState.valueOf(readBoundedString(16))
+                        val detail = if (readBoolean()) {
+                            val value = readBoundedString(MAX_ACTIVITY_DETAIL_CHARS)
+                            value.ifBlank { null }
+                        } else {
+                            null
+                        }
+                        add(TurnActivityBlock(ordinal, TurnActivityBlock.Kind.Command(toolRunId, toolName, state, detail)))
+                    }
+                    else -> throw IllegalStateException("Unknown turn activity block kind")
+                }
+            }
+        }
+    }
+
+    private fun normalizeActivity(blocks: List<TurnActivityBlock>): List<TurnActivityBlock> {
+        require(blocks.size <= MAX_ACTIVITY_BLOCKS) { "Turn activity exceeds the bounded block limit" }
+        return blocks.mapIndexed { ordinal, block ->
+            when (val kind = block.kind) {
+                is TurnActivityBlock.Kind.Thought -> {
+                    val text = kind.text.trim()
+                    require(text.isNotEmpty()) { "Turn activity thought must not be blank" }
+                    require(text.length <= MAX_ACTIVITY_THOUGHT_CHARS) { "Turn activity thought is too long" }
+                    TurnActivityBlock(ordinal, TurnActivityBlock.Kind.Thought(text))
+                }
+                is TurnActivityBlock.Kind.Command -> {
+                    val toolRunId = normalizeOptionalId(kind.toolRunId, MAX_ACTIVITY_ID_CHARS, "Tool run id")
+                        ?: throw IllegalArgumentException("Tool run id is required")
+                    require(kind.toolName.length in 1..MAX_ACTIVITY_NAME_CHARS) { "Tool name is invalid" }
+                    kind.detail?.let {
+                        require(it.length <= MAX_ACTIVITY_DETAIL_CHARS) { "Turn activity detail is too long" }
+                    }
+                    TurnActivityBlock(
+                        ordinal,
+                        TurnActivityBlock.Kind.Command(toolRunId, kind.toolName, kind.state, kind.detail?.ifBlank { null }),
+                    )
+                }
+            }
+        }
     }
 
     private fun ConversationRecord.recoverInterrupted(): ConversationRecord {
@@ -448,6 +531,25 @@ class ConversationStore(
                     true -> 1
                 }
             )
+            writeBoolean(turn.errorDetails != null)
+            turn.errorDetails?.let { writeBoundedString(it, ChatErrorDetails.MAX_BYTES) }
+            writeInt(turn.activity.size)
+            turn.activity.forEach { block ->
+                when (val kind = block.kind) {
+                    is TurnActivityBlock.Kind.Thought -> {
+                        writeBoundedString("thought", 16)
+                        writeBoundedString(kind.text, MAX_ACTIVITY_THOUGHT_CHARS)
+                    }
+                    is TurnActivityBlock.Kind.Command -> {
+                        writeBoundedString("command", 16)
+                        writeBoundedString(kind.toolRunId, MAX_ACTIVITY_ID_CHARS)
+                        writeBoundedString(kind.toolName, MAX_ACTIVITY_NAME_CHARS)
+                        writeBoundedString(kind.state.name, 16)
+                        writeBoolean(kind.detail != null)
+                        kind.detail?.let { writeBoundedString(it, MAX_ACTIVITY_DETAIL_CHARS) }
+                    }
+                }
+            }
         }
     }
 

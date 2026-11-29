@@ -155,7 +155,7 @@ def test_org_evidence_workflow_checks_out_and_names_artifact_by_exact_pr_head():
 def test_org_emulator_runner_script_is_posix_sh_compatible_and_line_independent():
     text = WORKFLOW.read_text(encoding="utf-8")
     emulator_block = text.split(
-        "uses: reactivecircus/android-emulator-runner@v2", 1
+        "android-emulator-runner@v2", 1
     )[1].split("- name: Validate exact-head Org evidence", 1)[0]
     assert "set -eu\n" in emulator_block
     assert "set -euo pipefail" not in emulator_block
@@ -170,7 +170,7 @@ def test_org_emulator_runner_script_is_posix_sh_compatible_and_line_independent(
 def test_org_emulator_runner_does_not_probe_scoped_storage_with_raw_shell_writes():
     text = WORKFLOW.read_text(encoding="utf-8")
     emulator_block = text.split(
-        "uses: reactivecircus/android-emulator-runner@v2", 1
+        "android-emulator-runner@v2", 1
     )[1].split("- name: Validate exact-head Org evidence", 1)[0]
     # API-35 scoped external storage can reject raw shell writes to Documents.
     # The evidence gate must exercise the real acceptance/SAF path rather than

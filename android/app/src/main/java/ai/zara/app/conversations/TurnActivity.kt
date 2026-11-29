@@ -1,0 +1,156 @@
+package ai.zara.app.conversations
+
+/**
+ * One expandable activity entry rendered under an assistant turn: either a
+ * narration segment the model produced before a tool run ("thought") or one
+ * server tool invocation ("command").
+ */
+data class TurnActivityBlock(
+    val ordinal: Int,
+    val kind: Kind,
+) {
+    sealed interface Kind {
+        data class Thought(val text: String) : Kind
+
+        data class Command(
+            val toolRunId: String,
+            val toolName: String,
+            val state: CommandState,
+            val detail: String? = null,
+        ) : Kind
+    }
+
+    enum class CommandState { Queued, Waiting, Running, Succeeded, Failed, Cancelled }
+}
+
+/** Decoder-agnostic turn activity feed consumed by [TurnActivityTracker]. */
+sealed interface TurnActivityEvent {
+    data class Delta(val text: String) : TurnActivityEvent
+    data class ToolQueued(val toolRunId: String, val toolName: String) : TurnActivityEvent
+    data class ToolStarted(val toolRunId: String, val toolName: String) : TurnActivityEvent
+    data class ToolWaiting(val toolRunId: String, val toolName: String, val prompt: String) : TurnActivityEvent
+    data class ToolCompleted(val toolRunId: String, val toolName: String, val success: Boolean) : TurnActivityEvent
+    data class ToolFailed(val toolRunId: String, val toolName: String, val reason: String) : TurnActivityEvent
+    data class ToolCancelled(val toolRunId: String, val toolName: String, val reason: String) : TurnActivityEvent
+}
+
+class TurnActivityTracker {
+
+    private val blocks = mutableListOf<TurnActivityBlock>()
+    private val streaming = StringBuilder()
+    private var openThought = StringBuilder()
+
+    fun observe(event: TurnActivityEvent) {
+        when (event) {
+            is TurnActivityEvent.Delta -> {
+                streaming.append(event.text)
+                clamp(streaming, MAX_STREAMING_TEXT_CHARS)
+                openThought.append(event.text)
+                clamp(openThought, MAX_THOUGHT_CHARS)
+            }
+            is TurnActivityEvent.ToolQueued -> {
+                closeOpenThought()
+                upsertCommand(event.toolRunId, event.toolName, TurnActivityBlock.CommandState.Queued)
+            }
+            is TurnActivityEvent.ToolStarted -> {
+                closeOpenThought()
+                upsertCommand(event.toolRunId, event.toolName, TurnActivityBlock.CommandState.Running)
+            }
+            is TurnActivityEvent.ToolWaiting -> {
+                closeOpenThought()
+                upsertCommand(event.toolRunId, event.toolName, TurnActivityBlock.CommandState.Waiting, event.prompt)
+            }
+            is TurnActivityEvent.ToolCompleted -> upsertCommand(
+                event.toolRunId,
+                event.toolName,
+                if (event.success) TurnActivityBlock.CommandState.Succeeded else TurnActivityBlock.CommandState.Failed,
+            )
+            is TurnActivityEvent.ToolFailed -> upsertCommand(
+                event.toolRunId,
+                event.toolName,
+                TurnActivityBlock.CommandState.Failed,
+                event.reason,
+            )
+            is TurnActivityEvent.ToolCancelled -> upsertCommand(
+                event.toolRunId,
+                event.toolName,
+                TurnActivityBlock.CommandState.Cancelled,
+                event.reason,
+            )
+        }
+    }
+
+    fun blocks(): List<TurnActivityBlock> = blocks.toList()
+
+    fun streamingText(): String = streaming.toString()
+
+    private fun closeOpenThought() {
+        val text = openThought.toString().trim()
+        openThought = StringBuilder()
+        if (text.isEmpty()) return
+        val clamped = if (text.length > MAX_THOUGHT_CHARS) text.take(MAX_THOUGHT_CHARS) else text
+        val thoughtCount = blocks.count { it.kind is TurnActivityBlock.Kind.Thought }
+        if (thoughtCount >= MAX_THOUGHT_BLOCKS) return
+        blocks += TurnActivityBlock(ordinal = blocks.size, kind = TurnActivityBlock.Kind.Thought(clamped))
+    }
+
+    private fun upsertCommand(
+        toolRunId: String,
+        toolName: String,
+        state: TurnActivityBlock.CommandState,
+        detail: String? = null,
+    ) {
+        val index = blocks.indexOfFirst { block ->
+            val kind = block.kind as? TurnActivityBlock.Kind.Command
+            kind?.toolRunId == toolRunId
+        }
+        val clampedDetail = detail?.take(MAX_COMMAND_DETAIL_CHARS)?.trim()?.ifEmpty { null }
+        if (index >= 0) {
+            val existing = blocks[index].kind as TurnActivityBlock.Kind.Command
+            blocks[index] = blocks[index].copy(
+                kind = existing.copy(state = state, detail = clampedDetail ?: existing.detail.takeIf { state == TurnActivityBlock.CommandState.Waiting }),
+            )
+            return
+        }
+        if (blocks.size >= MAX_BLOCKS) return
+        blocks += TurnActivityBlock(
+            ordinal = blocks.size,
+            kind = TurnActivityBlock.Kind.Command(toolRunId, toolName, state, clampedDetail),
+        )
+    }
+
+    private fun clamp(builder: StringBuilder, maximum: Int) {
+        if (builder.length > maximum) {
+            builder.delete(maximum, builder.length)
+        }
+    }
+
+    companion object {
+        const val MAX_BLOCKS = 64
+        const val MAX_THOUGHT_BLOCKS = 32
+        const val MAX_THOUGHT_CHARS = 4_096
+        const val MAX_COMMAND_DETAIL_CHARS = 512
+        const val MAX_STREAMING_TEXT_CHARS = 65_536
+
+        fun summary(blocks: List<TurnActivityBlock>): String? {
+            val thoughts = blocks.count { it.kind is TurnActivityBlock.Kind.Thought }
+            val commands = blocks.count { it.kind is TurnActivityBlock.Kind.Command }
+            val thoughtText = when (thoughts) {
+                0 -> null
+                1 -> "1 thought"
+                else -> "$thoughts thoughts"
+            }
+            val commandText = when (commands) {
+                0 -> null
+                1 -> "1 command ran"
+                else -> "$commands commands ran"
+            }
+            return when {
+                thoughtText == null && commandText == null -> null
+                thoughtText == null -> commandText
+                commandText == null -> thoughtText
+                else -> "$thoughtText · $commandText"
+            }
+        }
+    }
+}
