@@ -39,6 +39,7 @@ _GEOMETRY_KEYS = {
     CopilotPresentation.COMPACT: "desktop/copilot/compact-geometry",
     CopilotPresentation.EXPANDED: "desktop/copilot/expanded-geometry",
 }
+_HISTORY_PANEL_VISIBLE_KEY = "desktop/copilot/history-panel-visible"
 
 _INSPECTOR_VISIBLE_KEYS = {
     CopilotPresentation.COMPACT: "desktop/copilot/inspector-visible-compact",
@@ -180,6 +181,21 @@ class CopilotWindow(QuickCopilotWindow):
         self.rename_button.clicked.connect(lambda _checked=False: self.rename_current())
         self.sidebar_new_chat_button.clicked.connect(self.new_chat)
 
+        self.history_toggle_button = QPushButton("Hide history")
+        self.history_toggle_button.setObjectName("zaraSecondaryAction")
+        self.history_toggle_button.setAccessibleName("Toggle chat history panel")
+        header_layout = self.header_frame.layout()
+        header_layout.insertWidget(
+            header_layout.indexOf(self.expand_button) + 1,
+            self.history_toggle_button,
+        )
+        self.history_toggle_button.clicked.connect(self.toggle_history_panel)
+        self._history_panel_visible = self._settings.value(
+            _HISTORY_PANEL_VISIBLE_KEY, True, type=bool
+        )
+
+        self.expand_button.clicked.disconnect()
+        self.expand_button.clicked.connect(self.toggle_presentation)
         self.refresh_history()
         self._sync_conversation_title()
         self._apply_presentation()
@@ -321,6 +337,15 @@ class CopilotWindow(QuickCopilotWindow):
 
     def _inspector_persisted_visible(self) -> bool:
         return bool(self._settings.value(_INSPECTOR_VISIBLE_KEYS[self._presentation], False, type=bool))
+    def toggle_history_panel(self) -> None:
+        """Show or hide the expanded history panel without leaving expanded."""
+        self.set_history_panel_visible(not self._history_panel_visible)
+
+    def set_history_panel_visible(self, visible: bool) -> None:
+        """Persist one history-panel visibility choice and apply it live."""
+        self._history_panel_visible = bool(visible)
+        self._settings.setValue(_HISTORY_PANEL_VISIBLE_KEY, self._history_panel_visible)
+        self._apply_presentation()
 
     def bind_conversation(self, conversation_id: str) -> None:
         """Rebind the one renderer to durable state without runtime traffic."""
@@ -404,10 +429,19 @@ class CopilotWindow(QuickCopilotWindow):
     def _apply_presentation(self) -> None:
         expanded = self._presentation is CopilotPresentation.EXPANDED
         self.setProperty("presentation", self._presentation.value)
-        self.expand_button.setText("History")
-        self.expand_button.setToolTip(
-            "Show history palette" if expanded else "Show history"
-        )
+        self.expand_button.setText("Chat" if expanded else "History")
+        self.expand_button.setToolTip("Hide history" if expanded else "Show history")
+        self.history_toggle_button.setVisible(expanded)
+        if expanded:
+            self.history_panel.setVisible(self._history_panel_visible)
+            self.history_toggle_button.setText(
+                "Hide history" if self._history_panel_visible else "Show history"
+            )
+            self.history_toggle_button.setToolTip(
+                "Hide chat history" if self._history_panel_visible else "Show chat history"
+            )
+        else:
+            self.history_panel.setVisible(False)
         self.new_chat_button.setVisible(not expanded)
         self._apply_header_density()
         if expanded and self._history_palette_open:

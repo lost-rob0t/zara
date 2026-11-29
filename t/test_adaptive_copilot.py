@@ -309,3 +309,62 @@ def test_expanded_history_is_a_summoned_palette_overlay(tmp_path):
         assert window.history_panel.isHidden()
     finally:
         dispose(window)
+
+
+def test_history_panel_toggle_hides_and_restores_from_header(tmp_path):
+    settings = QSettings(str(tmp_path / "toggle.ini"), QSettings.Format.IniFormat)
+    qt_app, _, _, window = make_window(tmp_path, settings=settings)
+    try:
+        window.set_presentation(CopilotPresentation.EXPANDED)
+        window.show()
+        qt_app.processEvents()
+
+        assert window.history_panel.isVisibleTo(window)
+        assert window.history_toggle_button.isVisibleTo(window)
+        assert window.history_toggle_button.text() == "Hide history"
+
+        window.history_toggle_button.click()
+        qt_app.processEvents()
+        assert not window.history_panel.isVisibleTo(window)
+        assert window.history_toggle_button.text() == "Show history"
+        assert not settings.value("desktop/copilot/history-panel-visible", True, type=bool)
+
+        window.history_toggle_button.click()
+        qt_app.processEvents()
+        assert window.history_panel.isVisibleTo(window)
+        assert window.history_toggle_button.text() == "Hide history"
+    finally:
+        dispose(window)
+
+
+def test_hidden_history_panel_is_restored_hidden_in_next_expanded_window(tmp_path):
+    settings = QSettings(str(tmp_path / "persist.ini"), QSettings.Format.IniFormat)
+    qt_app, _, _, window = make_window(tmp_path, settings=settings)
+    try:
+        window.set_presentation(CopilotPresentation.EXPANDED)
+        window.history_toggle_button.click()
+    finally:
+        dispose(window)
+
+    qt_app, _, _, window = make_window(tmp_path, settings=settings)
+    try:
+        window.set_presentation(CopilotPresentation.EXPANDED)
+        window.show()
+        qt_app.processEvents()
+        assert not window.history_panel.isVisibleTo(window)
+        assert window.history_toggle_button.text() == "Show history"
+        assert window.message_scroll.isVisibleTo(window)
+    finally:
+        dispose(window)
+
+
+def test_history_toggle_is_hidden_in_compact_presentation(tmp_path):
+    qt_app, _, _, window = make_window(tmp_path)
+    try:
+        assert window.presentation is CopilotPresentation.COMPACT
+        assert not window.history_toggle_button.isVisibleTo(window)
+        window.set_presentation(CopilotPresentation.EXPANDED)
+        qt_app.processEvents()
+        assert window.history_toggle_button.isVisibleTo(window)
+    finally:
+        dispose(window)
