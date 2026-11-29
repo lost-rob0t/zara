@@ -3,7 +3,10 @@ set -euo pipefail
 
 python -m compileall -q zara scripts
 python -c 'import zara.wake; import zara.desktop.app; assert callable(zara.desktop.app.main)'
-python -m zara --help | grep -q -- "--desktop"
+# Capture before grepping: with pipefail, `grep -q` exiting early SIGPIPEs
+# the python producer and fails the pipeline on long --help output.
+zara_help="$(python -m zara --help 2>&1)"
+grep -q -- "--desktop" <<<"$zara_help"
 
 # This script runs inside `nix develop`, so these assertions cover the actual
 # development surface rather than a host-global install.
