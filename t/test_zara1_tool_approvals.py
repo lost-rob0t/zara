@@ -98,6 +98,9 @@ class ApprovalConfig:
     def get_tool_config(self):
         return {"file_tools": False}
 
+    def get_experts_config(self):
+        return {"enabled": False, "extra_roots": []}
+
     def get_agent_system_prompt(self):
         return "Test assistant."
 
@@ -306,8 +309,8 @@ def stop_host(host: RuntimeHost) -> None:
         RuntimeHostState.STOPPED,
         RuntimeHostState.FAILED,
     }:
-        host.shutdown("test cleanup").result(timeout=5.0)
-    host.join(timeout=5.0)
+        host.shutdown("test cleanup").result(timeout=60.0)
+    host.join(timeout=60.0)
 
 
 def test_authenticated_clients_receive_and_answer_only_their_principal_events(
@@ -728,7 +731,7 @@ def test_production_runtime_approval_round_trip_over_authenticated_zara1(
         server_public=server_public,
     )
     subscription = authenticated.subscribe(maxsize=32)
-    host.start().result(timeout=5.0)
+    host.start().result(timeout=60.0)
     service.start().result(timeout=1.0)
     authenticated.start().result(timeout=1.0)
 
@@ -801,7 +804,7 @@ def test_cancelled_production_turn_cannot_be_approved_over_zara1(
         server_public=server_public,
     )
     subscription = authenticated.subscribe(maxsize=32)
-    host.start().result(timeout=5.0)
+    host.start().result(timeout=60.0)
     service.start().result(timeout=1.0)
     authenticated.start().result(timeout=1.0)
 

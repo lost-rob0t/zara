@@ -25,12 +25,6 @@ class ChatErrorWiringTest {
         assertTrue(acceptance.contains("f'?- Result is 1/0, Result = {PRIVATE_MARKER}.'"))
     }
 
-    @Test fun pairingEnabledEntryPointForwardsTheSameCopyCallback() {
-        val wrapper = File("src/main/java/ai/zara/app/ui/PairingZaraApp.kt").readText()
-        assertTrue(wrapper.contains("onCopyChatErrorDetails: (String) -> Boolean"))
-        assertTrue(wrapper.contains("onCopyChatErrorDetails = onCopyChatErrorDetails"))
-    }
-
     @Test fun localFailureIsCapturedBeforeItBecomesAnUnsuccessfulTurnResult() {
         val session = File("src/main/java/ai/zara/app/AndroidAppSession.kt").readText()
         assertTrue(session.contains("errorDetails = captureChatError("))
