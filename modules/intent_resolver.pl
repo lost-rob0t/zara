@@ -36,6 +36,10 @@ resolve(Raw, State, Intent, Args) :-
       todo_search(Core0, SearchArgs)
     -> Intent = python(search_todos),
        Args = SearchArgs
+    ; kb_intents:coding_intents_enabled,
+      coding_sessions_phrase(Core0)
+    -> Intent = python(list_code_sessions),
+       Args = []
     ; canonicalize_tokens(Toks0, Toks),
       resolve_canonical(Toks, Intent, Args)
     ),
@@ -53,6 +57,12 @@ todo_search([Word|Rest], Rest) :-
     member(TodoWord, Rest),
     memberchk(TodoWord, [todo, todos, task, tasks]),
     !.
+
+coding_sessions_phrase(Tokens) :-
+    append(_, [code, sessions], Tokens),
+    !.
+coding_sessions_phrase(Tokens) :-
+    append(_, [coding, sessions], Tokens).
 
 resolve_canonical(Toks, Intent, Args) :-
     missing_slots(Toks, PendingIntent, Slots),
@@ -122,11 +132,48 @@ canonicalize_tokens(Toks0, Toks) :-
 
 try_exact([Word|Rest], Intent, Args) :-
     ( kb_intents:verb_intent(Word, Intent, Arity) ->
-        ( Arity = rest, member(Word, [why, what, how, when, where, who]) ->
-            Args = [Word|Rest]
-        ; extract_args(Arity, Rest, Intent, Args)
+        ( todo_skill_gate(Intent, Word, Rest) ->
+            ( Arity = rest, member(Word, [why, what, how, when, where, who]) ->
+                Args = [Word|Rest]
+            ; extract_args(Arity, Rest, Intent, Args)
+            )
+        ; fail
         )
     ; fail ).
+
+%% ============================================================
+%% TODO SKILL GATING
+%%
+%% Generic verbs whose KB mapping lands on a todo skill must not claim
+%% turns that are not about todos (issue #363). The gate succeeds only
+%% for allowed combinations; gated combinations with an unmatched
+%% remainder fail the whole deterministic resolution so the turn falls
+%% through to the conversational agent. Capture-style verbs (schedule,
+%% plan, note, remind, task, add) keep payload semantics and stay
+%% ungated.
+%% ============================================================
+
+ambiguous_todo_verb(show).
+ambiguous_todo_verb(list).
+ambiguous_todo_verb(set).
+ambiguous_todo_verb(edit).
+ambiguous_todo_verb(update).
+ambiguous_todo_verb(export).
+
+ambiguous_todo_skill(list_todos).
+ambiguous_todo_skill(schedule_todo).
+ambiguous_todo_skill(edit_todo).
+ambiguous_todo_skill(export_todos).
+
+todo_skill_gate(python(Skill), Word, Rest) :-
+    ambiguous_todo_verb(Word),
+    ambiguous_todo_skill(Skill),
+    !,
+    ( Rest == []
+    ; member(Tok, Rest),
+      kb_intents:todo_object_word(Tok)
+    ).
+todo_skill_gate(_, _, _).
 
 %% ============================================================
 %% VERB SELECTION

@@ -4,6 +4,7 @@ import ai.zara.app.BuildConfig
 import ai.zara.app.conversations.ConversationRecord
 import ai.zara.app.conversations.ConversationState
 import ai.zara.app.conversations.ConversationStatus
+import ai.zara.app.conversations.TurnActivityBlock
 import ai.zara.app.localai.LocalTtsState
 import ai.zara.app.localai.LocalTtsPhase
 import ai.zara.app.localai.LocalAiState
@@ -31,11 +32,51 @@ import ai.zara.app.update.UpdatePhase
 import ai.zara.app.update.UpdateChannel
 import ai.zara.app.update.UpdateState
 import ai.zara.app.voice.ManualVoiceState
+import ai.zara.app.voice.VoiceLoopState
+import ai.zara.app.voice.VoiceRendererRegistry
 import ai.zara.app.voice.VoiceStreamState
+import ai.zara.ui.icon.AutoRenewIcon
+import ai.zara.ui.icon.BoltIcon
+import ai.zara.ui.icon.ChatBubbleIcon
+import ai.zara.ui.icon.CheckCircleIcon
+import ai.zara.ui.icon.ClockIcon
+import ai.zara.ui.icon.CloseIcon
+import ai.zara.ui.icon.CodeIcon
+import ai.zara.ui.icon.ContrastIcon
+import ai.zara.ui.icon.ExpandLessIcon
+import ai.zara.ui.icon.ExpandMoreIcon
+import ai.zara.ui.icon.FolderIcon
+import ai.zara.ui.icon.HeartIcon
+import ai.zara.ui.icon.InfoIcon
+import ai.zara.ui.icon.MenuIcon
+import ai.zara.ui.icon.MicIcon
+import ai.zara.ui.icon.MicOffIcon
+import ai.zara.ui.icon.MoreVertIcon
+import ai.zara.ui.icon.PauseCircleIcon
+import ai.zara.ui.icon.PluginIcon
+import ai.zara.ui.icon.RefreshIcon
+import ai.zara.ui.icon.SendIcon
+import ai.zara.ui.icon.SettingsIcon
+import ai.zara.ui.icon.StopIcon
+import ai.zara.ui.icon.SwapIcon
+import ai.zara.ui.icon.TerminalIcon
+import ai.zara.ui.icon.ThoughtIcon
+import ai.zara.ui.icon.VoiceModeIcon
+import ai.zara.ui.icon.VoiceOrbIcon
+import ai.zara.ui.icon.WaveformIcon
+import ai.zara.ui.voice.OrbState
+import ai.zara.ui.voice.VoiceOrb
 import ai.zara.ui.theme.ZaraSemanticTokens
 import ai.zara.ui.theme.ZaraTheme
 import ai.zara.ui.theme.themeTokens
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -60,6 +101,8 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -70,6 +113,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -87,6 +132,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -98,8 +144,10 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -133,6 +181,30 @@ enum class AppSurface(val label: String, val glyph: String, val gatedIssue: Stri
     About("About", "ⓘ"),
 }
 
+internal fun AppMenu.icon(): ImageVector = when (this) {
+    AppMenu.Chat -> ChatBubbleIcon
+    AppMenu.Workspace -> CodeIcon
+    AppMenu.Settings -> SettingsIcon
+}
+
+internal fun AppRoute.icon(): ImageVector = when (this) {
+    AppRoute.Chat -> ChatBubbleIcon
+    AppRoute.Voice -> VoiceOrbIcon
+    AppRoute.Logic -> CodeIcon
+    AppRoute.Health -> HeartIcon
+    AppRoute.Projects -> FolderIcon
+    AppRoute.Scheduled -> ClockIcon
+    AppRoute.Settings -> SettingsIcon
+    AppRoute.Runtime -> BoltIcon
+    AppRoute.Connection -> SwapIcon
+    AppRoute.Permissions -> CheckCircleIcon
+    AppRoute.Appearance -> ContrastIcon
+    AppRoute.Plugins -> PluginIcon
+    AppRoute.Updates -> RefreshIcon
+    AppRoute.Diagnostics -> TerminalIcon
+    AppRoute.About -> InfoIcon
+}
+
 val LocalZaraTokens = staticCompositionLocalOf {
     themeTokens(ZaraTheme.Outrun, systemDark = true, reducedGlow = false)
 }
@@ -163,10 +235,21 @@ fun ZaraApp(
     operationBusy: Boolean,
     microphonePermissionGranted: Boolean,
     voiceState: ManualVoiceState,
-    localVoiceActive: Boolean,
-    localVoiceStatus: String?,
     voiceStreamState: VoiceStreamState?,
     voiceStreamFailure: String?,
+    voiceLoopState: VoiceLoopState,
+    voiceLoopTranscript: String?,
+    voiceLoopError: String?,
+    voiceLoopHandsFree: Boolean,
+    dictating: Boolean,
+    dictationDraft: String?,
+    voiceRendererId: String,
+    onQueryVoiceRenderer: () -> Unit,
+    symbolicMode: Boolean,
+    onToggleSymbolicMode: () -> Unit,
+    onToggleVoiceHandsFree: (Boolean) -> Unit,
+    onVoiceOrbTap: () -> Unit,
+    onMicToggle: (() -> Unit)?,
     selectedTheme: ZaraTheme,
     localServerState: LocalServerState,
     prologSources: List<PrologSource>,
@@ -198,11 +281,13 @@ fun ZaraApp(
     onPinServer: (String) -> Unit,
     onReplaceServerPin: (String) -> Unit,
     onConnect: (String) -> Unit,
+    onScanPairingQr: () -> Unit,
     onNewConversation: () -> Unit,
     onSelectConversation: (String) -> Unit,
     onToggleConversationPinned: (String, Boolean) -> Unit,
     onRenameConversation: (String, String) -> Unit,
     onMoveConversationToProject: (String, String?) -> Unit,
+    onOpenProjectChat: (String, String?) -> Unit,
     onSendText: (String, ConversationRecord, ProjectContext?) -> Unit,
     onRetryTurn: (String) -> Unit,
     onReconnectRemote: () -> Unit,
@@ -258,7 +343,9 @@ fun ZaraApp(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val systemDark = isSystemInDarkTheme()
-    val tokens = themeTokens(selectedTheme, systemDark, reducedGlow = false)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val reducedGlow = remember(context) { ReducedMotion.isReduced(context) }
+    val tokens = themeTokens(selectedTheme, systemDark, reducedGlow = reducedGlow)
 
     BackHandler(enabled = !drawerState.isOpen && navigation.back() != null) {
         navigation.back()?.let { navigation = it }
@@ -295,6 +382,7 @@ fun ZaraApp(
                             localState = localServerState,
                             conversationState = conversationState,
                             projects = projectState.projects,
+                            selectedProjectId = projectState.selectedProjectId,
                             onSelect = { destination ->
                                 navigation = navigation.selectMenu(destination)
                                 scope.launch { drawerState.close() }
@@ -312,6 +400,15 @@ fun ZaraApp(
                             onTogglePinned = onToggleConversationPinned,
                             onRenameConversation = onRenameConversation,
                             onMoveConversationToProject = onMoveConversationToProject,
+                            onOpenProjectChat = { projectId, conversationId ->
+                                onOpenProjectChat(projectId, conversationId)
+                                navigation = navigation.selectRoute(AppRoute.Chat)
+                                scope.launch { drawerState.close() }
+                            },
+                            onOpenProjectsSurface = {
+                                navigation = navigation.selectRoute(AppRoute.Projects)
+                                scope.launch { drawerState.close() }
+                            },
                         )
                     },
                 ) {
@@ -371,7 +468,13 @@ fun ZaraApp(
                                                     onReconnectRemote = onReconnectRemote,
                                                     onOpenDiagnostics = onOpenDiagnostics,
                                                     onCopyChatErrorDetails = onCopyChatErrorDetails,
-                                                onCancelTextReply = onCancelTextReply,
+                                                    onCancelTextReply = onCancelTextReply,
+                                                    onVoiceMode = { navigation = navigation.selectRoute(AppRoute.Voice) },
+                                                    symbolicMode = symbolicMode,
+                                                    onToggleSymbolicMode = onToggleSymbolicMode,
+                                                    dictating = dictating,
+                                                    onMicToggle = onMicToggle,
+                                                    dictationDraft = dictationDraft,
                                                     padding = padding,
                                                 )
                                             }
@@ -405,9 +508,6 @@ fun ZaraApp(
                                             AppSurface.Voice -> VoiceSurface(
                                                 state = runtimeState,
                                                 microphonePermissionGranted = microphonePermissionGranted,
-                                                voiceState = voiceState,
-                                                localVoiceActive = localVoiceActive,
-                                                localVoiceStatus = localVoiceStatus,
                                                 runtimeMode = runtimeMode,
                                                 localServerReady = localServerState.phase == LocalServerPhase.READY,
                                                 cloudModelReady = cloudModelState.config.enabled && cloudModelState.apiKeyConfigured,
@@ -415,10 +515,18 @@ fun ZaraApp(
                                                 voiceStreamFailure = voiceStreamFailure,
                                                 operationError = operationError,
                                                 operationBusy = operationBusy,
+                                                voiceLoopState = voiceLoopState,
+                                                loopTranscript = voiceLoopTranscript,
+                                                loopError = voiceLoopError,
+                                                handsFree = voiceLoopHandsFree,
+                                                voiceRendererId = voiceRendererId,
+                                                onQueryVoiceRenderer = onQueryVoiceRenderer,
                                                 onRequestMicrophonePermission = onRequestMicrophonePermission,
                                                 onStartVoice = onStartVoice,
                                                 onStopVoice = onStopVoice,
                                                 onCancelVoice = onCancelVoice,
+                                                onOrbTap = onVoiceOrbTap,
+                                                onToggleHandsFree = onToggleVoiceHandsFree,
                                                 padding = padding,
                                             )
                                             AppSurface.Projects -> ProjectsSurface(
@@ -454,6 +562,7 @@ fun ZaraApp(
                                                 microphonePermissionGranted = microphonePermissionGranted,
                                                 onRequestMicrophonePermission = onRequestMicrophonePermission,
                                                 onConnect = onConnect,
+                                                onScanPairingQr = onScanPairingQr,
                                                 state = runtimeState,
                                                 localServerState = localServerState,
                                                 updateState = updateState,
@@ -548,7 +657,7 @@ private fun ZaraTopBar(
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(
+            IconButton(
                 onClick = onMenu,
                 modifier = Modifier.semantics {
                     contentDescription = "Open navigation menu"
@@ -556,7 +665,12 @@ private fun ZaraTopBar(
                 }
                     .testTag("zara.navigation.open-menu"),
             ) {
-                Text("☰", color = tokens.text, fontSize = 23.sp)
+                Icon(
+                    MenuIcon,
+                    contentDescription = null,
+                    tint = tokens.text,
+                    modifier = Modifier.size(24.dp),
+                )
             }
             Text(
                 selected.label,
@@ -565,9 +679,17 @@ private fun ZaraTopBar(
                 color = tokens.textMuted,
                 style = MaterialTheme.typography.labelLarge,
             )
-            StatusDot(if (localState.phase == LocalServerPhase.READY) tokens.success else tokens.warning)
-            Spacer(Modifier.size(6.dp))
-            StatusDot(connectionAccent(tokens, state.server))
+            Row(
+                modifier = Modifier
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = "Local runtime ${localState.phase.name.lowercase()}, " +
+                            "remote connection ${state.server::class.simpleName?.lowercase()}"
+                    },
+            ) {
+                StatusDot(if (localState.phase == LocalServerPhase.READY) tokens.success else tokens.warning)
+                Spacer(Modifier.size(6.dp))
+                StatusDot(connectionAccent(tokens, state.server))
+            }
             Spacer(Modifier.size(8.dp))
             ZaraSigil(size = 34.dp)
         }
@@ -582,12 +704,15 @@ private fun ZaraDrawer(
     localState: LocalServerState,
     conversationState: ConversationState,
     projects: List<ProjectContext>,
+    selectedProjectId: String?,
     onSelect: (AppMenu) -> Unit,
     onNewConversation: () -> Unit,
     onSelectConversation: (String) -> Unit,
     onTogglePinned: (String, Boolean) -> Unit,
     onRenameConversation: (String, String) -> Unit,
     onMoveConversationToProject: (String, String?) -> Unit,
+    onOpenProjectChat: (String, String?) -> Unit,
+    onOpenProjectsSurface: () -> Unit,
 ) {
     val tokens = LocalZaraTokens.current
     var showAllPinned by rememberSaveable { mutableStateOf(false) }
@@ -624,10 +749,10 @@ private fun ZaraDrawer(
                 NavigationDrawerItem(
                     label = { Text(menu.label) },
                     icon = {
-                        Text(
-                            menu.glyph,
-                            modifier = Modifier.clearAndSetSemantics { },
-                            fontFamily = FontFamily.Monospace,
+                        Icon(
+                            menu.icon(),
+                            contentDescription = null,
+                            modifier = Modifier.size(22.dp),
                         )
                     },
                     selected = selected == menu,
@@ -655,6 +780,31 @@ private fun ZaraDrawer(
                     color = tokens.accentCyan,
                     textAlign = TextAlign.Start,
                 )
+            }
+
+            Spacer(Modifier.size(6.dp))
+            DrawerDividerLabel("PROJECTS")
+            val projectRows = projectDrawerItems(
+                projects = projects,
+                selectedProjectId = selectedProjectId,
+                conversations = conversationState.conversations,
+            )
+            if (projectRows.isEmpty()) {
+                DrawerHistoryEmpty(
+                    "No projects yet",
+                    "Create one in Workspace ▸ Projects",
+                )
+            } else {
+                projectRows.forEach { item ->
+                    key(item.project.id) {
+                        ProjectDrawerRow(
+                            item = item,
+                            selectedConversationId = conversationState.selectedConversationId,
+                            onOpenChat = onOpenProjectChat,
+                            onSeeAll = onOpenProjectsSurface,
+                        )
+                    }
+                }
             }
 
             conversationState.loadFailure?.let { failure ->
@@ -794,6 +944,120 @@ private fun HistoryExpansionAction(
 }
 
 @Composable
+private fun ProjectDrawerRow(
+    item: ProjectDrawerItem,
+    selectedConversationId: String?,
+    onOpenChat: (String, String?) -> Unit,
+    onSeeAll: () -> Unit,
+) {
+    val tokens = LocalZaraTokens.current
+    var expanded by rememberSaveable(item.project.id) { mutableStateOf(item.active) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(if (item.active) tokens.ambientGlow else Color.Transparent)
+            .padding(vertical = 2.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    if (item.conversations.isNotEmpty()) {
+                        expanded = !expanded
+                    } else {
+                        onOpenChat(item.project.id, null)
+                    }
+                }
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .semantics {
+                    contentDescription = if (expanded) "Collapse project ${item.project.name}" else "Expand project ${item.project.name}"
+                }
+                .testTag("zara.drawer.project.${item.project.id}"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                FolderIcon,
+                contentDescription = null,
+                tint = if (item.active) tokens.accentCyan else tokens.textMuted,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                item.project.name,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 10.dp),
+                color = if (item.active) tokens.text else tokens.textMuted,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+            )
+            if (item.conversations.isNotEmpty()) {
+                Icon(
+                    if (expanded) ExpandLessIcon else ExpandMoreIcon,
+                    contentDescription = null,
+                    tint = tokens.textMuted,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        if (expanded) {
+            item.conversations.forEach { conversation ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenChat(item.project.id, conversation.id) }
+                        .padding(start = 34.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
+                        .semantics {
+                            contentDescription = "Open project chat ${conversation.title}"
+                        }
+                        .testTag("zara.drawer.project-chat.${conversation.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        ChatBubbleIcon,
+                        contentDescription = null,
+                        tint = tokens.textMuted,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        conversation.title,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 8.dp),
+                        color = if (conversation.id == selectedConversationId) tokens.text else tokens.textMuted,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                    )
+                    StatusDot(
+                        when (conversation.status) {
+                            ConversationStatus.Running -> tokens.accentCyan
+                            ConversationStatus.Success -> tokens.success
+                            ConversationStatus.Failed, ConversationStatus.Interrupted -> tokens.error
+                            ConversationStatus.Empty -> tokens.border
+                        },
+                    )
+                }
+            }
+            TextButton(
+                onClick = onSeeAll,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp)
+                    .testTag("zara.drawer.project-see-all.${item.project.id}"),
+            ) {
+                Text(
+                    "See all in Projects",
+                    color = tokens.accentCyan,
+                    style = MaterialTheme.typography.labelMedium,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ConversationDrawerRow(
     conversation: ConversationRecord,
     selected: Boolean,
@@ -839,7 +1103,12 @@ private fun ConversationDrawerRow(
                         contentDescription = "Actions for ${conversation.title}"
                     },
                 ) {
-                    Text("⋮", color = tokens.textMuted)
+                    Icon(
+                        MoreVertIcon,
+                        contentDescription = null,
+                        tint = tokens.textMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
                 }
                 DropdownMenu(
                     expanded = menuExpanded,
@@ -975,7 +1244,13 @@ private fun ChatSurface(
     onOpenDiagnostics: () -> Unit,
     onCopyChatErrorDetails: (String) -> Boolean,
     onCancelTextReply: () -> Unit,
+    onVoiceMode: () -> Unit,
+    symbolicMode: Boolean,
+    onToggleSymbolicMode: () -> Unit,
     padding: PaddingValues,
+    dictating: Boolean = false,
+    onMicToggle: (() -> Unit)? = null,
+    dictationDraft: String? = null,
 ) {
     var input by rememberSaveable { mutableStateOf("") }
     val remoteReady = state.server is ServerConnection.Connected &&
@@ -983,6 +1258,12 @@ private fun ChatSurface(
     val localReady = localServerState.phase == LocalServerPhase.READY
     val ready = conversation != null && (remoteReady || localReady)
     val tokens = LocalZaraTokens.current
+    val items = chatListItems(conversation)
+    if (dictationDraft != null) {
+        LaunchedEffect(dictationDraft) {
+            input = dictationDraft
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -991,79 +1272,91 @@ private fun ChatSurface(
             .padding(horizontal = 16.dp),
     ) {
         project?.let { ProjectBreadcrumb(it) }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .verticalScroll(rememberScrollState()),
-        ) {
-            if (conversation == null || conversation.turns.isEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 360.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        ZaraSigil(size = 104.dp)
-                        Text(
-                            "SYMBOLIC INTELLIGENCE",
-                            modifier = Modifier.padding(top = 20.dp),
-                            color = tokens.text,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 2.sp,
-                        )
-                        Text(
-                            "ON YOUR TERMS",
-                            modifier = Modifier.padding(top = 5.dp),
-                            color = tokens.textMuted,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            letterSpacing = 3.sp,
-                        )
-                        Row(
-                            modifier = Modifier.padding(top = 18.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            StatusPill(enrollmentLabel(state.enrollment))
-                            StatusPill(connectionLabel(state.server))
-                        }
-                    }
-                }
-            } else {
-                Spacer(Modifier.size(18.dp))
-                conversation.turns.forEachIndexed { index, turn ->
-                    UserMessage(turn.userText)
-                    Spacer(Modifier.size(12.dp))
-                    val lastFailedTurn = turn.success == false &&
-                        index == conversation.turns.lastIndex &&
-                        conversation.status == ConversationStatus.Failed
-                    when {
-                        lastFailedTurn && turnFailure != null ->
-                            TurnFailureCard(
-                                failure = turnFailure,
-                                userText = turn.userText,
-                                onRetry = onRetryTurn,
-                                onReconnect = onReconnectRemote,
-                                onOpenDiagnostics = onOpenDiagnostics,
-                            )
-                        turn.assistantText != null ->
-                            AssistantMessage(turn.assistantText, turn.success != false)
-                        conversation.status == ConversationStatus.Running &&
-                            index == conversation.turns.lastIndex ->
-                            AssistantPendingMessage()
-                    }
-                    if (turn.success == false) {
-                        ChatErrorDetailsAction(turn.errorDetails, onCopyChatErrorDetails)
-                    }
-                    if (index != conversation.turns.lastIndex) {
-                        Spacer(Modifier.size(18.dp))
+        if (items.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    ZaraSigil(size = 104.dp)
+                    Text(
+                        "SYMBOLIC INTELLIGENCE",
+                        modifier = Modifier.padding(top = 20.dp),
+                        color = tokens.text,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 2.sp,
+                    )
+                    Text(
+                        "ON YOUR TERMS",
+                        modifier = Modifier.padding(top = 5.dp),
+                        color = tokens.textMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                        letterSpacing = 3.sp,
+                    )
+                    Row(
+                        modifier = Modifier.padding(top = 18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        StatusPill(enrollmentLabel(state.enrollment))
+                        StatusPill(connectionLabel(state.server))
                     }
                 }
             }
-        }
-
-        if (operationBusy && runtimeMode == RuntimeMode.Remote && state.server !is ServerConnection.Connected) {
-            SecondaryAction("Stop reply", true, onCancelTextReply)
+        } else {
+            val turns = checkNotNull(conversation).turns
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                reverseLayout = true,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                items(
+                    items = items.asReversed(),
+                    key = { it.key },
+                    contentType = { it::class },
+                ) { item ->
+                    when (item) {
+                        is ChatListItem.Turn -> {
+                            val turn = turns[item.turnIndex]
+                            UserMessage(turn.userText)
+                            when {
+                                item.showFailure && turnFailure != null ->
+                                    TurnFailureCard(
+                                        failure = turnFailure,
+                                        userText = turn.userText,
+                                        onRetry = onRetryTurn,
+                                        onReconnect = onReconnectRemote,
+                                        onOpenDiagnostics = onOpenDiagnostics,
+                                    )
+                                turn.assistantText != null ->
+                                    AssistantMessage(
+                                        text = turn.assistantText,
+                                        success = turn.success != false,
+                                        activity = turn.activity,
+                                        running = turn.success == null,
+                                    )
+                                turn.success == null -> Unit
+                            }
+                            if (turn.success == false) {
+                                ChatErrorDetailsAction(turn.errorDetails, onCopyChatErrorDetails)
+                            }
+                        }
+                        is ChatListItem.Typing -> {
+                            val turn = turns[item.turnIndex]
+                            if (turn.assistantText == null) {
+                                AssistantPendingMessage()
+                            } else {
+                                TypingIndicator()
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         CompactComposer(
@@ -1071,6 +1364,9 @@ private fun ChatSurface(
             onValueChange = { input = it },
             ready = ready,
             operationBusy = operationBusy,
+            symbolicMode = symbolicMode,
+            onToggleSymbolicMode = onToggleSymbolicMode,
+            onVoiceMode = onVoiceMode,
             onSend = {
                 val message = input.trim()
                 if (message.isNotEmpty() && conversation != null) {
@@ -1078,6 +1374,9 @@ private fun ChatSurface(
                     onSendText(message, conversation, project)
                 }
             },
+            onCancelReply = onCancelTextReply,
+            dictating = dictating,
+            onMicToggle = onMicToggle,
         )
         Text(
             chatFooter(
@@ -1093,6 +1392,29 @@ private fun ChatSurface(
             letterSpacing = 1.6.sp,
         )
     }
+}
+
+@Composable
+private fun TypingIndicator() {
+    val tokens = LocalZaraTokens.current
+    val alpha = rememberInfiniteTransition(label = "typing")
+        .animateFloat(
+            initialValue = 0.2f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 650, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "typing-alpha",
+        ).value
+    Text(
+        "▍▍▍",
+        modifier = Modifier.fillMaxWidth(),
+        color = tokens.accentCyan.copy(alpha = alpha),
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.sp,
+        letterSpacing = 2.sp,
+    )
 }
 
 @Composable
@@ -1126,32 +1448,104 @@ private fun CompactComposer(
     onValueChange: (String) -> Unit,
     ready: Boolean,
     operationBusy: Boolean,
+    symbolicMode: Boolean,
+    onToggleSymbolicMode: () -> Unit,
+    onVoiceMode: () -> Unit,
+    onCancelReply: () -> Unit,
     onSend: () -> Unit,
+    dictating: Boolean = false,
+    onMicToggle: (() -> Unit)? = null,
 ) {
     val tokens = LocalZaraTokens.current
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
+    Row(
         modifier = Modifier.fillMaxWidth(),
-        enabled = ready && !operationBusy,
-        singleLine = true,
-        placeholder = {
-            Text(
-                if (ready) "Ask anything…" else "Open Settings → Connection",
-                color = tokens.textMuted,
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        IconButton(
+            onClick = onMicToggle ?: {},
+            enabled = ready && onMicToggle != null && !dictating,
+            modifier = Modifier.semantics {
+                contentDescription = when {
+                    dictating -> "Stop dictation"
+                    onMicToggle == null -> "Dictation unavailable on this device"
+                    else -> "Dictate message"
+                }
+            }.testTag("zara.composer.dictate"),
+        ) {
+            Icon(
+                if (onMicToggle == null) MicOffIcon else MicIcon,
+                contentDescription = null,
+                tint = when {
+                    dictating -> tokens.accentCyan
+                    onMicToggle == null || !ready -> tokens.textMuted.copy(alpha = 0.4f)
+                    else -> tokens.textMuted
+                },
             )
-        },
-        trailingIcon = {
-            TextButton(
-                onClick = onSend,
-                enabled = ready && value.isNotBlank() && !operationBusy,
-            ) {
-                Text(if (operationBusy) "…" else "↑", fontSize = 20.sp)
-            }
-        },
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = fieldColors(),
-    )
+        }
+        OutlinedTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.weight(1f),
+            enabled = ready && !operationBusy,
+            singleLine = true,
+            placeholder = {
+                Text(
+                    when {
+                        dictating -> "Listening…"
+                        ready -> "Ask anything…"
+                        else -> "Open Settings → Connection"
+                    },
+                    color = tokens.textMuted,
+                )
+            },
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = fieldColors(),
+        )
+        IconButton(
+            onClick = onToggleSymbolicMode,
+            enabled = ready && !operationBusy,
+            modifier = Modifier.semantics {
+                contentDescription = if (symbolicMode) {
+                    "Symbolic mode on — runs the symbolic runtime only"
+                } else {
+                    "Symbolic mode off — tap to run the symbolic runtime only"
+                }
+            }.testTag("zara.composer.tool-mode"),
+        ) {
+            Icon(
+                CodeIcon,
+                contentDescription = null,
+                tint = if (symbolicMode) tokens.accentMagenta else tokens.textMuted,
+            )
+        }
+        IconButton(
+            onClick = onVoiceMode,
+            enabled = ready,
+            modifier = Modifier.semantics {
+                contentDescription = "Open voice mode"
+            }.testTag("zara.composer.voice-mode"),
+        ) {
+            Icon(
+                VoiceModeIcon,
+                contentDescription = null,
+                tint = if (ready) tokens.accentCyan else tokens.textMuted,
+            )
+        }
+        IconButton(
+            onClick = if (operationBusy) onCancelReply else onSend,
+            enabled = if (operationBusy) true else ready && value.isNotBlank(),
+            modifier = Modifier.semantics {
+                contentDescription = if (operationBusy) "Stop reply" else "Send message"
+            }.testTag("zara.composer.send"),
+        ) {
+            Icon(
+                if (operationBusy) StopIcon else SendIcon,
+                contentDescription = null,
+                tint = if (operationBusy || (ready && value.isNotBlank())) tokens.primary else tokens.textMuted,
+            )
+        }
+    }
 }
 
 @Composable
@@ -1170,8 +1564,14 @@ private fun UserMessage(text: String) {
 }
 
 @Composable
-private fun AssistantMessage(text: String, success: Boolean) {
+private fun AssistantMessage(
+    text: String,
+    success: Boolean,
+    activity: List<TurnActivityBlock> = emptyList(),
+    running: Boolean = false,
+) {
     val tokens = LocalZaraTokens.current
+    val blocksState = remember(activity) { TurnActivityBlocksState(activity) }
     Surface(
         color = tokens.surface,
         border = BorderStroke(1.dp, if (success) tokens.border else tokens.error),
@@ -1191,6 +1591,96 @@ private fun AssistantMessage(text: String, success: Boolean) {
                 )
             }
             Text(text, modifier = Modifier.padding(top = 12.dp), color = tokens.text)
+            if (blocksState.hasActivity) {
+                ActivityBlocks(
+                    state = blocksState,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityBlocks(state: TurnActivityBlocksState, modifier: Modifier = Modifier) {
+    val tokens = LocalZaraTokens.current
+    Column(modifier = modifier.animateContentSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.small)
+                .clickable { state.toggle() }
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                ThoughtIcon,
+                contentDescription = null,
+                tint = tokens.accentMagenta,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                state.chipLabel.orEmpty(),
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 8.dp)
+                    .semantics {
+                        if (state.expanded) {
+                            contentDescription = "Collapse activity"
+                        } else {
+                            contentDescription = "Expand activity"
+                        }
+                    },                color = tokens.textMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                letterSpacing = 0.8.sp,
+            )
+            Icon(
+                if (state.expanded) ExpandLessIcon else ExpandMoreIcon,
+                contentDescription = null,
+                tint = tokens.textMuted,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        if (state.expanded) {
+            state.visibleBlocks.forEach { block ->
+                val kind = block.kind
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Icon(
+                        kind.icon(),
+                        contentDescription = null,
+                        tint = when (kind) {
+                            is TurnActivityBlock.Kind.Thought -> tokens.accentMagenta
+                            is TurnActivityBlock.Kind.Command -> when (kind.state) {
+                                TurnActivityBlock.CommandState.Succeeded -> tokens.success
+                                TurnActivityBlock.CommandState.Failed -> tokens.error
+                                TurnActivityBlock.CommandState.Cancelled -> tokens.warning
+                                else -> tokens.accentCyan
+                            }
+                        },
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Text(
+                        kind.label(),
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .semantics {
+                                val command = kind as? TurnActivityBlock.Kind.Command
+                                if (command != null) {
+                                    contentDescription = "Command ${command.toolName} ${command.state.name.lowercase()}"
+                                }
+                            },
+                        color = if (kind is TurnActivityBlock.Kind.Thought) tokens.textMuted else tokens.text,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
         }
     }
 }
@@ -1218,9 +1708,6 @@ private fun ChatErrorDetailsAction(details: String?, onCopy: (String) -> Boolean
 private fun VoiceSurface(
     state: RuntimeState,
     microphonePermissionGranted: Boolean,
-    voiceState: ManualVoiceState,
-    localVoiceActive: Boolean,
-    localVoiceStatus: String?,
     runtimeMode: RuntimeMode,
     localServerReady: Boolean,
     cloudModelReady: Boolean,
@@ -1228,65 +1715,151 @@ private fun VoiceSurface(
     voiceStreamFailure: String?,
     operationError: String?,
     operationBusy: Boolean,
+    voiceLoopState: VoiceLoopState,
+    loopTranscript: String?,
+    loopError: String?,
+    handsFree: Boolean,
+    voiceRendererId: String,
+    onQueryVoiceRenderer: () -> Unit,
     onRequestMicrophonePermission: () -> Unit,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
     onCancelVoice: () -> Unit,
+    onOrbTap: () -> Unit,
+    onToggleHandsFree: (Boolean) -> Unit,
     padding: PaddingValues,
 ) {
-    val capturing = localVoiceActive || voiceState is ManualVoiceState.Capturing
     val tokens = LocalZaraTokens.current
-    ScreenBody(padding) {
-        ScreenTitle("Voice", "Local-first capture and playback")
-        SectionCard("RUNTIME") {
-            KeyValueRow("mode", runtimeMode.name.lowercase())
-            KeyValueRow("connection", connectionLabel(state.server))
-            KeyValueRow("microphone", if (capturing) "capturing" else "idle")
-            KeyValueRow("permission", if (microphonePermissionGranted) "granted" else "required")
-            localVoiceStatus?.let { KeyValueRow("voice", it) }
-        }
-        voiceStreamState?.let { stream ->
-            SectionCard("STREAM") {
-                if (stream.transcriptStreamId != null) {
-                    Text(
-                        stream.transcriptText,
-                        color = tokens.text,
-                        style = MaterialTheme.typography.bodyLarge,
+    val voiceRenderer = VoiceRendererRegistry.resolve(voiceRendererId)
+    val loopReady = canStartManualVoice(
+        state = state,
+        microphonePermissionGranted = microphonePermissionGranted,
+        mode = runtimeMode,
+        localServerReady = localServerReady,
+        cloudModelReady = cloudModelReady,
+    )
+    val orbActive = voiceLoopState != VoiceLoopState.Idle && voiceLoopState != VoiceLoopState.Error
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { onQueryVoiceRenderer() }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(padding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clickable(enabled = !operationBusy && (loopReady || orbActive)) { onOrbTap() }
+                    .testTag("zara.voice.orb"),
+                contentAlignment = Alignment.Center,
+            ) {
+                voiceRenderer.Render(
+                    state = voiceLoopState.toOrbState(),
+                    tokens = tokens,
+                    reducedGlow = false,
+                )
+                Icon(
+                    when {
+                        voiceLoopState == VoiceLoopState.Listening -> StopIcon
+                        orbActive -> WaveformIcon
+                        else -> MicIcon
+                    },
+                    contentDescription = null,
+                    tint = tokens.text,
+                    modifier = Modifier.size(46.dp),
+                )
+            }
+            Text(
+                voiceLoopState.name.lowercase(),
+                modifier = Modifier.padding(top = 18.dp),
+                color = tokens.accentCyan,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 12.sp,
+                letterSpacing = 3.sp,
+            )
+            Text(
+                loopTranscript?.takeIf { it.isNotBlank() } ?: "tap the orb and speak",
+                modifier = Modifier
+                    .padding(top = 10.dp)
+                    .fillMaxWidth(),
+                color = if (loopTranscript?.isNotBlank() == true) tokens.text else tokens.textMuted,
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = 4,
+            )
+            Row(
+                modifier = Modifier.padding(top = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                IconButton(
+                    onClick = { onToggleHandsFree(!handsFree) },
+                    modifier = Modifier
+                        .semantics { contentDescription = if (handsFree) "Hands-free loop on" else "Hands-free loop off" }
+                        .testTag("zara.voice.hands-free"),
+                ) {
+                    Icon(
+                        if (handsFree) AutoRenewIcon else PauseCircleIcon,
+                        contentDescription = null,
+                        tint = if (handsFree) tokens.accentCyan else tokens.textMuted,
                     )
                 }
-                KeyValueRow("speaker", stream.audio?.let { "${it.sampleRate} Hz mono" } ?: "idle")
+                IconButton(
+                    onClick = onCancelVoice,
+                    enabled = orbActive,
+                    modifier = Modifier.semantics { contentDescription = "Cancel voice session" },
+                ) {
+                    Icon(CloseIcon, contentDescription = null, tint = tokens.textMuted)
+                }
+                IconButton(
+                    onClick = onStopVoice,
+                    enabled = voiceLoopState == VoiceLoopState.Listening,
+                    modifier = Modifier.semantics { contentDescription = "Stop and send" },
+                ) {
+                    Icon(StopIcon, contentDescription = null, tint = tokens.primary)
+                }
+            }
+            when {
+                !microphonePermissionGranted -> {
+                    Spacer(Modifier.size(10.dp))
+                    PrimaryAction("Grant microphone permission", !operationBusy, onRequestMicrophonePermission)
+                }
+                !loopReady && !orbActive -> {
+                    Spacer(Modifier.size(10.dp))
+                    MutedNotice(
+                        "Voice needs a ready local symbolic runtime, an authenticated Zara server, " +
+                            "or an enabled Remote model provider for the selected mode.",
+                    )
+                }
+            }
+            loopError?.let {
+                Spacer(Modifier.size(10.dp))
+                ErrorBanner(it)
+            }
+            voiceStreamFailure?.let {
+                Spacer(Modifier.size(10.dp))
+                ErrorBanner(it)
+            }
+            operationError?.let {
+                Spacer(Modifier.size(10.dp))
+                ErrorBanner(it)
             }
         }
-        voiceStreamFailure?.let { ErrorBanner(it) }
-        when {
-            !microphonePermissionGranted -> PrimaryAction(
-                "Grant microphone permission",
-                !operationBusy && !capturing,
-                onRequestMicrophonePermission,
-            )
-            !canStartManualVoice(
-                state = state,
-                microphonePermissionGranted = microphonePermissionGranted,
-                mode = runtimeMode,
-                localServerReady = localServerReady,
-                cloudModelReady = cloudModelReady,
-            ) && !capturing ->
-                MutedNotice("Voice needs a ready local symbolic runtime, an authenticated Zara server, or an enabled Remote model provider for the selected mode.")
-            capturing -> {
-                PrimaryAction("Stop & send", !operationBusy, onStopVoice)
-                SecondaryAction("Cancel", !operationBusy, onCancelVoice)
-            }
-            else -> PrimaryAction("Start talking", !operationBusy, onStartVoice)
-        }
-        operationError?.let { ErrorBanner(it) }
     }
 }
+
+private fun VoiceLoopState.toOrbState(): OrbState = OrbState.valueOf(name)
 
 @Composable
 private fun ConnectionControls(
     state: RuntimeState,
     operationBusy: Boolean,
     onConnect: (String) -> Unit,
+    onScanPairingQr: () -> Unit = {},
 ) {
     var endpoint by rememberSaveable {
         mutableStateOf(state.configuredProfile?.endpoint.orEmpty())
@@ -1317,6 +1890,7 @@ private fun ConnectionControls(
                 !operationBusy,
             onClick = { onConnect(endpoint) },
         )
+        SecondaryAction("Scan pairing QR", !operationBusy, onScanPairingQr)
     }
 }
 
@@ -1326,6 +1900,7 @@ private fun SettingsSurface(
     microphonePermissionGranted: Boolean,
     onRequestMicrophonePermission: () -> Unit,
     onConnect: (String) -> Unit,
+    onScanPairingQr: () -> Unit = {},
     state: RuntimeState,
     localServerState: LocalServerState,
     updateState: UpdateState,
@@ -1603,7 +2178,7 @@ private fun SettingsSurface(
                         KeyValueRow("endpoint", it)
                     }
                 }
-                ConnectionControls(state, operationBusy, onConnect)
+                ConnectionControls(state, operationBusy, onConnect, onScanPairingQr)
             }
             AppRoute.Updates -> {
                 SectionCard("SELF UPDATE") {

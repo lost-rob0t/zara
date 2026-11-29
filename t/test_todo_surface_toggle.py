@@ -22,6 +22,9 @@ class FakeConfig:
     def get_tool_config(self):
         return {}
 
+    def get_experts_config(self):
+        return {"enabled": False, "extra_roots": []}
+
 
 class FakeProlog:
     def __init__(self):
@@ -60,7 +63,10 @@ def test_tool_registry_disables_todo_tools_and_prolog_intents():
             registry.load_builtin_tools()
 
         assert registry.list_tools() == ["calculator"]
-        assert prolog.goals == ["kb_intents:set_todo_intents_enabled(false)"]
+        assert prolog.goals == [
+            "kb_intents:set_todo_intents_enabled(false)",
+            "kb_intents:set_coding_intents_enabled(false)",
+        ]
         assert TODO_SKILLS.isdisjoint(python_skills.list_skills())
 
         registry.register_tool(SimpleNamespace(name="add_todo"))
@@ -79,7 +85,10 @@ def test_tool_registry_keeps_default_todo_behavior_enabled():
         ):
             registry.load_builtin_tools()
         assert set(registry.list_tools()) == {"calculator", "add_todo", "list_todos"}
-        assert prolog.goals == ["kb_intents:set_todo_intents_enabled(true)"]
+        assert prolog.goals == [
+            "kb_intents:set_todo_intents_enabled(true)",
+            "kb_intents:set_coding_intents_enabled(false)",
+        ]
         assert TODO_SKILLS.issubset(set(python_skills.list_skills()))
     finally:
         python_skills.set_todo_enabled(True)

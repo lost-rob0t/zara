@@ -12,8 +12,6 @@ from langchain_core.tools import BaseTool as LangChainTool
 
 from ..approval import valid_tool_name
 from ..tool_cancellation import bind_tool_cancellation_transport, original_tool
-from .file_access import FileAccessMode
-from .file_tools import FILE_WRITE_TOOL_NAMES
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +29,16 @@ TODO_TOOL_NAMES = frozenset(
         "search_todos",
         "schedule_todo",
         "export_todos",
+    }
+)
+
+CODE_SESSION_TOOL_NAMES = frozenset(
+    {
+        "code_session_start",
+        "code_session_send",
+        "code_session_read",
+        "code_session_list",
+        "code_session_stop",
     }
 )
 
@@ -60,16 +68,6 @@ class ToolRegistry:
             str(name) for name in approval_config.get("required_tools", [])
         )
         self._registered_approval_required: set[str] = set()
-        self._file_access_policy = None
-
-    def attach_file_access_policy(self, policy) -> None:
-        """Bind the single per-chat file access policy authority."""
-
-        self._file_access_policy = policy
-
-    @property
-    def file_access_policy(self):
-        return self._file_access_policy
 
     def register_tool(self, tool: LangChainTool):
         if not valid_tool_name(tool.name):
@@ -119,33 +117,26 @@ class ToolRegistry:
     def to_langchain_tools(self) -> List[LangChainTool]:
         return list(self._tools.values())
 
-    def requires_approval(
-        self, name: str, conversation_id: Optional[str] = None
-    ) -> bool:
+    def requires_approval(self, name: str) -> bool:
         if (
             name in self._configured_approval_required
             or name in self._registered_approval_required
         ):
             return True
         tool = self._tools.get(name)
-        if tool is not None and _tool_requires_approval(tool):
-            return True
-        policy = self._file_access_policy
-        if policy is not None and name in FILE_WRITE_TOOL_NAMES:
-            return policy.effective_mode(conversation_id) is FileAccessMode.ASK
-        return False
+        return tool is not None and _tool_requires_approval(tool)
 
     def invoke_composed_tool(self, name: str, request: Mapping[str, Any]) -> Any:
         """Invoke one registry-owned tool without bypassing approval policy."""
         if not isinstance(request, Mapping):
             raise TypeError("composed tool request must be a mapping")
+        tool = self.get_tool(name)
+        if tool is None:
+            raise LookupError("tool is unavailable")
         if self.requires_approval(name):
             raise PermissionError(
                 "tool requires canonical interactive approval and cannot be invoked directly"
             )
-        tool = self.get_tool(name)
-        if tool is None:
-            raise LookupError("tool is unavailable")
         return tool.invoke(dict(request))
 
     async def prepare_async(self) -> None:
@@ -183,7 +174,15 @@ class ToolRegistry:
         from pathlib import Path
 
         from .builtin_tools import get_builtin_tools
+        from .expert_tools import (
+            DEFAULT_HANDLERS,
+            build_expert_registry,
+            resolve_expert_roots,
+            workspace_identity,
+        )
         from ...python_skills import python_skills
+        from ...coding.skills import configure_manager
+        from ...coding.sessions import CodingSessionManager
 
         repo_root = Path(__file__).resolve().parents[3]
         tool_config = self.config.get_tool_config() if self.config else {}
@@ -191,6 +190,25 @@ class ToolRegistry:
         file_tool_config = None
         if self.config and tool_config.get("file_tools", False):
             file_tool_config = self.config.get_file_tool_config(repo_root)
+
+        expert_config = None
+        if self.config:
+            experts_config = self.config.get_experts_config()
+            if experts_config["enabled"]:
+                try:
+                    expert_config = {
+                        "registry": build_expert_registry(handlers=DEFAULT_HANDLERS),
+                        "roots": resolve_expert_roots(
+                            repo_root,
+                            experts_config["extra_roots"],
+                        ),
+                        "workspace": workspace_identity(repo_root),
+                    }
+                except Exception as error:
+                    logger.warning(
+                        "Expert tools disabled: canonical registry seeding failed: %r",
+                        error,
+                    )
 
         todos_enabled = todo_config.get("enabled", True)
         if not isinstance(todos_enabled, bool):
@@ -208,14 +226,43 @@ class ToolRegistry:
                 "Built-in todo tools, Python skills, and intents disabled by todo.enabled=false"
             )
 
+        coding_config = self.config.get_section("coding_agents") if self.config else {}
+        coding_enabled = coding_config.get("enabled", False)
+        if not isinstance(coding_enabled, bool):
+            raise ValueError("coding_agents.enabled must be true or false")
+
+        python_skills.set_coding_enabled(coding_enabled)
+        if self.prolog_engine is not None:
+            coding_atom = "true" if coding_enabled else "false"
+            self.prolog_engine.query_once(
+                f"kb_intents:set_coding_intents_enabled({coding_atom})"
+            )
+
+        code_session_manager = None
+        if coding_enabled:
+            code_session_manager = CodingSessionManager(
+                self.config.get_coding_agents_config()
+            )
+            configure_manager(code_session_manager)
+        elif not coding_enabled and coding_config:
+            logger.info(
+                "Coding session tools, skills, and intents disabled by "
+                "coding_agents.enabled=false"
+            )
+
         all_tools = get_builtin_tools(
             self.prolog_engine,
             memory_manager=memory_manager,
             file_tool_config=file_tool_config,
-            file_access_policy=self._file_access_policy,
+            expert_config=expert_config,
+            code_session_manager=code_session_manager,
         )
         if not todos_enabled:
             all_tools = [tool for tool in all_tools if tool.name not in TODO_TOOL_NAMES]
+        if not coding_enabled:
+            all_tools = [
+                tool for tool in all_tools if tool.name not in CODE_SESSION_TOOL_NAMES
+            ]
 
         if self.config:
             tools_to_register = [
