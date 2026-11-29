@@ -43,12 +43,10 @@ import ai.zara.ui.icon.ClockIcon
 import ai.zara.ui.icon.CloseIcon
 import ai.zara.ui.icon.CodeIcon
 import ai.zara.ui.icon.ContrastIcon
-import ai.zara.ui.icon.ErrorIcon
 import ai.zara.ui.icon.ExpandLessIcon
 import ai.zara.ui.icon.ExpandMoreIcon
 import ai.zara.ui.icon.FolderIcon
 import ai.zara.ui.icon.HeartIcon
-import ai.zara.ui.icon.HourglassIcon
 import ai.zara.ui.icon.InfoIcon
 import ai.zara.ui.icon.MenuIcon
 import ai.zara.ui.icon.MicIcon
