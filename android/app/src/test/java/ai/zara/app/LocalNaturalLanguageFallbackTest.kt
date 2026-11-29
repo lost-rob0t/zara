@@ -19,6 +19,8 @@ class LocalNaturalLanguageFallbackTest {
         val submit = source.substringAfter("fun submitText(")
             .substringBefore("private fun submitLocalText")
 
+        assertTrue(submit.contains("RuntimeMode.Symbolic -> return submitLocalText("))
+        assertTrue(submit.contains("allowModelFallback = false"))
         assertTrue(submit.contains("RuntimeMode.Local -> return submitLocalText(text, localConversationId)"))
         assertTrue(submit.contains("RuntimeMode.Auto -> return submitAutoRemoteFirst("))
         assertTrue(submit.contains("remoteConnected = remoteConnected"))
@@ -28,7 +30,7 @@ class LocalNaturalLanguageFallbackTest {
         val auto = source.substringAfter("private fun submitAutoRemoteFirst(")
             .substringBefore("private fun submitRemoteText")
         assertTrue(auto.contains("if (remoteConnected)"))
-        assertTrue(auto.contains("return submitRemoteText(text, remoteConversationId)"))
+        assertTrue(auto.contains("return submitRemoteText(text, remoteConversationId, onTurnStream)"))
         assertTrue(auto.contains("return submitLocalText(text, localConversationId)"))
     }
 
@@ -67,9 +69,16 @@ class LocalNaturalLanguageFallbackTest {
             publishIndex >= 0 && suspendIndex < publishIndex,
         )
         assertTrue(
-            "re-selecting Local must not churn the remote generation",
-            setter.contains("mode == RuntimeMode.Local && previous != RuntimeMode.Local"),
+            "strict local modes must fence remote transport",
+            setter.contains("mode in setOf(RuntimeMode.Symbolic, RuntimeMode.Local)"),
         )
+        assertTrue(
+            "switching between Symbolic and Local must not churn the remote generation",
+            setter.contains("previous !in setOf(RuntimeMode.Symbolic, RuntimeMode.Local)"),
+        )
+        assertTrue(setter.contains("cloudAi.cancelActive()"))
+        assertTrue(setter.contains("localAi.cancelGeneration()"))
+        assertTrue(setter.contains("voice.state() is ManualVoiceState.Capturing"))
     }
 
     @Test

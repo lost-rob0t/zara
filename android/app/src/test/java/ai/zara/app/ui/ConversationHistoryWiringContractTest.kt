@@ -38,10 +38,13 @@ class ConversationHistoryWiringContractTest {
     @Test fun `active chat renders every persisted turn and running state`() {
         val source = File("src/main/java/ai/zara/app/ui/ZaraApp.kt").readText()
 
-        assertTrue(source.contains("conversation.turns.forEachIndexed"))
+        assertTrue(source.contains("chatListItems(conversation)"))
+        assertTrue(source.contains("reverseLayout = true"))
         assertTrue(source.contains("UserMessage(turn.userText)"))
-        assertTrue(source.contains("AssistantMessage(turn.assistantText, turn.success == true)"))
+        assertTrue(source.contains("text = turn.assistantText,"))
+        assertTrue(source.contains("activity = turn.activity,"))
         assertTrue(source.contains("AssistantPendingMessage()"))
+        assertTrue(source.contains("TypingIndicator()"))
         assertTrue(source.contains("onSendText(message, conversation, project)"))
     }
 
@@ -50,7 +53,7 @@ class ConversationHistoryWiringContractTest {
         val host = File("src/main/java/ai/zara/app/MainActivity.kt").readText()
 
         assertTrue(session.contains("localConversationId: String = \"local-device\""))
-        assertTrue(session.contains("submitRemoteText(text, remoteConversationId)"))
+        assertTrue(session.contains("submitRemoteText(text, remoteConversationId, onTurnStream)"))
         assertTrue(host.contains("localConversationId = conversation.localConversationId"))
         assertTrue(host.contains("remoteConversationId = conversation.remoteConversationId"))
     }
@@ -66,7 +69,12 @@ class ConversationHistoryWiringContractTest {
         assertTrue(source.contains("conversationStore.moveToProject(conversationId, projectId)"))
         assertTrue(source.contains("conversationStore.beginTurn(conversationId, text)"))
         assertTrue(source.contains("conversationStore.completeTurn("))
-        assertTrue(source.contains("conversationStore.failTurn(conversationId, summary)"))
+        assertTrue(source.contains("conversationState = conversationStore.failTurn("))
+        val failedTurnWrite = source.substringAfter("private fun recordTurnFailure(").substringAfter("conversationState = conversationStore.failTurn(")
+            .substringBefore("\n                )")
+        assertTrue(failedTurnWrite.contains("conversationId, summary,"))
+        assertTrue(failedTurnWrite.contains("errorDetails = errorDetails ?: appSession.captureChatError("))
+        assertTrue(failedTurnWrite.contains("error, selected.localConversationId"))
         assertTrue(source.contains("TurnFailures.renderSummary("))
     }
 }
