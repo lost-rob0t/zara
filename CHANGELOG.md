@@ -38,6 +38,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Changed
 
+- Conversational questions are no longer hijacked into the todo screen: utterances like "show off your prolog skills", "list experts", "set up bluetooth", "edit the prolog file", or "export the report to pdf" now reach the conversational agent instead of deterministically resolving to a todo skill. Explicit todo requests ("show todos", "list tasks", "set reminder ...", "edit todo ...", "export todos ...") still resolve exactly as before.
 - The connected CLI can attach bounded UTF-8 stdin context with `--context-stdin`, using explicit authorized acquisition and cleanup through the existing daemon protocol.
 
 - Local runtime clients can explicitly acquire and revoke pasted text context through typed commands, with bounded private payloads and metadata-only receipts.
