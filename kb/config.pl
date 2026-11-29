@@ -25,9 +25,7 @@
         llm_provider/1,             % anthropic | openai | openrouter | ollama
         llm_model/1,                % model name/ID
         llm_endpoint/1,             % API endpoint URL
-
-        reply_format/1              % org (default) | markdown
-        llm_endpoint/1,             % API endpoint URL
+        reply_format/1,             % org (default) | markdown
         file_repository/2           % named absolute Git worktree path
     ]).
 
