@@ -120,6 +120,11 @@ done(actor_tool_activity, '89461839', 'ZaraTextClientActorToolActivityTest green
 done(activity_tracker_pure, '89461839', 'TurnActivityTrackerTest green (thought grouping, command transitions, bounded caps, summary forms); prolog-verify observed').
 done(store_activity_persistence, '89461839', 'ConversationStoreActivityTest green (v3 round-trip, v2 legacy load, corrupt degrade); prolog-verify observed').
 done(streaming_activity_projection, '89461839', 'StreamingActivityProjectionTest green; withStreamingReply carries live activity; MainActivity wired; prolog-verify observed').
+done(icon_system, '19c72486', 'ZaraIconsContractTest green: 39 dedicated vectors, registry parity, distinct path data; :shared-ui suite green (prolog-verify observed)').
+done(chat_virtualized_list, '19c72486', 'ChatListProjectionTest green; ChatSurface renders keyed bottom-anchored LazyColumn; ConversationHistoryWiringContractTest updated to the virtualized shape (prolog-verify observed)').
+done(streaming_typing_render, '19c72486', 'TypingIndicator + running-turn projection green; remote deltas now stream to the UI via the slice-1 turn listener (prolog-verify observed)').
+done(activity_blocks_ui, '19c72486', 'TurnActivityBlocksTest green; AssistantMessage renders collapsed chip and expandable thought/command blocks with distinct state icons (prolog-verify observed)').
+done(composer_slots, '19c72486', 'ComposerSlotsTest green: icon-only dictation/voice-mode/send-stop slots per DESIGN.md; dictation slot hidden until its slice-3 handler (prolog-verify observed)').
 
 % Query surface ----------------------------------------------------------------
 
