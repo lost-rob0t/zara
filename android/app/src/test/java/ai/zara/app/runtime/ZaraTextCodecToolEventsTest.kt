@@ -1,0 +1,101 @@
+package ai.zara.app.runtime
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class ZaraTextCodecToolEventsTest {
+
+    private fun toolJson(type: String, body: String, seq: Long = 9) =
+        "{\"body\":$body,\"conversation_id\":\"conversation-1\",\"id\":\"tool-1\",\"payload_count\":0,\"seq\":$seq,\"session_id\":\"session-1\",\"timestamp_ns\":10,\"turn_id\":\"turn-1\",\"type\":\"$type\"}"
+
+    @Test fun `tool lifecycle events decode with correlation`() {
+        val cases = listOf(
+            "tool.queued" to "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}",
+            "tool.started" to "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}",
+            "tool.waiting" to "{\"kind\":\"approval\",\"prompt\":\"Allow shell?\",\"tool_run_id\":\"run-1\",\"tool_name\":\"run_shell\"}",
+            "tool.completed" to "{\"success\":true,\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}",
+            "tool.completed" to "{\"success\":false,\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}",
+            "tool.failed" to "{\"reason\":\"timeout\",\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}",
+            "tool.cancelled" to "{\"reason\":\"user\",\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}",
+        )
+        cases.forEach { (type, body) ->
+            val message = ZaraTextCodec.decode(frames(toolJson(type, body)))
+            val event = message as TextServerMessage.ToolEvent
+            assertEquals(type, event.kind.wireType)
+            assertEquals("run-1", event.toolRunId)
+            assertEquals(
+                TextServerMessage.ToolEvent(
+                    id = "tool-1",
+                    sessionId = "session-1",
+                    conversationId = "conversation-1",
+                    turnId = "turn-1",
+                    sequence = 9,
+                    kind = event.kind,
+                    toolRunId = "run-1",
+                    toolName = event.toolName,
+                ),
+                event,
+            )
+        }
+    }
+
+    @Test fun `tool event kind carries payload fields`() {
+        val completed = ZaraTextCodec.decode(frames(toolJson("tool.completed", "{\"success\":true,\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
+            as TextServerMessage.ToolEvent
+        assertEquals(TextServerMessage.ToolEvent.Kind.Completed(success = true), completed.kind)
+
+        val failed = ZaraTextCodec.decode(frames(toolJson("tool.failed", "{\"reason\":\"timeout\",\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
+            as TextServerMessage.ToolEvent
+        assertEquals(TextServerMessage.ToolEvent.Kind.Failed(reason = "timeout"), failed.kind)
+
+        val cancelled = ZaraTextCodec.decode(frames(toolJson("tool.cancelled", "{\"reason\":\"user\",\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
+            as TextServerMessage.ToolEvent
+        assertEquals(TextServerMessage.ToolEvent.Kind.Cancelled(reason = "user"), cancelled.kind)
+
+        val waiting = ZaraTextCodec.decode(frames(toolJson("tool.waiting", "{\"kind\":\"approval\",\"prompt\":\"Allow shell?\",\"tool_run_id\":\"run-1\",\"tool_name\":\"run_shell\"}")))
+            as TextServerMessage.ToolEvent
+        assertEquals(
+            TextServerMessage.ToolEvent.Kind.WaitingForUser(kind = "approval", prompt = "Allow shell?"),
+            waiting.kind,
+        )
+
+        assertEquals(TextServerMessage.ToolEvent.Kind.Queued, (ZaraTextCodec.decode(frames(toolJson("tool.queued", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}"))) as TextServerMessage.ToolEvent).kind)
+        assertEquals(TextServerMessage.ToolEvent.Kind.Started, (ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}"))) as TextServerMessage.ToolEvent).kind)
+    }
+
+    @Test fun `tool events reject malformed envelopes and bodies`() {
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web search\"}")))
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"tool_name\":\"web_search\"}")))
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"\"}")))
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(frames(toolJson("tool.completed", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\",\"success\":\"yes\"}")))
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(frames(toolJson("tool.failed", "{\"reason\":\"boom\\u0007\",\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"${"x".repeat(129)}\"}")))
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(frames(toolJson("tool.waiting", "{\"kind\":\"other\",\"prompt\":\"x\",\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\",\"extra\":1}")))
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames("{\"body\":{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"},\"id\":\"tool-1\",\"payload_count\":0,\"session_id\":\"session-1\",\"timestamp_ns\":10,\"turn_id\":\"turn-1\",\"type\":\"tool.started\"}")
+            )
+        }
+    }
+
+    private fun frames(json: String): List<ByteArray> =
+        listOf("ZARA/1".encodeToByteArray(), json.encodeToByteArray())
+}

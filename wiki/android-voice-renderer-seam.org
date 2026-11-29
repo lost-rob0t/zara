@@ -1,0 +1,43 @@
+#+title: Zara Android voice renderer seam
+
+* What this is
+
+The voice mode surface renders through a presenter registry, not a hardcoded
+orb. The orb is the default presenter; alternate renderers register under
+their own id and are selected at runtime through Prolog config. The seam
+exists so a VRM (3D avatar) renderer can land later without touching the
+voice loop, the state machine, or the transcript plumbing.
+
+* How selection works
+
+The voice surface fires one bounded query against the local Trealla runtime:
+
+#+begin_src prolog
+?- effective(voice_renderer, Result).
+#+end_src
+
+The workspace teaches the standard pattern:
+
+#+begin_src prolog
+config(voice_renderer, orb).
+effective(Key, Result) :- config(Key, Result), !.
+#+end_src
+
+=VoiceRendererConfig= maps the first result term (either the bare atom
+=orb= or the compound =voice_renderer(orb)=) to a registered presenter id.
+Anything unknown, blank, or a runtime without the config fact falls back to
+the orb. Voice mode never fails because of renderer selection.
+
+* Extension point (VRM later)
+
+=VoiceRendererRegistry.register(id, renderer)= accepts alternate
+=VoiceRenderer= implementations. A future VRM renderer:
+
+1. loads its model through the existing local-AI service boundary,
+2. registers as =vrm= at startup after the model is verified,
+3. renders =OrbState= (idle/listening/transcribing/thinking/speaking/error)
+   with the shared semantic tokens and the reduced-glow contract,
+4. keeps the tap semantics: tap = start/stop/barge-in per the loop state.
+
+No renderer may own capture, transcripts, or the loop state machine; those
+stay in the voice runtime. Selection is data (Prolog config), not code paths.
