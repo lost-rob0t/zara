@@ -12,7 +12,8 @@ class VoiceSurfaceContractTest {
     @Test fun `voice surface is an orb first loop screen`() {
         val surface = source.substringAfter("private fun VoiceSurface(")
             .substringBefore("private fun VoiceLoopState.toOrbState")
-        assertTrue(surface.contains("VoiceOrb("))
+        assertTrue(surface.contains("VoiceRendererRegistry.resolve(voiceRendererId)"))
+        assertTrue(surface.contains("voiceRenderer.Render("))
         assertTrue(surface.contains("testTag(\"zara.voice.orb\")"))
         assertTrue(surface.contains("testTag(\"zara.voice.hands-free\")"))
         assertTrue(surface.contains("loopTranscript?.takeIf { it.isNotBlank() } ?: \"tap the orb and speak\""))

@@ -33,6 +33,7 @@ import ai.zara.app.update.UpdateChannel
 import ai.zara.app.update.UpdateState
 import ai.zara.app.voice.ManualVoiceState
 import ai.zara.app.voice.VoiceLoopState
+import ai.zara.app.voice.VoiceRendererRegistry
 import ai.zara.app.voice.VoiceStreamState
 import ai.zara.ui.icon.AutoRenewIcon
 import ai.zara.ui.icon.BoltIcon
@@ -243,6 +244,8 @@ fun ZaraApp(
     voiceLoopHandsFree: Boolean,
     dictating: Boolean,
     dictationDraft: String?,
+    voiceRendererId: String,
+    onQueryVoiceRenderer: () -> Unit,
     onToggleVoiceHandsFree: (Boolean) -> Unit,
     onVoiceOrbTap: () -> Unit,
     onMicToggle: (() -> Unit)?,
@@ -511,6 +514,8 @@ fun ZaraApp(
                                                 loopTranscript = voiceLoopTranscript,
                                                 loopError = voiceLoopError,
                                                 handsFree = voiceLoopHandsFree,
+                                                voiceRendererId = voiceRendererId,
+                                                onQueryVoiceRenderer = onQueryVoiceRenderer,
                                                 onRequestMicrophonePermission = onRequestMicrophonePermission,
                                                 onStartVoice = onStartVoice,
                                                 onStopVoice = onStopVoice,
@@ -1665,6 +1670,8 @@ private fun VoiceSurface(
     loopTranscript: String?,
     loopError: String?,
     handsFree: Boolean,
+    voiceRendererId: String,
+    onQueryVoiceRenderer: () -> Unit,
     onRequestMicrophonePermission: () -> Unit,
     onStartVoice: () -> Unit,
     onStopVoice: () -> Unit,
@@ -1674,6 +1681,7 @@ private fun VoiceSurface(
     padding: PaddingValues,
 ) {
     val tokens = LocalZaraTokens.current
+    val voiceRenderer = VoiceRendererRegistry.resolve(voiceRendererId)
     val loopReady = canStartManualVoice(
         state = state,
         microphonePermissionGranted = microphonePermissionGranted,
@@ -1682,6 +1690,8 @@ private fun VoiceSurface(
         cloudModelReady = cloudModelReady,
     )
     val orbActive = voiceLoopState != VoiceLoopState.Idle && voiceLoopState != VoiceLoopState.Error
+
+    androidx.compose.runtime.LaunchedEffect(Unit) { onQueryVoiceRenderer() }
 
     Box(
         modifier = Modifier
@@ -1699,11 +1709,10 @@ private fun VoiceSurface(
                     .testTag("zara.voice.orb"),
                 contentAlignment = Alignment.Center,
             ) {
-                VoiceOrb(
+                voiceRenderer.Render(
                     state = voiceLoopState.toOrbState(),
                     tokens = tokens,
                     reducedGlow = false,
-                    size = 220.dp,
                 )
                 Icon(
                     when {

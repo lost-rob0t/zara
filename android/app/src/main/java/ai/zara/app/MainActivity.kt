@@ -44,6 +44,8 @@ import ai.zara.app.voice.DictationController
 import ai.zara.app.voice.VoiceLoopEvent
 import ai.zara.app.voice.VoiceLoopEvents
 import ai.zara.app.voice.VoiceLoopState
+import ai.zara.app.voice.VoiceRendererConfig
+import ai.zara.app.voice.VoiceRendererRegistry
 import ai.zara.app.voice.VoiceLoopStateMachine
 import ai.zara.app.voice.VoiceStreamState
 import ai.zara.ui.theme.ZaraTheme
@@ -126,6 +128,8 @@ class MainActivity : ComponentActivity() {
     private var voiceLoopError by mutableStateOf<String?>(null)
     private var dictationDraft by mutableStateOf<String?>(null)
     private var dictationActive by mutableStateOf(false)
+    private var voiceRendererId by mutableStateOf(VoiceRendererRegistry.DEFAULT_RENDERER)
+    private var voiceRendererQueried = false
     private var enrollmentPublicKey by mutableStateOf<String?>(null)
     private var pinnedServerPublicKey by mutableStateOf<String?>(null)
     private var pairingDialog by mutableStateOf<PairingDialogState?>(null)
@@ -497,6 +501,8 @@ class MainActivity : ComponentActivity() {
                 voiceLoopHandsFree = voiceLoopHandsFree,
                 dictating = dictationActive,
                 dictationDraft = dictationDraft,
+                voiceRendererId = voiceRendererId,
+                onQueryVoiceRenderer = ::queryVoiceRenderer,
                 onToggleVoiceHandsFree = { enabled ->
                     onVoiceLoopEvent(VoiceLoopEvent.SetHandsFree(enabled))
                 },
@@ -1016,6 +1022,20 @@ class MainActivity : ComponentActivity() {
             voiceLoopTranscript = voiceLoop.partialTranscript
             voiceLoopHandsFree = voiceLoop.handsFree
             voiceLoopError = voiceLoop.lastError
+        }
+    }
+
+    private fun queryVoiceRenderer() {
+        if (voiceRendererQueried || !::appSession.isInitialized) return
+        voiceRendererQueried = true
+        try {
+            appSession.queryLocalProlog(VoiceRendererConfig.CONFIG_QUERY).whenComplete { result, _ ->
+                runOnUiThread {
+                    if (result != null) voiceRendererId = VoiceRendererConfig.resolve(result)
+                }
+            }
+        } catch (error: Exception) {
+            voiceRendererQueried = false
         }
     }
 
