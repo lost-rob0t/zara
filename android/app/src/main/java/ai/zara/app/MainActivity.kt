@@ -1,5 +1,11 @@
 package ai.zara.app
 
+import ai.zara.app.conversations.withStreamingReply
+import ai.zara.app.conversations.TurnActivityBlock
+import ai.zara.app.conversations.cloudModelHistory
+
+import ai.zara.app.assistant.AssistantLifecycleFence
+import ai.zara.app.assistant.LocalAssistantVoiceController
 import ai.zara.app.auth.PairingProgress
 import ai.zara.app.conversations.ConversationRecord
 import ai.zara.app.conversations.ConversationState
@@ -21,6 +27,8 @@ import ai.zara.app.samsunghealth.HealthPrologExport
 import ai.zara.app.samsunghealth.OpenPgpHealthExporter
 import ai.zara.app.samsunghealth.SamsungHealthUiController
 import ai.zara.app.samsunghealth.SamsungHealthUiState
+import ai.zara.app.runtime.RuntimeMode
+import ai.zara.app.runtime.RuntimeState
 import ai.zara.app.runtime.ServerConnection
 import ai.zara.app.telemetry.ZaraFailures
 import ai.zara.app.telemetry.ZaraOperation
@@ -31,6 +39,16 @@ import ai.zara.app.ui.ZaraApp
 import ai.zara.app.update.Changelog
 import ai.zara.app.update.ChangelogSeenStore
 import ai.zara.app.voice.ManualVoiceState
+import ai.zara.app.voice.AndroidSpeechDictationEngine
+import ai.zara.app.voice.DictationController
+import ai.zara.app.voice.VoiceLoopEvent
+import ai.zara.app.voice.VoiceLoopEvents
+import ai.zara.app.voice.VoiceLoopState
+import ai.zara.app.voice.VoiceRendererConfig
+import ai.zara.app.voice.VoiceRendererRegistry
+import ai.zara.app.voice.VoiceLoopStateMachine
+import ai.zara.app.voice.VoiceLoopPreferenceStore
+import ai.zara.app.voice.VoiceStreamState
 import ai.zara.ui.theme.ZaraTheme
 import ai.zara.ui.health.HealthGoalMetric
 import ai.zara.ui.health.HealthGoalTarget
@@ -40,7 +58,9 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.speech.SpeechRecognizer
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -61,6 +81,17 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import java.io.File
+import ai.zara.app.localai.LocalTtsState
+import ai.zara.app.localai.LocalTtsPhase
+import android.speech.tts.TextToSpeech
+import ai.zara.app.localai.LocalAiState
+import ai.zara.app.localai.LocalModelBackend
+import ai.zara.app.localai.LocalModelMetadata
+import ai.zara.app.localai.LocalModelQuantization
+import ai.zara.app.localai.LocalModelSpec
+import java.io.InputStream
+import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
 
 private data class PairingDialogState(
     val title: String,
@@ -72,11 +103,36 @@ class MainActivity : ComponentActivity() {
     private lateinit var appSession: AndroidAppSession
     private lateinit var pairingCoordinator: AndroidPairingCoordinator
     private lateinit var conversationStore: ConversationStore
+    private lateinit var localVoiceController: LocalAssistantVoiceController
+    private val localVoiceFence = AssistantLifecycleFence()
+    private lateinit var dictationController: DictationController
+    private val voiceLoop = VoiceLoopStateMachine(handsFree = VoiceLoopPreferenceStore.DEFAULT_HANDS_FREE)
+    private lateinit var voiceLoopPreferences: VoiceLoopPreferenceStore
+    private var runtimeState by mutableStateOf(RuntimeState.initial())
+    private var operationBusy by mutableStateOf(false)
+    private var runtimeMode by mutableStateOf(RuntimeMode.Auto)
+    private val microphonePermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        reconcileMicrophonePermission(granted)
+        if (!granted) operationError = "Microphone permission denied"
+    }
     private var conversationState by mutableStateOf(ConversationState())
     private var microphonePermissionGranted by mutableStateOf(false)
     private var operationError by mutableStateOf<String?>(null)
     private var turnFailure by mutableStateOf<TurnFailure?>(null)
     private var voiceState by mutableStateOf<ManualVoiceState>(ManualVoiceState.Idle)
+    private var localVoiceActive by mutableStateOf(false)
+    private var localVoiceStatus by mutableStateOf<String?>(null)
+    private var voiceLoopState by mutableStateOf(VoiceLoopState.Idle)
+    private var voiceLoopTranscript by mutableStateOf<String?>(null)
+    private var voiceLoopHandsFree by mutableStateOf(true)
+    private var voiceLoopError by mutableStateOf<String?>(null)
+    private var dictationDraft by mutableStateOf<String?>(null)
+    private var dictationActive by mutableStateOf(false)
+    private var symbolicMode by mutableStateOf(false)
+    private var voiceRendererId by mutableStateOf(VoiceRendererRegistry.DEFAULT_RENDERER)
+    private var voiceRendererQueried = false
     private var enrollmentPublicKey by mutableStateOf<String?>(null)
     private var pinnedServerPublicKey by mutableStateOf<String?>(null)
     private var pairingDialog by mutableStateOf<PairingDialogState?>(null)
@@ -106,9 +162,48 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var localSpeechState by mutableStateOf(LocalTtsState(LocalTtsPhase.STOPPED))
+    private var textTurnUiGeneration = 0L
+    private var activeTextConversation: String? = null
+    private var localCompanionStatus by mutableStateOf("not installed")
+    private var localCompanionTrusted by mutableStateOf(false)
+    private var localSpeechUiGeneration = 0L
+    private var localAiState by mutableStateOf(LocalAiState())
+    private var localModels by mutableStateOf<List<LocalModelSpec>>(emptyList())
+    private var localModelBusy by mutableStateOf(false)
+    private var pendingLocalModelImport: LocalModelImportRequest? = null
+
+    private data class LocalModelImportRequest(
+        val id: String,
+        val version: String,
+        val quantization: LocalModelQuantization,
+        val maxContextTokens: Int,
+        val backend: LocalModelBackend,
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         appSession = (application as ZaraApplication).appSession
+        localVoiceController = LocalAssistantVoiceController(            applicationContext,
+            appSession,
+            localVoiceFence,
+        ) { status ->
+            runOnUiThread {
+                localVoiceStatus = status
+                localVoiceActive =
+                    status.startsWith("Listening") || status.startsWith("Heard:")
+                onVoiceLoopEvent(VoiceLoopEvents.fromLocalStatus(status))
+            }
+        }
+        dictationController = DictationController(AndroidSpeechDictationEngine {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext)
+            ) {
+                SpeechRecognizer.createOnDeviceSpeechRecognizer(applicationContext)
+            } else {
+                SpeechRecognizer.createSpeechRecognizer(applicationContext)
+            }
+        })
         samsungHealthController = SamsungHealthUiController(
             plugin = (application as ZaraApplication).samsungHealthPlugin,
             publish = { state -> runOnUiThread { samsungHealthState = state } },
@@ -134,18 +229,21 @@ class MainActivity : ComponentActivity() {
         enrollmentPublicKey = appSession.enrollmentPublicKeyZ85()
         pinnedServerPublicKey = appSession.pinnedServerPublicKeyZ85()
 
-        var runtimeState by mutableStateOf(appSession.state())
-        var operationBusy by mutableStateOf(false)
+        runtimeState = appSession.state()
         var voiceStreamState by mutableStateOf(appSession.voiceStreamState())
         var voiceStreamFailure by mutableStateOf(appSession.voiceStreamFailure())
         var localServerState by mutableStateOf(appSession.localServerState())
+        var cloudModelState by mutableStateOf(appSession.cloudModelState())
+        var cloudModelBusy by mutableStateOf(false)
         var prologSources by mutableStateOf(appSession.prologSources())
         var prologQueryResult by mutableStateOf<ai.zara.app.runtime.LocalQueryResult?>(null)
         var updateState by mutableStateOf(updateManager.state())
         val themePreferenceStore = ThemePreferenceStore(File(filesDir, "theme.bin"))
         var selectedTheme by mutableStateOf(themePreferenceStore.load())
         val runtimeModeStore = RuntimeModePreferenceStore(File(filesDir, "runtime-mode.bin"))
-        var runtimeMode by mutableStateOf(runtimeModeStore.load())
+        voiceLoopPreferences = VoiceLoopPreferenceStore(File(filesDir, "voice-loop.bin"))
+        onVoiceLoopEvent(VoiceLoopEvent.SetHandsFree(voiceLoopPreferences.loadHandsFree()))
+        runtimeMode = runtimeModeStore.load()
         val embeddingPreferenceStore = LocalEmbeddingPreferenceStore.create(applicationContext)
         val embeddingPreferenceLoad = embeddingPreferenceStore.load()
         var localEmbedding by mutableStateOf(embeddingPreferenceLoad.configuration)
@@ -170,12 +268,6 @@ class MainActivity : ComponentActivity() {
         }
         appSession.setRuntimeMode(runtimeMode)
 
-        val microphonePermission = registerForActivityResult(
-            ActivityResultContracts.RequestPermission()
-        ) { granted ->
-            reconcileMicrophonePermission(granted)
-            if (!granted) operationError = "Microphone permission denied"
-        }
         val assistantRoleRequest = registerForActivityResult(
             ActivityResultContracts.StartActivityForResult()
         ) {
@@ -187,11 +279,50 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        val localModelPicker = registerForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            val request = pendingLocalModelImport
+            pendingLocalModelImport = null
+            if (uri == null || request == null) return@registerForActivityResult
+
+            operationError = null
+            localModelBusy = true
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            CompletableFuture.supplyAsync {
+                val source = contentResolver.openInputStream(uri)
+                    ?: error("Selected local model could not be opened")
+                sha256(source)
+            }.thenCompose { digest ->
+                val metadata = LocalModelMetadata(
+                    id = request.id,
+                    version = request.version,
+                    quantization = request.quantization,
+                    sha256 = digest,
+                    maxContextTokens = request.maxContextTokens,
+                    backend = request.backend,
+                )
+                appSession.installLocalModel(uri, metadata)
+            }.whenComplete { _, error ->
+                runOnUiThread {
+                    localModelBusy = false
+                    operationError = error?.let(UiOperationFailure::summarize)
+                    refreshLocalModels()
+                }
+            }
+        }
+
         appSession.setStateObserver { state ->
             runOnUiThread { runtimeState = state }
         }
         appSession.setVoiceStreamObserver { streamState, failure ->
             runOnUiThread {
+                VoiceLoopEvents.fromStreamTransition(voiceStreamState, streamState, failure).forEach(::onVoiceLoopEvent)
                 voiceStreamState = streamState
                 voiceStreamFailure = failure
             }
@@ -203,6 +334,7 @@ class MainActivity : ComponentActivity() {
             runOnUiThread { updateState = state }
         }
         appSession.assessAssistantRole()
+        refreshLocalModels()
         samsungHealthController.refresh()
 
         setContent {
@@ -225,9 +357,39 @@ class MainActivity : ComponentActivity() {
                     operationError = null
                     operationBusy = true
                     val conversationId = conversation.id
+                    val runtimeModeAtSubmit = runtimeMode.name.lowercase()
+                    val localRequestId = java.util.UUID.randomUUID().toString()
                     try {
                         appSession.recordChatBreadcrumb("chat.turn.begin", conversationId)
+                        val turnUiToken = ++textTurnUiGeneration
+                        activeTextConversation = conversationId
                         conversationState = conversationStore.beginTurn(conversationId, text)
+                        val expectedTurns = conversationState.conversation(conversationId)!!.turns.size
+                        val streamingText = StringBuilder()
+                        val updateStreamingState: (String, List<TurnActivityBlock>) -> Unit = { text, activity ->
+                            runOnUiThread {
+                                if (!isDestroyed && turnUiToken == textTurnUiGeneration && operationBusy) {
+                                    conversationState = conversationStore.state().withStreamingReply(
+                                        conversationId, expectedTurns, text, activity)
+                                }
+                            }
+                        }
+                        val onModelText: (String) -> Unit = { chunk ->
+                            runOnUiThread {
+                                if (!isDestroyed && turnUiToken == textTurnUiGeneration && operationBusy) {
+                                    if (streamingText.length + chunk.length <= 65_536) streamingText.append(chunk)
+                                    updateStreamingState(streamingText.toString(), emptyList())
+                                }
+                            }
+                        }
+                        val onTurnStream: (String, List<TurnActivityBlock>) -> Unit = { text, activity ->
+                            runOnUiThread {
+                                if (!isDestroyed && turnUiToken == textTurnUiGeneration && operationBusy) {
+                                    if (text.length <= 65_536) streamingText.replace(0, streamingText.length, text)
+                                    updateStreamingState(text, activity)
+                                }
+                            }
+                        }
                         val requestedPolicy = when (text.trim().lowercase()) {
                             "/symbolic on" -> ConversationExecutionPolicy.PURE_SYMBOLIC
                             "/symbolic off" -> ConversationExecutionPolicy.STANDARD
@@ -256,6 +418,9 @@ class MainActivity : ComponentActivity() {
                                         appSession.submitText(
                                             text = text,
                                             localConversationId = conversation.localConversationId,
+                                            cloudHistory = checkNotNull(conversationStore.state().conversation(conversationId)).cloudModelHistory(),
+                                            onText = onModelText,
+                                            onTurnStream = onTurnStream,
                                             remoteConversationId = conversation.remoteConversationId,
                                         )
                                     } else {
@@ -264,15 +429,31 @@ class MainActivity : ComponentActivity() {
                                             projectId = project.id,
                                             conversationId = conversation.remoteConversationId,
                                             localConversationId = conversation.localConversationId,
+                                            cloudHistory = checkNotNull(conversationStore.state().conversation(conversationId)).cloudModelHistory(),
+                                            onText = onModelText,
+                                            onTurnStream = onTurnStream,
                                         )
                                     }
                                 },
                             )
                             future.whenComplete { result, error ->
+                                val capturedErrorDetails = when {
+                                    error != null -> appSession.captureChatError(
+                                        error, conversation.localConversationId, null, runtimeModeAtSubmit,
+                                        requestId = localRequestId,
+                                    )
+                                    result?.success == false -> result.errorDetails ?: appSession.captureChatError(
+                                        null, conversation.localConversationId, result.turnId, runtimeModeAtSubmit,
+                                        requestId = localRequestId,
+                                    )
+                                    else -> null
+                                }
                                 runOnUiThread {
+                                    if (isDestroyed || turnUiToken != textTurnUiGeneration) return@runOnUiThread
                                     operationBusy = false
+                                    activeTextConversation = null
                                     if (error != null) {
-                                        recordTurnFailure(conversationId, error)
+                                        recordTurnFailure(conversationId, error, capturedErrorDetails)
                                     } else if (result != null) {
                                         turnFailure = null
                                         val remoteConversationId = result.conversationId
@@ -282,7 +463,9 @@ class MainActivity : ComponentActivity() {
                                                 conversationId = conversationId,
                                                 assistantText = result.text,
                                                 success = result.success,
+                                                errorDetails = capturedErrorDetails,
                                                 remoteConversationId = remoteConversationId,
+                                                activity = result.activity,
                                             )
                                             if (project != null && remoteConversationId != null &&
                                                 projectState.loadFailure == null
@@ -317,6 +500,32 @@ class MainActivity : ComponentActivity() {
                 voiceState = voiceState,
                 voiceStreamState = voiceStreamState,
                 voiceStreamFailure = voiceStreamFailure,
+                voiceLoopState = voiceLoopState,
+                voiceLoopTranscript = voiceLoopTranscript,
+                voiceLoopError = voiceLoopError,
+                voiceLoopHandsFree = voiceLoopHandsFree,
+                dictating = dictationActive,
+                dictationDraft = dictationDraft,
+                voiceRendererId = voiceRendererId,
+                onQueryVoiceRenderer = ::queryVoiceRenderer,
+                symbolicMode = symbolicMode,
+                onToggleSymbolicMode = {
+                    val next = !symbolicMode
+                    symbolicMode = next
+                    executionPolicyController.select(
+                        if (next) ConversationExecutionPolicy.PURE_SYMBOLIC else ConversationExecutionPolicy.STANDARD,
+                    )
+                },
+                onToggleVoiceHandsFree = { enabled ->
+                    onVoiceLoopEvent(VoiceLoopEvent.SetHandsFree(enabled))
+                    try {
+                        voiceLoopPreferences.saveHandsFree(enabled)
+                    } catch (error: Exception) {
+                        operationError = UiOperationFailure.summarize(error)
+                    }
+                },
+                onVoiceOrbTap = ::onVoiceOrbTap,
+                onMicToggle = ::onDictationToggle,
                 selectedTheme = selectedTheme,
                 localServerState = localServerState,
                 prologSources = prologSources,
@@ -327,6 +536,62 @@ class MainActivity : ComponentActivity() {
                 showChangelog = showCurrentChangelog,
                 runtimeMode = runtimeMode,
                 localEmbedding = localEmbedding,
+                localSpeechState = localSpeechState,
+                onCancelTextReply = {
+                    textTurnUiGeneration += 1
+                    appSession.cancelModelReply()
+                    activeTextConversation?.let { id ->
+                        conversationState = conversationStore.failTurn(id, "Reply stopped.")
+                    }
+                    activeTextConversation = null
+                    operationBusy = false
+                },
+                onTestLocalSpeech = {
+                    localSpeechState = localSpeechState.copy(phase = LocalTtsPhase.SPEAKING, failure = null)
+                    onVoiceLoopEvent(VoiceLoopEvent.ReplyStarted)
+                    appSession.speakLocal("Zara offline speech is working on this device.").whenComplete { _, _ ->
+                        appSession.localTtsState().whenComplete { state, _ ->
+                            runOnUiThread {
+                                if (!isDestroyed && state != null) localSpeechState = state
+                                onVoiceLoopEvent(VoiceLoopEvents.fromTtsPhase(state?.phase ?: LocalTtsPhase.STOPPED))
+                            }
+                        }
+                    }
+                },
+                onStopLocalSpeech = {
+                    appSession.stopLocalSpeech()
+                    refreshLocalSpeech()
+                },
+                onRefreshLocalSpeech = { refreshLocalSpeech() },
+                onInstallSpeechVoices = {
+                    openSpeechSetup(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
+                },
+                onOpenSpeechSettings = { openSpeechSetup(Intent("com.android.settings.TTS_SETTINGS")) },
+                localCompanionStatus = localCompanionStatus,
+                localCompanionTrusted = localCompanionTrusted,
+                onOpenLocalCompanion = {
+                    refreshLocalCompanion()
+                    if (localCompanionTrusted) {
+                        packageManager.getLaunchIntentForPackage(LOCAL_COMPANION_PACKAGE)?.let(::startActivity)
+                    }
+                },
+                localAiState = localAiState,
+                localModels = localModels,
+                localModelBusy = localModelBusy,
+                onCheckCloudConnection = {
+                    cloudModelBusy = true
+                    appSession.checkCloudModelConnection().whenComplete { state, error ->
+                        runOnUiThread {
+                            if (!isDestroyed) {
+                                cloudModelBusy = false
+                                cloudModelState = state ?: appSession.cloudModelState()
+                                operationError = error?.let(UiOperationFailure::summarize)
+                            }
+                        }
+                    }
+                },
+                cloudModelState = cloudModelState,
+                cloudModelBusy = cloudModelBusy,
                 projectState = projectState,
                 healthState = samsungHealthState,
                 healthGoals = healthGoals,
@@ -350,7 +615,64 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 },
-                onScanPairingQr = ::scanPairingQr,
+                onImportLocalModel = { id, version, quantization, maxContextTokens, backend ->
+                    pendingLocalModelImport = LocalModelImportRequest(
+                        id = id,
+                        version = version,
+                        quantization = quantization,
+                        maxContextTokens = maxContextTokens,
+                        backend = backend,
+                    )
+                    localModelPicker.launch(arrayOf("*/*"))
+                },
+                onSelectLocalModel = { id, version ->
+                    operationError = null
+                    localModelBusy = true
+                    appSession.selectLocalModel(id, version).whenComplete { _, error ->
+                        runOnUiThread {
+                            localModelBusy = false
+                            operationError = error?.let(UiOperationFailure::summarize)
+                            refreshLocalModels()
+                        }
+                    }
+                },
+                onUnloadLocalModel = {
+                    operationError = null
+                    localModelBusy = true
+                    appSession.unloadLocalModel().whenComplete { _, error ->
+                        runOnUiThread {
+                            localModelBusy = false
+                            operationError = error?.let(UiOperationFailure::summarize)
+                            refreshLocalModels()
+                        }
+                    }
+                },
+                onConfigureCloudModel = { config, apiKey ->
+                    operationError = null
+                    cloudModelBusy = true
+                    CompletableFuture.supplyAsync {
+                        appSession.configureCloudModel(config, apiKey)
+                    }.whenComplete { state, error ->
+                        runOnUiThread {
+                            cloudModelBusy = false
+                            operationError = error?.let(UiOperationFailure::summarize)
+                            if (state != null) cloudModelState = state
+                        }
+                    }
+                },
+                onClearCloudModelApiKey = {
+                    operationError = null
+                    cloudModelBusy = true
+                    CompletableFuture.supplyAsync {
+                        appSession.clearCloudModelApiKey()
+                    }.whenComplete { state, error ->
+                        runOnUiThread {
+                            cloudModelBusy = false
+                            operationError = error?.let(UiOperationFailure::summarize)
+                            if (state != null) cloudModelState = state
+                        }
+                    }
+                },
                 onCreateIdentity = {
                     operationError = null
                     try {
@@ -393,6 +715,7 @@ class MainActivity : ComponentActivity() {
                         operationError = UiOperationFailure.summarize(error)
                     }
                 },
+                onScanPairingQr = ::scanPairingQr,
                 onNewConversation = {
                     operationError = null
                     try {
@@ -445,6 +768,18 @@ class MainActivity : ComponentActivity() {
                             projectState.loadFailure == null
                         ) {
                             projectState = projectStore.select(projectId)
+                        }
+                    } catch (error: Exception) {
+                        operationError = UiOperationFailure.summarize(error)
+                    }
+                },
+                onOpenProjectChat = { projectId, conversationId ->
+                    operationError = null
+                    try {
+                        require(projectState.project(projectId) != null) { "Unknown project: $projectId" }
+                        projectState = projectStore.select(projectId)
+                        if (conversationId != null && conversationStore.state().conversation(conversationId) != null) {
+                            conversationState = conversationStore.select(conversationId)
                         }
                     } catch (error: Exception) {
                         operationError = UiOperationFailure.summarize(error)
@@ -514,36 +849,22 @@ class MainActivity : ComponentActivity() {
                         assistantRoleRequest.launch(intent)
                     }
                 },
-                onStartVoice = {
-                    operationError = null
-                    operationBusy = true
-                    appSession.pressToTalk(microphonePermissionGranted).whenComplete { _, error ->
-                        runOnUiThread {
-                            operationBusy = false
-                            operationError = error?.let(UiOperationFailure::summarize)
-                            voiceState = appSession.voiceState()
-                        }
-                    }
-                },
-                onStopVoice = {
-                    operationError = null
-                    operationBusy = true
-                    appSession.releasePushToTalk().whenComplete { _, error ->
-                        runOnUiThread {
-                            operationBusy = false
-                            operationError = error?.let(UiOperationFailure::summarize)
-                            voiceState = appSession.voiceState()
-                        }
-                    }
-                },
+                onStartVoice = ::onStartVoiceInternal,
+                onStopVoice = ::onStopVoiceInternal,
                 onCancelVoice = {
                     operationError = null
-                    operationBusy = true
-                    appSession.cancelPushToTalk().whenComplete { _, error ->
-                        runOnUiThread {
-                            operationBusy = false
-                            operationError = error?.let(UiOperationFailure::summarize)
-                            voiceState = appSession.voiceState()
+                    onVoiceLoopEvent(VoiceLoopEvent.Cancel)
+                    if (localVoiceActive) {
+                        localVoiceController.cancel()
+                        localVoiceActive = false
+                    } else {
+                        operationBusy = true
+                        appSession.cancelPushToTalk().whenComplete { _, error ->
+                            runOnUiThread {
+                                operationBusy = false
+                                operationError = error?.let(UiOperationFailure::summarize)
+                                voiceState = appSession.voiceState()
+                            }
                         }
                     }
                 },
@@ -621,6 +942,12 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 },
+                onSelectUpdateChannel = { channel ->
+                    operationError = null
+                    updateManager.selectChannel(channel).whenComplete { _, error ->
+                        runOnUiThread { operationError = error?.let(UiOperationFailure::summarize) }
+                    }
+                },
                 onSelectUpdate = { selectionId ->
                     operationError = null
                     updateManager.select(selectionId).whenComplete { _, error ->
@@ -654,6 +981,7 @@ class MainActivity : ComponentActivity() {
                 },
                 onOpenDiagnostics = ::copyDiagnostics,
                 onCopyDiagnostics = ::copyDiagnostics,
+                onCopyChatErrorDetails = ::copyChatErrorDetails,
                 onExportDiagnostics = { appSession.exportDiagnostics() },
                 onShareDiagnostics = ::shareDiagnostics,
                 onClearDiagnostics = ::clearDiagnostics,
@@ -696,13 +1024,125 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        refreshLocalCompanion()
         if (!::appSession.isInitialized) return
         appSession.assessAssistantRole()
         reconcileMicrophonePermission(hasMicrophonePermission())
+        refreshLocalModels()
+        refreshLocalSpeech()
+    }
+
+    private fun onVoiceLoopEvent(event: VoiceLoopEvent?) {
+        if (event == null) return
+        runOnUiThread {
+            voiceLoop.on(event)
+            voiceLoopState = voiceLoop.state
+            voiceLoopTranscript = voiceLoop.partialTranscript
+            voiceLoopHandsFree = voiceLoop.handsFree
+            voiceLoopError = voiceLoop.lastError
+        }
+    }
+
+    private fun queryVoiceRenderer() {
+        if (voiceRendererQueried || !::appSession.isInitialized) return
+        voiceRendererQueried = true
+        try {
+            appSession.queryLocalProlog(VoiceRendererConfig.CONFIG_QUERY).whenComplete { result, _ ->
+                runOnUiThread {
+                    if (result != null) voiceRendererId = VoiceRendererConfig.resolve(result)
+                }
+            }
+        } catch (error: Exception) {
+            voiceRendererQueried = false
+        }
+    }
+
+    private fun onVoiceOrbTap() {
+        when (voiceLoop.state) {
+            VoiceLoopState.Idle, VoiceLoopState.Error -> {
+                if (!microphonePermissionGranted) {
+                    operationError = null
+                    microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+                    return
+                }
+                onStartVoiceInternal()
+            }
+            VoiceLoopState.Listening -> onStopVoiceInternal()
+            VoiceLoopState.Speaking -> {
+                onVoiceLoopEvent(VoiceLoopEvent.UserBargeIn)
+                appSession.interruptVoicePlayback()
+                appSession.stopLocalSpeech()
+            }
+            VoiceLoopState.Transcribing, VoiceLoopState.Thinking -> Unit
+        }
+    }
+
+    private fun onDictationToggle() {
+        if (dictationController.active) {
+            dictationDraft = dictationController.stop()
+            dictationActive = false
+            return
+        }
+        if (!microphonePermissionGranted) {
+            operationError = null
+            microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
+            return
+        }
+        if (dictationController.start(dictationDraft.orEmpty())) {
+            dictationActive = true
+        } else {
+            operationError = "Dictation could not start on this device."
+        }
+    }
+
+    private fun onStartVoiceInternal() {
+        operationError = null
+        onVoiceLoopEvent(VoiceLoopEvent.StartListening)
+        if (shouldUseRemoteVoiceTransport(runtimeMode, runtimeState)) {
+            operationBusy = true
+            appSession.pressToTalk(microphonePermissionGranted).whenComplete { _, error ->
+                runOnUiThread {
+                    operationBusy = false
+                    operationError = error?.let(UiOperationFailure::summarize)
+                    voiceState = appSession.voiceState()
+                    if (error != null) onVoiceLoopEvent(VoiceLoopEvent.Error(operationError.orEmpty()))
+                }
+            }
+        } else {
+            try {
+                localVoiceController.start(microphonePermissionGranted)
+                localVoiceActive = true
+            } catch (error: Throwable) {
+                localVoiceActive = false
+                operationError = UiOperationFailure.summarize(error)
+                onVoiceLoopEvent(VoiceLoopEvent.Error(operationError.orEmpty()))
+            }
+        }
+    }
+
+    private fun onStopVoiceInternal() {
+        operationError = null
+        onVoiceLoopEvent(VoiceLoopEvent.StopCapture)
+        if (localVoiceActive) {
+            localVoiceController.stop()
+            localVoiceActive = false
+        } else {
+            operationBusy = true
+            appSession.releasePushToTalk().whenComplete { _, error ->
+                runOnUiThread {
+                    operationBusy = false
+                    operationError = error?.let(UiOperationFailure::summarize)
+                    voiceState = appSession.voiceState()
+                    if (error != null) onVoiceLoopEvent(VoiceLoopEvent.Error(operationError.orEmpty()))
+                }
+            }
+        }
     }
 
     override fun onStop() {
+        localSpeechUiGeneration += 1
         if (::appSession.isInitialized) {
+            appSession.stopLocalSpeech()
             appSession.onHostStopped().whenComplete { _, error ->
                 runOnUiThread {
                     if (error != null) operationError = UiOperationFailure.summarize(error)
@@ -722,8 +1162,25 @@ class MainActivity : ComponentActivity() {
             appSession.setLocalServerObserver(null)
             (application as ZaraApplication).updateManager.setObserver(null)
         }
+        if (::localVoiceController.isInitialized) {
+            localVoiceFence.invalidate()
+            localVoiceController.close()
+        }
         if (::pairingCoordinator.isInitialized) pairingCoordinator.close()
         super.onDestroy()
+    }
+
+    private fun shouldUseRemoteVoiceTransport(
+        mode: ai.zara.app.runtime.RuntimeMode,
+        state: ai.zara.app.runtime.RuntimeState,
+    ): Boolean {
+        val remoteReady =
+            state.enrollment == ai.zara.app.runtime.EnrollmentReadiness.Ready &&
+                state.server is ServerConnection.Connected &&
+                state.sessionId != null
+        return remoteReady &&
+            (mode == ai.zara.app.runtime.RuntimeMode.Remote ||
+                mode == ai.zara.app.runtime.RuntimeMode.Auto)
     }
 
     private fun scanPairingQr() {
@@ -808,6 +1265,68 @@ class MainActivity : ComponentActivity() {
     private fun isPairingUiCurrent(pairingGeneration: Long): Boolean =
         !isDestroyed && pairingUiGeneration == pairingGeneration
 
+    private fun refreshLocalCompanion() {
+        localCompanionTrusted = packageManager.checkSignatures(packageName, LOCAL_COMPANION_PACKAGE) ==
+            android.content.pm.PackageManager.SIGNATURE_MATCH
+        localCompanionStatus = when {
+            packageManager.getLaunchIntentForPackage(LOCAL_COMPANION_PACKAGE) == null -> "not installed"
+            !localCompanionTrusted -> "incompatible signing certificate; install the APK from the same Zara build"
+            else -> "installed; shares Zara's on-device model and catalog"
+        }
+    }
+
+    private fun openSpeechSetup(intent: Intent) {
+        appSession.stopLocalSpeech()
+        try { startActivity(intent) } catch (_: android.content.ActivityNotFoundException) {
+            try { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS)) }
+            catch (_: android.content.ActivityNotFoundException) {
+                operationError = "Android speech settings are unavailable. Install an offline TTS engine and voice."
+            }
+        }
+    }
+
+    private fun refreshLocalSpeech() {
+        if (!::appSession.isInitialized || isDestroyed) return
+        val token = ++localSpeechUiGeneration
+        appSession.refreshLocalSpeech().whenComplete { state, error ->
+            runOnUiThread {
+                if (isDestroyed || token != localSpeechUiGeneration) return@runOnUiThread
+                localSpeechState = state ?: LocalTtsState(LocalTtsPhase.UNAVAILABLE,
+                    failure = "Offline speech is unavailable. Check Android speech settings.")
+                onVoiceLoopEvent(VoiceLoopEvents.fromTtsPhase(localSpeechState.phase))
+            }
+        }
+    }
+
+    private fun refreshLocalModels() {
+        if (!::appSession.isInitialized) return
+        appSession.localAiState()
+            .thenCombine(appSession.localAiModels()) { state, models -> state to models }
+            .whenComplete { snapshot, error ->
+                runOnUiThread {
+                    if (error != null) {
+                        operationError = UiOperationFailure.summarize(error)
+                    } else if (snapshot != null) {
+                        localAiState = snapshot.first
+                        localModels = snapshot.second
+                    }
+                }
+            }
+    }
+
+    private fun sha256(source: InputStream): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        source.use { input ->
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (read > 0) digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
     private fun reconcileMicrophonePermission(granted: Boolean) {
         microphonePermissionGranted = granted
         appSession.onMicrophonePermissionChanged(granted).whenComplete { _, error ->
@@ -818,7 +1337,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun recordTurnFailure(conversationId: String, error: Throwable) {
+    private fun recordTurnFailure(conversationId: String, error: Throwable, errorDetails: String? = null) {
         val classified = ZaraFailures.classify(error, ZaraOperation.SUBMIT)
         appSession.recordChatBreadcrumb("chat.turn.failed code=${classified.code}", conversationId)
         val connected = appSession.state().server is ServerConnection.Connected
@@ -832,10 +1351,24 @@ class MainActivity : ComponentActivity() {
         try {
             val selected = conversationStore.state().conversation(conversationId)
             if (selected?.status == ai.zara.app.conversations.ConversationStatus.Running) {
-                conversationState = conversationStore.failTurn(conversationId, summary)
+                conversationState = conversationStore.failTurn(
+                    conversationId, summary,
+                    errorDetails = errorDetails ?: appSession.captureChatError(
+                        error, selected.localConversationId, classified.turnId, appSession.runtimeMode().name.lowercase(),
+                        requestId = classified.requestId,
+                    ),
+                )
             }
         } catch (_: Exception) {
         }
+    }
+
+    private fun copyChatErrorDetails(details: String): Boolean = try {
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("Zara error details", details))
+        true
+    } catch (_: Exception) {
+        false
     }
 
     private fun copyDiagnostics() {
@@ -892,3 +1425,5 @@ class MainActivity : ComponentActivity() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 }
+
+private const val LOCAL_COMPANION_PACKAGE = "ai.zara.llmserve"

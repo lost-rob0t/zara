@@ -68,6 +68,17 @@ Prioritize tests for:
 
 Do not game coverage. Never weaken assertions, add meaningless execution-only tests, exclude relevant code, or preserve untested reachable branches solely to improve a percentage. If changed reachable behavior remains untested, keep adding useful tests until the practical coverage ceiling is reached or document the specific reason a path cannot be deterministically exercised.
 
+### Coverage ratchet
+
+Python coverage is a monotonic repository contract with statement and branch coverage enabled.
+
+- Run `nix develop -c bash scripts/test-coverage.sh` for the authoritative report.
+- Never lower the committed floors in `coverage-baseline.json`.
+- For reachable production Python changes, the minimum goal is **+2 percentage points** for line, branch, and combined total coverage over the base branch, capped at 100%.
+- The worker target is **+10 percentage points per implementation slice** whenever meaningful reachable paths remain, capped at 100%.
+- +2 is the merge-floor improvement, not the ambition. Keep adding real behavior/failure-path tests toward +10 and ultimately 100%.
+- Once a floor reaches 100%, it stays there.
+
 ## Strict Version Context
 
 - `version.properties` is the canonical Zara product/release version state.
@@ -189,6 +200,59 @@ Do not game coverage. Never weaken assertions, add meaningless execution-only te
 ## Files to Respect
 - The roadmap lives in issue #1 (ZARA-000) and `wiki/`.
 - Keep the implementation aligned with that roadmap and the wiki pages.
+
+## MACHINE-SPIRIT/2 — Durable Slice Work Contract
+
+Amendment to the durable Prolog project memory protocol (`prolog-project-kb`).
+Multi-slice work in this repository is governed by a machine-queryable Prolog
+work ledger, not by chat prose or memory. The ledger makes incomplete work
+unmergeable: CI/CD queries it and fails while anything is open.
+
+### The ledger
+
+- Canonical file: `.prolog/kb/slice_contract.pl` (force-added to git; `.prolog/`
+  is locally excluded, so use `git add -f` for KB contract files).
+- One active milestone (`milestone/2` + absence of `milestone_done/1`).
+- Slices: `slice(N, Description).`
+- Tasks: `task(Id, Slice, Deliverable, Gate).` — `Gate` is the exact command
+  that proves the deliverable.
+- Completions: `done(Id, Commit, Evidence).` — `Commit` is the exact commit
+  whose gate passed; `Evidence` names the observed command. `done/3` records
+  provenance; it is never self-certification. Machine-observed evidence stays
+  in `.prolog/runs/` via `prolog-verify observe`.
+- Revisions: append `superseded_task(Old, New).` — never delete or edit
+  existing `task/4` or `done/3` facts.
+
+### Query surface
+
+`active_milestone/1`, `open_task/3`, `slice_open/1`, `slice_tasks/2`,
+`slice_progress/3`, `pending_count/1`, `contract_violations/1`,
+`contract_satisfied/0`, plus structural checks (`duplicate_task_ids/1`,
+`done_without_task/1`, `task_missing_gate/1`, `task_missing_slice/1`).
+
+### Agent rules
+
+1. Query `open_task(Id, Slice, Gate)` before claiming or reporting any slice
+   work. Never invent task state from memory.
+2. Land each slice as real commits with its gate command run green at that
+   exact head before appending `done/3`.
+3. The active milestone must be fully satisfied before merge or release.
+   Closing a milestone requires every task of every slice to carry `done/3`;
+   then append `milestone_done/1`. History stays for audits.
+4. New work gets new milestones/slices/tasks in the same file — the contract
+   is the durable TODO list future agents inherit.
+
+### CI/CD gate
+
+- `t/test_prolog_todo_contract.py` queries the ledger through `swipl`
+  (`-s <contract> -g <goal>`) and fails — deliberately — while the active
+  milestone has any open task, plus on structural violations (duplicate ids,
+  orphans, empty gates, tasks outside milestone slices).
+- The repository-wide gate (`scripts/test-all.sh`, `nix flake check`) therefore
+  stays red for a milestone branch until every task is delivered. This is the
+  enforcement working, not a failure to fix by weakening the test.
+- Do not weaken, skip, or special-case the contract test to land partial work;
+  deliver the slices instead.
 
 ## Cursor / Copilot Rules
 - No `.cursor/rules/`, `.cursorrules`, or `.github/copilot-instructions.md` found.

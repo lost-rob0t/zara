@@ -4,6 +4,38 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Added
+
+### Added
+
+- Android voice mode is rebuilt around a real voice loop with a speaking orb: the orb shows idle, listening, transcribing, thinking, speaking, and error states, hands-free mode re-listens automatically after every spoken reply, and barge-in interrupts playback. The assistant-role system overlay now renders the same pulsing orb instead of a text-and-button shell.
+- Android composer has a mic dictation button that types speech directly into the chat box (partials stream live, finals merge with the existing draft, never auto-sent) and a rings button that opens voice mode.
+- Assistant replies now stream into the chat as they are generated, with a typing indicator while the model works.
+- Assistant turns collapse their work into a "n thoughts · m commands ran" chip that expands into the model's narration segments and per-tool rows with live queued/running/success/failure states and reasons; tool activity streams in live and persists per conversation.
+- The Android navigation drawer now has a Projects section: folder-icon rows with an active highlight expand into each project's recent chats; opening one routes to Chat scoped to that project with its breadcrumb.
+- The Android Logic workspace gains a first-class query console (query echo, bounded numbered solutions, honest running/empty notices) and a workspace browser showing each source's load state, fact/rule counts, diagnostics, and predicates with source:line provenance.
+- Voice-mode rendering is pluggable: an orb is the default presenter, and alternate renderers (for a future VRM avatar) can register and be selected through Prolog config (`effective(voice_renderer, Result)`) with safe fallback. See `wiki/android-voice-renderer-seam.org`.
+- Android ships a dedicated 39-icon monochrome vector set (navigation routes, activity states, voice controls); top bar, drawer, rails, route tabs, composer, and the Logic studio are icon-first with labeled accessibility.
+
+### Changed
+
+- Android chat messages render in a virtualized bottom-anchored list keyed by turn, replacing the full-scroll re-render; empty-state hero collapses after the first turn as before.
+
+### Fixed
+
+- Remote Android turns previously failed outright when the server ran tools (`tool.*` wire events were unsupported); they now decode, render as commands, and complete normally.
+- Remote assistant deltas were previously dropped, so replies only appeared when complete; they now stream live.
+- The dead unpaired pairing shell is removed; the pairing QR entry point lives in Settings ▸ Connection.
+
+### Added
+
+- Zara now speaks ZARA-EXPERT/1 natively in conversation: the agent gets `expert_list`, `expert_describe`, `expert_match`, `expert_activate`, `expert_invoke`, `expert_status`, `expert_explain`, and `expert_deactivate` tools over the one canonical expert registry, seeded from the shared descriptor fixture with the deterministic Prolog todo expert wired as its first real handler. Invocations are generation-fenced and fail closed with typed protocol errors; `[experts] enabled = true` ships on by default and can be turned off in config.
+- Zara can read and write expert packs out of the box: `expert_read_file`, `expert_write_file`, `expert_diff_file`, and `expert_list_dir` are scoped to the resolved expert roots only (project `.zara/experts/`, the user XDG `zarathushtra/experts/` dir, and configured `[experts] extra_roots` such as the dotfiles expert library), so authoring expert KBs needs no general file-tool access. Missing or symlinked roots are skipped at startup instead of failing it.
+- Android remote model settings now offer the Z.AI GLM coding-plan endpoint as an explicit provider with a one-tap preset (endpoint plus GLM model) and an enforced coding purpose. Every provider profile now carries an explicit Chat/Coding purpose, and direct-provider chat turns use it instead of always sending a general request, so coding-plan subscriptions power Zara chat without route ambiguity.
+- Coding agent sessions: Zara can start, drive, and stop external coding agents (opencode, Claude Code, or custom harnesses) in tracked sessions — voice intents ("code zarathushtra", "close zarathushtra", "code sessions"), five agent tools for prompt-and-read driving, and managed headless turns or interactive tmux launches. Harness definitions are declarative and config-overridable, with voice-friendly session ids like `session-1a2b3c4d`. The subsystem is gated by `[coding_agents] enabled` (default off).
+- Long-horizon agent tasks now ship enabled: the voice agent can create, run, and track multiple concurrent tasks, task lifecycle events carry the human-readable goal, and Zara speaks terse spoken summaries ("Plants research done.", "needs approval") as tasks finish. Spoken task status is configurable via `[tasks] status_announcements`.
+- The desktop pet is now a visual task notifier: running tasks show a pulsing working-dots indicator (static under reduced motion), and completion, failure, and approval-gated tasks raise an auto-dismissing bubble with the task goal ("Deploy done.", "Run needs approval."), mirroring the spoken status. Task activity is tracked in its own pet slot so it never disturbs the conversational activity indicator.
+
 ### Changed
 
 - Explicitly acquired text snapshots can supply bounded, expiring context through the runtime, with principal/conversation isolation, turn cleanup and no attachment text in transcript history.
@@ -12,22 +44,45 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 - Service plugins now finish startup before building configured tools. Failed tool setup stops the service and cleans owned resources while preserving existing tools.
 - Zara Desktop now includes a full Prolog IDE workspace with approved-source navigation, syntax highlighting, dirty and cursor state, bounded find/replace, validation diagnostics, guided fact management, and a query console with history, bounded results, and honest stale-result cancellation. IDE queries use the canonical runtime through an admin-gated ZARA/1 command instead of creating a second Prolog engine or blocking Qt's main thread.
 - Zara Desktop now mirrors the Android app's design language: Outrun is the default, the Android Outrun, StarIntel, Midnight, Terminal, and Light themes are available in desktop settings, and chat, history, composer, status, tool activity, and Org surfaces share the same semantic colors, borders, spacing, and rounded hierarchy. Existing desktop themes remain selectable.
+- The default voice output is now the new `llamacpp` TTS provider, which shells the local `llama-tts` binary (Pocket TTS GGUF) and runs fully on the GPU through Vulkan — measured at ~1 GiB VRAM and several times faster than realtime on AMD RADV, with optional voice cloning from a reference clip. The previous local/Edge/Qwen3 providers remain selectable, and `qwen` still aliases to `qwen3`.
+
+### Fixed
+
+- Forgejo CI is unblocked and runnable again: the Forgejo-unsupported `permissions:` field is removed from all workflows so the default job token applies (restoring test, deep-regression, shared-mic, android, evidence, and agentic-gate), unmirrored actions are pinned to their upstream GitHub URLs so the Nix install and emulator-runner steps resolve, distro-container jobs install node before checkout, gates are staged so no stage exceeds the runner pool's proven concurrency, and job timeouts match real runner duration.
+- Forgejo CI can now complete a whole pipeline run: `actions/upload-artifact@v4` aborts with `GHESNotSupportedError` on Forgejo after every test has passed, so artifact uploads and downloads are best-effort (`continue-on-error`) across all workflows instead of vetoing green runs; the Android gate's ZaraServer interop fixtures tolerate cold Nix store copies with ~6-minute readiness windows; and the dual-surface screenshot evidence validation now runs inside the Android job itself, rendering the deterministic desktop fixtures at the exact source SHA locally, replacing the artifact-download `evidence` job that could never receive artifacts on Forgejo.
+- When a second `zara-server` refuses to start because another instance already owns the runtime lease, the error now identifies the actual owner: the holder's PID, start time, and full command line are read from the lock file metadata and `/proc`, so journal lines like "another zara-server owns ..." immediately name the blocking process instead of leaving an unattributable crash loop.
 
 ## 0.4.0-alpha
 
 ### Changed
 
+- Android chat retains bounded, private error details on each failed message with a Copy error details action that survives later turns and app restoration. Local failures now appear in Diagnostics.
+- Service plugins now finish startup before building configured tools. Failed tool setup stops the service and cleans owned resources while preserving existing tools.
+- Zara Desktop now includes a full Prolog IDE workspace with approved-source navigation, syntax highlighting, dirty and cursor state, bounded find/replace, validation diagnostics, guided fact management, and a query console with history, bounded results, and honest stale-result cancellation. IDE queries use the canonical runtime through an admin-gated ZARA/1 command instead of creating a second Prolog engine or blocking Qt's main thread.
+- Zara Desktop now mirrors the Android app's design language: Outrun is the default, the Android Outrun, StarIntel, Midnight, Terminal, and Light themes are available in desktop settings, and chat, history, composer, status, tool activity, and Org surfaces share the same semantic colors, borders, spacing, and rounded hierarchy. Existing desktop themes remain selectable.
+- Android Updates now remembers the selected Master or Versioned release channel and specific version across refreshes and app restarts. Both channels remain selectable even when their catalog is unavailable.
+- Android updates select the phone APK by its exact filename and provenance manifest, display its actual version/code/source, and reject rolling builds with a lower Android version code.
+- Android adds an explicit Symbolic-only mode that keeps Prolog, tools, and the KB active while forbidding local-model and remote-provider inference; Local mode remains Prolog-first with optional on-device LLM fallback.
+- Android system-assistant invocation now requests the Assistant role through RoleManager and automatically attempts on-device speech recognition for the selected Symbolic/Local/Auto/Remote route, with the existing remote push-to-talk stream retained as fallback; explicit Remote mode can use local STT/TTS around an enabled OpenRouter or OpenAI-compatible model profile when no Zara server session is active.
+- Runtime settings now configure OpenRouter or generic OpenAI-compatible HTTPS model APIs with explicit endpoint/model selection and Android-Keystore-wrapped credentials; remote model APIs are only used by explicit Remote routing.
 - The Org app fleet now renders on the canonical Zara semantic token layer: the Outrun theme's near-black ground with restrained magenta/cyan accents, thin luminous panel outlines, and small status lights for workspace connection, reminder urgency, and timer state. No Org surface hard-codes theme colors, so the whole fleet inherits the shared theme system (Outrun, StarIntel, Midnight, Terminal, Light, System) without divergent implementations.
 
 ### Fixed
 
+- Wear Voice now uses the configured Zara update signing key, matching the rest of the Android app fleet and allowing versioned and master APK publication to pass signature verification.
+- Android Refresh voices now reopens the selected offline speech engine after installing or switching voices, cancels old speech, and rejects stale initialization callbacks.
+- Android installed acceptance verifies Back from Runtime through Settings to Chat and explicitly returns remembered menu child screens to their roots before remote/error-recovery checks.
+- Android isolates external speech-engine calls from its UI/IPC thread, bounds unavailable-engine initialization, and fences stopped speech during late startup.
+- Android test downloads now include both debug APKs and exact-source checksums even when installed acceptance fails, clearly labeled as unverified. Failed acceptance still blocks release-candidate artifacts.
+- Android chat-error acceptance scrolls to copy feedback and restored actions in long conversations.
+- Android acceptance scrolls long failed conversations to the error action and runs cross-process speech/model and persisted cloud-history checks in CI.
+- Android document imports pass a file descriptor to the canonical model owner after checksum calculation, avoiding an extra copy through an IPC pipe.
+- Local transport shutdown releases its resolved endpoint before deferred socket destruction, so immediate gateway restart can rebind reliably.
+- Android local models and offline speech now use the cross-process service protocol correctly. Speech settings expose installed voice status, a test/stop control, voice installation, and retry after setup.
+- Android remote model setup can check a saved HTTPS connection, list and select models, stream replies, and stop pending replies while retaining bounded per-chat context. Provider errors no longer display untrusted response bodies.
+- Android discovers the matching LLM Serve companion APK and opens it only when its signing certificate matches Zara. The companion reports a missing model instead of claiming readiness.
+- Security management with an explicit state directory now targets that directory's live Zara daemon instead of an unrelated daemon on the default runtime socket.
 - Fixed ZARA/1 turn ownership under fast symbolic/runtime interleavings: runtime events cannot overtake `turn.accepted`, bounded pre-accept overflow fails closed without silent event loss, reconnect retries transfer an unsent acceptance barrier to one current route, stale gateway generations cannot erase a current stable-request owner, completed/disconnected turns are fenced without breaking legitimate conversation routing, runtime `AgentFailed` closes an accepted turn as `turn.completed(success=false)`, negotiated early PCM survives the acceptance barrier byte-for-byte while unnegotiated audio stays private, terminal turns retire only after `turn.completed` is written, approval ownership cannot outlive an evicted prompt, and a rotated CURVE device key supersedes its revoked route before connection quota is charged.
-
-### Added
-
-- Zara Health adds a Samsung Health-inspired phone surface and modern Wear surface with runtime capability reporting for Galaxy Watch5-class devices and newer, encrypted step/sleep/activity/nutrition/water goals, phone-to-watch goal continuity, step and sleep goal complications, and explicit permission-gated health reads.
-- Android and desktop can create interoperable OpenPGP-encrypted, data-only Prolog health exports for one or many recipient keys. Desktop GPG storage and encrypted private Org summaries are opt-in; plaintext mode remains owner-only and is the default.
-- Android release automation now publishes every installable Zara APK—phone, Code Editor, Termux bridge, Wear, Wear Voice, and the full Org fleet—to both the rolling =android-latest= channel and immutable versioned releases with checksums and provenance manifests.
 
 ## 0.3.1-alpha
 
@@ -49,8 +104,11 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- Android local-model settings preserve the canonical session diagnostics, remote recovery telemetry, and actionable Retry/Reconnect/Diagnostics failure card.
+- Standalone LLM Serve APK builds now include the shared Kotlin inference sources through the Android plugin's Kotlin source set and guard nullable model-import intents before dispatch.
 - Android embedding preferences now use one application-owned path with recoverable storage errors. Existing directories no longer cause saves to fail, valid legacy settings remain active when migration cannot finish, and file-access or cleanup failures are reported instead of escaping to the UI as crashes.
 - Desktop pure-symbolic project switches now fence stale clarification, discourse, expert, and verified-fact context before the next turn, matching project-scoped Android semantics without enabling provider or model fallback.
+- Native Emacs symbolic replay now validates provider/model hard-zero state before replacing the live transcript, so a rejected replay leaves the visible presentation and cached symbolic status untouched.
 - Android remote sessions no longer break after a successful voice turn: the client now decodes the server's `voice.speech.started`/`voice.speech.ended` markers and the legal `turn.cancelled`/`runtime.error`/`runtime.stopped` lifecycle messages it previously rejected as protocol errors, and interleaved text frames no longer kill the voice stream.
 - A failed remote frame can no longer leave Android in a fake-connected state: voice pump death and session-desyncing protocol/transport failures now collapse the connection with a typed reason and drive the existing bounded reconnect.
 - Android restores a persisted remote session on launch with `session.restore` telemetry instead of silently staying disconnected after process recreation.
@@ -59,6 +117,9 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- A standalone Zara LLM Serve APK provides loopback-only, bounded Ollama-compatible inference endpoints using Zara's existing local-model store and actor-owned inference runtime, with explicit model metadata and SHA-256-verified private imports.
+- Android Runtime & local AI settings can now import SHA-256-verified app-private LiteRT-LM models, list installed models, select/load them, unload model memory, and inspect the active model/backend/context without leaving Local mode.
+- Android Settings now uses a grouped overview with focused child screens instead of an eight-item horizontal tab strip, while Chat and Workspace retain their compact tab navigation.
 - Zara can now control an explicitly authorized Android ADB target from Desktop and Android through bounded Prolog actions; Desktop can capture PNG screenshots/UI hierarchies for multimodal observe→act→verify control, while all state-changing ADB tools remain typed and approval-gated instead of exposing arbitrary shell commands.
 - Android emits typed, correlation-aware telemetry events (`remote.*`, `protocol.*`, `voice.*`, `session.restore.*`) with monotonic sequences, generation fencing, and metadata-only protocol message records, so no connected-to-disconnected transition is unexplained.
 - `ZARA-LOCAL-DIAGNOSTICS/2` incident bundle (text + canonical JSON) with a retained primary-failure block, remote/protocol context, voice pipeline stage states with explicit `not_applicable` semantics, and a correlated ordered timeline; pasting it into a bug report or AI chat identifies the failed subsystem, operation, typed code, last-good step, and correlation ids.

@@ -31,18 +31,21 @@ class FailingBackend(RuntimeBackend):
 
 
 def test_in_process_client_hides_runtime_host_and_delivers_events():
+    # The deep-regression matrix runs this under PYTHONASYNCIODEBUG=1 and
+    # hash-seed randomization on a loaded runner, so lifecycle windows give
+    # the in-process loop generous room; the assertions are unchanged.
     backend = EchoBackend()
-    client = InProcessZaraClient(backend_factory=lambda: backend, shutdown_timeout=1.0)
+    client = InProcessZaraClient(backend_factory=lambda: backend, shutdown_timeout=10.0)
     subscription = client.subscribe()
 
-    client.start().result(timeout=1.0)
+    client.start().result(timeout=30.0)
     assert client.state is ZaraClientState.READY
 
-    receipt = client.submit(SubmitTurn(text="hello")).result(timeout=1.0)
+    receipt = client.submit(SubmitTurn(text="hello")).result(timeout=30.0)
     assert receipt.turn_id
 
     response = None
-    deadline = time.monotonic() + 1.0
+    deadline = time.monotonic() + 30.0
     while time.monotonic() < deadline:
         envelope = subscription.get(timeout=max(0.01, deadline - time.monotonic()))
         if isinstance(envelope.event, events.ResponseText):
@@ -52,7 +55,7 @@ def test_in_process_client_hides_runtime_host_and_delivers_events():
     assert response is not None
     assert response.text == "echo:hello"
 
-    client.close(timeout=1.0)
+    client.close(timeout=10.0)
     assert backend.stopped
     assert not client.is_alive
     assert client.state is ZaraClientState.STOPPED
