@@ -371,6 +371,7 @@ class RuntimeHost:
                     await self._start_plugins()
                     await self._bind_configured_memory_provider()
                     await self._start_task_runner()
+                    await self._require_backend().finalize_tools()
                 except Exception as error:
                     startup_error = error
                     with self._state_lock:
@@ -634,6 +635,7 @@ class RuntimeHost:
             plugin_config = config.get_plugin_runtime_config()
             backend = self._require_backend()
             composition_kwargs = {}
+            principal_id = None
             try:
                 principal_id = backend.principal_id
             except UnsupportedRuntimeCommand:
@@ -650,6 +652,7 @@ class RuntimeHost:
             manager = PluginManager(
                 paths,
                 configuration_provider=config.get_plugin_config,
+                principal_id=principal_id,
                 status_provider=self._plugin_runtime_status,
                 dispatcher=self.submit,
                 subscriber=self._subscriber,
@@ -1099,6 +1102,7 @@ class RuntimeHost:
         try:
             await self._bind_configured_memory_provider()
             await self._start_task_runner()
+            await self._require_backend().finalize_tools()
         except Exception:
             with self._state_lock:
                 self._state = RuntimeHostState.DEGRADED

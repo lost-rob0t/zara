@@ -27,6 +27,8 @@
         llm_endpoint/1,             % API endpoint URL
 
         reply_format/1              % org (default) | markdown
+        llm_endpoint/1,             % API endpoint URL
+        file_repository/2           % named absolute Git worktree path
     ]).
 
 :- discontiguous kb_config:todo_destination/1.
@@ -49,6 +51,7 @@
 :- dynamic llm_model/1.
 :- dynamic llm_endpoint/1.
 :- dynamic reply_format/1.
+:- dynamic file_repository/2.
 
 % ============================================================
 % ZARATHUSTRA DEFAULT CONFIGURATION
