@@ -104,8 +104,13 @@ phase_python_compile() {
   python -m compileall -q zara scripts
   python -c "import zara.wake; import zara.dictate; import zara.console; import zara.agent_cli; import zara.client; import zara.server; import zara.__main__"
   python -m zara --help >/dev/null 2>&1 || true
-  python -m zara --help 2>&1 | grep -q "Zarathustra Voice Assistant"
-  python -m zara.server --help 2>&1 | grep -q "zara-server"
+  # Capture before grepping: with pipefail, `grep -q` exiting early SIGPIPEs
+  # the producer and fails the pipeline even on a match (long help output).
+  local zara_help server_help
+  zara_help="$(python -m zara --help 2>&1)"
+  grep -q "Zarathustra Voice Assistant" <<<"$zara_help"
+  server_help="$(python -m zara.server --help 2>&1)"
+  grep -q "zara-server" <<<"$server_help"
 }
 
 run_phase "Python compile/import checks" phase_python_compile

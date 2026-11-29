@@ -7,7 +7,9 @@ python -m pytest -q \
   t/test_runtime_host.py \
   t/test_runtime_host_startup_shutdown.py
 
-python -m zara.server --help | grep -q 'zara-server'
+# Capture before grepping (pipefail SIGPIPE guard, same as test-all phase 1).
+server_help="$(python -m zara.server --help 2>&1)"
+grep -q 'zara-server' <<<"$server_help"
 python - <<'PY'
 from zara.client import InProcessZaraClient, ZaraClient
 from zara.server import PrincipalContext, RuntimeSupervisor, ServerLease, ZaraServer
