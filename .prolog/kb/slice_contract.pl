@@ -218,3 +218,5 @@ task(registry_requires_approval_conversation_scoped, 1,
 
 done(registry_requires_approval_conversation_scoped, '3b24cbf8',
     'pytest t/test_file_tool_permissions.py t/test_file_access_policy.py t/test_zara1_tool_approvals.py green (28 passed) at the repair tree; full ZARA-021 test-all re-run at the merge-prep head; prolog-verify observations in .prolog/runs/24b7b3124eee4c51b4b69d118983fd04').
+
+milestone_done(android_docs_websearch_2026_11).
