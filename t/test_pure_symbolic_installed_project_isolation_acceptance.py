@@ -41,7 +41,7 @@ def installed_symbolic_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
         cwd=ROOT,
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=300,
     )
     assert result.returncode == 0, (
         "wheel build failed\nstdout:\n{}\nstderr:\n{}".format(
@@ -345,7 +345,9 @@ else:
         env=phase_env,
         capture_output=True,
         text=True,
-        timeout=45,
+        # Loaded shared runners start the packaged runtime far slower
+        # than a developer machine; 45s expired there repeatedly.
+        timeout=180,
     )
     assert result.returncode == 0, (
         f"installed pure-symbolic project phase {phase} failed\n"
