@@ -14,6 +14,7 @@ jobs:
   test:
     name: test
     runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
     timeout-minutes: 90
     env:
       ARTIFACT_DIR: ${{ github.workspace }}/artifacts
@@ -52,7 +53,45 @@ jobs:
         uses: https://github.com/cachix/install-nix-action@v31
 
       - name: Run all tests
-        run: nix develop -c bash scripts/test-all.sh
+        run: |
+          set -o pipefail
+          mkdir -p "$ARTIFACT_DIR"
+          nix develop -c bash scripts/test-all.sh 2>&1 | tee "$ARTIFACT_DIR/test-all.log"
+
+      - name: Report failure summary
+        if: failure()
+        continue-on-error: true
+        env:
+          ACTIONS_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          {
+            echo "test job failed at head ${GITHUB_SHA} (run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT})"
+            echo
+            echo "Phase markers:"
+            echo '```'
+            grep -E "=== Phase|PASS:|FAIL:|ALL PHASES PASSED|SOME PHASES FAILED" "$ARTIFACT_DIR/test-all.log" | tail -40 || true
+            echo '```'
+            echo "Last scripts reached in phase 11:"
+            echo '```'
+            grep -E "running scripts/" "$ARTIFACT_DIR/test-all.log" | tail -4 || true
+            echo '```'
+            echo "Failure/error lines:"
+            echo '```'
+            grep -nE "FAIL:|FAILED|Error:|ERROR:|Traceback|exit" "$ARTIFACT_DIR/test-all.log" | tail -20 || true
+            echo '```'
+            echo "Log tail:"
+            echo '```'
+            tail -c 6000 "$ARTIFACT_DIR/test-all.log" || true
+            echo '```'
+          } > /tmp/failure-report.md
+          body=$(python3 -c 'import json; print(json.dumps({"body": open("/tmp/failure-report.md", encoding="utf-8").read()}))')
+          curl -sS --max-time 30 -X POST \
+            -H "Authorization: token ${ACTIONS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$body" \
+            "${GITHUB_SERVER_URL%/}/api/v1/repos/${GITHUB_REPOSITORY}/issues/383/comments" \
+            || echo "failure report upload failed; continuing"
 
       - name: Run formal AGENTIC-15 verification
         run: |
@@ -91,6 +130,7 @@ jobs:
       - name: Upload test artifacts
         if: always()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: regression-artifacts
           path: artifacts/
@@ -100,6 +140,7 @@ jobs:
     name: deep regression / hash seed ${{ matrix.seed }}
     needs: test
     runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -128,6 +169,7 @@ jobs:
     name: shared mic / ${{ matrix.name }}
     needs: [test, deep-regression]
     runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
     timeout-minutes: 45
     strategy:
       fail-fast: false
@@ -222,6 +264,7 @@ jobs:
     name: android + wear gate
     needs: [test, shared-mic]
     runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
     timeout-minutes: 60
 
     steps:
@@ -293,6 +336,7 @@ jobs:
       - name: Upload Android parity diagnostics
         if: always()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: android-semantic-parity-diagnostics
           path: android/app/build/reports/semantic-parity/
@@ -392,9 +436,35 @@ jobs:
             serial="emulator-5554"
             bash scripts/test-android-emulator-install.sh "$serial" "$SOURCE_SHA"
 
+      - name: Validate dual-surface screenshot evidence
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          set -euo pipefail
+          # Desktop fixtures render deterministically from the exact source SHA,
+          # so this job can prove both surfaces locally without relying on the
+          # artifact transport, which Forgejo cannot provide via @v4 actions.
+          nix develop -c python - <<'PY'
+          import os
+          from pathlib import Path
+
+          from zara.desktop.ui_fixtures import render_copilot_fixtures
+
+          render_copilot_fixtures(
+              Path("artifacts/ui"),
+              source_commit=os.environ["SOURCE_SHA"],
+          )
+          PY
+          nix develop -c python scripts/validate-ui-evidence.py \
+            --source-sha "$SOURCE_SHA" \
+            --desktop artifacts/ui/manifest.json \
+            --android android/app/build/reports/device/manifest.json
+
       - name: Upload Android UI evidence
         if: always()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: android-ui-evidence
           path: android/app/build/reports/device/
@@ -410,6 +480,7 @@ jobs:
       - name: Upload unverified Android test APKs
         if: always() && steps.android_build.outcome == 'success'
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: android-test-unverified-${{ github.event.pull_request.head.sha || github.sha }}
           path: artifacts/android-test/
@@ -436,6 +507,7 @@ jobs:
       - name: Upload exact-SHA phone debug APK
         if: success()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: zara-android-debug-${{ github.event.pull_request.head.sha || github.sha }}
           path: artifacts/android-debug/
@@ -444,6 +516,7 @@ jobs:
       - name: Upload Code Editor debug APK
         if: success()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: zara-code-editor-debug-${{ github.event.pull_request.head.sha || github.sha }}
           path: android/code-editor/build/outputs/apk/debug/code-editor-debug.apk
@@ -452,6 +525,7 @@ jobs:
       - name: Upload LLM Serve debug APK
         if: success()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: zara-llm-serve-debug-${{ github.event.pull_request.head.sha || github.sha }}
           path: android/llm-serve/build/outputs/apk/debug/llm-serve-debug.apk
@@ -460,53 +534,19 @@ jobs:
       - name: Upload Wear debug APK
         if: success()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: zara-wear-debug-${{ github.event.pull_request.head.sha || github.sha }}
           path: android/wear-app/build/outputs/apk/debug/wear-app-debug.apk
           if-no-files-found: warn
-
-  evidence:
-    name: dual-surface screenshot evidence
-    needs:
-      - test
-      - android
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-
-      - name: Download desktop screenshot evidence
-        uses: actions/download-artifact@v4
-        with:
-          name: regression-artifacts
-          path: evidence/desktop
-
-      - name: Download Android screenshot evidence
-        uses: actions/download-artifact@v4
-        with:
-          name: android-ui-evidence
-          path: evidence/android
-
-      - name: Validate dual-surface screenshot evidence
-        run: |
-          python scripts/validate-ui-evidence.py \
-            --source-sha "$SOURCE_SHA" \
-            --desktop evidence/desktop/ui/manifest.json \
-            --android evidence/android/manifest.json
 
   agentic-gate:
     name: agentic formal + live app gate
     needs:
       - test
       - android
-      - evidence
     runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
     timeout-minutes: 10
 
     steps:
