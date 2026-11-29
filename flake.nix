@@ -256,6 +256,8 @@
             # Pillow for WebP->PNG conversion at pet import time (Qt's nixpkgs
             # build lacks the WebP image plugin)
             p.pillow
+            # QR codes for the desktop "Pair Remote device" surface
+            p.qrcode
             # ZeroMQ for cross-process pet event streaming (wake -> pet overlay)
             p.pyzmq
             # Testing
@@ -283,6 +285,11 @@
 
                 # Copy the zara Python module
                 cp -r $src/zara $out/lib/python/
+                mkdir -p $out/share/zarathushtra
+                cp -r $src/skills $out/share/zarathushtra/
+                # Bytecode caches embed source mtimes, so the per-package
+                # copies differ and collide in the combined buildEnv.
+                find $out/lib/python -type d -name '__pycache__' -exec rm -rf {} +
 
                 ${if withProlog then ''
                   # Copy canonical runtime resources with structure intact.
@@ -358,6 +365,7 @@
               cp -r $src/contracts $out/share/zarathushtra/
               cp -r $src/scripts $out/share/zarathushtra/
               cp -r $src/zara $out/share/zarathushtra/
+              cp -r $src/skills $out/share/zarathushtra/
               cp -r $src/assets $out/share/zarathushtra/
               cp -r $src/browser-addon $out/share/zarathushtra/
 
@@ -373,6 +381,9 @@
 
           zarathushtra = pkgs.buildEnv {
             name = "zarathushtra-full";
+            # Every package ships the same zara module tree; collision
+            # detection on bytecode caches must not fail the environment.
+            ignoreCollisions = true;
             paths = [ zara-cli zara-server zara-desktop zara-prolog zara-wake zara-dictate ];
           };
 
@@ -531,6 +542,8 @@
                 # the complete canonical contract tree survives installation.
                 diff -r $src/contracts ${zara-cli}/share/zarathushtra/contracts
                 diff -r $src/contracts ${zara-prolog}/share/zarathushtra/contracts
+                diff -r $src/skills ${zara-cli}/share/zarathushtra/skills
+                diff -r $src/skills ${zara-prolog}/share/zarathushtra/skills
                 touch $out
               '';
           };

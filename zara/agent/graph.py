@@ -340,14 +340,15 @@ def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_
 
         turn_id = state.get("turn_id")
         conversation_id = state.get("conversation_id")
+        msgs = state.get("messages", [])
+        assert isinstance(msgs, list), "state['messages'] must be a list"
+        from .context import check_provider_context
+        check_provider_context(msgs)
         runtime_bridge.model_started(
             label="llm",
             turn_id=turn_id,
             conversation_id=conversation_id,
         )
-
-        msgs = state.get("messages", [])
-        assert isinstance(msgs, list), "state['messages'] must be a list"
 
         # NOTE: history is cleaned in AgentManager; we keep logging here light.
         logger.info("[AgentNode] Calling LLM with %d messages", len(msgs))
@@ -456,6 +457,7 @@ def create_approval_node(tool_registry):
         tool_calls = messages[-1].tool_calls
         tool_run_ids = [_tool_call_id(tool_call) for tool_call in tool_calls]
         tool_names = [_tool_call_name(tool_call) for tool_call in tool_calls]
+        conversation_id = state.get("conversation_id")
         if (
             any(
                 not tool_run_id or len(tool_run_id) > MAX_TOOL_RUN_ID_LENGTH
@@ -469,7 +471,9 @@ def create_approval_node(tool_registry):
         decisions: Dict[str, Dict[str, str]] = {}
         for tool_call in tool_calls:
             tool_name = _tool_call_name(tool_call)
-            if not tool_name or not tool_registry.requires_approval(tool_name):
+            if not tool_name or not tool_registry.requires_approval(
+                tool_name, conversation_id=conversation_id
+            ):
                 continue
             tool_run_id = _tool_call_id(tool_call)
             resolution = interrupt(
@@ -521,7 +525,9 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
             if not tool_name or not tool_run_id:
                 raise ValueError("tool call metadata is invalid")
 
-            if tool_registry.requires_approval(tool_name):
+            if tool_registry.requires_approval(
+                tool_name, conversation_id=conversation_id
+            ):
                 decision = decisions.get(tool_run_id, {}).get("decision")
                 if decision != "approve":
                     results.append(
@@ -714,11 +720,12 @@ async def run_conversation_loop(
     Dynamic capability providers are prepared before the graph is compiled so
     their tools are bound exactly like native Zara tools for this turn.
     """
-    prepare = getattr(tool_registry, "prepare_async", None)
+    context_prepared = state.get("_zara_context_prepared", False)
+    prepare = None if context_prepared else getattr(tool_registry, "prepare_async", None)
     if prepare is not None:
         await prepare()
 
-    dynamic_context = getattr(tool_registry, "dynamic_system_context", lambda: None)()
+    dynamic_context = None if context_prepared else getattr(tool_registry, "dynamic_system_context", lambda: None)()
     if dynamic_context:
         messages = list(state.get("messages", []))
         messages = [
@@ -739,6 +746,9 @@ async def run_conversation_loop(
     # graph channel, or the checkpointer serializes a lock-bearing object
     # after every superstep (#249).
     state = dict(state)
+    for key in tuple(state):
+        if key.startswith("_zara_context_") or key == "_zara_skill_context":
+            state.pop(key)
     latency_trace = state.pop("latency_trace", None)
 
     saver = InMemorySaver()

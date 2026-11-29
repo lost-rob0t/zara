@@ -374,6 +374,43 @@ class RuntimeSupervisor:
             return clean
 
 
+_MAX_LOCK_METADATA_BYTES = 4096
+
+
+def _owner_cmdline(pid: int) -> Optional[str]:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return None
+    parts = [part.decode("utf-8", "replace") for part in raw.split(b"\0") if part]
+    if not parts:
+        return None
+    return " ".join(parts)
+
+
+def _describe_lock_owner(path: Path) -> str:
+    try:
+        raw = path.read_bytes()[:_MAX_LOCK_METADATA_BYTES]
+        metadata = json.loads(raw.decode("utf-8", "replace"))
+        pid = int(metadata["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return f"another zara-server owns {path} (lock metadata unreadable)"
+
+    started_ns = metadata.get("started_ns")
+    try:
+        started = time.strftime(
+            "%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(started_ns) / 1e9)
+        )
+    except (TypeError, ValueError, OverflowError, OSError):
+        started = "unknown start time"
+
+    description = f"another zara-server owns {path} (owner pid {pid}, started {started}"
+    cmdline = _owner_cmdline(pid)
+    if cmdline:
+        description += f", cmd: {cmdline}"
+    return description + ")"
+
+
 class ServerLease:
     """Single-process ownership held by a local advisory file lock."""
 
@@ -433,9 +470,7 @@ class ServerLease:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as error:
                 if error.errno in {errno.EACCES, errno.EAGAIN}:
-                    raise ServerAlreadyRunning(
-                        f"another zara-server owns {path}"
-                    ) from error
+                    raise ServerAlreadyRunning(_describe_lock_owner(path)) from error
                 raise
 
             metadata = {
@@ -499,6 +534,7 @@ class ZaraServer:
         self._voice_ingress = None
         self._tts_bridge = None
         self._task_announcer = None
+        self._voice_resets: list = []
         self._config = config
         self._principal = principal or PrincipalContext.local_owner()
         self._state = ServerState.NEW
@@ -525,6 +561,7 @@ class ZaraServer:
         self._task_announcer = self._build_task_announcer(
             supervisor, principal, sample_rate
         )
+        self._install_voice_resets()
         return ZaraZmqGateway(
             endpoint,
             supervisor=supervisor,
@@ -563,6 +600,19 @@ class ZaraServer:
         tts_section = config.get_section("tts") or {}
         provider = str(tts_section.get("provider", "llamacpp"))
         return TTSEngine(provider=provider, config={"tts": tts_section})
+
+    def _install_voice_resets(self) -> None:
+        from zara.voice_profile import register_voice_reset, unregister_voice_reset
+
+        for callback in self._voice_resets:
+            unregister_voice_reset(callback)
+        self._voice_resets = []
+        if self._tts_bridge is not None:
+            register_voice_reset(self._tts_bridge.reset_engine)
+            self._voice_resets.append(self._tts_bridge.reset_engine)
+        if self._task_announcer is not None:
+            register_voice_reset(self._task_announcer.reset_engine)
+            self._voice_resets.append(self._task_announcer.reset_engine)
 
     def _build_task_announcer(self, supervisor, principal, sample_rate):
         config = self._config

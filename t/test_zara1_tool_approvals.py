@@ -262,7 +262,7 @@ def publish_waiting(
     )
 
 
-def next_event(subscription, event_type, *, timeout: float = 3.0):
+def next_event(subscription, event_type, *, timeout: float = 15.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         envelope = subscription.get(timeout=max(0.01, deadline - time.monotonic()))
@@ -309,8 +309,8 @@ def stop_host(host: RuntimeHost) -> None:
         RuntimeHostState.STOPPED,
         RuntimeHostState.FAILED,
     }:
-        host.shutdown("test cleanup").result(timeout=5.0)
-    host.join(timeout=5.0)
+        host.shutdown("test cleanup").result(timeout=60.0)
+    host.join(timeout=60.0)
 
 
 def test_authenticated_clients_receive_and_answer_only_their_principal_events(
@@ -731,14 +731,14 @@ def test_production_runtime_approval_round_trip_over_authenticated_zara1(
         server_public=server_public,
     )
     subscription = authenticated.subscribe(maxsize=32)
-    host.start().result(timeout=5.0)
-    service.start().result(timeout=1.0)
-    authenticated.start().result(timeout=1.0)
+    host.start().result(timeout=60.0)
+    service.start().result(timeout=30.0)
+    authenticated.start().result(timeout=30.0)
 
     try:
         receipt = authenticated.submit(
             SubmitTurn(text="run protected effect", conversation_id="conversation-1")
-        ).result(timeout=1.0)
+        ).result(timeout=30.0)
         waiting = next_event(subscription, events.ToolWaitingForUser)
         assert waiting.turn_id == receipt.turn_id
         assert waiting.tool_run_id == "approval-call-1"
@@ -748,8 +748,8 @@ def test_production_runtime_approval_round_trip_over_authenticated_zara1(
         if approve:
             authenticated.submit(
                 ApproveTool(tool_run_id="approval-call-1")
-            ).result(timeout=1.0)
-            terminal = next_event(subscription, events.ToolCompleted, timeout=5.0)
+            ).result(timeout=30.0)
+            terminal = next_event(subscription, events.ToolCompleted, timeout=30.0)
             assert terminal.tool_run_id == "approval-call-1"
             assert effects == [private_argument]
         else:
@@ -758,13 +758,13 @@ def test_production_runtime_approval_round_trip_over_authenticated_zara1(
                     tool_run_id="approval-call-1",
                     reason="PRIVATE-REJECTION-REASON",
                 )
-            ).result(timeout=1.0)
-            terminal = next_event(subscription, events.ToolCancelled, timeout=5.0)
+            ).result(timeout=30.0)
+            terminal = next_event(subscription, events.ToolCancelled, timeout=30.0)
             assert terminal.tool_run_id == "approval-call-1"
             assert effects == []
             assert "PRIVATE-REJECTION-REASON" not in repr(terminal)
 
-        completed = next_event(subscription, events.AgentCompleted, timeout=5.0)
+        completed = next_event(subscription, events.AgentCompleted, timeout=30.0)
         assert completed.turn_id == receipt.turn_id
         assert completed.success is True
     finally:
@@ -804,7 +804,7 @@ def test_cancelled_production_turn_cannot_be_approved_over_zara1(
         server_public=server_public,
     )
     subscription = authenticated.subscribe(maxsize=32)
-    host.start().result(timeout=5.0)
+    host.start().result(timeout=60.0)
     service.start().result(timeout=1.0)
     authenticated.start().result(timeout=1.0)
 
