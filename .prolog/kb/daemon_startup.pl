@@ -10,6 +10,8 @@ startup_blocker(security_init, runtime_lease_held).
 diagnostic_command(runtime_lease_holder, lslocks).
 diagnostic_command(daemon_status, 'systemctl --user status zara-server.service').
 diagnostic_command(daemon_logs, 'journalctl --user -u zara-server.service').
+diagnostic_command(lease_owner_metadata, 'cat $XDG_RUNTIME_DIR/zarathushtra/zara-server.lock').
+diagnostic_command(unit_restart_counter, 'systemctl --user show zara-server.service -p NRestarts --value').
 remote_listener(default_endpoint, 'tcp://0.0.0.0:6060').
 remote_listener(primary_transport, owner_private_ipc).
 remote_listener(authentication, curve_zap).
@@ -29,8 +31,10 @@ crash_loop_amplifier(exit_2_already_running_restarts_forever_under_restart_on_fa
 crash_loop_amplifier(agent_sessions_start_unmanaged_zara_servers_that_outlive_the_session).
 lease_owner_forensics(lock_metadata_carries_pid_and_started_ns).
 lease_owner_forensics(owner_cmdline_resolved_from_proc_pid_cmdline).
-diagnostic_command(lease_owner_metadata, 'cat $XDG_RUNTIME_DIR/zarathushtra/zara-server.lock').
-diagnostic_command(unit_restart_counter, 'systemctl --user show zara-server.service -p NRestarts --value').
 wake_config_invariant(stt_model_must_be_a_valid_whisper_cpp_model_name).
 wake_config_incident(invalid_stt_model_small_v3_turbo_edited_into_config_at_2026_11_28_20_52).
+agent_session_conflict(session_dd302dcf_supervised_fork_dev_daemons_that_sigterm_the_installed_owner).
+agent_session_conflict_resolution(operator_killed_session_then_installed_unit_reclaimed_lease).
+restart_guard('RestartPreventExitStatus=2', applied_in_dotfiles_zara_nix_and_switched).
+restart_guard_verified(behaviour, exit_2_fails_once_without_restart_scheduling).
 restored_service_state(all_four_zara_units_active_with_journald_logging).
