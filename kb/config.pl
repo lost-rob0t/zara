@@ -48,8 +48,8 @@
 :- dynamic llm_provider/1.
 :- dynamic llm_model/1.
 :- dynamic llm_endpoint/1.
-:- dynamic file_repository/2.
 :- dynamic reply_format/1.
+:- dynamic file_repository/2.
 
 % ============================================================
 % ZARATHUSTRA DEFAULT CONFIGURATION

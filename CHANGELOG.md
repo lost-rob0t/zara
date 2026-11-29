@@ -13,12 +13,12 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
-- Tools & Privacy settings now include a data-access permissions menu: readable and writable directory roots are listed, addable through a directory picker, and removable per entry, alongside a max file size control. Edits persist as validated TOML arrays in the canonical `[file_tools]` configuration (with `~`/env expansion and repository-relative roots unchanged), so the agent's file access stays explicit and owner-controlled.
-- Assistant settings now offer a real model picker: an editable per-provider preset list (grounded on Zara's defaults and the z.ai coding-plan preset) with a "Provider default" entry, custom model ids preserved across provider switches, and free-text always accepted.
-- Voice profiles: say "game mode" or "normal mode" (or run `zara voice-mode game|normal|status`) to switch speech between the low-latency Edge voice and the local llamacpp voice. The choice persists in config and live output switches without a restart.
+- Desktop Connections settings gain "Pair Remote device": the desktop hosts a short-lived pairing window for any mesh device with a scannable QR code, the exact steps, the advertised endpoint data, a countdown, six-digit code verification with approve/reject, and operator nicknames ("Pixel 9", "Kitchen display") that persist with the enrolled device in the security state. Renaming paired devices is available from the same page.
 - The desktop Copilot gains a Prolog inspector drawer (Ctrl+I or the header Inspector button): a live, read-only view of the one authoritative engine with a bounded query console (generation-fenced results, honest cancel, 50-solution and 4096-byte caps), a KB facts browser over allowlisted `desktop_ade:*` projections, and the conversation's live symbolic state — no engine mutation, no new dependencies, and desktop themes keep projecting from the Android authority.
 - Conversation history in expanded mode is now a summoned palette (History button or Ctrl+K) instead of a permanent sidebar, keeping the chat column full width; search still surfaces matching chats and Escape or an outside click dismisses it.
-- Desktop Connections settings gain "Pair Remote device": the desktop hosts a short-lived pairing window for any mesh device with a scannable QR code, the exact steps, the advertised endpoint data, a countdown, six-digit code verification with approve/reject, and operator nicknames ("Pixel 9", "Kitchen display") that persist with the enrolled device in the security state. Renaming paired devices is available from the same page.
+- Voice profiles: say "game mode" or "normal mode" (or run `zara voice-mode game|normal|status`) to switch speech between the low-latency Edge voice and the local llamacpp voice. The choice persists in config and live output switches without a restart.
+- Tools & Privacy settings now include a data-access permissions menu: readable and writable directory roots are listed, addable through a directory picker, and removable per entry, alongside a max file size control. Edits persist as validated TOML arrays in the canonical `[file_tools]` configuration (with `~`/env expansion and repository-relative roots unchanged), so the agent's file access stays explicit and owner-controlled.
+- Assistant settings now offer a real model picker: an editable per-provider preset list (grounded on Zara's defaults and the z.ai coding-plan preset) with a "Provider default" entry, custom model ids preserved across provider switches, and free-text always accepted.
 - File access is now permissioned per chat: every conversation runs under Full access, Sandbox, Read-only, or Ask. The global default lives in `[file_tools] mode` (default `sandbox`), chats can override it through revision-safe UI changes that survive restarts, Ask routes every file write through the existing approval prompt, Read-only refuses writes, and guest/service-plugin turns never exceed the configured `guest_ceiling` (default `readonly`). Model output and remote peers can never change the mode.
 - The agent file toolset gained `edit_file` (exact-text replacement that refuses ambiguous matches unless `replace_all` is set, atomic write), `find_files` (glob search bounded to readable roots), and `search_text` (literal or regex content search with bounded results), all under the same per-chat gating.
 - The desktop Copilot chat gains a per-chat file access selector: when Zara owns the runtime in-process, the composer header shows the effective mode (Ask / Sandbox / Read-only / Full access) for the open conversation, applies revision-safe changes, surfaces conflicts honestly, and follows conversation switches; without runtime ownership the selector stays hidden rather than pretending to control a remote daemon.
@@ -35,11 +35,6 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Changed
 
-- An opt-in code environment can run coding tasks in parallel, isolated Git worktrees and return persistent task status and results to Zara.
-- File skills can use a Prolog-declared repository to limit reading and writing to an operator-selected worktree.
-- Zara can use a local Prolog-RLM sidecar for conversation turns, with bounded conversation history and turn cancellation.
-- The Prolog-RLM sidecar can read files from a Prolog-declared repository through an authenticated, turn-scoped callback when file tools are enabled.
-- Prolog-RLM can now start approved coding tasks in configured worktrees, resume the same conversation after the tool result, and read persistent task status. Effect dispatch is journaled in a Prolog-declared repository.
 - Android chat messages render in a virtualized bottom-anchored list keyed by turn, replacing the full-scroll re-render; empty-state hero collapses after the first turn as before.
 
 ### Fixed
@@ -64,7 +59,6 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Changed
 
-- Conversational questions are no longer hijacked into the todo screen: utterances like "show off your prolog skills", "list experts", "set up bluetooth", "edit the prolog file", or "export the report to pdf" now reach the conversational agent instead of deterministically resolving to a todo skill. Explicit todo requests ("show todos", "list tasks", "set reminder ...", "edit todo ...", "export todos ...") still resolve exactly as before.
 - The connected CLI can attach bounded UTF-8 stdin context with `--context-stdin`, using explicit authorized acquisition and cleanup through the existing daemon protocol.
 
 - Local runtime clients can explicitly acquire and revoke pasted text context through typed commands, with bounded private payloads and metadata-only receipts.
@@ -74,6 +68,12 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 - Service plugins now finish startup before building configured tools. Failed tool setup stops the service and cleans owned resources while preserving existing tools.
 - Zara Desktop now includes a full Prolog IDE workspace with approved-source navigation, syntax highlighting, dirty and cursor state, bounded find/replace, validation diagnostics, guided fact management, and a query console with history, bounded results, and honest stale-result cancellation. IDE queries use the canonical runtime through an admin-gated ZARA/1 command instead of creating a second Prolog engine or blocking Qt's main thread.
 - Zara Desktop now mirrors the Android app's design language: Outrun is the default, the Android Outrun, StarIntel, Midnight, Terminal, and Light themes are available in desktop settings, and chat, history, composer, status, tool activity, and Org surfaces share the same semantic colors, borders, spacing, and rounded hierarchy. Existing desktop themes remain selectable.
+- Conversational questions are no longer hijacked into the todo screen: utterances like "show off your prolog skills", "list experts", "set up bluetooth", "edit the prolog file", or "export the report to pdf" now reach the conversational agent instead of deterministically resolving to a todo skill. Explicit todo requests ("show todos", "list tasks", "set reminder ...", "edit todo ...", "export todos ...") still resolve exactly as before.
+- An opt-in code environment can run coding tasks in parallel, isolated Git worktrees and return persistent task status and results to Zara.
+- File skills can use a Prolog-declared repository to limit reading and writing to an operator-selected worktree.
+- Zara can use a local Prolog-RLM sidecar for conversation turns, with bounded conversation history and turn cancellation.
+- The Prolog-RLM sidecar can read files from a Prolog-declared repository through an authenticated, turn-scoped callback when file tools are enabled.
+- Prolog-RLM can now start approved coding tasks in configured worktrees, resume the same conversation after the tool result, and read persistent task status. Effect dispatch is journaled in a Prolog-declared repository.
 - The default voice output is now the new `llamacpp` TTS provider, which shells the local `llama-tts` binary (Pocket TTS GGUF) and runs fully on the GPU through Vulkan — measured at ~1 GiB VRAM and several times faster than realtime on AMD RADV, with optional voice cloning from a reference clip. The previous local/Edge/Qwen3 providers remain selectable, and `qwen` still aliases to `qwen3`.
 
 ### Fixed
@@ -87,9 +87,6 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 ### Changed
 
 - Android chat retains bounded, private error details on each failed message with a Copy error details action that survives later turns and app restoration. Local failures now appear in Diagnostics.
-- Service plugins now finish startup before building configured tools. Failed tool setup stops the service and cleans owned resources while preserving existing tools.
-- Zara Desktop now includes a full Prolog IDE workspace with approved-source navigation, syntax highlighting, dirty and cursor state, bounded find/replace, validation diagnostics, guided fact management, and a query console with history, bounded results, and honest stale-result cancellation. IDE queries use the canonical runtime through an admin-gated ZARA/1 command instead of creating a second Prolog engine or blocking Qt's main thread.
-- Zara Desktop now mirrors the Android app's design language: Outrun is the default, the Android Outrun, StarIntel, Midnight, Terminal, and Light themes are available in desktop settings, and chat, history, composer, status, tool activity, and Org surfaces share the same semantic colors, borders, spacing, and rounded hierarchy. Existing desktop themes remain selectable.
 - Android Updates now remembers the selected Master or Versioned release channel and specific version across refreshes and app restarts. Both channels remain selectable even when their catalog is unavailable.
 - Android updates select the phone APK by its exact filename and provenance manifest, display its actual version/code/source, and reject rolling builds with a lower Android version code.
 - Android adds an explicit Symbolic-only mode that keeps Prolog, tools, and the KB active while forbidding local-model and remote-provider inference; Local mode remains Prolog-first with optional on-device LLM fallback.
@@ -225,7 +222,6 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 - Release CI now requires exact-source Android and Desktop screenshot evidence plus deeper adversarial regression gates.
 - Zara's strict version context separates the currently built version from the active release target and validates immutable release provenance.
 
-### Fixed
 
 - Android Local chat now falls back to the verified on-device model when symbolic/Prolog resolution fails, while explicit Prolog commands still report their own failures.
 - Android launcher entries use distinct task identities so opening Automation or Watch Setup cannot reuse another Zara launcher surface's task state.
@@ -237,11 +233,8 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 - The mutable `android-latest` channel now starts a fresh signed Android/Wear build on every `master` push instead of waiting for the entire repository CI workflow, preserving an exact-SHA APK payload for each successful master build and rolling the direct-download release forward promptly.
 
 ### Changed
-
 - The active release line is `0.2.2-alpha`; immutable publication remains gated on exact-head CI, signing, provenance, and version promotion.
 - A validated `version.properties` promotion on `master` can publish the matching immutable alpha release, and an existing tag is accepted only when its source SHA and release manifest match the promoted build exactly.
 - Mutable `android-latest` remains a rolling test channel and is not treated as an immutable semantic release.
-
 ## 0.1.2-alpha
-
 - Previous immutable alpha baseline.

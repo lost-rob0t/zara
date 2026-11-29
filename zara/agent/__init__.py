@@ -403,15 +403,15 @@ class AgentManager:
             with provider_context_scope(context_owner, lease):
                 with bind_file_access_scope(conversation_id):
                     result = await advice_registry.invoke(
-                    backend.callback,
-                    self.llm_client,
-                    self.tool_registry,
-                    state,
-                    approval_controller=self.approval_controller,
-                    publisher=self.approval_controller.publisher,
-                    principal_id=principal_id,
-                    stream_publisher=stream_publisher,
-                )
+                        backend.callback,
+                        self.llm_client,
+                        self.tool_registry,
+                        state,
+                        approval_controller=self.approval_controller,
+                        publisher=self.approval_controller.publisher,
+                        principal_id=principal_id,
+                        stream_publisher=stream_publisher,
+                    )
             context_owner.commit_result(lease, result.get("messages", []))
         except BaseException:
             context_owner.cancel_turn(turn_id)

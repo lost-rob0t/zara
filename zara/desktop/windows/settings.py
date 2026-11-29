@@ -368,11 +368,11 @@ class SettingsWindow(QWidget):
         self.source_repository = PrologSourceRepository(self.repo_root, self.user_prolog_config)
         self.prolog_reload = prolog_reload
         self.prolog_query = prolog_query
-        self._console = QueryConsoleController(prolog_query, self)
-        self._console.query_finished.connect(self._finish_prolog_query)
         self._device_lister = device_lister
         self._device_renamer = device_renamer
         self._prolog_query_generation = 0
+        self._console = QueryConsoleController(prolog_query, self)
+        self._console.query_finished.connect(self._finish_prolog_query)
         self._prolog_saved_text = ""
         self._allow_close = False
         self.setting_widgets: dict[str, QWidget] = {}
