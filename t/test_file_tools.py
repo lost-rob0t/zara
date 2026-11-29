@@ -409,14 +409,18 @@ def test_file_repository_resolver_requires_exact_unique_git_root(tmp_path):
 
 
 def test_configured_file_roots_cannot_escape_selected_repository(tmp_path):
+    # Under a Prolog-resolved repository the declared roots are confined to
+    # it; config-driven desktop roots (372's data-access menu) stay free.
+    from zara.agent.tools.registry import ensure_roots_within_repository
+
     root = tmp_path / "repo"
-    root.mkdir()
+    (root / "sub").mkdir(parents=True)
     outside = tmp_path / "outside"
     outside.mkdir()
-    config_path = tmp_path / "config.toml"
-    config_path.write_text(DEFAULT_CONFIG_TOML)
-    config = ZaraConfig(str(config_path))
-    config._config["file_tools"]["readable_roots"] = [str(outside)]
 
+    confined = {"readable_roots": [outside], "writable_roots": []}
     with pytest.raises(ValueError, match="repository"):
-        config.get_file_tool_config(root)
+        ensure_roots_within_repository(confined, root)
+
+    inside = {"readable_roots": [root / "sub"], "writable_roots": []}
+    ensure_roots_within_repository(inside, root)

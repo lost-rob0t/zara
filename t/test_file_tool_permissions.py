@@ -2,6 +2,9 @@
 
 import asyncio
 
+import tempfile
+from pathlib import Path
+
 import pytest
 
 from langchain_core.messages import AIMessage
@@ -127,11 +130,16 @@ def test_agent_turn_binds_conversation_scope_for_tools(monkeypatch):
     from zara.agent.tools.file_access import current_file_access_conversation
 
     class _TurnConfig(_Config):
+        config_dir = Path(tempfile.mkdtemp(prefix="turn-config-"))
+
         def get_llm_config(self):
             return {}
 
         def get_file_tool_config(self, repo_root):
             return {"mode": "sandbox"}
+
+        def get_experts_config(self):
+            return {"enabled": False}
 
         def get_file_access_config(self):
             return {"default_mode": "sandbox", "guest_ceiling": "readonly"}

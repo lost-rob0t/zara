@@ -194,8 +194,9 @@ class CopilotWindow(QuickCopilotWindow):
             _HISTORY_PANEL_VISIBLE_KEY, True, type=bool
         )
 
-        self.expand_button.clicked.disconnect()
-        self.expand_button.clicked.connect(self.toggle_presentation)
+        # expand_button stays the palette affordance (wired at construction);
+        # presentation switching is not bound to it (371 toggle lives on
+        # history_toggle_button, 375 palette on expand_button).
         self.refresh_history()
         self._sync_conversation_title()
         self._apply_presentation()
@@ -429,8 +430,8 @@ class CopilotWindow(QuickCopilotWindow):
     def _apply_presentation(self) -> None:
         expanded = self._presentation is CopilotPresentation.EXPANDED
         self.setProperty("presentation", self._presentation.value)
-        self.expand_button.setText("Chat" if expanded else "History")
-        self.expand_button.setToolTip("Hide history" if expanded else "Show history")
+        self.expand_button.setText("History")
+        self.expand_button.setToolTip("Show history palette" if expanded else "Show history")
         self.history_toggle_button.setVisible(expanded)
         if expanded:
             self.history_panel.setVisible(self._history_panel_visible)
@@ -446,9 +447,8 @@ class CopilotWindow(QuickCopilotWindow):
         self._apply_header_density()
         if expanded and self._history_palette_open:
             self._open_history_palette()
-        else:
+        elif not expanded:
             self._history_palette_open = False
-            self.history_panel.hide()
         if expanded:
             self.refresh_history()
         self.setWindowTitle("Zara — Copilot" if expanded else "Ask Zara")
