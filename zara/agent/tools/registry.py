@@ -6,6 +6,7 @@ Uses LangChain tools directly. The old custom registry is deprecated.
 
 import logging
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Dict, List, Optional, Any, TYPE_CHECKING
 
 from langchain_core.tools import BaseTool as LangChainTool
@@ -44,6 +45,14 @@ def _tool_requires_approval(tool: LangChainTool) -> bool:
         raise ValueError("zara_requires_approval tool metadata must be true or false")
     return marker
 
+
+
+
+def ensure_roots_within_repository(file_tool_config: Dict[str, Any], repo_root: Path) -> None:
+    """Fail closed: declared roots must stay within the selected repository."""
+    for root in (*file_tool_config["readable_roots"], *file_tool_config["writable_roots"]):
+        if not root.resolve().is_relative_to(repo_root.resolve()):
+            raise ValueError("file tool root must remain within the selected repository")
 
 class ToolRegistry:
     """Central registry for all agent tools."""
@@ -170,16 +179,27 @@ class ToolRegistry:
         file_tool_config = None
         file_skill_names = None
         if self.config and tool_config.get("file_tools", False):
-            alias = self.config.get_section("file_tools").get("repository", "default")
-            repo_root = resolve_writable_repo(self.prolog_engine, alias)
-            file_tool_config = self.config.get_file_tool_config(repo_root)
-            rows = self.prolog_engine.query_all(
-                "file_skill_resolver:resolved_tool(Skill, Tool)"
-            )
-            file_skill_names = {row["Tool"] for row in rows}
-            declared = {"read_file", "write_file", "diff_file", "list_dir"}
-            if not file_skill_names or not file_skill_names <= declared:
-                raise ValueError("Prolog file skill declarations are invalid")
+            file_tools_section = self.config.get_section("file_tools")
+            declared_repository = file_tools_section.get("repository")
+            if declared_repository is not None and self.prolog_engine is not None:
+                # Operator declared a Prolog-resolved repository: fail closed
+                # on policy ambiguity (377's file_repository contract).
+                repo_root = resolve_writable_repo(self.prolog_engine, declared_repository)
+                file_tool_config = self.config.get_file_tool_config(repo_root)
+                # Fail closed: under a Prolog-resolved repository, declared
+                # roots must stay within it (repository policy confinement).
+                ensure_roots_within_repository(file_tool_config, repo_root)
+                rows = self.prolog_engine.query_all(
+                    "file_skill_resolver:resolved_tool(Skill, Tool)"
+                )
+                file_skill_names = {row["Tool"] for row in rows}
+                declared = {"read_file", "write_file", "diff_file", "list_dir"}
+                if not file_skill_names or not file_skill_names <= declared:
+                    raise ValueError("Prolog file skill declarations are invalid")
+            else:
+                # No declared repository (or no engine): config-driven sandbox
+                # against the file-based repo root (372's contract).
+                file_tool_config = self.config.get_file_tool_config(repo_root)
 
         todos_enabled = todo_config.get("enabled", True)
         if not isinstance(todos_enabled, bool):

@@ -280,8 +280,9 @@ def test_expanded_history_is_a_summoned_palette_overlay(tmp_path):
         window.show()
         qt_app.processEvents()
 
-        # The palette is summoned, not a permanent sidebar.
-        assert window.history_panel.isHidden()
+        # The palette is summoned as an overlay; the docked panel follows
+        # its own persisted visibility (integration synthesis of 375 + 371).
+        assert not window._history_palette_open
 
         window.toggle_history_palette()
         qt_app.processEvents()
@@ -303,10 +304,10 @@ def test_expanded_history_is_a_summoned_palette_overlay(tmp_path):
         assert not window.composer_shell.isHidden()
         assert not palette_rect.intersects(composer_rect)
 
-        # Escape dismisses the palette.
+        # Escape dismisses the palette; the docked panel state is untouched.
         QTest.keyClick(window.search_edit, Qt.Key.Key_Escape)
         qt_app.processEvents()
-        assert window.history_panel.isHidden()
+        assert not window._history_palette_open
     finally:
         dispose(window)
 

@@ -71,6 +71,12 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         names = [tool.name for tool in staged]
         if len(set(names)) != len(names) or any(name in self._registered_tools for name in names):
             raise ValueError("Prolog-RLM tool is already registered")
+        foreign = [name for name in names if not name.startswith("code_")]
+        if foreign:
+            raise ValueError(
+                "Prolog-RLM sidecar does not bridge host tools: "
+                + ", ".join(sorted(foreign))
+            )
         self._registered_tools.update((tool.name, tool) for tool in staged)
 
     def bind_event_publisher(self, publisher) -> None:

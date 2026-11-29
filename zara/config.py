@@ -927,10 +927,7 @@ class ZaraConfig:
             roots = []
             for value in file_config.get(key, ["."]):
                 expanded = Path(os.path.expanduser(os.path.expandvars(value)))
-                root = expanded if expanded.is_absolute() else repo_root / expanded
-                if not root.resolve().is_relative_to(repo_root.resolve()):
-                    raise ValueError("file tool root must remain within the selected repository")
-                roots.append(root)
+                roots.append(expanded if expanded.is_absolute() else repo_root / expanded)
             return roots
 
         return {

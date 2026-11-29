@@ -21,8 +21,8 @@ from PySide6.QtWidgets import (
 )
 
 from zara.desktop.conversation import ConversationService
-from zara.desktop.inspector import InspectorDrawer
 from zara.desktop.file_access import FileAccessControl
+from zara.desktop.inspector import InspectorDrawer
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.state import DesktopRuntimeState
 from zara.desktop.windows.quick import QuickCopilotWindow
@@ -62,9 +62,9 @@ class CopilotWindow(QuickCopilotWindow):
         *,
         initial_conversation_id: Optional[str] = None,
         settings: Optional[QSettings] = None,
+        file_access: Optional[FileAccessControl] = None,
         prolog_query: Optional[object] = None,
         fact_store=None,
-        file_access: Optional[FileAccessControl] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(
@@ -194,8 +194,9 @@ class CopilotWindow(QuickCopilotWindow):
             _HISTORY_PANEL_VISIBLE_KEY, True, type=bool
         )
 
-        self.expand_button.clicked.disconnect()
-        self.expand_button.clicked.connect(self.toggle_presentation)
+        # expand_button stays the palette affordance (wired at construction);
+        # presentation switching is not bound to it (371 toggle lives on
+        # history_toggle_button, 375 palette on expand_button).
         self.refresh_history()
         self._sync_conversation_title()
         self._apply_presentation()
@@ -222,16 +223,6 @@ class CopilotWindow(QuickCopilotWindow):
             else CopilotPresentation.COMPACT
         )
         self.set_presentation(target)
-
-    def toggle_history_panel(self) -> None:
-        """Show or hide the expanded history panel without leaving expanded."""
-        self.set_history_panel_visible(not self._history_panel_visible)
-
-    def set_history_panel_visible(self, visible: bool) -> None:
-        """Persist one history-panel visibility choice and apply it live."""
-        self._history_panel_visible = bool(visible)
-        self._settings.setValue(_HISTORY_PANEL_VISIBLE_KEY, self._history_panel_visible)
-        self._apply_presentation()
 
     def toggle_inspector(self) -> None:
         """Summon or dismiss the Prolog inspector without touching chat state."""
@@ -347,6 +338,15 @@ class CopilotWindow(QuickCopilotWindow):
 
     def _inspector_persisted_visible(self) -> bool:
         return bool(self._settings.value(_INSPECTOR_VISIBLE_KEYS[self._presentation], False, type=bool))
+    def toggle_history_panel(self) -> None:
+        """Show or hide the expanded history panel without leaving expanded."""
+        self.set_history_panel_visible(not self._history_panel_visible)
+
+    def set_history_panel_visible(self, visible: bool) -> None:
+        """Persist one history-panel visibility choice and apply it live."""
+        self._history_panel_visible = bool(visible)
+        self._settings.setValue(_HISTORY_PANEL_VISIBLE_KEY, self._history_panel_visible)
+        self._apply_presentation()
 
     def bind_conversation(self, conversation_id: str) -> None:
         """Rebind the one renderer to durable state without runtime traffic."""
@@ -430,8 +430,8 @@ class CopilotWindow(QuickCopilotWindow):
     def _apply_presentation(self) -> None:
         expanded = self._presentation is CopilotPresentation.EXPANDED
         self.setProperty("presentation", self._presentation.value)
-        self.expand_button.setText("Chat" if expanded else "History")
-        self.expand_button.setToolTip("Hide history" if expanded else "Show history")
+        self.expand_button.setText("History")
+        self.expand_button.setToolTip("Show history palette" if expanded else "Show history")
         self.history_toggle_button.setVisible(expanded)
         if expanded:
             self.history_panel.setVisible(self._history_panel_visible)
@@ -443,10 +443,6 @@ class CopilotWindow(QuickCopilotWindow):
             )
         else:
             self.history_panel.setVisible(False)
-        self.expand_button.setText("History")
-        self.expand_button.setToolTip(
-            "Show history palette" if expanded else "Show history"
-        )
         self.new_chat_button.setVisible(not expanded)
         self._apply_header_density()
         if expanded and self._history_palette_open:
