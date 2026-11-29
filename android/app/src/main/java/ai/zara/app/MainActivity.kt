@@ -749,6 +749,18 @@ class MainActivity : ComponentActivity() {
                         operationError = UiOperationFailure.summarize(error)
                     }
                 },
+                onOpenProjectChat = { projectId, conversationId ->
+                    operationError = null
+                    try {
+                        require(projectState.project(projectId) != null) { "Unknown project: $projectId" }
+                        projectState = projectStore.select(projectId)
+                        if (conversationId != null && conversationStore.state().conversation(conversationId) != null) {
+                            conversationState = conversationStore.select(conversationId)
+                        }
+                    } catch (error: Exception) {
+                        operationError = UiOperationFailure.summarize(error)
+                    }
+                },
                 onSendText = { text, conversation, project -> submitChatText(text, conversation, project) },
                 onCreateProject = { name ->
                     operationError = null

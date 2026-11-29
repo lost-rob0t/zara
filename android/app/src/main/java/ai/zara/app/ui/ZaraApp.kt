@@ -283,6 +283,7 @@ fun ZaraApp(
     onToggleConversationPinned: (String, Boolean) -> Unit,
     onRenameConversation: (String, String) -> Unit,
     onMoveConversationToProject: (String, String?) -> Unit,
+    onOpenProjectChat: (String, String?) -> Unit,
     onSendText: (String, ConversationRecord, ProjectContext?) -> Unit,
     onRetryTurn: (String) -> Unit,
     onReconnectRemote: () -> Unit,
@@ -375,6 +376,7 @@ fun ZaraApp(
                             localState = localServerState,
                             conversationState = conversationState,
                             projects = projectState.projects,
+                            selectedProjectId = projectState.selectedProjectId,
                             onSelect = { destination ->
                                 navigation = navigation.selectMenu(destination)
                                 scope.launch { drawerState.close() }
@@ -392,6 +394,15 @@ fun ZaraApp(
                             onTogglePinned = onToggleConversationPinned,
                             onRenameConversation = onRenameConversation,
                             onMoveConversationToProject = onMoveConversationToProject,
+                            onOpenProjectChat = { projectId, conversationId ->
+                                onOpenProjectChat(projectId, conversationId)
+                                navigation = navigation.selectRoute(AppRoute.Chat)
+                                scope.launch { drawerState.close() }
+                            },
+                            onOpenProjectsSurface = {
+                                navigation = navigation.selectRoute(AppRoute.Projects)
+                                scope.launch { drawerState.close() }
+                            },
                         )
                     },
                 ) {
@@ -675,12 +686,15 @@ private fun ZaraDrawer(
     localState: LocalServerState,
     conversationState: ConversationState,
     projects: List<ProjectContext>,
+    selectedProjectId: String?,
     onSelect: (AppMenu) -> Unit,
     onNewConversation: () -> Unit,
     onSelectConversation: (String) -> Unit,
     onTogglePinned: (String, Boolean) -> Unit,
     onRenameConversation: (String, String) -> Unit,
     onMoveConversationToProject: (String, String?) -> Unit,
+    onOpenProjectChat: (String, String?) -> Unit,
+    onOpenProjectsSurface: () -> Unit,
 ) {
     val tokens = LocalZaraTokens.current
     var showAllPinned by rememberSaveable { mutableStateOf(false) }
@@ -748,6 +762,31 @@ private fun ZaraDrawer(
                     color = tokens.accentCyan,
                     textAlign = TextAlign.Start,
                 )
+            }
+
+            Spacer(Modifier.size(6.dp))
+            DrawerDividerLabel("PROJECTS")
+            val projectRows = projectDrawerItems(
+                projects = projects,
+                selectedProjectId = selectedProjectId,
+                conversations = conversationState.conversations,
+            )
+            if (projectRows.isEmpty()) {
+                DrawerHistoryEmpty(
+                    "No projects yet",
+                    "Create one in Workspace ▸ Projects",
+                )
+            } else {
+                projectRows.forEach { item ->
+                    key(item.project.id) {
+                        ProjectDrawerRow(
+                            item = item,
+                            selectedConversationId = conversationState.selectedConversationId,
+                            onOpenChat = onOpenProjectChat,
+                            onSeeAll = onOpenProjectsSurface,
+                        )
+                    }
+                }
             }
 
             conversationState.loadFailure?.let { failure ->
@@ -883,6 +922,120 @@ private fun HistoryExpansionAction(
             color = tokens.textMuted,
             textAlign = TextAlign.Start,
         )
+    }
+}
+
+@Composable
+private fun ProjectDrawerRow(
+    item: ProjectDrawerItem,
+    selectedConversationId: String?,
+    onOpenChat: (String, String?) -> Unit,
+    onSeeAll: () -> Unit,
+) {
+    val tokens = LocalZaraTokens.current
+    var expanded by rememberSaveable(item.project.id) { mutableStateOf(item.active) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(if (item.active) tokens.ambientGlow else Color.Transparent)
+            .padding(vertical = 2.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                    if (item.conversations.isNotEmpty()) {
+                        expanded = !expanded
+                    } else {
+                        onOpenChat(item.project.id, null)
+                    }
+                }
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .semantics {
+                    contentDescription = if (expanded) "Collapse project ${item.project.name}" else "Expand project ${item.project.name}"
+                }
+                .testTag("zara.drawer.project.${item.project.id}"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                FolderIcon,
+                contentDescription = null,
+                tint = if (item.active) tokens.accentCyan else tokens.textMuted,
+                modifier = Modifier.size(18.dp),
+            )
+            Text(
+                item.project.name,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 10.dp),
+                color = if (item.active) tokens.text else tokens.textMuted,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+            )
+            if (item.conversations.isNotEmpty()) {
+                Icon(
+                    if (expanded) ExpandLessIcon else ExpandMoreIcon,
+                    contentDescription = null,
+                    tint = tokens.textMuted,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        if (expanded) {
+            item.conversations.forEach { conversation ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenChat(item.project.id, conversation.id) }
+                        .padding(start = 34.dp, end = 10.dp, top = 4.dp, bottom = 4.dp)
+                        .semantics {
+                            contentDescription = "Open project chat ${conversation.title}"
+                        }
+                        .testTag("zara.drawer.project-chat.${conversation.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        ChatBubbleIcon,
+                        contentDescription = null,
+                        tint = tokens.textMuted,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        conversation.title,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 8.dp),
+                        color = if (conversation.id == selectedConversationId) tokens.text else tokens.textMuted,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                    )
+                    StatusDot(
+                        when (conversation.status) {
+                            ConversationStatus.Running -> tokens.accentCyan
+                            ConversationStatus.Success -> tokens.success
+                            ConversationStatus.Failed, ConversationStatus.Interrupted -> tokens.error
+                            ConversationStatus.Empty -> tokens.border
+                        },
+                    )
+                }
+            }
+            TextButton(
+                onClick = onSeeAll,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp)
+                    .testTag("zara.drawer.project-see-all.${item.project.id}"),
+            ) {
+                Text(
+                    "See all in Projects",
+                    color = tokens.accentCyan,
+                    style = MaterialTheme.typography.labelMedium,
+                    textAlign = TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
     }
 }
 
