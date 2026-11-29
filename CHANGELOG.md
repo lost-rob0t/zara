@@ -71,8 +71,6 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 - Zara can use a local Prolog-RLM sidecar for conversation turns, with bounded conversation history and turn cancellation.
 - The Prolog-RLM sidecar can read files from a Prolog-declared repository through an authenticated, turn-scoped callback when file tools are enabled.
 - Prolog-RLM can now start approved coding tasks in configured worktrees, resume the same conversation after the tool result, and read persistent task status. Effect dispatch is journaled in a Prolog-declared repository.
-- Zara Desktop now includes a full Prolog IDE workspace with approved-source navigation, syntax highlighting, dirty and cursor state, bounded find/replace, validation diagnostics, guided fact management, and a query console with history, bounded results, and honest stale-result cancellation. IDE queries use the canonical runtime through an admin-gated ZARA/1 command instead of creating a second Prolog engine or blocking Qt's main thread.
-- Zara Desktop now mirrors the Android app's design language: Outrun is the default, the Android Outrun, StarIntel, Midnight, Terminal, and Light themes are available in desktop settings, and chat, history, composer, status, tool activity, and Org surfaces share the same semantic colors, borders, spacing, and rounded hierarchy. Existing desktop themes remain selectable.
 - The default voice output is now the new `llamacpp` TTS provider, which shells the local `llama-tts` binary (Pocket TTS GGUF) and runs fully on the GPU through Vulkan — measured at ~1 GiB VRAM and several times faster than realtime on AMD RADV, with optional voice cloning from a reference clip. The previous local/Edge/Qwen3 providers remain selectable, and `qwen` still aliases to `qwen3`.
 
 ### Fixed
@@ -86,9 +84,6 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 ### Changed
 
 - Android chat retains bounded, private error details on each failed message with a Copy error details action that survives later turns and app restoration. Local failures now appear in Diagnostics.
-- Service plugins now finish startup before building configured tools. Failed tool setup stops the service and cleans owned resources while preserving existing tools.
-- Zara Desktop now includes a full Prolog IDE workspace with approved-source navigation, syntax highlighting, dirty and cursor state, bounded find/replace, validation diagnostics, guided fact management, and a query console with history, bounded results, and honest stale-result cancellation. IDE queries use the canonical runtime through an admin-gated ZARA/1 command instead of creating a second Prolog engine or blocking Qt's main thread.
-- Zara Desktop now mirrors the Android app's design language: Outrun is the default, the Android Outrun, StarIntel, Midnight, Terminal, and Light themes are available in desktop settings, and chat, history, composer, status, tool activity, and Org surfaces share the same semantic colors, borders, spacing, and rounded hierarchy. Existing desktop themes remain selectable.
 - Android Updates now remembers the selected Master or Versioned release channel and specific version across refreshes and app restarts. Both channels remain selectable even when their catalog is unavailable.
 - Android updates select the phone APK by its exact filename and provenance manifest, display its actual version/code/source, and reject rolling builds with a lower Android version code.
 - Android adds an explicit Symbolic-only mode that keeps Prolog, tools, and the KB active while forbidding local-model and remote-provider inference; Local mode remains Prolog-first with optional on-device LLM fallback.
@@ -224,7 +219,6 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 - Release CI now requires exact-source Android and Desktop screenshot evidence plus deeper adversarial regression gates.
 - Zara's strict version context separates the currently built version from the active release target and validates immutable release provenance.
 
-### Fixed
 
 - Android Local chat now falls back to the verified on-device model when symbolic/Prolog resolution fails, while explicit Prolog commands still report their own failures.
 - Android launcher entries use distinct task identities so opening Automation or Watch Setup cannot reuse another Zara launcher surface's task state.
@@ -236,11 +230,8 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 - The mutable `android-latest` channel now starts a fresh signed Android/Wear build on every `master` push instead of waiting for the entire repository CI workflow, preserving an exact-SHA APK payload for each successful master build and rolling the direct-download release forward promptly.
 
 ### Changed
-
 - The active release line is `0.2.2-alpha`; immutable publication remains gated on exact-head CI, signing, provenance, and version promotion.
 - A validated `version.properties` promotion on `master` can publish the matching immutable alpha release, and an existing tag is accepted only when its source SHA and release manifest match the promoted build exactly.
 - Mutable `android-latest` remains a rolling test channel and is not treated as an immutable semantic release.
-
 ## 0.1.2-alpha
-
 - Previous immutable alpha baseline.
