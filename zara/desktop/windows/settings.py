@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
@@ -48,6 +49,7 @@ from PySide6.QtWidgets import (
 
 from zara.client_enrollment import ClientEnrollmentError, ClientEnrollmentStore
 from zara.config import ZaraConfig
+from zara.desktop.inspector import QueryConsoleController
 from zara.desktop.preferences import SettingsDocument, SettingsValidationError
 from zara.desktop.windows.pairing_host import (
     list_paired_devices as default_device_lister,
@@ -77,6 +79,25 @@ _CATEGORIES = (
     "Advanced",
 )
 
+# Curated starting points per provider; the picker stays editable so any
+# model id works. Grounded on the repo defaults (kb/config.pl, agent
+# fallbacks) and the z.ai coding-plan preset.
+_MODEL_PRESETS = {
+    "ollama": ("llama3.2:latest", "llama3", "mistral"),
+    "openai": ("gpt-4", "gpt-4o", "gpt-4o-mini", "glm-4.6"),
+    "anthropic": (
+        "claude-sonnet-4-20250514",
+        "claude-3-5-sonnet-20241022",
+        "claude-opus-4-5-20251101",
+    ),
+    "openrouter": (
+        "anthropic/claude-sonnet-4.5",
+        "openai/gpt-4o-mini",
+        "z-ai/glm-4.6",
+        "deepseek/deepseek-chat",
+    ),
+}
+
 _FACT_LABELS = {
     "app_mapping": "App mapping",
     "direct_app": "Direct app",
@@ -91,6 +112,66 @@ _FACT_LABELS = {
     "todo_context_mode": "TODO context mode",
     "verb_intent": "Intent mapping",
 }
+
+
+class RootsList(QWidget):
+    """Owner data-access roots editor: add directories, remove selections."""
+
+    def __init__(
+        self,
+        items: list[str],
+        title: str,
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.list_widget = QListWidget()
+        self.list_widget.setObjectName("zaraRootsList")
+        self.list_widget.setAccessibleName(title)
+        self.list_widget.setToolTip(title)
+        for item in items:
+            self.list_widget.addItem(str(item))
+
+        self.add_button = QPushButton("Add directory…")
+        self.add_button.setObjectName("zaraSecondaryAction")
+        self.add_button.setAccessibleName(f"{title}: add directory")
+        self.add_button.clicked.connect(self._add_from_dialog)
+        self.remove_button = QPushButton("Remove selected")
+        self.remove_button.setObjectName("zaraSecondaryAction")
+        self.remove_button.setAccessibleName(f"{title}: remove selected root")
+        self.remove_button.clicked.connect(self.remove_selected)
+
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.addWidget(self.add_button)
+        buttons.addWidget(self.remove_button)
+        buttons.addStretch(1)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
+        layout.addWidget(self.list_widget)
+        layout.addLayout(buttons)
+
+    def roots(self) -> list[str]:
+        return [
+            self.list_widget.item(index).text()
+            for index in range(self.list_widget.count())
+        ]
+
+    def add_root(self, path: str) -> None:
+        path = str(path).strip()
+        if not path or path in self.roots():
+            return
+        self.list_widget.addItem(path)
+
+    def remove_selected(self) -> None:
+        for item in self.list_widget.selectedItems():
+            self.list_widget.takeItem(self.list_widget.row(item))
+
+    def _add_from_dialog(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "Add directory")
+        if chosen:
+            self.add_root(chosen)
 
 
 class ThemePreviewButton(QPushButton):
@@ -260,7 +341,6 @@ class SettingsWindow(QWidget):
     restart_requested = Signal()
     pairing_progress_observed = Signal(str, str)
     pairing_finished = Signal(str, str)
-    prolog_query_finished = Signal(int, object)
 
     def __init__(
         self,
@@ -288,11 +368,12 @@ class SettingsWindow(QWidget):
         self.source_repository = PrologSourceRepository(self.repo_root, self.user_prolog_config)
         self.prolog_reload = prolog_reload
         self.prolog_query = prolog_query
+        self._console = QueryConsoleController(prolog_query, self)
+        self._console.query_finished.connect(self._finish_prolog_query)
         self._device_lister = device_lister
         self._device_renamer = device_renamer
         self._prolog_query_generation = 0
         self._prolog_saved_text = ""
-        self.prolog_query_finished.connect(self._finish_prolog_query)
         self._allow_close = False
         self.setting_widgets: dict[str, QWidget] = {}
         self.theme_buttons: list[ThemePreviewButton] = []
@@ -395,6 +476,10 @@ class SettingsWindow(QWidget):
         form.addRow(label, widget)
         return widget
 
+    def _roots_setting(self, form: QFormLayout, key: str, label: str) -> RootsList:
+        widget = RootsList([str(item) for item in self._value(key, []) or []], label)
+        return self._register(form, key, label, widget)  # type: ignore[return-value]
+
     def _line_setting(self, form: QFormLayout, key: str, label: str, default: str = "") -> QLineEdit:
         widget = QLineEdit(str(self._value(key, default)))
         return self._register(form, key, label, widget)  # type: ignore[return-value]
@@ -450,6 +535,50 @@ class SettingsWindow(QWidget):
         widget.setCurrentIndex(max(0, selected))
         return self._register(form, key, label, widget)  # type: ignore[return-value]
 
+    def _fill_model_choices(self, widget: QComboBox, provider: str) -> None:
+        widget.clear()
+        widget.addItem("Provider default", "")
+        for model in _MODEL_PRESETS.get(provider, ()):
+            widget.addItem(model, model)
+
+    def _model_setting(
+        self,
+        form: QFormLayout,
+        key: str,
+        provider_key: str,
+        label: str,
+    ) -> QComboBox:
+        widget = QComboBox()
+        widget.setEditable(True)
+        widget.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        widget.setAccessibleName("Model")
+        self._fill_model_choices(widget, str(self._value(provider_key, "ollama")))
+        current = str(self._value(key, "") or "").strip()
+        if current:
+            index = widget.findData(current)
+            if index < 0:
+                widget.insertItem(1, current, current)
+                index = 1
+            widget.setCurrentIndex(index)
+        self._register(form, key, label, widget)
+        provider_widget = self.setting_widgets.get(provider_key)
+        if isinstance(provider_widget, QComboBox):
+            provider_widget.currentIndexChanged.connect(
+                lambda _index: self._on_provider_model_changed(widget, provider_widget)
+            )
+        return widget
+
+    def _on_provider_model_changed(self, model_widget: QComboBox, provider_widget: QComboBox) -> None:
+        provider = str(provider_widget.currentData() or "ollama")
+        keep = model_widget.currentText().strip()
+        self._fill_model_choices(model_widget, provider)
+        if keep and keep != "Provider default":
+            index = model_widget.findData(keep)
+            if index < 0:
+                model_widget.insertItem(1, keep, keep)
+                index = 1
+            model_widget.setCurrentIndex(index)
+
     def _appearance_page(self) -> QWidget:
         page, form = self._page("Appearance", "Choose one complete theme. The preview applies to every open Zara surface immediately.")
         theme = self._combo_setting(
@@ -490,7 +619,7 @@ class SettingsWindow(QWidget):
     def _assistant_page(self) -> QWidget:
         page, form = self._page("Assistant", "Provider, model, conversation depth, and agent behavior.")
         self._combo_setting(form, "llm.provider", "Provider", [("Ollama", "ollama"), ("OpenAI", "openai"), ("Anthropic", "anthropic"), ("OpenRouter", "openrouter")], "ollama")
-        self._line_setting(form, "llm.model", "Model")
+        self._model_setting(form, "llm.model", "llm.provider", "Model")
         self._line_setting(form, "llm.endpoint", "Endpoint")
         self._spin_setting(form, "llm.history_limit", "History messages", 20, 1, 500)
         self._spin_setting(form, "agent.max_steps", "Maximum tool steps", 10, 1, 100)
@@ -684,6 +813,18 @@ class SettingsWindow(QWidget):
             ("latency.enabled", "Latency metrics", True),
         ):
             self._check_setting(form, key, label, default)
+
+        hint = QLabel(
+            "File tools read and write only inside these roots. "
+            "Relative roots resolve against the repository root; "
+            "~ and environment variables expand. Restart Zara to apply."
+        )
+        hint.setObjectName("zaraSettingsHint")
+        hint.setWordWrap(True)
+        form.addRow("Data access", hint)
+        self._roots_setting(form, "file_tools.readable_roots", "Readable roots")
+        self._roots_setting(form, "file_tools.writable_roots", "Writable roots")
+        self._spin_setting(form, "file_tools.max_bytes", "Max file size (bytes)", 20000, 1, 100000000)
         return page
 
     def _prolog_page(self) -> QWidget:
@@ -830,6 +971,7 @@ class SettingsWindow(QWidget):
             "Ready" if self.prolog_query is not None else "Runtime query unavailable"
         )
         self.prolog_query_status.setObjectName("zaraSettingsHint")
+        self._console.status_changed.connect(self.prolog_query_status.setText)
         console_layout.addLayout(query_bar)
         console_layout.addWidget(self.prolog_results, 1)
         console_layout.addWidget(self.prolog_query_status)
@@ -876,11 +1018,18 @@ class SettingsWindow(QWidget):
         return page
 
     def _setting_value(self, widget: QWidget) -> Any:
+        if isinstance(widget, RootsList):
+            return widget.roots()
         if isinstance(widget, QLineEdit):
             return widget.text()
         if isinstance(widget, QPlainTextEdit):
             return widget.toPlainText()
         if isinstance(widget, QComboBox):
+            if widget.isEditable():
+                index = widget.findText(widget.currentText())
+                if index < 0:
+                    return widget.currentText().strip()
+                return widget.itemData(index)
             return widget.currentData()
         if isinstance(widget, QCheckBox):
             return widget.isChecked()
@@ -974,76 +1123,34 @@ class SettingsWindow(QWidget):
         self.prolog_find_status.setText(f"{count} replacements{suffix}")
 
     def run_prolog_query(self) -> None:
-        goal = self.prolog_query_input.text().strip()
-        if not goal:
-            self.prolog_query_status.setText("Enter a goal")
-            return
-        if self.prolog_query is None:
-            self.prolog_query_status.setText("Runtime query unavailable")
-            return
-        self._prolog_query_generation += 1
-        generation = self._prolog_query_generation
-        self.prolog_query_button.setEnabled(False)
-        self.prolog_cancel_button.setEnabled(True)
-        self.prolog_query_status.setText("Running…")
-        existing = self.prolog_query_history.findText(goal)
-        if existing > 0:
-            self.prolog_query_history.removeItem(existing)
-        self.prolog_query_history.insertItem(1, goal)
-        while self.prolog_query_history.count() > 21:
-            self.prolog_query_history.removeItem(self.prolog_query_history.count() - 1)
-        self.prolog_query_history.setCurrentIndex(0)
-        try:
-            future = self.prolog_query(goal, 50)
-            future.add_done_callback(
-                lambda completed, token=generation: self.prolog_query_finished.emit(
-                    token,
-                    completed,
-                )
-            )
-        except Exception as error:
-            self._finish_prolog_query(generation, error)
+        self._console.run(self.prolog_query_input.text())
+        # controller.status reflects the settled state even when a resolved
+        # future completes synchronously inside run().
+        self.prolog_query_status.setText(self._console.status)
+        self._sync_query_history()
+        self.prolog_query_button.setEnabled(not self._console.busy)
+        self.prolog_cancel_button.setEnabled(self._console.busy)
 
     def cancel_prolog_query(self) -> None:
-        if not self.prolog_cancel_button.isEnabled():
-            return
-        self._prolog_query_generation += 1
-        self.prolog_query_button.setEnabled(True)
-        self.prolog_cancel_button.setEnabled(False)
-        self.prolog_query_status.setText("Cancelled · late results will be discarded")
+        self._console.cancel()
+        self.prolog_query_button.setEnabled(not self._console.busy)
+        self.prolog_cancel_button.setEnabled(self._console.busy)
 
     def _finish_prolog_query(self, generation: int, outcome: object) -> None:
-        if generation != self._prolog_query_generation:
-            return
-        self.prolog_query_button.setEnabled(True)
-        self.prolog_cancel_button.setEnabled(False)
-        try:
-            if isinstance(outcome, BaseException):
-                raise outcome
-            receipt = outcome.result()
-            if not isinstance(receipt, PrologQueryReceipt):
-                raise TypeError("runtime returned an invalid Prolog query receipt")
-        except BaseException as error:
-            self.prolog_results.setPlainText(f"ERROR\n{error}")
-            self.prolog_query_status.setText("Query failed")
-            return
-        lines = []
-        rendered_chars = 0
-        for index, solution in enumerate(receipt.solutions, start=1):
-            rendered = ", ".join(f"{key} = {value}" for key, value in solution.items())
-            line = f"{index:>2}  {rendered or 'true'}"
-            if len(line) > 2_000:
-                line = f"{line[:1_999]}…"
-            if rendered_chars + len(line) > 64_000:
-                lines.append("… output truncated at 64,000 characters")
-                break
-            lines.append(line)
-            rendered_chars += len(line) + 1
-        self.prolog_results.setPlainText("\n".join(lines) if lines else "false")
-        count = len(receipt.solutions)
-        self.prolog_query_status.setText(
-            f"{count} solution" if count == 1 else f"{count} solutions"
-        )
+        render = self._console.finish(generation, outcome)
+        if render.status:
+            self.prolog_results.setPlainText(render.text)
+        self.prolog_query_button.setEnabled(not self._console.busy)
+        self.prolog_cancel_button.setEnabled(self._console.busy)
+
+    def _sync_query_history(self) -> None:
+        self.prolog_query_history.blockSignals(True)
+        self.prolog_query_history.clear()
+        self.prolog_query_history.addItem("History")
+        for goal in self._console.history:
+            self.prolog_query_history.addItem(goal)
+        self.prolog_query_history.setCurrentIndex(0)
+        self.prolog_query_history.blockSignals(False)
 
     def _select_prolog_query_history(self, index: int) -> None:
         if index > 0:
