@@ -25,6 +25,9 @@ milestone(android_ui_refresh_2026_11, [
     slice(1), slice(2), slice(3), slice(4), slice(5), slice(6)
 ]).
 
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(android_ui_refresh_2026_11).
+
 slice(1, "Turn activity model: tool/thought wire decode, tracker, persistence").
 slice(2, "Chat UI refresh: icon system, streaming render, expandable activity blocks").
 slice(3, "Voice mode rework: dictation mic, speaking orb, real voice loop, system-UI orb").
@@ -137,6 +140,9 @@ done(project_selection_routing, '25596ab0', 'ProjectSelectionRoutingTest green: 
 done(logic_query_console, '62133654', 'LogicQueryConsoleTest green: bounded numbered solutions, honest notices, Console pane first with send-icon run (prolog-verify observed)').
 done(logic_workspace_browser, '62133654', 'LogicQueryConsoleTest green: browse() indexes sources via analyzer with load state, counts, deduped provenance; KB pane renders it (prolog-verify observed)').
 done(logic_icon_hierarchy, '62133654', 'LogicIconHierarchyTest green: every StudioPane carries a dedicated shared icon; Console first (prolog-verify observed)').
+done(voice_renderer_registry, 'a9691663', 'VoiceRendererRegistryTest green: orb default, explicit registration, safe fallback (prolog-verify observed)').
+done(prolog_renderer_config, 'a9691663', 'VoiceRendererConfigTest green: compound/atom parsing, unknown atoms fall back to orb, effective/2 query contract; VoiceSurface renders via registry (prolog-verify observed)').
+done(vrm_seam_documented, 'a9691663', 'VoiceRendererSeamTest green: registry-driven render wiring, config selection, VRM seam documented in wiki/android-voice-renderer-seam.org without fake code (prolog-verify observed)').
 
 % Query surface ----------------------------------------------------------------
 

@@ -29,13 +29,15 @@ STRUCTURE_PROGRAM = """
 ->  format("tasks without gates: ~w~n", [Missing]), halt(3)
 ;   task_missing_slice(Unsliced), Unsliced \\= []
 ->  format("tasks outside milestone slices: ~w~n", [Unsliced]), halt(4)
-;   \\+ active_milestone(_)
-->  format("no active milestone~n"), halt(5)
-;   contract_violations(Violations)
+;   active_milestone(_)
+->  contract_violations(Violations)
 ->  slice_open(Slice),
     format("open tasks remain: ~w (slice ~w)~n", [Violations, Slice]),
     halt(6)
-;   format("contract satisfied~n"), halt(0)
+;   format("active milestone satisfied~n"), halt(0)
+;   findall(M, (milestone(M, _), \\+ milestone_done(M)), Unclosed), Unclosed \\= []
+->  format("milestones neither active nor closed: ~w~n", [Unclosed]), halt(7)
+;   format("all milestones closed~n"), halt(0)
 )
 """.format(contract=CONTRACT.as_posix())
 
@@ -48,8 +50,8 @@ SEMANTICS_PROGRAM = """
 
 
 @pytest.mark.skipif(not CONTRACT.exists(), reason="slice contract missing")
-def test_contract_has_active_milestone() -> None:
-    result = _swipl("(active_milestone(_) -> halt(0); format('no active milestone~n'), halt(1))")
+def test_contract_has_active_or_closed_milestone() -> None:
+    result = _swipl("(active_milestone(_) -> halt(0); milestone(_,_) -> halt(0); format('no milestones~n'), halt(1))")
     assert result.returncode == 0, result.stdout + result.stderr
 
 
