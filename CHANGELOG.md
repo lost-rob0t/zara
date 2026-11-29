@@ -35,6 +35,11 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Changed
 
+- An opt-in code environment can run coding tasks in parallel, isolated Git worktrees and return persistent task status and results to Zara.
+- File skills can use a Prolog-declared repository to limit reading and writing to an operator-selected worktree.
+- Zara can use a local Prolog-RLM sidecar for conversation turns, with bounded conversation history and turn cancellation.
+- The Prolog-RLM sidecar can read files from a Prolog-declared repository through an authenticated, turn-scoped callback when file tools are enabled.
+- Prolog-RLM can now start approved coding tasks in configured worktrees, resume the same conversation after the tool result, and read persistent task status. Effect dispatch is journaled in a Prolog-declared repository.
 - Android chat messages render in a virtualized bottom-anchored list keyed by turn, replacing the full-scroll re-render; empty-state hero collapses after the first turn as before.
 
 ### Fixed
