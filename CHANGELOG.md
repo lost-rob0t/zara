@@ -6,6 +6,9 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- File access is now permissioned per chat: every conversation runs under Full access, Sandbox, Read-only, or Ask. The global default lives in `[file_tools] mode` (default `sandbox`), chats can override it through revision-safe UI changes that survive restarts, Ask routes every file write through the existing approval prompt, Read-only refuses writes, and guest/service-plugin turns never exceed the configured `guest_ceiling` (default `readonly`). Model output and remote peers can never change the mode.
+- The agent file toolset gained `edit_file` (exact-text replacement that refuses ambiguous matches unless `replace_all` is set, atomic write), `find_files` (glob search bounded to readable roots), and `search_text` (literal or regex content search with bounded results), all under the same per-chat gating.
+- The desktop Copilot chat gains a per-chat file access selector: when Zara owns the runtime in-process, the composer header shows the effective mode (Ask / Sandbox / Read-only / Full access) for the open conversation, applies revision-safe changes, surfaces conflicts honestly, and follows conversation switches; without runtime ownership the selector stays hidden rather than pretending to control a remote daemon.
 ### Added
 
 - Android voice mode is rebuilt around a real voice loop with a speaking orb: the orb shows idle, listening, transcribing, thinking, speaking, and error states, hands-free mode re-listens automatically after every spoken reply, and barge-in interrupts playback. The assistant-role system overlay now renders the same pulsing orb instead of a text-and-button shell.
