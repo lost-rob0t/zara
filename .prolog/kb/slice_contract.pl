@@ -115,7 +115,11 @@ task(vrm_seam_documented, 6,
     'gradle :app:testDebugUnitTest --tests ai.zara.app.voice.VoiceRendererSeamTest').
 
 % done(Id, Commit, Evidence)
-done(codec_tool_events, 'pending', 'gradle :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextCodecToolEventsTest (record final SHA on slice close)').
+done(codec_tool_events, '89461839', 'gradle :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextCodecToolEventsTest exited 0; full :app/:shared-ui suites green (prolog-verify observed)').
+done(actor_tool_activity, '89461839', 'ZaraTextClientActorToolActivityTest green; listener wired controller/session/MainActivity; prolog-verify observed full unit suites').
+done(activity_tracker_pure, '89461839', 'TurnActivityTrackerTest green (thought grouping, command transitions, bounded caps, summary forms); prolog-verify observed').
+done(store_activity_persistence, '89461839', 'ConversationStoreActivityTest green (v3 round-trip, v2 legacy load, corrupt degrade); prolog-verify observed').
+done(streaming_activity_projection, '89461839', 'StreamingActivityProjectionTest green; withStreamingReply carries live activity; MainActivity wired; prolog-verify observed').
 
 % Query surface ----------------------------------------------------------------
 
