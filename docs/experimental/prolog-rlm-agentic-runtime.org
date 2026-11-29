@@ -54,6 +54,36 @@ OpenAI-compatible endpoint, configure =endpoint=, =model=, and optionally
 =credential_env=; =no_credential = true= is available only for endpoints which
 do not require a credential.
 
+* Sidecar transport (ZARA-RUNTIME/1)
+
+By default the backend runs each bounded planner completion in a local =swipl=
+subprocess. Setting =prolog_rlm.sidecar_endpoint= switches the planner
+transport to a loopback =ZARA-RUNTIME/1= sidecar while keeping the same agent
+loop, tool catalog, observations, approvals, and cancellation contract:
+
+#+begin_src toml
+[prolog_rlm]
+sidecar_endpoint = "http://127.0.0.1:18765/zara-runtime/v1"
+time_limit = 120.0
+#+end_src
+
+The endpoint must be loopback HTTP (=127.0.0.1=), carry no credentials, query,
+or fragment, and address exactly =/zara-runtime/v1=. On startup the transport
+runs the =/discover= handshake and fails closed unless exactly one runtime
+announces =id=prolog-rlm=, protocol =ZARA-RUNTIME/1=, =installed=,
+=available=, and health =ready= or =busy=. Each planner step issues one
+=/generate= request with =mode="rlm"=, the planner prompt, and the compact
+JSON context as =inline_context=; the response identity (protocol, runtime id,
+request id) is validated before the returned completion is parsed into the
+single planner action. Cancelling a turn notifies =/cancel= and discards the
+in-flight completion; a result that arrives after cancellation is never
+processed.
+
+The sidecar remains a reasoning transport only. It cannot execute host tools;
+every effect still flows through Zara's canonical =ToolRegistry= and
+=ToolApprovalController=. Leaving =sidecar_endpoint= unset preserves the
+original swipl subprocess behavior exactly.
+
 * Agent protocol
 
 Each bounded reasoning step receives compact JSON external context containing:

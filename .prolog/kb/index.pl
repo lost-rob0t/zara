@@ -9,3 +9,4 @@
 :- ensure_loaded(desktop_pairing_host).
 :- consult('kb/voice_output_tts.pl').
 :- consult('kb/pet_task_notifier.pl').
+:- consult('kb/prolog_rlm_sidecar_protocol.pl').

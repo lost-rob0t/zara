@@ -1,20 +1,23 @@
 """Experimental Prolog-RLM conversational backend for Zara.
 
 This module is intentionally backend-scoped: RuntimeHost remains Zara's only
-runtime owner, Zara's ToolRegistry remains effect authority, and Prolog-RLM runs
-in a separate SWI-Prolog process so recursive completion cannot block Zara's
-process-wide PySWIP engine.
+runtime owner, Zara's ToolRegistry remains effect authority, and planner
+completions run outside Zara's PySWIP process — either in a local swipl
+subprocess (default) or on a loopback ZARA-RUNTIME/1 sidecar when
+``prolog_rlm.sidecar_endpoint`` is configured.
 """
 
 from __future__ import annotations
 
 import asyncio
 import hashlib
+import http.client
 import json
 import logging
 import os
 from pathlib import Path
 from typing import Any, Optional
+from urllib.parse import urlsplit
 
 from ..agent.approval import ApprovalRequest, ToolApprovalController, valid_tool_name
 from ..latency import LatencyTrace
@@ -33,11 +36,69 @@ class PrologRLMProtocolError(PrologRLMRuntimeError):
     """Prolog-RLM returned an invalid or unauthorized planner action."""
 
 
+def serialize_planner_context(context: dict[str, Any], limit_bytes: int) -> str:
+    """Render one bounded planner context payload shared by every transport."""
+
+    if limit_bytes < 1024:
+        raise PrologRLMRuntimeError("prolog_rlm.context_bytes must be at least 1024")
+    context_text = json.dumps(
+        context,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        default=str,
+    )
+    if len(context_text.encode("utf-8")) > limit_bytes:
+        raise PrologRLMProtocolError(
+            f"Prolog-RLM planner context exceeds configured {limit_bytes}-byte ceiling"
+        )
+    return context_text
+
+
+def parse_planner_action(text: str) -> dict[str, Any]:
+    """Parse the single planner action from a Prolog-RLM completion."""
+
+    candidate = text.strip()
+    if candidate.startswith("```") and candidate.endswith("```"):
+        lines = candidate.splitlines()
+        if len(lines) >= 3:
+            candidate = "\n".join(lines[1:-1]).strip()
+    try:
+        action = json.loads(candidate)
+    except json.JSONDecodeError as error:
+        raise PrologRLMProtocolError(
+            "Prolog-RLM planner output is not valid JSON"
+        ) from error
+    if not isinstance(action, dict):
+        raise PrologRLMProtocolError(
+            "Prolog-RLM planner action must be an object"
+        )
+    action_type = action.get("type")
+    if action_type == "final":
+        response = action.get("text")
+        if not isinstance(response, str) or not response.strip():
+            raise PrologRLMProtocolError(
+                "final action requires non-empty text"
+            )
+        return {"type": "final", "text": response.strip()}
+    if action_type == "tool":
+        name = action.get("name")
+        arguments = action.get("arguments")
+        if not valid_tool_name(name):
+            raise PrologRLMProtocolError("tool action has an invalid name")
+        if not isinstance(arguments, dict):
+            raise PrologRLMProtocolError(
+                "tool action arguments must be an object"
+            )
+        return {"type": "tool", "name": name, "arguments": arguments}
+    raise PrologRLMProtocolError(
+        "planner action type must be 'tool' or 'final'"
+    )
+
+
 class PrologRLMSubprocessRunner:
     """Run bounded Prolog-RLM completions outside Zara's PySWIP process."""
 
     def __init__(self, config) -> None:
-        self._config = config
         section = dict(config.get_section("prolog_rlm") or {})
         self._section = section
         self._processes: dict[str, asyncio.subprocess.Process] = {}
@@ -70,19 +131,8 @@ class PrologRLMSubprocessRunner:
             await self.start()
         assert self._root is not None
 
-        context_text = json.dumps(
-            context,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            default=str,
-        )
         context_limit = int(self._section.get("context_bytes", 8192))
-        if context_limit < 1024:
-            raise PrologRLMRuntimeError("prolog_rlm.context_bytes must be at least 1024")
-        if len(context_text.encode("utf-8")) > context_limit:
-            raise PrologRLMProtocolError(
-                f"Prolog-RLM planner context exceeds configured {context_limit}-byte ceiling"
-            )
+        context_text = serialize_planner_context(context, context_limit)
 
         command = [
             str(self._section.get("swipl") or "swipl"),
@@ -213,7 +263,7 @@ class PrologRLMSubprocessRunner:
             )
         payload = envelope.get("payload")
         output = cls._completion_text(payload)
-        return cls._parse_action(output)
+        return parse_planner_action(output)
 
     @classmethod
     def _completion_text(cls, payload: Any) -> str:
@@ -233,44 +283,208 @@ class PrologRLMSubprocessRunner:
             "Prolog-RLM completion has no text channel"
         )
 
-    @staticmethod
-    def _parse_action(text: str) -> dict[str, Any]:
-        candidate = text.strip()
-        if candidate.startswith("```") and candidate.endswith("```"):
-            lines = candidate.splitlines()
-            if len(lines) >= 3:
-                candidate = "\n".join(lines[1:-1]).strip()
-        try:
-            action = json.loads(candidate)
-        except json.JSONDecodeError as error:
-            raise PrologRLMProtocolError(
-                "Prolog-RLM planner output is not valid JSON"
-            ) from error
-        if not isinstance(action, dict):
-            raise PrologRLMProtocolError(
-                "Prolog-RLM planner action must be an object"
+
+class PrologRLMSidecarRunner:
+    """Run bounded Prolog-RLM completions on a loopback ZARA-RUNTIME/1 sidecar.
+
+    The sidecar is a reasoning transport only. It receives one bounded planner
+    request per step and returns one completion; every effect still flows back
+    through Zara's canonical ToolRegistry and approval policy.
+    """
+
+    _PROTOCOL = "ZARA-RUNTIME/1"
+    _RUNTIME_ID = "prolog-rlm"
+    _MAX_RESPONSE_BYTES = 262144
+
+    def __init__(self, config) -> None:
+        section = dict(config.get_section("prolog_rlm") or {})
+        self._section = section
+        endpoint = str(section.get("sidecar_endpoint") or "").strip()
+        parsed = urlsplit(endpoint)
+        if (
+            parsed.scheme != "http"
+            or parsed.hostname != "127.0.0.1"
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+            or parsed.path.rstrip("/") != "/zara-runtime/v1"
+        ):
+            raise ValueError(
+                "Prolog-RLM sidecar endpoint must be loopback "
+                "http://127.0.0.1:<port>/zara-runtime/v1 speaking ZARA-RUNTIME/1"
             )
-        action_type = action.get("type")
-        if action_type == "final":
-            response = action.get("text")
-            if not isinstance(response, str) or not response.strip():
-                raise PrologRLMProtocolError(
-                    "final action requires non-empty text"
-                )
-            return {"type": "final", "text": response.strip()}
-        if action_type == "tool":
-            name = action.get("name")
-            arguments = action.get("arguments")
-            if not valid_tool_name(name):
-                raise PrologRLMProtocolError("tool action has an invalid name")
-            if not isinstance(arguments, dict):
-                raise PrologRLMProtocolError(
-                    "tool action arguments must be an object"
-                )
-            return {"type": "tool", "name": name, "arguments": arguments}
-        raise PrologRLMProtocolError(
-            "planner action type must be 'tool' or 'final'"
+        self._host = parsed.hostname
+        self._port = parsed.port or 80
+        self._path = parsed.path.rstrip("/")
+        time_limit = float(section.get("time_limit", 120.0))
+        if time_limit <= 0:
+            raise PrologRLMRuntimeError("prolog_rlm.time_limit must be positive")
+        self._time_limit = time_limit
+        self._started = False
+        self._inflight: set[str] = set()
+        self._cancelled: set[str] = set()
+
+    async def start(self) -> None:
+        if self._started:
+            return
+        discovery = await asyncio.to_thread(self._request, "discover")
+        descriptors = discovery.get("runtimes")
+        if not isinstance(descriptors, list) or len(descriptors) != 1:
+            raise PrologRLMRuntimeError(
+                "Prolog-RLM sidecar discovery returned invalid runtimes"
+            )
+        descriptor = descriptors[0]
+        if (
+            not isinstance(descriptor, dict)
+            or descriptor.get("id") != self._RUNTIME_ID
+        ):
+            raise PrologRLMRuntimeError(
+                "Prolog-RLM sidecar discovery returned an unexpected runtime"
+            )
+        if descriptor.get("protocol") != self._PROTOCOL:
+            raise PrologRLMRuntimeError("Prolog-RLM sidecar protocol is incompatible")
+        if (
+            descriptor.get("installed") is not True
+            or descriptor.get("available") is not True
+            or descriptor.get("health") not in {"ready", "busy"}
+        ):
+            raise PrologRLMRuntimeError("Prolog-RLM sidecar is unavailable")
+        self._started = True
+
+    async def run(
+        self,
+        *,
+        prompt: str,
+        context: dict[str, Any],
+        turn_id: str,
+    ) -> dict[str, Any]:
+        if turn_id in self._inflight:
+            raise PrologRLMRuntimeError(
+                f"Prolog-RLM turn {turn_id!r} already has a live request"
+            )
+        context_limit = int(self._section.get("context_bytes", 8192))
+        context_text = serialize_planner_context(context, context_limit)
+        if not self._started:
+            await self.start()
+        request = {
+            "protocol": self._PROTOCOL,
+            "request_id": turn_id,
+            "mode": "rlm",
+            "prompt": prompt,
+            "inline_context": context_text,
+        }
+        self._inflight.add(turn_id)
+        try:
+            response = await asyncio.to_thread(self._request, "generate", request)
+            if turn_id in self._cancelled:
+                raise asyncio.CancelledError
+            return self._validate_completion(response, turn_id)
+        finally:
+            self._inflight.discard(turn_id)
+            self._cancelled.discard(turn_id)
+
+    async def cancel(self, turn_id: str) -> None:
+        if turn_id not in self._inflight:
+            return
+        self._cancelled.add(turn_id)
+        await self._notify_cancel(turn_id)
+
+    async def stop(self) -> None:
+        inflight = tuple(self._inflight)
+        for turn_id in inflight:
+            self._cancelled.add(turn_id)
+        for turn_id in inflight:
+            await self._notify_cancel(turn_id)
+        self._started = False
+        self._inflight.clear()
+
+    async def _notify_cancel(self, turn_id: str) -> None:
+        try:
+            await asyncio.to_thread(
+                self._request, "cancel", {"request_id": turn_id}
+            )
+        except PrologRLMRuntimeError:
+            logger.warning(
+                "Prolog-RLM sidecar cancel notification failed", exc_info=True
+            )
+
+    def _request(self, route: str, payload: Optional[dict] = None) -> dict:
+        body = None if payload is None else json.dumps(payload).encode("utf-8")
+        connection = http.client.HTTPConnection(
+            self._host,
+            self._port,
+            timeout=self._time_limit + 5.0,
         )
+        try:
+            connection.request(
+                "POST" if body is not None else "GET",
+                f"{self._path}/{route}",
+                body=body,
+                headers={"Content-Type": "application/json"}
+                if body is not None
+                else {},
+            )
+            response = connection.getresponse()
+            if (
+                response.status != 200
+                or response.getheader("Content-Type", "").split(";", 1)[0].strip()
+                != "application/json"
+            ):
+                raise PrologRLMRuntimeError(
+                    "Prolog-RLM sidecar returned an invalid HTTP response"
+                )
+            content = response.read(self._MAX_RESPONSE_BYTES + 1)
+            if len(content) > self._MAX_RESPONSE_BYTES:
+                raise PrologRLMRuntimeError(
+                    "Prolog-RLM sidecar response exceeds size limit"
+                )
+            result = json.loads(content)
+        except (OSError, http.client.HTTPException, json.JSONDecodeError) as error:
+            raise PrologRLMRuntimeError(
+                f"Prolog-RLM sidecar request failed: {error}"
+            ) from error
+        finally:
+            connection.close()
+        if not isinstance(result, dict):
+            raise PrologRLMRuntimeError(
+                "Prolog-RLM sidecar returned an invalid response"
+            )
+        return result
+
+    def _validate_completion(self, response: dict, turn_id: str) -> dict[str, Any]:
+        if (
+            response.get("protocol") != self._PROTOCOL
+            or response.get("runtime_id") != self._RUNTIME_ID
+            or response.get("request_id") != turn_id
+        ):
+            raise PrologRLMRuntimeError("Prolog-RLM response identity mismatch")
+        if response.get("status") != "completed":
+            error = response.get("error")
+            reason = (
+                error.get("message", "runtime failed")
+                if isinstance(error, dict)
+                else "runtime failed"
+            )
+            raise PrologRLMRuntimeError(f"Prolog-RLM {reason}")
+        answer = response.get("text")
+        if not isinstance(answer, str):
+            raise PrologRLMRuntimeError("Prolog-RLM returned invalid text")
+        return parse_planner_action(answer)
+
+
+def create_planner_runner(config):
+    """Select the planner transport.
+
+    ``prolog_rlm.sidecar_endpoint`` opts into the loopback ZARA-RUNTIME/1
+    transport; otherwise bounded completions run in a local swipl subprocess
+    exactly as before.
+    """
+
+    section = dict(config.get_section("prolog_rlm") or {})
+    if str(section.get("sidecar_endpoint") or "").strip():
+        return PrologRLMSidecarRunner(config)
+    return PrologRLMSubprocessRunner(config)
 
 
 class PrologRLMRuntimeBackend(RuntimeBackend):
@@ -301,7 +515,7 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         self._principal = principal
         self._prolog_engine = prolog_engine
         self._router = router
-        self._runner = runner or PrologRLMSubprocessRunner(config)
+        self._runner = runner if runner is not None else create_planner_runner(config)
         self._tool_registry = tool_registry
         self._approval_controller = approval_controller
         self._memory_manager = memory_manager
