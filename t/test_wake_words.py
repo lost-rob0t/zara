@@ -174,7 +174,10 @@ def test_prolog_engine_get_wake_words_uses_canonical_module_owner():
     config_path = locate_main_pl().parent / "kb" / "config.pl"
     engine = PrologEngine(config_path)
 
-    # Packaged config intentionally has no explicit wake_word/1 facts; normal
-    # defaults are derived from project_name/1, while override behavior has
-    # dedicated config-loader coverage.
+    # PySWIP is one process-wide runtime: integration tests that load a real
+    # server profile assert user wake_word/1 facts into the shared kb_config
+    # module, and re-consulting the packaged file does not retract dynamic
+    # facts. Reset to the canonical packaged state before asserting.
+    engine.query_all("kb_config:retractall(wake_word(_))")
+
     assert engine.get_wake_words() == []

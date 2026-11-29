@@ -43,6 +43,46 @@ sealed interface TextServerMessage {
         val type: String,
     ) : TextServerMessage
 
+    data class ToolEvent(
+        override val id: String,
+        override val sessionId: String,
+        val conversationId: String?,
+        val turnId: String,
+        val sequence: Long,
+        val kind: Kind,
+        val toolRunId: String,
+        val toolName: String,
+    ) : TextServerMessage {
+        sealed interface Kind {
+            val wireType: String
+
+            data object Queued : Kind {
+                override val wireType: String = "tool.queued"
+            }
+
+            data object Started : Kind {
+                override val wireType: String = "tool.started"
+            }
+
+            data class WaitingForUser(val kind: String, val prompt: String) : Kind {
+                override val wireType: String = "tool.waiting"
+            }
+
+            data class Completed(val success: Boolean) : Kind {
+                override val wireType: String = "tool.completed"
+            }
+
+            data class Failed(val reason: String) : Kind {
+                override val wireType: String = "tool.failed"
+            }
+
+            data class Cancelled(val reason: String) : Kind {
+                override val wireType: String = "tool.cancelled"
+            }
+        }
+    }
+
+
     data class AssistantDelta(
         override val id: String,
         override val sessionId: String,
@@ -124,6 +164,7 @@ object ZaraTextCodec {
     private const val maxEnvelopeBytes = 64 * 1024
     private const val maxIdBytes = 128
     private const val maxTextBytes = 1024 * 1024
+    private val TOOL_NAME_REGEX = Regex("[A-Za-z0-9_.:-]+")
     private val envelopeKeys = setOf(
         "type", "id", "reply_to", "session_id", "conversation_id", "turn_id",
         "stream_id", "seq", "timestamp_ns", "trace_id", "content_type",
@@ -226,6 +267,9 @@ object ZaraTextCodec {
                     type = type,
                 )
             }
+            "tool.queued", "tool.started", "tool.waiting", "tool.completed", "tool.failed", "tool.cancelled" -> {
+                decodeToolEvent(type, id, sessionId, conversationId, turnId, sequence, body)
+            }
             "assistant.delta" -> {
                 rejectUnknown(body, setOf("text"), "assistant.delta body")
                 TextServerMessage.AssistantDelta(
@@ -323,6 +367,71 @@ object ZaraTextCodec {
                 code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNSUPPORTED_MESSAGE,
             )
         }
+    }
+
+    private fun decodeToolEvent(
+        type: String,
+        id: String,
+        sessionId: String?,
+        conversationId: String?,
+        turnId: String?,
+        sequence: Long?,
+        body: Map<String, Any?>,
+    ): TextServerMessage.ToolEvent {
+        val toolRunId = wireToken("tool_run_id", requireString(body, "tool_run_id", 256))
+        val toolName = requireString(body, "tool_name", 128)
+        if (toolName.isEmpty() || TOOL_NAME_REGEX.matchEntire(toolName) == null) {
+            throw ZaraWireException("tool_name is invalid")
+        }
+        val kind = when (type) {
+            "tool.queued" -> {
+                rejectUnknown(body, setOf("tool_run_id", "tool_name"), "tool.queued body")
+                TextServerMessage.ToolEvent.Kind.Queued
+            }
+            "tool.started" -> {
+                rejectUnknown(body, setOf("tool_run_id", "tool_name"), "tool.started body")
+                TextServerMessage.ToolEvent.Kind.Started
+            }
+            "tool.waiting" -> {
+                rejectUnknown(body, setOf("tool_run_id", "tool_name", "kind", "prompt"), "tool.waiting body")
+                val approvalKind = requireString(body, "kind", 64)
+                if (approvalKind != "approval") throw ZaraWireException("tool.waiting kind must be approval")
+                TextServerMessage.ToolEvent.Kind.WaitingForUser(
+                    kind = approvalKind,
+                    prompt = requireWireText(body, "prompt"),
+                )
+            }
+            "tool.completed" -> {
+                rejectUnknown(body, setOf("tool_run_id", "tool_name", "success"), "tool.completed body")
+                TextServerMessage.ToolEvent.Kind.Completed(success = requireBoolean(body, "success"))
+            }
+            "tool.failed" -> {
+                rejectUnknown(body, setOf("tool_run_id", "tool_name", "reason"), "tool.failed body")
+                TextServerMessage.ToolEvent.Kind.Failed(reason = requireWireText(body, "reason"))
+            }
+            else -> {
+                rejectUnknown(body, setOf("tool_run_id", "tool_name", "reason"), "tool.cancelled body")
+                TextServerMessage.ToolEvent.Kind.Cancelled(reason = requireWireText(body, "reason"))
+            }
+        }
+        return TextServerMessage.ToolEvent(
+            id = id,
+            sessionId = wireRequired(sessionId, "$type requires session_id"),
+            conversationId = conversationId,
+            turnId = wireRequired(turnId, "$type requires turn_id"),
+            sequence = wireRequired(sequence, "$type requires seq"),
+            kind = kind,
+            toolRunId = toolRunId,
+            toolName = toolName,
+        )
+    }
+
+    private fun requireWireText(objectValue: Map<String, Any?>, key: String): String {
+        val value = requireString(objectValue, key, 256)
+        if (value.any { it.code < 0x20 || it.code == 0x7F }) {
+            throw ZaraWireException("$key contains control characters")
+        }
+        return value
     }
 
     private fun requireProtocolVersion(body: Map<String, Any?>): Int {

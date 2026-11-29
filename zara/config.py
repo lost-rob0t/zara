@@ -197,11 +197,40 @@ max_task_steps = 20
 wall_clock_minutes = 30.0
 step_log_chars = 2000
 
+[coding_agents]
+# Harness-agnostic coding agent sessions driven by voice or agent tools.
+# Disabled by default: starting external coding agents is an explicit opt-in.
+enabled = false
+default_harness = "opencode"
+max_sessions = 4
+command_timeout_seconds = 1200.0
+max_output_chars = 20000
+
+# Voice-friendly project aliases mapped to absolute paths:
+# [coding_agents.projects]
+# zarathushtra = "~/Documents/Projects/Zarathushtra"
+
+# Override built-in harnesses (opencode, claude) or define new ones. Argv
+# lists run without a shell; {session} is substituted with the session id
+# and the prompt is always appended as the final argument.
+# [coding_agents.harnesses.aider]
+# interactive = ["aider"]
+# headless_prefix = ["aider", "--message"]
+# new_session_args = ["--load", "{session}"]
+# resume_args = ["--load", "{session}"]
+
 [file_tools]
 # File tools are disabled above by default. Relative roots use the repository root.
 readable_roots = ["."]
 writable_roots = ["."]
 max_bytes = 20000
+
+[experts]
+# ZARA-EXPERT/1 expert tools plus read/write access to expert pack roots.
+# The project .zara/experts dir and the user XDG experts dir are honored
+# whenever they exist; extra roots add machine-specific canonical libraries.
+enabled = true
+extra_roots = ["~/.dotfiles/.zara/experts"]
 
 [database]
 # Shared SQLite database
@@ -218,8 +247,21 @@ default_duration_minutes = 30
 # default_longitude = -97.0892
 # user_agent = "ZarathushtraWeather/1.0 (contact: you@example.com)"
 
+[context]
+# Active inference context. Complete turns are truncated or compressed.
+strategy = "truncate"
+max_tokens = 32000
+preserve_recent_turns = 8
+summary_max_tokens = 2000
+skill_max_tokens = 6000
+
+[skills]
+enabled = true
+search_paths = []
+
 [memory]
 # Long-term memory settings
+provider = "builtin"
 enabled = true
 persist_directory = "~/.local/share/zarathushtra/chroma"
 collection_name = "zara_memory"
@@ -498,6 +540,65 @@ class ZaraConfig:
             or not 1 <= step_log_chars <= 65536
         ):
             raise ConfigError("tasks.step_log_chars must be an integer from 1 to 65536")
+
+        coding_agents_config = config.get("coding_agents", {})
+        if not isinstance(coding_agents_config, dict):
+            raise ConfigError(
+                "Invalid [coding_agents] configuration: expected a TOML table"
+            )
+        if not isinstance(coding_agents_config.get("enabled", False), bool):
+            raise ConfigError("coding_agents.enabled must be true or false")
+        default_harness = coding_agents_config.get("default_harness", "opencode")
+        if not isinstance(default_harness, str) or not default_harness:
+            raise ConfigError("coding_agents.default_harness must be a non-empty string")
+        max_sessions = coding_agents_config.get("max_sessions", 4)
+        if (
+            isinstance(max_sessions, bool)
+            or not isinstance(max_sessions, int)
+            or not 1 <= max_sessions <= 16
+        ):
+            raise ConfigError("coding_agents.max_sessions must be an integer from 1 to 16")
+        command_timeout_seconds = coding_agents_config.get(
+            "command_timeout_seconds", 1200.0
+        )
+        if (
+            isinstance(command_timeout_seconds, bool)
+            or not isinstance(command_timeout_seconds, (int, float))
+            or not math.isfinite(float(command_timeout_seconds))
+            or command_timeout_seconds <= 0
+        ):
+            raise ConfigError(
+                "coding_agents.command_timeout_seconds must be a positive number"
+            )
+        max_output_chars = coding_agents_config.get("max_output_chars", 20000)
+        if (
+            isinstance(max_output_chars, bool)
+            or not isinstance(max_output_chars, int)
+            or not 1 <= max_output_chars <= 200000
+        ):
+            raise ConfigError(
+                "coding_agents.max_output_chars must be an integer from 1 to 200000"
+            )
+        projects_config = coding_agents_config.get("projects", {})
+        if not isinstance(projects_config, dict):
+            raise ConfigError(
+                "Invalid [coding_agents.projects] configuration: expected a TOML table"
+            )
+        for alias, path in projects_config.items():
+            if not isinstance(alias, str) or not isinstance(path, str):
+                raise ConfigError(
+                    "coding_agents.projects must map name strings to path strings"
+                )
+        harnesses_config = coding_agents_config.get("harnesses", {})
+        if not isinstance(harnesses_config, dict):
+            raise ConfigError(
+                "Invalid [coding_agents.harnesses] configuration: expected a TOML table"
+            )
+        for name, definition in harnesses_config.items():
+            if not isinstance(name, str) or not isinstance(definition, dict):
+                raise ConfigError(
+                    "coding_agents.harnesses must map harness names to tables"
+                )
 
         file_config = config.get("file_tools", {})
         if not isinstance(file_config, dict):
@@ -795,6 +896,14 @@ class ZaraConfig:
         """Return validated server-side tool approval policy."""
         return self.get_section("tool_approval")
 
+    def get_experts_config(self) -> Dict[str, Any]:
+        """Return ZARA-EXPERT/1 tool policy and extra canonical expert roots."""
+        experts_config = self.get_section("experts")
+        return {
+            "enabled": bool(experts_config.get("enabled", True)),
+            "extra_roots": list(experts_config.get("extra_roots", ["~/.dotfiles/.zara/experts"])),
+        }
+
     def get_tasks_config(self) -> Dict[str, Any]:
         """Return validated long-horizon task runner settings."""
         tasks_config = self.get_section("tasks")
@@ -807,6 +916,23 @@ class ZaraConfig:
             "max_task_steps": int(tasks_config.get("max_task_steps", 20)),
             "wall_clock_minutes": float(tasks_config.get("wall_clock_minutes", 30.0)),
             "step_log_chars": int(tasks_config.get("step_log_chars", 2000)),
+        }
+
+    def get_coding_agents_config(self) -> Dict[str, Any]:
+        """Return validated coding-agent session settings."""
+        coding_config = self.get_section("coding_agents")
+        return {
+            "enabled": bool(coding_config.get("enabled", False)),
+            "default_harness": str(
+                coding_config.get("default_harness", "opencode")
+            ),
+            "max_sessions": int(coding_config.get("max_sessions", 4)),
+            "command_timeout_seconds": float(
+                coding_config.get("command_timeout_seconds", 1200.0)
+            ),
+            "max_output_chars": int(coding_config.get("max_output_chars", 20000)),
+            "projects": dict(coding_config.get("projects", {})),
+            "harnesses": dict(coding_config.get("harnesses", {})),
         }
 
     def get_agent_system_prompt(self) -> Optional[str]:

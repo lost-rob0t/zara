@@ -36,6 +36,10 @@ resolve(Raw, State, Intent, Args) :-
       todo_search(Core0, SearchArgs)
     -> Intent = python(search_todos),
        Args = SearchArgs
+    ; kb_intents:coding_intents_enabled,
+      coding_sessions_phrase(Core0)
+    -> Intent = python(list_code_sessions),
+       Args = []
     ; canonicalize_tokens(Toks0, Toks),
       resolve_canonical(Toks, Intent, Args)
     ),
@@ -53,6 +57,12 @@ todo_search([Word|Rest], Rest) :-
     member(TodoWord, Rest),
     memberchk(TodoWord, [todo, todos, task, tasks]),
     !.
+
+coding_sessions_phrase(Tokens) :-
+    append(_, [code, sessions], Tokens),
+    !.
+coding_sessions_phrase(Tokens) :-
+    append(_, [coding, sessions], Tokens).
 
 resolve_canonical(Toks, Intent, Args) :-
     missing_slots(Toks, PendingIntent, Slots),

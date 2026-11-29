@@ -22,16 +22,47 @@ on:
       - "version.properties"
 
 concurrency:
-  group: org-android-ui-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: heavy-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
 
 jobs:
+  changes:
+    name: detect org evidence scope
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.filter.outputs.should_run }}
+    steps:
+      - name: Check out PR head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Detect relevant changes
+        id: filter
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="${{ github.event.pull_request.base.sha }}"
+          git fetch origin "$base" --depth=1 || true
+          # The workflow file itself is deliberately NOT in this pattern:
+          # a workflow-only change cannot alter the app surfaces the
+          # evidence validates, and running the full Gradle/device gate
+          # for it starves the CI test job on the single shared runner.
+          if git diff --name-only "$base"...HEAD 2>/dev/null | grep -qE '(^android/(org-app|org-core|org-storage|org-sync-core|org-surfaces|org-editor|org-todo|org-reminder|org-timer|org-roam|org-graph|org-home)/)|(^android/integration/org_device_acceptance)|(^scripts/validate-org-ui-evidence\.py)|(^version\.properties$)'; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+          fi
+
   org-android-ui:
     name: exact-head Org Android screenshot + text evidence
+    needs: changes
+    if: needs.changes.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx1536m
 
     steps:
       - name: Check out exact PR head
@@ -115,6 +146,7 @@ jobs:
       - name: Upload Org Android UI evidence
         if: always()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: org-android-ui-evidence-${{ github.event.pull_request.head.sha }}
           path: android/org-app/build/reports/device/
