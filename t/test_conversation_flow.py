@@ -66,6 +66,16 @@ class FakeDaemon:
         for handler in self.on_turn_cancelled:
             handler(events.TurnCancelled(turn_id=turn_id, reason="cancel command"))
 
+    def dispatch_turn_started(self, turn_id="turn-1"):
+        for handler in self.on_turn_started:
+            handler(
+                events.TurnStarted(
+                    turn_id=turn_id,
+                    conversation_id="conv-1",
+                    label="runtime-host",
+                )
+            )
+
 
 class FakeSpeaker:
     def __init__(self) -> None:
@@ -334,3 +344,59 @@ async def test_cancelled_daemon_turn_unblocks_wait():
     completed = await listener._wait_for_turn_completion(listener._clock() + 1.0)
 
     assert completed is True
+
+
+@pytest.mark.asyncio
+async def test_timed_out_daemon_turn_is_cancelled_before_next_voice_task():
+    """A timed-out voice task must not race the next spoken task.
+
+    Back-to-back voice tasks: when the daemon turn for task A never
+    completes within the response timeout, the listener must cancel it
+    before listening again, so speaking task B cannot interleave with a
+    zombie turn A (late TTS, clobbered turn bookkeeping).
+    """
+    listener = build_listener()
+    listener.state = "ACTIVE"
+    listener._monitor_speech_during_llm = AsyncMock(return_value=False)
+    listener._wait_for_turn_completion = AsyncMock(return_value=False)
+    listener.daemon.on_transcript_final.append(
+        lambda event: listener._on_transcript_final(event)
+    )
+    listener.daemon.on_turn_started.append(lambda event: listener._on_turn_started(event))
+
+    def stream_sets_task(audio, *, trace_id):
+        listener.daemon.dispatch_turn_started()
+        listener.daemon.dispatch_final("schedule plant watering", trace_id=trace_id)
+        return "stream-1"
+
+    listener.daemon.stream_utterance = AsyncMock(side_effect=stream_sets_task)
+
+    await listener.active_mode_async()
+
+    listener.daemon.submit_cancel.assert_called_once()
+    listener.speaker.cancel_active.assert_called_once()
+    assert listener.state == "ACTIVE", "conversation stays open for the next task"
+
+
+@pytest.mark.asyncio
+async def test_completed_daemon_turn_leaves_no_cancel_storm_for_next_task():
+    """Back-to-back tasks stay clean: a completed turn is never cancelled."""
+    listener = build_listener()
+    listener.state = "ACTIVE"
+    listener._monitor_speech_during_llm = AsyncMock(return_value=False)
+    listener._wait_for_turn_completion = AsyncMock(return_value=True)
+    listener.daemon.on_transcript_final.append(
+        lambda event: listener._on_transcript_final(event)
+    )
+
+    def stream_sets_task(audio, *, trace_id):
+        listener.daemon.dispatch_final("remind me about dinner", trace_id=trace_id)
+        return "stream-1"
+
+    listener.daemon.stream_utterance = AsyncMock(side_effect=stream_sets_task)
+
+    await listener.active_mode_async()
+    await listener.active_mode_async()
+
+    listener.daemon.submit_cancel.assert_not_called()
+    assert listener.state == "ACTIVE"
