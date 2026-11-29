@@ -162,9 +162,18 @@ class ToolRegistry:
     def load_builtin_tools(self, memory_manager=None):
         """Load built-ins and apply subsystem-level capability toggles."""
         from .builtin_tools import get_builtin_tools
+        from pathlib import Path
+
         from .file_tools import resolve_writable_repo
+        from .expert_tools import (
+            DEFAULT_HANDLERS,
+            build_expert_registry,
+            resolve_expert_roots,
+            workspace_identity,
+        )
         from ...python_skills import python_skills
 
+        repo_root = Path(__file__).resolve().parents[3]
         tool_config = self.config.get_tool_config() if self.config else {}
         todo_config = self.config.get_section("todo") if self.config else {}
         file_tool_config = None
@@ -180,6 +189,25 @@ class ToolRegistry:
             declared = {"read_file", "write_file", "diff_file", "list_dir"}
             if not file_skill_names or not file_skill_names <= declared:
                 raise ValueError("Prolog file skill declarations are invalid")
+
+        expert_config = None
+        if self.config:
+            experts_config = self.config.get_experts_config()
+            if experts_config["enabled"]:
+                try:
+                    expert_config = {
+                        "registry": build_expert_registry(handlers=DEFAULT_HANDLERS),
+                        "roots": resolve_expert_roots(
+                            repo_root,
+                            experts_config["extra_roots"],
+                        ),
+                        "workspace": workspace_identity(repo_root),
+                    }
+                except Exception as error:
+                    logger.warning(
+                        "Expert tools disabled: canonical registry seeding failed: %r",
+                        error,
+                    )
 
         todos_enabled = todo_config.get("enabled", True)
         if not isinstance(todos_enabled, bool):
@@ -201,6 +229,7 @@ class ToolRegistry:
             self.prolog_engine,
             memory_manager=memory_manager,
             file_tool_config=file_tool_config,
+            expert_config=expert_config,
         )
         if file_skill_names is not None:
             all_tools = [

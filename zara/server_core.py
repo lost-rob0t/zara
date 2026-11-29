@@ -412,6 +412,43 @@ class RuntimeSupervisor:
             return clean
 
 
+_MAX_LOCK_METADATA_BYTES = 4096
+
+
+def _owner_cmdline(pid: int) -> Optional[str]:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return None
+    parts = [part.decode("utf-8", "replace") for part in raw.split(b"\0") if part]
+    if not parts:
+        return None
+    return " ".join(parts)
+
+
+def _describe_lock_owner(path: Path) -> str:
+    try:
+        raw = path.read_bytes()[:_MAX_LOCK_METADATA_BYTES]
+        metadata = json.loads(raw.decode("utf-8", "replace"))
+        pid = int(metadata["pid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return f"another zara-server owns {path} (lock metadata unreadable)"
+
+    started_ns = metadata.get("started_ns")
+    try:
+        started = time.strftime(
+            "%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(started_ns) / 1e9)
+        )
+    except (TypeError, ValueError, OverflowError, OSError):
+        started = "unknown start time"
+
+    description = f"another zara-server owns {path} (owner pid {pid}, started {started}"
+    cmdline = _owner_cmdline(pid)
+    if cmdline:
+        description += f", cmd: {cmdline}"
+    return description + ")"
+
+
 class ServerLease:
     """Single-process ownership held by a local advisory file lock."""
 
@@ -471,9 +508,7 @@ class ServerLease:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError as error:
                 if error.errno in {errno.EACCES, errno.EAGAIN}:
-                    raise ServerAlreadyRunning(
-                        f"another zara-server owns {path}"
-                    ) from error
+                    raise ServerAlreadyRunning(_describe_lock_owner(path)) from error
                 raise
 
             metadata = {
@@ -536,6 +571,7 @@ class ZaraServer:
         self._gateway = None
         self._voice_ingress = None
         self._tts_bridge = None
+        self._task_announcer = None
         self._config = config
         self._principal = principal or PrincipalContext.local_owner()
         self._state = ServerState.NEW
@@ -559,6 +595,9 @@ class ZaraServer:
             )
         except AttributeError:
             self._tts_bridge = None
+        self._task_announcer = self._build_task_announcer(
+            supervisor, principal, sample_rate
+        )
         return ZaraZmqGateway(
             endpoint,
             supervisor=supervisor,
@@ -595,8 +634,29 @@ class ZaraServer:
 
             config = get_config()
         tts_section = config.get_section("tts") or {}
-        provider = str(tts_section.get("provider", "qwen3"))
+        provider = str(tts_section.get("provider", "llamacpp"))
         return TTSEngine(provider=provider, config={"tts": tts_section})
+
+    def _build_task_announcer(self, supervisor, principal, sample_rate):
+        config = self._config
+        if config is None:
+            from zara.config import get_config
+
+            config = get_config()
+        tasks_section = config.get_section("tasks") or {}
+        if not bool(tasks_section.get("status_announcements", True)):
+            return None
+        from zara.runtime.task_announcer import TaskStatusAnnouncer
+
+        try:
+            return TaskStatusAnnouncer(
+                subscription=supervisor.subscribe(principal, maxsize=256),
+                engine_factory=self._build_tts_engine,
+                publish=lambda event: supervisor.publish(principal, event),
+                sample_rate=sample_rate,
+            )
+        except AttributeError:
+            return None
 
     @property
     def state(self) -> ServerState:
@@ -630,6 +690,13 @@ class ZaraServer:
             return False
 
     def _close_tts_bridge(self) -> bool:
+        announcer = self._task_announcer
+        self._task_announcer = None
+        if announcer is not None:
+            try:
+                announcer.stop(timeout=self._shutdown_timeout)
+            except BaseException:
+                logger.exception("Failed to stop task status announcer cleanly")
         bridge = self._tts_bridge
         self._tts_bridge = None
         if bridge is None:
@@ -665,6 +732,8 @@ class ZaraServer:
             gateway.start().result(timeout=self._shutdown_timeout)
             if self._tts_bridge is not None:
                 self._tts_bridge.start()
+            if self._task_announcer is not None:
+                self._task_announcer.start()
             supervisor_state = self._supervisor.state
             with self._lock:
                 self._state = (
