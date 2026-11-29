@@ -119,11 +119,105 @@ not register tools, grant permissions, approve actions or execute code.
 
 * Remaining #51 integration
 
-This slice leaves #51 open. Reconcile the existing typed attachment branch with
-principal/conversation/turn ownership, expiry, bounded storage and explicit
-acquisition. Do not import its unscoped process-global attachment store unchanged.
-Nonempty runtime context_ids remain explicitly unsupported until that contract
-is safe. Post-turn memory advice must reconcile existing backend persistence
+** Typed local acquisition
+
+Local RuntimeHost clients can use =AcquireTextContext(text=..., conversation_id=...)=
+to acquire an already-authorized pasted text snapshot, then pass the returned
+=ContextAcquiredReceipt.context_id= to =SubmitTurn.context_ids=. This operation
+does not invoke a model or execute text. The store is created lazily on the
+backend's canonical principal; clients need no direct store injection. Defaults
+remain the preceding bounded text-owner contract. An explicit reference is
+required for each model turn; acquiring alone never changes active context.
+
+=RevokeTextContext(context_id=..., conversation_id=...)= returns a metadata-only
+=ContextRevokedReceipt.revoked= boolean. Wrong/missing/expired/revoked references
+return false, and conversation revocation cannot remove a TURN snapshot. Stop
+and restart clear the existing owner; stale IDs fail closed. These bounded local
+mutations run on the canonical Host loop with existing lifecycle admission.
+
+Commands validate UTF-8 text and canonical identifiers, max64KiB text, bounded display
+name and typed sensitivity before dispatch. Command repr hides text/private
+display name, receipts contain no supplied content, and acquisition/revocation
+failure events and future errors use generic messages rather than backend error
+payloads. Secret text remains withheld from the model. Validation errors do not
+echo the supplied value. This privacy contract includes the Qt bridge's generic
+future/receipt path; no new UI signal or approval channel is created.
+
+Trusted local default factories now construct AgentManager with the canonical
+=PrincipalContext.local_owner()=, matching the existing memory fallback identity.
+Caller-supplied factories still require an explicit canonical principal for
+acquisition; missing remote/plugin identity is never upgraded to local owner.
+The server's authenticated per-principal manager factory remains authoritative.
+
+The local typed API and explicit ZARA/1 commands below share this owner.
+Graphical composer, Compact and skill-browser integration remains with the
+existing UI issues #1045/#961/#1478; no parallel graphical stack is introduced.
+
+#+begin_src python
+reference = host.submit(AcquireTextContext(
+    text="Pasted reference data", conversation_id="my-chat",
+)).result()
+host.submit(SubmitTurn(text="Summarize the reference", conversation_id="my-chat",
+                     context_ids=(reference.context_id,))).result()
+host.submit(RevokeTextContext(context_id=reference.context_id,
+                             conversation_id="my-chat")).result()
+#+end_src
+
+Cancelling/timing out a future cannot retract a mutation that already completed.
+An unacknowledged acquisition remains bounded by the same retention/TTL or stop
+cleanup. A UI must not infer rollback from a cancelled future.
+
+** Explicit text attachment owner
+
+=zara.context.ContextAttachmentStore(principal=PrincipalContext(...))= is an
+opt-in, in-memory owner for already-authorized text snapshots. The typed
+kind/scope/sensitivity contract is recovered from the original #51 attachment
+branch without its global store or implicit path reads. =acquire_text= accepts
+data; a path or URL string is never opened. A trusted local caller must perform
+any acquisition and authorization before supplying text. There is no implicit filesystem capability, binary decoder or persistent scope.
+Explicit local and CLI pasted-text acquisition use this same store.
+
+Inject the store with =LangGraphRuntimeBackend(..., attachment_store=store)=.
+Its canonical principal must match the manager's full PrincipalContext on start
+and before every turn. A store binds exclusively to one backend until stop;
+another backend cannot reuse it or clear its snapshots. Existing =SubmitTurn.context_ids= references resolve
+before routing/provider work. A missing/unconfigured store still fails closed.
+Conversation scope requires the same explicit conversation ID. Turn scope also
+requires the actual turn ID; direct backend callers know that ID. RuntimeHost
+allocates turn IDs after SubmitTurn, so existing pre-submit clients can use
+conversation-scoped snapshots; a future typed acquisition command must resolve
+that timing before exposing turn scope in a composer. No client-provided ID is
+silently rebound to a different turn.
+
+Defaults: 32 retained items, 64KiB UTF-8 text per item, 256KiB aggregate text,
+12,000 render characters, and 15-minute monotonic TTL (maximum one hour).
+Expired references fail closed; entries are reclaimed on the next operation
+or stop. Metadata is bounded, diagnostics contain counts/bytes only, and secret
+text is withheld from the model. A render that exceeds its bound fails without
+silently clipping data. The complete rendered transient still passes through
+ContextManager's provider budget check. This local Python API is not a sandbox
+against arbitrary code running inside the process.
+
+The backend takes a bounded store-issued turn lease before any await. Duplicate
+active identities and new TURN acquisitions during that lease are refused.
+Finally cleanup removes only the captured turn snapshots under that exact lease;
+clear/stop invalidates old leases, so late old completion cannot revoke new
+generation data. Success, failure, cancellation and deterministic routes all
+release their turn lease. Conversation snapshots remain until expiry/revoke or
+backend stop, and must be explicitly referenced again to reenter the model.
+Revocation prevents future lookup; it cannot retract text already sent to a
+provider. RuntimeHost remains responsible for turn cancellation/result fencing.
+
+Attachments enter labelled transient context as untrusted input data, never
+approval or action authorization. They do not select a route, register tools,
+change permissions, or enable task mode. Existing tool policy and the single
+backend memory persistence owner remain unchanged. Raw persisted history excludes
+attachment text; an assistant's derived response can still mention supplied
+facts. Isolated task context remains isolated and skips ordinary session writes.
+
+This slice leaves #51 open. Graphical acquisition and binary/file adapters
+must use this scoped text owner rather than introducing global acquisition.
+Post-turn memory advice must reconcile existing backend persistence
 without duplicate writes. The typed RuntimeHost/UI command projection for Compact
 and skill metadata belongs with #961/#1478 and existing #1045 surfaces; no new
 Compose browser or competing registry is added here.
@@ -131,3 +225,48 @@ Compose browser or competing registry is added here.
 Finish these existing #51 prerequisites before extending #654's retained
 #1058/#1150 scheduler. No Android Python packaging, installed UI, watch capture,
 hardware battery or live-model acceptance follows from deterministic host tests.
+
+* CLI pasted context through ZARA/1
+
+#+begin_src sh
+printf '%s' 'Synthetic reference [00:01]: verify the draft' | \
+  zara --conversation-id my-chat --context-stdin 'Summarize this reference'
+#+end_src
+
+This connected CLI path uses the existing owner-local daemon by default; it does
+not require a remote server. =--connect= remains an explicit endpoint choice.
+The flag reads at most8193 bytes, accepts at most8192 UTF-8 bytes, and requires an
+explicit conversation ID and text command. Invalid, blank or oversized input
+fails before connecting. Text is absent from argv; this never opens a path or URL.
+The local typed API retains its64KiB limit; the narrower wire bound keeps even
+escaped text under the existing64KiB JSON envelope cap.
+
+The CLI acquires PRIVATE conversation context, sends the opaque reference with
+=SubmitTurn=, and revokes it in =finally= after success/error/timeout. Acquisition,
+submission acknowledgment and cleanup each have a5-second wait; turn output uses
+the existing30-second deadline. Missing or malformed cleanup acknowledgment
+returns failure and reports the store's retention fallback. A lost acquisition
+reply cannot supply a reference for cleanup: retention/stop limits still apply.
+A timeout does not retract completed daemon work or cancel an already accepted
+turn. Context is not ordinary transcript input, but model replies can quote it.
+
+The closed message types are =context.text.acquire= / =context.text.acquired=
+and =context.text.revoke= / =context.text.revoked=. Every envelope requires session
+and explicit conversation correlation; no turn, stream, content-type, flags or
+binary payload is accepted. Acquisition body is exactly text/display_name/
+sensitivity; revoke exactly context_id. Replies contain only context_id and,
+for revoke, a boolean revoked. The client checks operation, session, conversation
+and revoke reference. The gateway binds identity from the existing trusted-local
+or authenticated principal and uses the existing bounded pending/replay queues.
+Both mutations require =context.write= on authenticated connections. Pairing's
+default capability grants remain unchanged: existing remote pairings fail closed
+without an explicit grant, and older peers report unsupported operations.
+
+Retries with the same principal/request-ID and equal payload replay the original
+receipt without reacquiring; differing payloads conflict. The bounded replay
+cache keeps a keyed digest of acquired content/metadata rather than plaintext.
+A replayed acknowledgment is not proof that a TTL-expired/revoked reference is
+live. Use a new request-ID for intentional new acquisition after expiry/restart;
+store and runtime-generation checks still decide usability. Revocation on a
+wrong conversation, missing, expired or previously revoked reference returns
+false and cannot delete another scope or principal's snapshot.
