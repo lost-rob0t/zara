@@ -205,6 +205,73 @@ def test_ci_generates_android_screenshots_and_validates_both_surfaces() -> None:
     assert "android-ui-evidence" in workflow
     assert "Validate dual-surface screenshot evidence" in workflow
     assert "scripts/validate-ui-evidence.py" in workflow
+    # The dual-surface validation runs inside the Android job: the desktop
+    # fixtures render deterministically from the exact source SHA, so the
+    # gate never depends on an artifact transport (Forgejo cannot serve
+    # @v4 artifacts).
+    assert "render_copilot_fixtures" in workflow
+    assert "--desktop artifacts/ui/manifest.json" in workflow
+    assert "--android android/app/build/reports/device/manifest.json" in workflow
+
+
+def test_ci_dual_surface_validation_does_not_depend_on_artifact_transport() -> None:
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+
+    # The standalone evidence job validated artifact downloads that Forgejo
+    # can never deliver; the validator must live inside the Android job and
+    # no job may gate on a `evidence` dependency.
+    assert "\n  evidence:" not in workflow
+    assert "Download desktop screenshot evidence" not in workflow
+    assert "Download Android screenshot evidence" not in workflow
+    agentic_gate = workflow.split("agentic-gate:", 1)[1]
+    assert "- evidence" not in agentic_gate
+
+
+def test_ci_artifact_steps_are_best_effort_on_forgejo() -> None:
+    # upload-artifact@v4 aborts with GHESNotSupportedError on Forgejo after
+    # every test has passed, silently vetoing green runs. Every artifact
+    # action must therefore be continue-on-error.
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    lines = workflow.splitlines()
+    for number, line in enumerate(lines):
+        if "actions/upload-artifact@v4" in line or "actions/download-artifact@v4" in line:
+            window = "\n".join(lines[number + 1:number + 3])
+            assert "continue-on-error: true" in window, (
+                f"artifact action at line {number + 1} must be continue-on-error"
+            )
+
+
+def test_ci_runs_one_heavy_instance_per_change() -> None:
+    # A pushed PR branch fires both the push event and the PR synchronize
+    # event with different concurrency groups, which duplicated every heavy
+    # suite and self-contended the single weak shared runner (the 22m-vs-7m
+    # symptom and the transient test-job failures of 2026-11-28). Branch CI
+    # is covered by the PR run; master keeps direct push runs.
+    workflow = WORKFLOW.read_text(encoding="utf-8")
+    assert workflow.count(
+        "if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'"
+    ) == 5
+
+
+def test_android_interop_fixtures_allow_cold_nix_readiness() -> None:
+    # On the shared runner the fixture's nix develop can still be copying
+    # store paths from cache.nixos.org when a ~60s window closes; readiness
+    # loops must give cold starts several minutes.
+    for script in ("scripts/test-android.sh", "scripts/test-android-emulator-install.sh"):
+        text = (ROOT / script).read_text(encoding="utf-8")
+        assert "seq 1 7200" in text
+        assert "seq 1 1200\n" not in text
+
+
+def test_zara1_protocol_gates_tolerate_slow_runners() -> None:
+    # The outer wall on the focused ZARA/1 pytest subsets must leave room for
+    # the 2-vCPU shared runner under concurrent load; true deadlocks stay
+    # bounded by faulthandler_timeout=15, which dumps stacks per hung test.
+    for script in ("scripts/test-zara1-protocol.sh", "scripts/test-zara1-tool-approvals.sh"):
+        text = (ROOT / script).read_text(encoding="utf-8")
+        assert "timeout 900s python -m pytest" in text
+        assert "timeout 120s" not in text
+        assert "-o faulthandler_timeout=15" in text
 
 
 def test_ci_refreshes_android_command_line_tools_before_emulator_provisioning() -> None:
