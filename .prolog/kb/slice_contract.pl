@@ -131,6 +131,9 @@ done(voice_surface_rework, '309ae03b', 'VoiceSurfaceContractTest green: orb-firs
 done(dictation_controller, '309ae03b', 'DictationControllerTest green; mic button types partials/finals into the chat draft via AndroidSpeechDictationEngine (prolog-verify observed)').
 done(overlay_orb, '309ae03b', 'VoiceOrbOverlayContractTest green: assistant overlay renders VoiceOrbView with loop palettes, no Button shell (prolog-verify observed)').
 done(hands_free_relisten, '309ae03b', 'VoiceLoopRelistenTest green: re-listen after reply, barge-in, cancel, error recovery, mid-turn toggle (prolog-verify observed)').
+done(drawer_projects_section, '25596ab0', 'DrawerProjectsProjectionTest green; drawer PROJECTS section with folder icons and active highlight (prolog-verify observed)').
+done(project_chat_drawers, '25596ab0', 'ProjectChatDrawersTest green: expandable per-project conversation drawers, bounded rows, status dots (prolog-verify observed)').
+done(project_selection_routing, '25596ab0', 'ProjectSelectionRoutingTest green: select project+conversation, route to scoped Chat, no implicit moves (prolog-verify observed)').
 
 % Query surface ----------------------------------------------------------------
 
