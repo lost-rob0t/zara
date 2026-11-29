@@ -1,5 +1,7 @@
 package ai.zara.app.runtime
 
+import ai.zara.app.conversations.TurnActivityBlock
+import ai.zara.app.conversations.TurnActivityEvent
 import ai.zara.app.device.DeviceActionErrorCode
 import ai.zara.app.device.DeviceActionResult
 import ai.zara.app.voice.VoiceCaptureContext
@@ -37,6 +39,7 @@ data class TextTurnResult(
     val text: String,
     val success: Boolean,
     val errorDetails: String? = null,
+    val activity: List<TurnActivityBlock> = emptyList(),
 )
 
 class ZaraTextClientActor(
@@ -65,6 +68,8 @@ class ZaraTextClientActor(
     private var voiceStreamFailureObserver: ((Throwable) -> Unit)? = null
     private var connectionFailureObserver: ((ai.zara.app.telemetry.ZaraFailure) -> Unit)? = null
     private var staleFrameObserver: ((messageType: String, currentGeneration: Long) -> Unit)? = null
+    @Volatile
+    private var turnStreamListener: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)? = null
     private var voicePumpActive = false
     private var selectedAudioOutputFormat: AudioOutputFormat? = null
     private var closed = false
@@ -91,6 +96,10 @@ class ZaraTextClientActor(
 
     fun setStaleFrameObserver(observer: ((messageType: String, currentGeneration: Long) -> Unit)?) {
         staleFrameObserver = observer
+    }
+
+    override fun setTurnStreamListener(listener: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)?) {
+        turnStreamListener = listener
     }
 
     fun negotiatedAudioOutputFormat(): AudioOutputFormat? = selectedAudioOutputFormat
@@ -245,6 +254,7 @@ class ZaraTextClientActor(
             }
 
             var assistantCompletion: TextTurnResult? = null
+            val activityTracker = ai.zara.app.conversations.TurnActivityTracker()
             while (true) {
                 when (val event = receiveMessage(active)) {
                     is TextServerMessage.Progress -> verifyEvent(
@@ -254,13 +264,28 @@ class ZaraTextClientActor(
                         event.conversationId,
                         accepted.conversationId,
                     )
-                    is TextServerMessage.AssistantDelta -> verifyEvent(
-                        event.sessionId,
-                        event.turnId,
-                        accepted.turnId,
-                        event.conversationId,
-                        accepted.conversationId,
-                    )
+                    is TextServerMessage.AssistantDelta -> {
+                        verifyEvent(
+                            event.sessionId,
+                            event.turnId,
+                            accepted.turnId,
+                            event.conversationId,
+                            accepted.conversationId,
+                        )
+                        activityTracker.observe(TurnActivityEvent.Delta(event.text))
+                        notifyTurnStream(activityTracker)
+                    }
+                    is TextServerMessage.ToolEvent -> {
+                        verifyEvent(
+                            event.sessionId,
+                            event.turnId,
+                            accepted.turnId,
+                            event.conversationId,
+                            accepted.conversationId,
+                        )
+                        activityTracker.observe(event.toActivityEvent())
+                        notifyTurnStream(activityTracker)
+                    }
                     is TextServerMessage.AssistantCompleted -> {
                         verifyEvent(
                             event.sessionId,
@@ -277,6 +302,7 @@ class ZaraTextClientActor(
                             turnId = event.turnId,
                             text = event.text,
                             success = event.success,
+                            activity = activityTracker.blocks(),
                         )
                     }
                     is TextServerMessage.TurnCompleted -> {
@@ -307,6 +333,7 @@ class ZaraTextClientActor(
                             turnId = accepted.turnId,
                             text = event.text,
                             success = !event.truncated,
+                            activity = activityTracker.blocks(),
                         )
                     }
                     is TextServerMessage.ProtocolError -> {
@@ -358,6 +385,24 @@ class ZaraTextClientActor(
         } finally {
             correlations.complete(requestId, generation, sessionId)
         }
+    }
+
+    private fun notifyTurnStream(tracker: ai.zara.app.conversations.TurnActivityTracker) {
+        val listener = turnStreamListener ?: return
+        listener(tracker.streamingText(), tracker.blocks())
+    }
+
+    private fun TextServerMessage.ToolEvent.toActivityEvent(): TurnActivityEvent = when (val detail = kind) {
+        is TextServerMessage.ToolEvent.Kind.Queued -> TurnActivityEvent.ToolQueued(toolRunId, toolName)
+        is TextServerMessage.ToolEvent.Kind.Started -> TurnActivityEvent.ToolStarted(toolRunId, toolName)
+        is TextServerMessage.ToolEvent.Kind.WaitingForUser ->
+            TurnActivityEvent.ToolWaiting(toolRunId, toolName, detail.prompt)
+        is TextServerMessage.ToolEvent.Kind.Completed ->
+            TurnActivityEvent.ToolCompleted(toolRunId, toolName, detail.success)
+        is TextServerMessage.ToolEvent.Kind.Failed ->
+            TurnActivityEvent.ToolFailed(toolRunId, toolName, detail.reason)
+        is TextServerMessage.ToolEvent.Kind.Cancelled ->
+            TurnActivityEvent.ToolCancelled(toolRunId, toolName, detail.reason)
     }
 
     override fun startVoice(context: VoiceCaptureContext): CompletableFuture<Unit> =
@@ -569,6 +614,7 @@ class ZaraTextClientActor(
             is TextServerMessage.AssistantCompleted,
             is TextServerMessage.TurnCompleted,
             is TextServerMessage.AssistantResponse,
+            is TextServerMessage.ToolEvent,
             -> return null
         }
     }

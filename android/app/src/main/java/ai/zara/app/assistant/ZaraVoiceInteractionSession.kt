@@ -11,7 +11,6 @@ import android.service.voice.VoiceInteractionSession
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
-import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.content.ContextCompat
@@ -32,10 +31,12 @@ class ZaraVoiceInteractionSession(
         lifecycleFence,
         ::updateStatus,
     )
+    private val voiceLoop = ai.zara.app.voice.VoiceLoopStateMachine(handsFree = false)
     private val lifecycleInvalidationRegistration = lifecycleFence.onInvalidate {
         context.mainExecutor.execute(::cancelLocalCaptureForLifecycleInvalidation)
     }
     private var statusView: TextView? = null
+    private var orbView: VoiceOrbView? = null
     private var captureBackend: CaptureBackend? = null
 
     override fun onCreateContentView(): View {
@@ -46,26 +47,27 @@ class ZaraVoiceInteractionSession(
             gravity = Gravity.CENTER
             setPadding(padding, padding, padding, padding)
         }
-        statusView = TextView(context).apply {
-            text = "Hold to talk to Zara"
-            textSize = 18f
-            gravity = Gravity.CENTER
-        }
-        val pushToTalk = Button(context).apply {
-            text = "Hold to talk"
+        val orb = VoiceOrbView(context).apply {
+            val orbSize = (220 * density).toInt()
+            layoutParams = LinearLayout.LayoutParams(orbSize, orbSize).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
             contentDescription = "Hold to talk to Zara"
             setOnTouchListener { _, event ->
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> {
+                        setState(ai.zara.ui.voice.OrbState.Listening)
                         beginPushToTalk()
                         true
                     }
                     MotionEvent.ACTION_UP -> {
+                        setState(ai.zara.ui.voice.OrbState.Transcribing)
                         finishPushToTalk(commit = true)
                         performClick()
                         true
                     }
                     MotionEvent.ACTION_CANCEL -> {
+                        setState(ai.zara.ui.voice.OrbState.Idle)
                         finishPushToTalk(commit = false)
                         true
                     }
@@ -73,8 +75,14 @@ class ZaraVoiceInteractionSession(
                 }
             }
         }
+        statusView = TextView(context).apply {
+            text = "Talk to Zara"
+            textSize = 18f
+            gravity = Gravity.CENTER
+        }
+        orbView = orb
+        root.addView(orb)
         root.addView(statusView)
-        root.addView(pushToTalk)
         return root
     }
 
@@ -272,5 +280,15 @@ class ZaraVoiceInteractionSession(
 
     private fun updateStatus(message: String) {
         statusView?.text = message
+        val event = ai.zara.app.voice.VoiceLoopEvents.fromLocalStatus(message)
+        if (event != null) {
+            voiceLoop.on(event)
+            orbView?.setState(
+                when (voiceLoop.state) {
+                    ai.zara.app.voice.VoiceLoopState.Error -> ai.zara.ui.voice.OrbState.Error
+                    else -> ai.zara.ui.voice.OrbState.valueOf(voiceLoop.state.name)
+                },
+            )
+        }
     }
 }
