@@ -12,8 +12,16 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-
 DEFAULT_FILE_TOOL_MAX_BYTES = 20000
+DEFAULT_FILE_TOOL_MODE = "sandbox"
+DEFAULT_FILE_TOOL_GUEST_CEILING = "readonly"
+
+
+def _file_access_mode_names() -> tuple[str, ...]:
+    # Lazy: zara.agent imports zara.config, so config must not import it eagerly.
+    from zara.agent.tools.file_access import FILE_ACCESS_MODE_NAMES
+
+    return FILE_ACCESS_MODE_NAMES
 DEFAULT_OLLAMA_ENDPOINT = "http://localhost:11434/api/chat"
 
 # Use tomllib (Python 3.11+) or fallback to tomli
@@ -115,7 +123,7 @@ partial_transcript_ms = 1000  # partial transcription interval
 
 [tts]
 # Text-to-Speech settings
-provider = "qwen3"  # "local", "11labs", "edge", or "qwen3"
+provider = "llamacpp"  # "local", "11labs", "edge", "qwen3", or "llamacpp"
 model_path = ""
 sample_rate = 16000
 connect_timeout = 5.0
@@ -193,11 +201,34 @@ max_pending = 8
 
 [tasks]
 # Long-horizon agent tasks executed as bounded conversation turns.
-enabled = false
+enabled = true
+status_announcements = true
 max_concurrent = 2
 max_task_steps = 20
 wall_clock_minutes = 30.0
 step_log_chars = 2000
+
+[coding_agents]
+# Harness-agnostic coding agent sessions driven by voice or agent tools.
+# Disabled by default: starting external coding agents is an explicit opt-in.
+enabled = false
+default_harness = "opencode"
+max_sessions = 4
+command_timeout_seconds = 1200.0
+max_output_chars = 20000
+
+# Voice-friendly project aliases mapped to absolute paths:
+# [coding_agents.projects]
+# zarathushtra = "~/Documents/Projects/Zarathushtra"
+
+# Override built-in harnesses (opencode, claude) or define new ones. Argv
+# lists run without a shell; {session} is substituted with the session id
+# and the prompt is always appended as the final argument.
+# [coding_agents.harnesses.aider]
+# interactive = ["aider"]
+# headless_prefix = ["aider", "--message"]
+# new_session_args = ["--load", "{session}"]
+# resume_args = ["--load", "{session}"]
 
 [file_tools]
 # Declare file_repository(default, "/absolute/git/worktree") in Prolog config.
@@ -206,6 +237,15 @@ repository = "default"
 readable_roots = ["."]
 writable_roots = ["."]
 max_bytes = 20000
+# mode = "sandbox"          # full | sandbox | readonly | ask
+# guest_ceiling = "readonly"
+
+[experts]
+# ZARA-EXPERT/1 expert tools plus read/write access to expert pack roots.
+# The project .zara/experts dir and the user XDG experts dir are honored
+# whenever they exist; extra roots add machine-specific canonical libraries.
+enabled = true
+extra_roots = ["~/.dotfiles/.zara/experts"]
 
 [database]
 # Shared SQLite database
@@ -222,8 +262,21 @@ default_duration_minutes = 30
 # default_longitude = -97.0892
 # user_agent = "ZarathushtraWeather/1.0 (contact: you@example.com)"
 
+[context]
+# Active inference context. Complete turns are truncated or compressed.
+strategy = "truncate"
+max_tokens = 32000
+preserve_recent_turns = 8
+summary_max_tokens = 2000
+skill_max_tokens = 6000
+
+[skills]
+enabled = true
+search_paths = []
+
 [memory]
 # Long-term memory settings
+provider = "builtin"
 enabled = true
 persist_directory = "~/.local/share/zarathushtra/chroma"
 collection_name = "zara_memory"
@@ -403,12 +456,12 @@ class ZaraConfig:
         if not isinstance(tts_config, dict):
             raise ConfigError("Invalid [tts] configuration: expected a TOML table")
 
-        provider = tts_config.get("provider", "qwen3")
+        provider = tts_config.get("provider", "llamacpp")
         if provider == "qwen":
             provider = "qwen3"
             tts_config["provider"] = provider
 
-        supported_providers = {"local", "11labs", "edge", "qwen3"}
+        supported_providers = {"local", "11labs", "edge", "qwen3", "llamacpp"}
         if provider not in supported_providers:
             choices = ", ".join(sorted(supported_providers))
             raise ConfigError(f"Unsupported TTS provider {provider!r}; choose one of: {choices}")
@@ -487,6 +540,8 @@ class ZaraConfig:
             raise ConfigError("Invalid [tasks] configuration: expected a TOML table")
         if not isinstance(tasks_config.get("enabled", False), bool):
             raise ConfigError("tasks.enabled must be true or false")
+        if not isinstance(tasks_config.get("status_announcements", True), bool):
+            raise ConfigError("tasks.status_announcements must be true or false")
         max_concurrent = tasks_config.get("max_concurrent", 2)
         if (
             isinstance(max_concurrent, bool)
@@ -517,6 +572,65 @@ class ZaraConfig:
         ):
             raise ConfigError("tasks.step_log_chars must be an integer from 1 to 65536")
 
+        coding_agents_config = config.get("coding_agents", {})
+        if not isinstance(coding_agents_config, dict):
+            raise ConfigError(
+                "Invalid [coding_agents] configuration: expected a TOML table"
+            )
+        if not isinstance(coding_agents_config.get("enabled", False), bool):
+            raise ConfigError("coding_agents.enabled must be true or false")
+        default_harness = coding_agents_config.get("default_harness", "opencode")
+        if not isinstance(default_harness, str) or not default_harness:
+            raise ConfigError("coding_agents.default_harness must be a non-empty string")
+        max_sessions = coding_agents_config.get("max_sessions", 4)
+        if (
+            isinstance(max_sessions, bool)
+            or not isinstance(max_sessions, int)
+            or not 1 <= max_sessions <= 16
+        ):
+            raise ConfigError("coding_agents.max_sessions must be an integer from 1 to 16")
+        command_timeout_seconds = coding_agents_config.get(
+            "command_timeout_seconds", 1200.0
+        )
+        if (
+            isinstance(command_timeout_seconds, bool)
+            or not isinstance(command_timeout_seconds, (int, float))
+            or not math.isfinite(float(command_timeout_seconds))
+            or command_timeout_seconds <= 0
+        ):
+            raise ConfigError(
+                "coding_agents.command_timeout_seconds must be a positive number"
+            )
+        max_output_chars = coding_agents_config.get("max_output_chars", 20000)
+        if (
+            isinstance(max_output_chars, bool)
+            or not isinstance(max_output_chars, int)
+            or not 1 <= max_output_chars <= 200000
+        ):
+            raise ConfigError(
+                "coding_agents.max_output_chars must be an integer from 1 to 200000"
+            )
+        projects_config = coding_agents_config.get("projects", {})
+        if not isinstance(projects_config, dict):
+            raise ConfigError(
+                "Invalid [coding_agents.projects] configuration: expected a TOML table"
+            )
+        for alias, path in projects_config.items():
+            if not isinstance(alias, str) or not isinstance(path, str):
+                raise ConfigError(
+                    "coding_agents.projects must map name strings to path strings"
+                )
+        harnesses_config = coding_agents_config.get("harnesses", {})
+        if not isinstance(harnesses_config, dict):
+            raise ConfigError(
+                "Invalid [coding_agents.harnesses] configuration: expected a TOML table"
+            )
+        for name, definition in harnesses_config.items():
+            if not isinstance(name, str) or not isinstance(definition, dict):
+                raise ConfigError(
+                    "coding_agents.harnesses must map harness names to tables"
+                )
+
         file_config = config.get("file_tools", {})
         if not isinstance(file_config, dict):
             raise ConfigError("Invalid [file_tools] configuration: expected a TOML table")
@@ -534,6 +648,17 @@ class ZaraConfig:
         max_bytes = file_config.get("max_bytes", DEFAULT_FILE_TOOL_MAX_BYTES)
         if not isinstance(max_bytes, int) or isinstance(max_bytes, bool) or max_bytes < 1:
             raise ConfigError("file_tools.max_bytes must be a positive integer")
+        file_mode = file_config.get("mode", DEFAULT_FILE_TOOL_MODE)
+        names = _file_access_mode_names()
+        if file_mode not in names:
+            raise ConfigError(
+                "file_tools.mode must be one of: " + ", ".join(names)
+            )
+        guest_ceiling = file_config.get("guest_ceiling", DEFAULT_FILE_TOOL_GUEST_CEILING)
+        if guest_ceiling not in names:
+            raise ConfigError(
+                "file_tools.guest_ceiling must be one of: " + ", ".join(names)
+            )
 
         plugins_config = config.get("plugins", {})
         if not isinstance(plugins_config, dict):
@@ -813,21 +938,58 @@ class ZaraConfig:
             "readable_roots": expand_roots("readable_roots"),
             "writable_roots": expand_roots("writable_roots"),
             "max_bytes": file_config.get("max_bytes", DEFAULT_FILE_TOOL_MAX_BYTES),
+            "mode": file_config.get("mode", DEFAULT_FILE_TOOL_MODE),
+        }
+
+    def get_file_access_config(self) -> Dict[str, str]:
+        """Return the per-chat file access policy defaults (mode + guest ceiling)."""
+        file_config = self.get_section("file_tools")
+        return {
+            "default_mode": file_config.get("mode", DEFAULT_FILE_TOOL_MODE),
+            "guest_ceiling": file_config.get("guest_ceiling", DEFAULT_FILE_TOOL_GUEST_CEILING),
         }
 
     def get_tool_approval_config(self) -> Dict[str, Any]:
         """Return validated server-side tool approval policy."""
         return self.get_section("tool_approval")
 
+    def get_experts_config(self) -> Dict[str, Any]:
+        """Return ZARA-EXPERT/1 tool policy and extra canonical expert roots."""
+        experts_config = self.get_section("experts")
+        return {
+            "enabled": bool(experts_config.get("enabled", True)),
+            "extra_roots": list(experts_config.get("extra_roots", ["~/.dotfiles/.zara/experts"])),
+        }
+
     def get_tasks_config(self) -> Dict[str, Any]:
         """Return validated long-horizon task runner settings."""
         tasks_config = self.get_section("tasks")
         return {
             "enabled": bool(tasks_config.get("enabled", False)),
+            "status_announcements": bool(
+                tasks_config.get("status_announcements", True)
+            ),
             "max_concurrent": int(tasks_config.get("max_concurrent", 2)),
             "max_task_steps": int(tasks_config.get("max_task_steps", 20)),
             "wall_clock_minutes": float(tasks_config.get("wall_clock_minutes", 30.0)),
             "step_log_chars": int(tasks_config.get("step_log_chars", 2000)),
+        }
+
+    def get_coding_agents_config(self) -> Dict[str, Any]:
+        """Return validated coding-agent session settings."""
+        coding_config = self.get_section("coding_agents")
+        return {
+            "enabled": bool(coding_config.get("enabled", False)),
+            "default_harness": str(
+                coding_config.get("default_harness", "opencode")
+            ),
+            "max_sessions": int(coding_config.get("max_sessions", 4)),
+            "command_timeout_seconds": float(
+                coding_config.get("command_timeout_seconds", 1200.0)
+            ),
+            "max_output_chars": int(coding_config.get("max_output_chars", 20000)),
+            "projects": dict(coding_config.get("projects", {})),
+            "harnesses": dict(coding_config.get("harnesses", {})),
         }
 
     def get_agent_system_prompt(self) -> Optional[str]:
@@ -859,6 +1021,69 @@ class ZaraConfig:
     def reload(self):
         """Reload configuration from file."""
         self._config = self._load_config()
+
+    def set_value(self, section: str, key: str, value: Any) -> None:
+        """Persist one value into config.toml and the in-memory config.
+
+        Validates the resulting configuration before anything is written;
+        on validation failure neither the file nor memory changes.
+        """
+        previous = self._config
+        self._config = {
+            **self._config,
+            section: {**self._config.get(section, {}), key: value},
+        }
+        try:
+            self._validate_config(self._config)
+        except Exception:
+            self._config = previous
+            raise
+        text = self.config_file.read_text()
+        self.config_file.write_text(
+            _upsert_toml_value(text, section, key, value)
+        )
+
+
+def _format_toml_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, str):
+        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+    raise ConfigError(f"Unsupported config value type: {type(value).__name__}")
+
+
+def _upsert_toml_value(text: str, section: str, key: str, value: Any) -> str:
+    formatted = _format_toml_value(value)
+    header = re.compile(rf"^\[{re.escape(section)}\]\s*$", re.MULTILINE)
+    match = header.search(text)
+    if match is None:
+        suffix = "" if text.endswith("\n") or not text else "\n"
+        return f"{text}{suffix}\n[{section}]\n{key} = {formatted}\n"
+
+    section_start = match.end()
+    next_section = re.search(r"^\[", text[section_start:], re.MULTILINE)
+    section_end = (
+        section_start + next_section.start()
+        if next_section is not None
+        else len(text)
+    )
+    body = text[section_start:section_end]
+    key_pattern = re.compile(
+        rf"([ \t]*){re.escape(key)}[ \t]*=.*$", re.MULTILINE
+    )
+    key_match = key_pattern.search(body)
+    if key_match is not None:
+        replacement = f"{key_match.group(1)}{key} = {formatted}"
+        updated_body = key_pattern.sub(replacement, body, count=1)
+        return text[:section_start] + updated_body + text[section_end:]
+
+    insertion = f"{key} = {formatted}\n"
+    if body and not body.endswith("\n"):
+        insertion = "\n" + insertion
+    return text[:section_end] + insertion + text[section_end:]
 
 
 # Global config instance

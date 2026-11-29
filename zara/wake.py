@@ -84,7 +84,7 @@ def load_tts_config():
     config = get_config()
     tts_cfg = config.get_section("tts")
 
-    provider = tts_cfg.get("provider", "qwen3")
+    provider = tts_cfg.get("provider", "llamacpp")
     qwen3_url = tts_cfg.get("endpoint", os.getenv("QWEN3_TTS_URL", "http://localhost:7860"))
     qwen3_voice = tts_cfg.get("voice", os.getenv("QWEN3_VOICE", "demo_speaker0"))
 
@@ -989,7 +989,7 @@ class WakeWordListener:
             if self._turn_finished.is_set():
                 return True
             await asyncio.sleep(0.05)
-        self.log("Daemon turn timed out; continuing to listen")
+        self.log("Daemon turn timed out; cancelling it before listening again")
         return False
 
     async def active_mode_async(self):
@@ -1083,6 +1083,10 @@ class WakeWordListener:
         except (asyncio.CancelledError, Exception):
             pass
         completed = await wait_task
+
+        if not completed and self._active_daemon_turn_id:
+            self.log("Daemon turn timed out; cancelling it before listening again")
+            self._cancel_daemon_turn()
 
         if self._stop_phrase_seen.is_set():
             self.log("Stop phrase detected; returning to passive mode")

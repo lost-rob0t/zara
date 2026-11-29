@@ -25,6 +25,7 @@
         llm_provider/1,             % anthropic | openai | openrouter | ollama
         llm_model/1,                % model name/ID
         llm_endpoint/1,             % API endpoint URL
+        reply_format/1,             % org (default) | markdown
         file_repository/2           % named absolute Git worktree path
     ]).
 
@@ -36,6 +37,7 @@
 :- discontiguous kb_config:llm_provider/1.
 :- discontiguous kb_config:llm_model/1.
 :- discontiguous kb_config:llm_endpoint/1.
+:- discontiguous kb_config:reply_format/1.
 :- dynamic todo_destination/1.
 :- dynamic todo_destination_md/1.
 :- dynamic todo_context_mode/1.
@@ -47,6 +49,7 @@
 :- dynamic llm_model/1.
 :- dynamic llm_endpoint/1.
 :- dynamic file_repository/2.
+:- dynamic reply_format/1.
 
 % ============================================================
 % ZARATHUSTRA DEFAULT CONFIGURATION
@@ -145,5 +148,10 @@ llm_model("llama3.2:latest").
 % Ollama default: http://localhost:11434/api/chat
 % OpenAI default: https://api.openai.com/v1/chat/completions
 % OpenRouter default: https://openrouter.ai/api/v1/chat/completions
+
+% ---- Reply Markup Format ----
+% Controls the assistant reply markup contract: org (default) | markdown.
+% The desktop renders both; the prompt tells the agent which to emit.
+reply_format(org).
 % Anthropic: handled by SDK (don't override)
 llm_endpoint("http://localhost:11434/api/chat").

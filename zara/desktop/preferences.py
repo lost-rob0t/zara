@@ -58,6 +58,12 @@ def _boolean(value: Any) -> bool:
     return isinstance(value, bool)
 
 
+def _string_list(value: Any) -> bool:
+    if not isinstance(value, list):
+        return False
+    return all(isinstance(item, str) and item.strip() for item in value)
+
+
 SETTING_VALIDATORS: Mapping[str, Callable[[Any], bool]] = {
     "desktop.theme": _choice(*THEME_REGISTRY),
     "llm.provider": _choice("ollama", "openai", "anthropic", "openrouter"),
@@ -81,13 +87,16 @@ SETTING_VALIDATORS: Mapping[str, Callable[[Any], bool]] = {
     "stt.provider": _string,
     "stt.model": _string,
     "stt.device": _string,
-    "tts.provider": _choice("local", "11labs", "edge", "qwen3"),
+    "tts.provider": _choice("llamacpp", "local", "11labs", "edge", "qwen3"),
     "tools.calculator": _boolean,
     "tools.get_current_time": _boolean,
     "tools.query_prolog": _boolean,
     "tools.remember": _boolean,
     "tools.recall": _boolean,
     "tools.file_tools": _boolean,
+    "file_tools.readable_roots": _string_list,
+    "file_tools.writable_roots": _string_list,
+    "file_tools.max_bytes": _positive_integer,
     "memory.enabled": _boolean,
     "latency.enabled": _boolean,
     "database.path": _string,
@@ -99,6 +108,12 @@ SETTING_VALIDATORS: Mapping[str, Callable[[Any], bool]] = {
 }
 
 
+def _string_list(value: Any) -> bool:
+    if not isinstance(value, list):
+        return False
+    return all(isinstance(item, str) and item.strip() for item in value)
+
+
 def _toml_literal(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -108,6 +123,8 @@ def _toml_literal(value: Any) -> str:
         return str(value)
     if isinstance(value, float) and math.isfinite(value):
         return repr(value)
+    if isinstance(value, list):
+        return "[" + ", ".join(_toml_literal(item) for item in value) + "]"
     raise SettingsValidationError(f"unsupported setting value {value!r}")
 
 

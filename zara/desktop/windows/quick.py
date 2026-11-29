@@ -8,6 +8,7 @@ from PySide6.QtCore import QRect, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QCloseEvent, QCursor, QHideEvent, QKeyEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -17,8 +18,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from zara.desktop.chat_widgets import (
+    AttachmentBar,
+    BottomPinScroller,
+    ChatComposer,
+    ComposerActionButton,
+    MessageWidget,
+)
+from zara.desktop.conversation import ConversationService, ConversationUpdate, MessageRole
 from zara.desktop.chat_widgets import ChatComposer, ComposerActionButton, MessageWidget
 from zara.desktop.conversation import ConversationService, ConversationUpdate
+from zara.desktop.file_access import FILE_ACCESS_MODE_ITEMS, FileAccessControl
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.state import DesktopStatus, INITIAL_STATUS
 from zara.desktop.theme import refresh_dynamic_style
@@ -105,12 +115,15 @@ class QuickCopilotWindow(QWidget):
         *,
         initial_conversation_id: Optional[str] = None,
         settings: Optional[QSettings] = None,
+        file_access: Optional[FileAccessControl] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
         self.bridge = bridge
         self.conversations = conversations
         self._settings = settings or QSettings()
+        self._file_access = file_access
+        self._file_access_sync = False
         self._status = INITIAL_STATUS
         self._allow_close = False
         self._conversation_id = self._resolve_initial_conversation(initial_conversation_id)
@@ -119,6 +132,7 @@ class QuickCopilotWindow(QWidget):
         self._cancel_request_id: Optional[str] = None
         self._cancel_conversation_id: Optional[str] = None
         self._submit_request_id: Optional[str] = None
+        self._tool_activity_expanded = False
 
         self.setObjectName("zaraQuickCopilot")
         self.setWindowTitle("Ask Zara")
@@ -142,6 +156,10 @@ class QuickCopilotWindow(QWidget):
         self.expand_button = QPushButton("History")
         self.expand_button.setObjectName("zaraSecondaryAction")
         self.expand_button.setAccessibleName("Change conversation view")
+        self.thoughts_button = QPushButton("Expand thoughts")
+        self.thoughts_button.setObjectName("zaraThoughtsToggle")
+        self.thoughts_button.setAccessibleName("Expand all tool activity")
+        self.thoughts_button.setToolTip("Expand or collapse every tool call and thought")
         self.settings_button = QPushButton("Settings")
         self.settings_button.setObjectName("zaraSecondaryAction")
         self.settings_button.setAccessibleName("Open settings")
@@ -156,8 +174,20 @@ class QuickCopilotWindow(QWidget):
         header.addWidget(self.title_label)
         header.addStretch(1)
         header.addWidget(self.provider_label)
+        self.file_access_combo = QComboBox()
+        self.file_access_combo.setObjectName("zaraFileAccessMode")
+        self.file_access_combo.setAccessibleName("File access mode for this chat")
+        self.file_access_combo.setToolTip(
+            "File permission for this chat: Ask prompts before writes, "
+            "Sandbox confines paths, Read-only refuses writes, Full access lifts confinement."
+        )
+        for mode_value, mode_label in FILE_ACCESS_MODE_ITEMS:
+            self.file_access_combo.addItem(mode_label, mode_value)
+        self.file_access_combo.setVisible(self._file_access is not None)
+        header.addWidget(self.file_access_combo)
         header.addWidget(self.new_chat_button)
         header.addWidget(self.expand_button)
+        header.addWidget(self.thoughts_button)
         header.addWidget(self.settings_button)
 
         self.runtime_status_label = QLabel()
@@ -211,6 +241,7 @@ class QuickCopilotWindow(QWidget):
         self.message_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.message_scroll.setWidgetResizable(True)
         self.message_scroll.setWidget(self.message_container)
+        self._bottom_pin = BottomPinScroller(self.message_scroll)
 
         self.composer = QuickComposer()
         self.composer.setPlaceholderText("Ask Zara…")
@@ -219,6 +250,8 @@ class QuickCopilotWindow(QWidget):
         self.setFocusProxy(self.composer)
         self.action_button = ComposerActionButton()
         self.action_button.setEnabled(False)
+        self.attach_bar = AttachmentBar()
+        self.attach_bar.error_reported.connect(self._show_command_error)
 
         buttons = QVBoxLayout()
         buttons.addWidget(self.action_button)
@@ -226,12 +259,19 @@ class QuickCopilotWindow(QWidget):
 
         self.composer_shell = QFrame()
         self.composer_shell.setObjectName("zaraComposerShell")
-        self.composer_shell.setMaximumHeight(102)
-        composer_row = QHBoxLayout(self.composer_shell)
-        composer_row.setContentsMargins(8, 8, 8, 8)
+        self.composer_shell.setMaximumHeight(220)
+        shell_layout = QVBoxLayout(self.composer_shell)
+        shell_layout.setContentsMargins(8, 8, 8, 8)
+        shell_layout.setSpacing(4)
+        shell_layout.addWidget(self.attach_bar)
+        composer_row = QHBoxLayout()
         composer_row.setSpacing(8)
+        composer_row.addWidget(
+            self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignBottom
+        )
         composer_row.addWidget(self.composer, 1)
         composer_row.addLayout(buttons)
+        shell_layout.addLayout(composer_row)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(18, 16, 18, 18)
@@ -247,10 +287,15 @@ class QuickCopilotWindow(QWidget):
         self.action_button.clicked.connect(self._activate_composer_action)
         self.new_chat_button.clicked.connect(self.new_chat)
         self.expand_button.clicked.connect(self._request_expand)
+        self.thoughts_button.clicked.connect(self.toggle_all_tool_activity)
         self.settings_button.clicked.connect(self.settings_requested.emit)
+        self.file_access_combo.currentIndexChanged.connect(
+            self._on_file_access_mode_changed
+        )
 
         self.set_status(INITIAL_STATUS)
         self.sync_from_shared_state()
+        self._sync_file_access_mode()
         self._apply_header_density()
 
     @property
@@ -271,10 +316,38 @@ class QuickCopilotWindow(QWidget):
         self.command_error_label.hide()
         self._rendered_message_ids = None
         self.sync_from_shared_state()
+        self._scroll_to_bottom()
+        self._sync_file_access_mode()
+
+    def _on_file_access_mode_changed(self, index: int) -> None:
+        if self._file_access is None or self._file_access_sync:
+            return
+        mode = self.file_access_combo.itemData(index)
+        error = self._file_access.set_mode(self.current_conversation_id, mode)
+        if error:
+            self.command_error_label.setText(error)
+            self.command_error_label.show()
+            self._sync_file_access_mode()
+            return
+        self._sync_file_access_mode()
+
+    def _sync_file_access_mode(self) -> None:
+        if self._file_access is None:
+            return
+        mode = self._file_access.mode_for(self.current_conversation_id)
+        index = self.file_access_combo.findData(mode)
+        if index < 0:
+            return
+        self._file_access_sync = True
+        try:
+            self.file_access_combo.setCurrentIndex(index)
+        finally:
+            self._file_access_sync = False
 
     def new_chat(self) -> None:
         state = self.conversations.create_conversation()
         self.bind_conversation(state.conversation.id)
+        self._scroll_to_bottom()
         self.conversation_changed.emit(
             ConversationUpdate(
                 conversation_id=state.conversation.id,
@@ -286,22 +359,57 @@ class QuickCopilotWindow(QWidget):
 
     def submit_current_text(self) -> None:
         text = self.composer.toPlainText().strip()
-        if not text:
+        if not text and not self.attach_bar.files():
             return
+        self._submit_turn_text(text)
+
+    def regenerate_from_message(self, message_id: str) -> None:
+        """Resubmit the latest user turn on explicit request from a reply."""
+        state = self.conversations.get_state(self.current_conversation_id)
+        last_user = state.latest_message(role=MessageRole.USER)
+        if last_user is None:
+            return
+        self._submit_turn_text(last_user.content)
+
+    def toggle_all_tool_activity(self) -> None:
+        """Expand or collapse every tool call and thought in this surface."""
+        self._tool_activity_expanded = not self._tool_activity_expanded
+        for widget in self._message_widgets.values():
+            if widget.message.role is MessageRole.TOOL:
+                widget.set_expanded(self._tool_activity_expanded)
+        self._sync_thoughts_button()
+
+    def _sync_thoughts_button(self) -> None:
+        expanded = self._tool_activity_expanded
+        full = "Collapse thoughts" if expanded else "Expand thoughts"
+        self.thoughts_button.setText("Thoughts" if self.width() < 720 else full)
+        self.thoughts_button.setAccessibleName(
+            "Collapse all tool activity" if expanded else "Expand all tool activity"
+        )
+
+    def _submit_turn_text(self, text: str) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
         if state.active_turn_id or self.conversations.has_pending_request(self.current_conversation_id):
             return
 
-        command = SubmitTurn(text=text, conversation_id=self.current_conversation_id)
+        try:
+            turn_text = self.attach_bar.composed_text(text)
+        except ValueError as error:
+            self._show_command_error(str(error))
+            return
+
+        command = SubmitTurn(text=turn_text, conversation_id=self.current_conversation_id)
         _, update = self.conversations.add_user_message(
             self.current_conversation_id,
-            text,
+            turn_text,
             request_id=command.request_id,
         )
         self._submit_request_id = command.request_id
         self.composer.clear()
+        self.attach_bar.clear()
         self.command_error_label.hide()
         self.sync_from_shared_state()
+        self._scroll_to_bottom()
         self.conversation_changed.emit(update)
         self.bridge.submit(command)
 
@@ -346,7 +454,6 @@ class QuickCopilotWindow(QWidget):
                     widget.set_message(message)
         self._update_provider_label()
         self._sync_controls()
-        self._scroll_to_bottom()
 
     def handle_command_completed(self, receipt: object) -> None:
         request_id = getattr(receipt, "request_id", None)
@@ -424,11 +531,13 @@ class QuickCopilotWindow(QWidget):
         self.composer.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
 
     def _apply_header_density(self) -> None:
-        narrow = self.width() < 560
+        compact = self.width() < 560
+        narrow = self.width() < 720
         self.brand_label.hide()
-        self.runtime_status_label.setVisible(not narrow)
-        self.new_chat_button.setText("New" if narrow else "New chat")
-        self.settings_button.setText("..." if narrow else "Settings")
+        self.runtime_status_label.setVisible(not compact)
+        self.new_chat_button.setText("New" if compact else "New chat")
+        self.settings_button.setText("..." if compact else "Settings")
+        self._sync_thoughts_button()
 
     def _request_expand(self) -> None:
         self.expand_requested.emit(self.current_conversation_id)
@@ -464,6 +573,8 @@ class QuickCopilotWindow(QWidget):
             self.empty_state.hide()
         for message in messages:
             widget = MessageWidget(message)
+            widget.regenerate_requested.connect(self.regenerate_from_message)
+            widget.set_expanded(self._tool_activity_expanded)
             self._message_widgets[message.id] = widget
             self.message_layout.addWidget(widget)
         self._rendered_message_ids = tuple(message.id for message in messages)
@@ -508,13 +619,12 @@ class QuickCopilotWindow(QWidget):
         self._cancel_request_id = None
         self._cancel_conversation_id = None
 
+    def _show_command_error(self, message: str) -> None:
+        self.command_error_label.setText(message)
+        self.command_error_label.show()
+
     def _scroll_to_bottom(self) -> None:
-        QTimer.singleShot(
-            0,
-            lambda: self.message_scroll.verticalScrollBar().setValue(
-                self.message_scroll.verticalScrollBar().maximum()
-            ),
-        )
+        self._bottom_pin.scroll_to_bottom()
 
     def _saved_geometry(self) -> Optional[QRect]:
         value = self._settings.value(_GEOMETRY_KEY)

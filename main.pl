@@ -13,6 +13,7 @@
 :- use_module('modules/file_skill_resolver').
 :- use_module('modules/config_loader').
 :- use_module('modules/hooks_loader').
+:- use_module('modules/desktop_ade').
 :- discontiguous handle_input/1.
 
 :- initialization(config_loader:load_user_config).

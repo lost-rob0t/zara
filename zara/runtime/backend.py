@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from .. import command_gate
+from ..context import ContextAttachmentStore, ContextAttachmentScope, ContextSensitivity, validate_context_acquisition
+from ..principals import PrincipalContext
 from ..latency import LatencyTrace
 from . import events
 
@@ -47,11 +50,19 @@ class RuntimeBackend:
             "principal identity is not available in this runtime backend"
         )
 
+    @property
+    def file_access_policy(self):
+        """Per-chat file access policy when this backend owns one; else None."""
+        return None
+
     def bind_event_publisher(self, publisher) -> None:
         pass
 
     async def start(self) -> None:
         pass
+
+    def bind_context_summary_work(self, work=None):
+        return work
 
     async def submit_turn(
         self,
@@ -85,6 +96,7 @@ class RuntimeBackend:
         pass
 
     def register_tools(self, tools) -> None:
+        """Register a complete batch atomically, preserving existing tools on failure."""
         raise UnsupportedRuntimeCommand(
             "tool registration is not available in this runtime backend"
         )
@@ -154,9 +166,23 @@ class RuntimeBackend:
     async def stop(self) -> None:
         pass
 
+    async def bind_memory_provider(self, provider) -> None:
+        raise UnsupportedRuntimeCommand("plugin memory is not available in this runtime backend")
+
+    def acquire_text_context(
+        self, text: str, *, conversation_id: str, display_name: str,
+        sensitivity: ContextSensitivity,
+    ) -> str:
+        raise UnsupportedRuntimeCommand("text context acquisition is not available in this runtime backend")
+
+    def revoke_text_context(self, context_id: str, *, conversation_id: str) -> bool:
+        raise UnsupportedRuntimeCommand("text context revocation is not available in this runtime backend")
+
 
 class LangGraphRuntimeBackend(RuntimeBackend):
     """Thin adapter over Zara's existing :class:`AgentManager`."""
+
+    _memory_binding_lock = threading.Lock()
 
     def __init__(
         self,
@@ -164,6 +190,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         *,
         router=None,
         semantic_first: bool = False,
+        attachment_store: Optional[ContextAttachmentStore] = None,
     ) -> None:
         self._manager_factory = manager_factory
         self._manager = None
@@ -171,6 +198,11 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         self._router = router
         self._semantic_first = bool(semantic_first)
         self._memory_session: Optional[str] = None
+        if attachment_store is not None and not isinstance(attachment_store, ContextAttachmentStore):
+            raise TypeError("attachment_store must be a ContextAttachmentStore")
+        self._attachment_store = attachment_store
+        self._owns_attachment_store = False
+        self._attachment_owner = object()
 
     @property
     def principal_id(self) -> str:
@@ -182,6 +214,16 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         if not isinstance(principal_id, str) or not principal_id.strip():
             raise RuntimeError("runtime backend manager has no principal identity")
         return principal_id
+
+    @property
+    def file_access_policy(self):
+        manager = self._manager
+        if manager is None:
+            return None
+        registry = getattr(manager, "tool_registry", None)
+        if registry is None:
+            return None
+        return registry.file_access_policy
 
     def bind_event_publisher(self, publisher) -> None:
         self._publisher = publisher
@@ -196,12 +238,66 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         if self._manager_factory is None:
             from zara.agent import AgentManager
 
-            self._manager_factory = AgentManager
-        self._manager = self._manager_factory()
+            self._manager_factory = lambda: AgentManager(principal=PrincipalContext.local_owner())
+        manager = self._manager_factory()
+        if self._attachment_store is not None:
+            try:
+                if getattr(manager, "principal", None) != self._attachment_store.principal:
+                    raise ValueError("context store principal does not match runtime principal")
+                self._attachment_store.bind_runtime(self._attachment_owner)
+            except Exception:
+                shutdown = getattr(manager, "shutdown_async", None)
+                try:
+                    if shutdown is not None:
+                        await shutdown()
+                    else:
+                        exit_conversation = getattr(manager, "exit_conversation", None)
+                        if exit_conversation is not None:
+                            exit_conversation()
+                except Exception:
+                    logger.warning("Rejected context owner manager cleanup failed")
+                raise
+            self._owns_attachment_store = True
+        self._manager = manager
         if self._publisher is not None:
             bind = getattr(self._manager, "bind_event_publisher", None)
             if bind is not None:
                 bind(self._publisher)
+
+    def bind_context_summary_work(self, work=None):
+        binder = getattr(self._manager, "bind_context_summary_work", None)
+        return binder(work) if callable(binder) else work
+
+    def _context_acquisition_store(self) -> ContextAttachmentStore:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        principal = getattr(manager, "principal", None)
+        if not isinstance(principal, PrincipalContext):
+            raise ValueError("context acquisition requires a canonical runtime principal")
+        store = self._attachment_store
+        if store is None:
+            store = ContextAttachmentStore(principal=principal)
+            store.bind_runtime(self._attachment_owner)
+            self._attachment_store = store
+            self._owns_attachment_store = True
+        if store.principal != principal:
+            raise ValueError("context store principal does not match runtime principal")
+        return store
+
+    def acquire_text_context(
+        self, text: str, *, conversation_id: str, display_name: str,
+        sensitivity: ContextSensitivity,
+    ) -> str:
+        validate_context_acquisition(text, conversation_id, display_name, sensitivity)
+        store = self._context_acquisition_store()
+        return store.acquire_text(
+            text, conversation_id=conversation_id, display_name=display_name,
+            sensitivity=sensitivity, scope=ContextAttachmentScope.CONVERSATION,
+        ).id
+
+    def revoke_text_context(self, context_id: str, *, conversation_id: str) -> bool:
+        return self._context_acquisition_store().revoke_conversation(context_id, conversation_id=conversation_id)
 
     async def submit_turn(
         self,
@@ -216,11 +312,43 @@ class LangGraphRuntimeBackend(RuntimeBackend):
     ) -> RuntimeTurnResult:
         if self._manager is None:
             raise RuntimeError("runtime backend is not started")
-        if context_ids:
-            raise UnsupportedRuntimeCommand(
-                "context attachments are not wired into the runtime backend yet"
+        store = self._attachment_store
+        if store is not None and getattr(self._manager, "principal", None) != store.principal:
+            raise ValueError("context store principal does not match runtime principal")
+        lease = (store.begin_turn(conversation_id=conversation_id, turn_id=turn_id)
+                 if store is not None and conversation_id else None)
+        try:
+            attachment_context = None
+            if context_ids:
+                if store is None:
+                    raise UnsupportedRuntimeCommand(
+                        "context attachments require an explicitly configured owner"
+                    )
+                attachment_context = store.render(
+                    context_ids, conversation_id=conversation_id, turn_id=turn_id,
+                )
+            return await self._submit_turn(
+                text, turn_id=turn_id, conversation_id=conversation_id,
+                system_context=system_context, conversation_history=conversation_history,
+                latency_trace=latency_trace, attachment_context=attachment_context,
             )
+        finally:
+            if lease is not None:
+                store.finish_turn(lease)
 
+    async def _submit_turn(
+        self,
+        text: str,
+        *,
+        turn_id: str,
+        conversation_id: Optional[str] = None,
+        system_context: Optional[str] = None,
+        conversation_history: Optional[list] = None,
+        latency_trace: Optional[LatencyTrace] = None,
+        attachment_context: Optional[str] = None,
+    ) -> RuntimeTurnResult:
+        if self._manager is None:
+            raise RuntimeError("runtime backend is not started")
         task_turn = conversation_history is not None or system_context is not None
         command_like = command_gate.looks_like_command(text)
 
@@ -280,6 +408,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 conversation_manager.enter_conversation()
                 conversation_manager.conversation_history.clear()
 
+        attachment_kwargs = {"attachment_context": attachment_context} if attachment_context else {}
         result = await self._manager.process_async(
             text,
             turn_id=turn_id,
@@ -288,6 +417,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             stream_publisher=self._stream_publisher(turn_id, conversation_id),
             conversation_history=conversation_history,
             extra_system_context=system_context,
+            **attachment_kwargs,
         )
         raw_tool_results = result.get("tool_results", [])
         response = str(result.get("response", ""))
@@ -311,6 +441,56 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         if self._manager is None:
             return None
         return getattr(self._manager, "memory_manager", None)
+
+    async def bind_memory_provider(self, provider) -> None:
+        from zara.principals import PrincipalContext
+
+        if self._manager is None:
+            raise RuntimeError("runtime backend is not started")
+        manager = self._manager
+        principal = manager.principal or PrincipalContext.local_owner()
+        if not isinstance(principal, PrincipalContext):
+            raise TypeError("memory provider requires a canonical principal")
+        bind = getattr(provider, "bind_principal", None)
+        if not callable(bind):
+            raise TypeError("memory provider must implement bind_principal")
+        cancelled = threading.Event()
+        try:
+            await asyncio.to_thread(self._bind_memory_principal, provider, principal, cancelled)
+        finally:
+            cancelled.set()
+        if self._manager is not manager:
+            raise RuntimeError("runtime changed while binding memory provider")
+        manager.replace_memory_manager(provider)
+        self._memory_session = None
+
+    @classmethod
+    def _bind_memory_principal(cls, provider, principal, cancelled) -> None:
+        from zara.principals import PrincipalContext
+
+        if not cls._memory_binding_lock.acquire(timeout=1.0):
+            raise RuntimeError("memory provider binding is busy")
+        try:
+            if cancelled.is_set():
+                raise RuntimeError("memory provider binding was cancelled")
+            previous = getattr(provider, "principal", None)
+            previous_id = getattr(provider, "principal_id", None)
+            if (previous is not None and previous != principal) or (
+                previous_id is not None and previous_id != principal.principal_id
+            ):
+                raise ValueError("memory provider is already bound to another principal")
+            provider.bind_principal(principal)
+            if cancelled.is_set():
+                raise RuntimeError("memory provider binding was cancelled")
+            bound = getattr(provider, "principal", None)
+            if (
+                not isinstance(bound, PrincipalContext)
+                or bound != principal
+                or getattr(provider, "principal_id", None) != principal.principal_id
+            ):
+                raise ValueError("memory provider principal does not match runtime principal")
+        finally:
+            cls._memory_binding_lock.release()
 
     async def _persist_turn(self, text: str, response: str) -> None:
         memory = self._memory_manager()
@@ -488,6 +668,9 @@ class LangGraphRuntimeBackend(RuntimeBackend):
     async def stop(self) -> None:
         manager = self._manager
         self._manager = None
+        if self._owns_attachment_store:
+            self._attachment_store.unbind_runtime(self._attachment_owner)
+            self._owns_attachment_store = False
         if manager is None:
             return
         shutdown = getattr(manager, "shutdown_async", None)
@@ -521,7 +704,7 @@ def create_runtime_backend(config=None, *, semantic_first: bool = False) -> Runt
     def manager_factory():
         from zara.agent import AgentManager
 
-        return AgentManager(config=config)
+        return AgentManager(config=config, principal=PrincipalContext.local_owner())
 
     return LangGraphRuntimeBackend(
         manager_factory,
@@ -567,6 +750,23 @@ class AgentRuntimeBackend(RuntimeBackend):
 
     async def start(self) -> None:
         await self._delegate.start()
+
+    def bind_context_summary_work(self, work=None):
+        return self._delegate.bind_context_summary_work(work)
+
+    async def bind_memory_provider(self, provider) -> None:
+        await self._delegate.bind_memory_provider(provider)
+
+    def acquire_text_context(
+        self, text: str, *, conversation_id: str, display_name: str,
+        sensitivity: ContextSensitivity,
+    ) -> str:
+        return self._delegate.acquire_text_context(
+            text, conversation_id=conversation_id, display_name=display_name, sensitivity=sensitivity,
+        )
+
+    def revoke_text_context(self, context_id: str, *, conversation_id: str) -> bool:
+        return self._delegate.revoke_text_context(context_id, conversation_id=conversation_id)
 
     async def submit_turn(
         self,
