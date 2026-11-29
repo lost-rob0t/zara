@@ -38,10 +38,13 @@ class ConversationHistoryWiringContractTest {
     @Test fun `active chat renders every persisted turn and running state`() {
         val source = File("src/main/java/ai/zara/app/ui/ZaraApp.kt").readText()
 
-        assertTrue(source.contains("conversation.turns.forEachIndexed"))
+        assertTrue(source.contains("chatListItems(conversation)"))
+        assertTrue(source.contains("reverseLayout = true"))
         assertTrue(source.contains("UserMessage(turn.userText)"))
-        assertTrue(source.contains("AssistantMessage(turn.assistantText, turn.success != false)"))
+        assertTrue(source.contains("text = turn.assistantText,"))
+        assertTrue(source.contains("activity = turn.activity,"))
         assertTrue(source.contains("AssistantPendingMessage()"))
+        assertTrue(source.contains("TypingIndicator()"))
         assertTrue(source.contains("onSendText(message, conversation, project)"))
     }
 
