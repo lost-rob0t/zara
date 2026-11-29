@@ -26,3 +26,9 @@ prolog_rlm_endpoint_rule(no_credentials).
 prolog_rlm_response_bound(max_bytes, 262144).
 
 prolog_rlm_cancel_semantics(notify_then_discard).
+
+prolog_rlm_turn_hook_stage(before_turn, authority(rewrite_text)).
+prolog_rlm_turn_hook_stage(on_prompt_complete, authority(rewrite_response)).
+prolog_rlm_turn_hook_stage(after_completion, authority(rewrite_response)).
+prolog_rlm_turn_hook_stage(on_turn_finish, authority(observer)).
+prolog_rlm_turn_hook_scope(routed_reply, [before_turn, on_turn_finish]).

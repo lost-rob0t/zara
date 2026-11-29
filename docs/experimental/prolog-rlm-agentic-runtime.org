@@ -84,6 +84,26 @@ every effect still flows through Zara's canonical =ToolRegistry= and
 =ToolApprovalController=. Leaving =sidecar_endpoint= unset preserves the
 original swipl subprocess behavior exactly.
 
+* Turn lifecycle hooks
+
+The backend exposes four process-local turn hooks through
+=zara.runtime.prolog_rlm_backend=, mirroring the ordered agent-mode hook
+registry pattern (priority, name-unique, immutable context, stage changes
+rejected, exceptions fail the turn):
+
+| Stage | Fires | Authority |
+|---|---|---|
+| =before_turn= | Once per =submit_turn=, before routing and planning | May rewrite =text= |
+| =on_prompt_complete= | Planner returned its final completion | May rewrite =response= |
+| =after_completion= | Turn result assembled with steps and tool observations, before events publish | May rewrite =response= |
+| =on_turn_finish= | Result handed back to the runtime host (agent finals and routed replies) | Observer only |
+
+Register with =register_runtime_turn_hook(stage, name, hook)=; contexts carry
+=turn_id=, =conversation_id=, =text=, =response=, =steps=, =tool_results=, and
+=metadata=. Router-answered turns (greetings, conversation end, direct
+responds) fire only =before_turn= and =on_turn_finish=. A hook exception
+aborts the turn loudly rather than silently degrading the response.
+
 * Agent protocol
 
 Each bounded reasoning step receives compact JSON external context containing:

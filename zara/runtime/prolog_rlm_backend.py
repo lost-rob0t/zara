@@ -15,8 +15,10 @@ import http.client
 import json
 import logging
 import os
+import threading
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Mapping, Optional
 from urllib.parse import urlsplit
 
 from ..agent.approval import ApprovalRequest, ToolApprovalController, valid_tool_name
@@ -93,6 +95,121 @@ def parse_planner_action(text: str) -> dict[str, Any]:
     raise PrologRLMProtocolError(
         "planner action type must be 'tool' or 'final'"
     )
+
+
+TURN_HOOK_STAGES = frozenset(
+    {
+        "before_turn",
+        "on_prompt_complete",
+        "after_completion",
+        "on_turn_finish",
+    }
+)
+
+
+@dataclass(frozen=True)
+class RuntimeTurnHookContext:
+    stage: str
+    turn_id: str = ""
+    conversation_id: str = ""
+    text: str = ""
+    response: str = ""
+    steps: int = 0
+    tool_results: tuple[dict[str, Any], ...] = ()
+    metadata: Mapping[str, Any] = field(default_factory=dict)
+
+    def with_updates(self, **changes) -> "RuntimeTurnHookContext":
+        return replace(self, **changes)
+
+
+RuntimeTurnHook = Callable[[RuntimeTurnHookContext], Optional[RuntimeTurnHookContext]]
+
+
+class RuntimeTurnHookRegistry:
+    """Ordered, process-local lifecycle hooks for Prolog-RLM runtime turns.
+
+    Deliberately separate from the agent-mode hook registry: agent-mode stages
+    describe autonomous task actions, these stages describe conversational
+    runtime turns. Same contract: hooks return an updated context or None, may
+    not change the stage, and exceptions propagate to fail the turn.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._hooks: dict[str, list[tuple[int, str, RuntimeTurnHook]]] = {
+            stage: [] for stage in TURN_HOOK_STAGES
+        }
+
+    def register(
+        self,
+        stage: str,
+        name: str,
+        hook: RuntimeTurnHook,
+        *,
+        priority: int = 100,
+    ) -> None:
+        if stage not in TURN_HOOK_STAGES:
+            raise ValueError(f"unknown runtime turn hook stage {stage!r}")
+        name = str(name).strip()
+        if not name or len(name) > 128:
+            raise ValueError("hook name must contain 1 to 128 characters")
+        if not callable(hook):
+            raise TypeError("hook must be callable")
+        with self._lock:
+            hooks = [item for item in self._hooks[stage] if item[1] != name]
+            hooks.append((int(priority), name, hook))
+            hooks.sort(key=lambda item: (item[0], item[1]))
+            self._hooks[stage] = hooks
+
+    def unregister(self, stage: str, name: str) -> bool:
+        if stage not in TURN_HOOK_STAGES:
+            return False
+        with self._lock:
+            before = self._hooks[stage]
+            after = [item for item in before if item[1] != name]
+            self._hooks[stage] = after
+            return len(before) != len(after)
+
+    def run(self, context: RuntimeTurnHookContext) -> RuntimeTurnHookContext:
+        if context.stage not in TURN_HOOK_STAGES:
+            raise ValueError(f"unknown runtime turn hook stage {context.stage!r}")
+        with self._lock:
+            hooks = tuple(self._hooks[context.stage])
+        current = context
+        for _, _, hook in hooks:
+            updated = hook(current)
+            if updated is None:
+                continue
+            if not isinstance(updated, RuntimeTurnHookContext):
+                raise TypeError(
+                    "runtime turn hooks must return RuntimeTurnHookContext or None"
+                )
+            if updated.stage != context.stage:
+                raise ValueError("runtime turn hooks may not change lifecycle stage")
+            current = updated
+        return current
+
+    def clear(self) -> None:
+        with self._lock:
+            for stage in TURN_HOOK_STAGES:
+                self._hooks[stage] = []
+
+
+runtime_turn_hooks = RuntimeTurnHookRegistry()
+
+
+def register_runtime_turn_hook(
+    stage: str,
+    name: str,
+    hook: RuntimeTurnHook,
+    *,
+    priority: int = 100,
+) -> None:
+    runtime_turn_hooks.register(stage, name, hook, priority=priority)
+
+
+def unregister_runtime_turn_hook(stage: str, name: str) -> bool:
+    return runtime_turn_hooks.unregister(stage, name)
 
 
 class PrologRLMSubprocessRunner:
@@ -592,13 +709,25 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
                 "context attachments are not wired into the Prolog-RLM backend yet"
             )
 
+        text = self._run_turn_hook(
+            "before_turn",
+            turn_id=turn_id,
+            conversation_id=conversation_id,
+            text=text,
+        ).text
+
         routed = await self._route_before_agent(
             text,
             conversation_id=conversation_id,
             latency_trace=latency_trace,
         )
         if routed is not None:
-            return routed
+            return self._finish_turn(
+                routed,
+                turn_id=turn_id,
+                conversation_id=conversation_id,
+                text=text,
+            )
 
         agent_config = self._config.get_section("agent")
         max_steps = int(agent_config.get("max_steps", 10))
@@ -622,7 +751,22 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             )
             action = self._validate_action(action)
             if action["type"] == "final":
-                response = action["text"]
+                response = self._run_turn_hook(
+                    "on_prompt_complete",
+                    turn_id=turn_id,
+                    conversation_id=conversation_id,
+                    text=text,
+                    response=action["text"],
+                ).response
+                response = self._run_turn_hook(
+                    "after_completion",
+                    turn_id=turn_id,
+                    conversation_id=conversation_id,
+                    text=text,
+                    response=response,
+                    steps=step + 1,
+                    tool_results=tuple(tool_results),
+                ).response
                 self._publisher(
                     events.AssistantStarted(
                         turn_id=turn_id,
@@ -642,10 +786,15 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
                 await self._record_completed_turn(
                     text, response, conversation_id
                 )
-                return RuntimeTurnResult(
-                    response=response,
-                    tool_results=tuple(tool_results),
-                    metadata={"backend": "prolog_rlm", "steps": step + 1},
+                return self._finish_turn(
+                    RuntimeTurnResult(
+                        response=response,
+                        tool_results=tuple(tool_results),
+                        metadata={"backend": "prolog_rlm", "steps": step + 1},
+                    ),
+                    turn_id=turn_id,
+                    conversation_id=conversation_id,
+                    text=text,
                 )
 
             result = await self._execute_tool_action(
@@ -660,6 +809,28 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         raise PrologRLMProtocolError(
             f"Prolog-RLM reached Zara's {max_steps}-step agent ceiling without a final action"
         )
+
+    def _run_turn_hook(self, stage: str, **values) -> RuntimeTurnHookContext:
+        return runtime_turn_hooks.run(RuntimeTurnHookContext(stage=stage, **values))
+
+    def _finish_turn(
+        self,
+        result: RuntimeTurnResult,
+        *,
+        turn_id: str,
+        conversation_id: Optional[str],
+        text: str,
+    ) -> RuntimeTurnResult:
+        self._run_turn_hook(
+            "on_turn_finish",
+            turn_id=turn_id,
+            conversation_id=conversation_id,
+            text=text,
+            response=result.response,
+            steps=int(result.metadata.get("steps", 0)),
+            metadata=result.metadata,
+        )
+        return result
 
     async def _route_before_agent(
         self,
