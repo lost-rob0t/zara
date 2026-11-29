@@ -8,12 +8,8 @@
 :- ensure_loaded(desktop_prolog_ide).
 :- ensure_loaded(slice_contract).
 :- ensure_loaded(expert_tools_surface).
-<<<<<<< HEAD
 :- ensure_loaded(ci_forgejo_gate).
-||||||| 7a81bbef
-=======
 :- ensure_loaded(forgejo_ci_platform).
 :- ensure_loaded(pytest_isolation).
->>>>>>> forgejo/master
 :- consult('kb/voice_output_tts.pl').
 :- consult('kb/pet_task_notifier.pl').
