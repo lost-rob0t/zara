@@ -15,6 +15,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 - The default voice output is now the new `llamacpp` TTS provider, which shells the local `llama-tts` binary (Pocket TTS GGUF) and runs fully on the GPU through Vulkan — measured at ~1 GiB VRAM and several times faster than realtime on AMD RADV, with optional voice cloning from a reference clip. The previous local/Edge/Qwen3 providers remain selectable, and `qwen` still aliases to `qwen3`.
 
+### Fixed
+
+- When a second `zara-server` refuses to start because another instance already owns the runtime lease, the error now identifies the actual owner: the holder's PID, start time, and full command line are read from the lock file metadata and `/proc`, so journal lines like "another zara-server owns ..." immediately name the blocking process instead of leaving an unattributable crash loop.
+
 ## 0.4.0-alpha
 
 ### Changed

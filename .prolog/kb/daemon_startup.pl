@@ -21,3 +21,16 @@ desktop_start_completion_owner('zara/desktop/controller.py', client_start_comple
 desktop_start_invariant(future_completion, queued_qt_delivery).
 desktop_start_invariant(daemon_attachment, does_not_require_runtime_started_event).
 desktop_start_regression_test('t/test_desktop_shell.py').
+
+%% Verified 2026-11-28 installed-daemon crash-loop investigation
+%% (run journal .prolog/runs/run-4d40380e-crash-loop.pl, worktree lease-forensics).
+crash_loop_root_cause(rogue_dev_server_holds_runtime_lease).
+crash_loop_amplifier(exit_2_already_running_restarts_forever_under_restart_on_failure).
+crash_loop_amplifier(agent_sessions_start_unmanaged_zara_servers_that_outlive_the_session).
+lease_owner_forensics(lock_metadata_carries_pid_and_started_ns).
+lease_owner_forensics(owner_cmdline_resolved_from_proc_pid_cmdline).
+diagnostic_command(lease_owner_metadata, 'cat $XDG_RUNTIME_DIR/zarathushtra/zara-server.lock').
+diagnostic_command(unit_restart_counter, 'systemctl --user show zara-server.service -p NRestarts --value').
+wake_config_invariant(stt_model_must_be_a_valid_whisper_cpp_model_name).
+wake_config_incident(invalid_stt_model_small_v3_turbo_edited_into_config_at_2026_11_28_20_52).
+restored_service_state(all_four_zara_units_active_with_journald_logging).
