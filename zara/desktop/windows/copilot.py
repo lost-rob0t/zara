@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from zara.desktop.conversation import ConversationService
 from zara.desktop.inspector import InspectorDrawer
+from zara.desktop.file_access import FileAccessControl
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.state import DesktopRuntimeState
 from zara.desktop.windows.quick import QuickCopilotWindow
@@ -62,6 +63,7 @@ class CopilotWindow(QuickCopilotWindow):
         settings: Optional[QSettings] = None,
         prolog_query: Optional[object] = None,
         fact_store=None,
+        file_access: Optional[FileAccessControl] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(
@@ -69,6 +71,7 @@ class CopilotWindow(QuickCopilotWindow):
             conversations,
             initial_conversation_id=initial_conversation_id,
             settings=settings,
+            file_access=file_access,
             parent=parent,
         )
         self._presentation = CopilotPresentation.COMPACT

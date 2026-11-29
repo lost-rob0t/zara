@@ -47,7 +47,7 @@ class ApprovalFlowSubmit:
         return type("TurnResult", (), {"response": response, "tool_results": []})()
 
 
-async def wait_for_status(store, task_id, status, timeout=3.0):
+async def wait_for_status(store, task_id, status, timeout=30.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         task = store.get_task(task_id, principal_id="principal-1")

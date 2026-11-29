@@ -2,7 +2,9 @@
     verb_intent/3,
     python_skill_intent/3,
     todo_intents_enabled/0,
-    set_todo_intents_enabled/1
+    set_todo_intents_enabled/1,
+    coding_intents_enabled/0,
+    set_coding_intents_enabled/1
 ]).
 
 :- dynamic verb_intent/3.
@@ -16,6 +18,16 @@ set_todo_intents_enabled(true) :-
     assertz(todo_intents_enabled).
 set_todo_intents_enabled(false) :-
     retractall(todo_intents_enabled).
+
+% Coding agent sessions are an optional surface: no fact by default, so the
+% voice verbs below only resolve after set_coding_intents_enabled(true).
+:- dynamic coding_intents_enabled/0.
+
+set_coding_intents_enabled(true) :-
+    retractall(coding_intents_enabled),
+    assertz(coding_intents_enabled).
+set_coding_intents_enabled(false) :-
+    retractall(coding_intents_enabled).
 
 % Core system intents and synonyms
 % verb_intent(Surface, Intent, Arity)
@@ -124,6 +136,20 @@ python_skill_intent(forecast, noaa_weather, rest).
 
 % Built-in human TODO skills are one coherent optional surface. Org is the
 % default canonical backend; SQLite remains available as a legacy backend.
+% todo_object_word/1 lists todo-domain object words: generic verbs
+% (show/list/set/edit/update/export) only resolve to todo skills when one
+% of these follows or the verb stands alone; otherwise the utterance
+% belongs to the conversational agent.
+todo_object_word(todo).
+todo_object_word(todos).
+todo_object_word(task).
+todo_object_word(tasks).
+todo_object_word(note).
+todo_object_word(notes).
+todo_object_word(reminder).
+todo_object_word(reminders).
+todo_object_word(org).
+todo_object_word(orgmode).
 todo_python_skill_intent(todo, capture_todo, rest).
 todo_python_skill_intent(add, capture_todo, rest).
 todo_python_skill_intent(note, capture_todo, rest).
@@ -159,6 +185,19 @@ todo_python_skill_intent(agenda, todo_brief, rest).
 python_skill_intent(Word, Skill, Arity) :-
     todo_intents_enabled,
     todo_python_skill_intent(Word, Skill, Arity).
+
+% Coding agent session skills form one optional surface, gated like todos.
+% Arity is rest so the skill layer can parse the project token and an
+% optional trailing terminal/tmux selector.
+coding_python_skill_intent(code, start_code_session, rest).
+coding_python_skill_intent(coding, start_code_session, rest).
+coding_python_skill_intent(develop, start_code_session, rest).
+coding_python_skill_intent(dev, start_code_session, rest).
+coding_python_skill_intent(close, stop_code_session, rest).
+
+python_skill_intent(Word, Skill, Arity) :-
+    coding_intents_enabled,
+    coding_python_skill_intent(Word, Skill, Arity).
 
 % Materialize python skill intents as verb_intent entries
 verb_intent(Word, python(Skill), Arity) :-
