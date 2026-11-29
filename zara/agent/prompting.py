@@ -42,18 +42,49 @@ Your style is wise, direct, strong, creative, and philosophical. Be helpful and 
 Respond in direct, clear, and concise natural language. Do not use JSON or list internal reasoning in the output. Use internal reasoning to inform a concise, user-facing final answer."""
 
 
+_ORG_REPLY_GUIDANCE = """# Reply Markup
+
+Write every reply in Emacs Org mode markup so Zara's chat can render it:
+- Start sections with Org headings: one asterisk for a main point, two asterisks for a subsection (`* Heading`, `** Subheading`).
+- Use Org lists (`- item`, `1. item`), Org tables (`| a | b |`), and `[[address][label]]` links.
+- Put code in `#+BEGIN_SRC language` / `#+END_SRC` blocks.
+- Use *bold*, /italic/, _underline_, ~code~, and =verbatim= inline markers.
+- Do not mix Markdown syntax into the reply: no `#` headings and no triple-backtick fences."""
+
+_MARKDOWN_REPLY_GUIDANCE = """# Reply Markup
+
+Write every reply in Markdown: `#` headings, `-` lists, pipe tables, triple-backtick code fences with a language tag, and **bold** / *italic* inline markers. Do not mix Org syntax into the reply."""
+
+
+def reply_format_guidance(reply_format: Optional[str]) -> str:
+    """Return the markup instruction block for one reply format."""
+
+    if reply_format == "markdown":
+        return _MARKDOWN_REPLY_GUIDANCE
+    return _ORG_REPLY_GUIDANCE
+
+
 def base_agent_system_prompt(config) -> str:
     configured = config.get_agent_system_prompt() if config is not None else None
     return str(configured).strip() if configured else DEFAULT_AGENT_SYSTEM_PROMPT
 
 
-def build_agent_system_prompt(config, *, now: Optional[datetime] = None) -> str:
+def build_agent_system_prompt(
+    config,
+    *,
+    now: Optional[datetime] = None,
+    reply_format: Optional[str] = None,
+) -> str:
     moment = now or datetime.now()
-    return base_agent_system_prompt(config) + f"\n # Current time \n {moment.strftime('%Y-%m-%d %H:%M:%S')}"
+    prompt = base_agent_system_prompt(config)
+    if reply_format:
+        prompt += "\n\n" + reply_format_guidance(reply_format)
+    return prompt + f"\n # Current time \n {moment.strftime('%Y-%m-%d %H:%M:%S')}"
 
 
 __all__ = [
     "DEFAULT_AGENT_SYSTEM_PROMPT",
     "base_agent_system_prompt",
     "build_agent_system_prompt",
+    "reply_format_guidance",
 ]
