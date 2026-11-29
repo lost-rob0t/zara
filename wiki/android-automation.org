@@ -226,25 +226,32 @@ android_adb_screenshot (verify)
 normal approval controller.  No vision result can name a raw command, package
 manager operation, Intent, or executable.
 
-* Termux tier (roadmap)
+* System tier (roadmap)
 
-=android/termux-bridge/= onboards the last tier toward total device
-control: install Termux, grant the Zara Termux Bridge the =RUN_COMMAND=
-permission, set =allow-external-apps=true=, and run the probe.  The bridge
-state machine reports =TERMUX_MISSING= -> =RUN_COMMAND_PERMISSION_REQUIRED=
--> =EXTERNAL_APPS_*= -> =READY= and stops where the user-owned grant chain
-stops.  A typed =termux_command= action family will route through this
-consent chain when the execution pipe ships.  Prolog keeps selecting typed
-data; Termux's own sandbox stays the execution boundary.
+The last tier reuses the wireless debugging connection Zara already owns —
+no third-party app, nothing new to install.  On a user build, an authorized
+ADB shell drives OS-level controls: =pm grant/revoke=, =settings put/get=,
+=svc wifi/bluetooth/data=, =am start=, =wm= density, bounded =logcat -d= and
+=screencap=.  The roadmap ships these as typed, allowlisted command families
+(=adb_settings_put/3=, =adb_grant/1=, =adb_am_start/1=, =adb_svc/1=), never
+as an arbitrary shell string; each family gets bounds, validation and the
+same fail-closed plan semantics as the input tier.
+
+This replaces the earlier Termux plan: Termux required every user to
+sideload a second terminal app, grant a bridge special access, and
+hand-edit =allow-external-apps= — a hostile setup chain for capability the
+existing ADB connection already reaches.  =android/termux-bridge/= stays
+in the tree as an optional experimental integration, not the product path.
 
 * Tiered control model
 
 User-facing summary: device intents (no grant) + accessibility (user
-enabled service) + wireless ADB (user paired) + Termux (user consented)
-compose into full device control without ever widening the Prolog surface
-into a shell.  Every tier is fail-closed; plans stop at the first
-unavailable action with a typed error; access screens are opened for the
-user, never self-granted.  See =android/docs/tutorial-automation.md=.
+enabled service) + wireless ADB (user paired) + the ADB system tier
+(same pairing, typed command families) compose into full device control
+without ever widening the Prolog surface into a shell.  Every tier is
+fail-closed; plans stop at the first unavailable action with a typed
+error; access screens are opened for the user, never self-granted.  See
+=android/docs/tutorial-automation.md=.
 
 * Git config template import
 

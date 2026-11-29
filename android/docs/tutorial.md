@@ -164,10 +164,12 @@ retained on a failed chat message stay until you delete the conversation.
 - **Wear OS**: run **Zara Watch Setup** on the phone; the full procedure
   lives in `wiki/android-watch-install.org` (wireless debugging pairing,
   APK install, signer continuity rules).
-- **Termux**: the Zara Termux Bridge app (`android/termux-bridge/`) onboards
-  the `RUN_COMMAND` permission and `allow-external-apps=true` probe. This is
-  the sanctioned path toward arbitrary shell on-device; the execution pipe
-  is scaffolded, not shipped — see the automation tutorial's roadmap.
+- **Termux** *(optional, experimental)*: `android/termux-bridge/` can onboard
+  Termux integration (RUN_COMMAND permission + `allow-external-apps`
+  probe) for users who want a Linux userspace on-device. This is **not**
+  the product path for device control — the automation roadmap goes
+  through Zara's own wireless-debugging connection instead (see
+  `android/docs/tutorial-automation.md`).
 - **Samsung/SmartThings**: modeled as explicit capability adapters
   (`wiki/android-samsung-health.org`), routed through the normal
   authorization model — never as hidden side effects of chat parsing.

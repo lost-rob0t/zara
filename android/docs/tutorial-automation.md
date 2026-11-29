@@ -13,14 +13,14 @@ over the tiers below, it is also what lets Zara do *anything on Android*:
 not by making the grammar unsafe, but by making every tier reachable
 through an explicit, Android-owned grant that only you can give.
 
-## The three tiers (+ one on the roadmap)
+## The three tiers (+ the system tier on the roadmap)
 
 | Tier | Grant (Android-owned) | Actions | Reach |
 |------|-----------------------|---------|-------|
 | **Device intents** | none | `open_app`, `open_uri`, `app_search`, `web_search` | Launch reviewed apps and URIs, in-app searches, deterministic web search in a chosen browser |
 | **Accessibility** | Zara AccessibilityService (you enable it in Android settings) | `ui_click`, `ui_set_text`, `ui_scroll_forward`, `global_action` | Drive any app's UI by text/view-id/description; Back/Home/Recents/Notifications |
 | **Wireless ADB** | Wireless debugging pairing (you pair it) | `adb_tap`, `adb_swipe`, `adb_text`, `adb_key`, `adb_wait` | Input injection anywhere on the device, bounded keys, PNG screencap |
-| **Termux** *(roadmap)* | Termux `RUN_COMMAND` permission + `allow-external-apps=true` | scaffolded in `android/termux-bridge/` | Arbitrary shell on-device through your own Termux install |
+| **ADB system** *(roadmap)* | the same wireless debugging pairing — nothing new to install | typed command families: `am start`, `settings`, `appops`, `pm grant/revoke`, `svc`, `wm`, bounded `logcat` | OS-level control: permissions, system settings, service toggles, display, app starts |
 
 The union of the tiers is total device control, unlocked tier by tier.
 Every tier is fail-closed: plans stop at the first unavailable action,
@@ -212,17 +212,29 @@ approval) with an observe → decide → act → verify vision loop governed by
 `confirm_each_action` allows one typed mutation per approval. See
 `wiki/android-automation.org` for the full desktop-side contract.
 
-## 8. The Termux tier — roadmap to "literally anything"
+## 8. The system tier — roadmap to "literally anything"
 
-`android/termux-bridge/` onboards the last tier: install Termux, grant the
-Zara Termux Bridge the *Run commands in Termux environment* permission, set
-`allow-external-apps=true` inside Termux, and run the bridge probe. When
-the execution pipe ships, a typed `termux_command` action family will route
-through that consent chain — arbitrary shell on-device, still selected by
-Prolog data, still bounded by Termux's own sandbox, still granted only by
-you. Until then the bridge is honest scaffolding: it reports
-`TERMUX_MISSING` → `RUN_COMMAND_PERMISSION_REQUIRED` →
-`EXTERNAL_APPS_*` → `READY` and stops where the grant chain stops.
+The last tier reuses the **wireless debugging connection Zara already
+owns** — no third-party app, no second toolchain, nothing new to install.
+On a user build, an authorized ADB shell can drive OS-level controls:
+grant/revoke runtime permissions (`pm`), change system settings
+(`settings put/get` per namespace), toggle services (`svc wifi/bluetooth/
+data`), launch components directly (`am start`), adjust display density,
+and pull bounded diagnostics (`logcat -d`, `screencap`).
+
+The roadmap ships those as **typed, allowlisted command families** —
+`adb_settings_put(Namespace, Key, Value)`, `adb_grant(Permission)`,
+`adb_am_start(Component)`, `adb_svc(Wifi)` — never as an arbitrary shell
+string. Each family gets bounds, validation, and the same fail-closed
+plan semantics as the input tier. Prolog keeps selecting typed data;
+`adb shell` stays unreachable from the grammar.
+
+This deliberately replaces the earlier Termux plan. Termux would have
+required every user to sideload a second terminal app, grant a special
+permission to a bridge, and hand-edit `allow-external-apps` in Termux's
+properties — a hostile setup chain for capability that the existing ADB
+connection already reaches. (`android/termux-bridge/` remains in the tree
+as an optional experimental integration, not the product path.)
 
 ## Rules that never change
 
