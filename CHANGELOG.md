@@ -6,6 +6,27 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- Android voice mode is rebuilt around a real voice loop with a speaking orb: the orb shows idle, listening, transcribing, thinking, speaking, and error states, hands-free mode re-listens automatically after every spoken reply, and barge-in interrupts playback. The assistant-role system overlay now renders the same pulsing orb instead of a text-and-button shell.
+- Android composer has a mic dictation button that types speech directly into the chat box (partials stream live, finals merge with the existing draft, never auto-sent) and a waveform button that opens voice mode.
+- Assistant replies now stream into the chat as they are generated, with a typing indicator while the model works.
+- Assistant turns collapse their work into a "n thoughts · m commands ran" chip that expands into the model's narration segments and per-tool rows with live queued/running/success/failure states and reasons; tool activity streams in live and persists per conversation.
+- The Android navigation drawer now has a Projects section: folder-icon rows with an active highlight expand into each project's recent chats; opening one routes to Chat scoped to that project with its breadcrumb.
+- The Android Logic workspace gains a first-class query console (query echo, bounded numbered solutions, honest running/empty notices) and a workspace browser showing each source's load state, fact/rule counts, diagnostics, and predicates with source:line provenance.
+- Voice-mode rendering is pluggable: an orb is the default presenter, and alternate renderers (for a future VRM avatar) can register and be selected through Prolog config (`effective(voice_renderer, Result)`) with safe fallback. See `wiki/android-voice-renderer-seam.org`.
+- Android ships a dedicated 39-icon monochrome vector set (navigation routes, activity states, voice controls); top bar, drawer, rails, route tabs, composer, and the Logic studio are icon-first with labeled accessibility.
+
+### Changed
+
+- Android chat messages render in a virtualized bottom-anchored list keyed by turn, replacing the full-scroll re-render; empty-state hero collapses after the first turn as before.
+
+### Fixed
+
+- Remote Android turns previously failed outright when the server ran tools (`tool.*` wire events were unsupported); they now decode, render as commands, and complete normally.
+- Remote assistant deltas were previously dropped, so replies only appeared when complete; they now stream live.
+- The dead unpaired pairing shell is removed; the pairing QR entry point lives in Settings ▸ Connection.
+
+### Added
+
 - Android remote model settings now offer the Z.AI GLM coding-plan endpoint as an explicit provider with a one-tap preset (endpoint plus GLM model) and an enforced coding purpose. Every provider profile now carries an explicit Chat/Coding purpose, and direct-provider chat turns use it instead of always sending a general request, so coding-plan subscriptions power Zara chat without route ambiguity.
 - Long-horizon agent tasks now ship enabled: the voice agent can create, run, and track multiple concurrent tasks, task lifecycle events carry the human-readable goal, and Zara speaks terse spoken summaries ("Plants research done.", "needs approval") as tasks finish. Spoken task status is configurable via `[tasks] status_announcements`.
 - The desktop pet is now a visual task notifier: running tasks show a pulsing working-dots indicator (static under reduced motion), and completion, failure, and approval-gated tasks raise an auto-dismissing bubble with the task goal ("Deploy done.", "Run needs approval."), mirroring the spoken status. Task activity is tracked in its own pet slot so it never disturbs the conversational activity indicator.
