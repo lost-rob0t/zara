@@ -1,0 +1,252 @@
+"""Collapsible tool activity: collapsed by default, global and manual expansion."""
+
+from __future__ import annotations
+
+import concurrent.futures
+import os
+from types import SimpleNamespace
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QApplication
+
+from zara.database import DatabaseManager
+from zara.desktop.chat_widgets import MessageWidget
+from zara.desktop.conversation import (
+    ConversationService,
+    ConversationStore,
+    MessageRecord,
+    MessageRole,
+    MessageStatus,
+)
+from zara.desktop.windows import FullChatWindow, QuickCopilotWindow
+from zara.runtime import events
+
+
+class FakeBridge(QObject):
+    runtime_event = Signal(object)
+    command_completed = Signal(object)
+    command_failed = Signal(str, str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.commands = []
+
+    def submit(self, command):
+        self.commands.append(command)
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        future.set_result(None)
+        return future
+
+
+def app() -> QApplication:
+    instance = QApplication.instance()
+    assert instance is None or isinstance(instance, QApplication)
+    result = instance or QApplication([])
+    result.setQuitOnLastWindowClosed(False)
+    return result
+
+
+def make_window(window_class, tmp_path):
+    qt_app = app()
+    bridge = FakeBridge()
+    service = ConversationService(ConversationStore(DatabaseManager(tmp_path / "tools.db")))
+    window = window_class(bridge, service)  # type: ignore[arg-type]
+    window.show()
+    qt_app.processEvents()
+    return qt_app, bridge, service, window
+
+
+def dispose(window) -> None:
+    window.prepare_for_quit()
+    window.close()
+    window.deleteLater()
+    app().processEvents()
+
+
+def emit(bridge: FakeBridge, event) -> None:
+    bridge.runtime_event.emit(SimpleNamespace(event=event))
+    app().processEvents()
+
+
+def tool_record(**overrides) -> MessageRecord:
+    fields = dict(
+        id="tool-1",
+        conversation_id="c1",
+        sequence=0,
+        role=MessageRole.TOOL,
+        content="web.search: https://example.com very long detail body",
+        status=MessageStatus.STREAMING,
+        created_at="now",
+        updated_at="now",
+        tool_run_id="run-1",
+    )
+    fields.update(overrides)
+    return MessageRecord(**fields)
+
+
+def test_tool_activity_starts_collapsed_and_toggles_manually():
+    qt_app = app()
+    widget = MessageWidget(tool_record())
+    try:
+        assert widget.expand_toggle.isVisibleTo(widget)
+        assert not widget.content_widget.isVisibleTo(widget)
+        assert widget.expand_toggle.accessibleName() == "Expand activity"
+
+        widget.expand_toggle.click()
+        qt_app.processEvents()
+        assert widget.content_widget.isVisibleTo(widget)
+        assert widget.expand_toggle.accessibleName() == "Collapse activity"
+
+        widget.expand_toggle.click()
+        qt_app.processEvents()
+        assert not widget.content_widget.isVisibleTo(widget)
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_non_tool_messages_have_no_expand_toggle():
+    qt_app = app()
+    assistant = MessageWidget(
+        tool_record(id="a1", role=MessageRole.ASSISTANT, content="reply", tool_run_id=None)
+    )
+    user = MessageWidget(
+        tool_record(id="u1", role=MessageRole.USER, content="question", tool_run_id=None)
+    )
+    try:
+        assert not assistant.expand_toggle.isVisibleTo(assistant)
+        assert not user.expand_toggle.isVisibleTo(user)
+        assert assistant.content_widget.isVisibleTo(assistant)
+    finally:
+        assistant.deleteLater()
+        user.deleteLater()
+        qt_app.processEvents()
+
+
+def emit_tool_activity(bridge, conversation_id, run_id, *, detail="fetching https://example.com"):
+    emit(
+        bridge,
+        events.ToolStarted(
+            turn_id="turn-tools",
+            conversation_id=conversation_id,
+            tool_run_id=run_id,
+            tool_name="web.search",
+        ),
+    )
+    emit(
+        bridge,
+        events.ToolProgress(
+            turn_id="turn-tools",
+            conversation_id=conversation_id,
+            tool_run_id=run_id,
+            tool_name="web.search",
+            message=detail,
+        ),
+    )
+
+
+def test_full_chat_expand_thoughts_button_expands_and_collapses_all(tmp_path):
+    qt_app, bridge, _service, window = make_window(FullChatWindow, tmp_path)
+    try:
+        for index in range(3):
+            emit_tool_activity(bridge, window.current_conversation_id, f"run-{index}")
+        qt_app.processEvents()
+        tool_widgets = [w for w in window.message_widgets.values() if w.expand_toggle.isVisibleTo(w)]
+        assert len(tool_widgets) == 3
+
+        assert window.thoughts_button.text() == "Expand thoughts"
+        window.thoughts_button.click()
+        qt_app.processEvents()
+        assert window.thoughts_button.text() == "Collapse thoughts"
+        assert all(w.content_widget.isVisibleTo(w) for w in tool_widgets)
+
+        # Manual on-the-fly override wins over the global mode.
+        tool_widgets[0].expand_toggle.click()
+        qt_app.processEvents()
+        assert not tool_widgets[0].content_widget.isVisibleTo(tool_widgets[0])
+        assert tool_widgets[1].content_widget.isVisibleTo(tool_widgets[1])
+
+        window.thoughts_button.click()
+        qt_app.processEvents()
+        assert window.thoughts_button.text() == "Expand thoughts"
+        assert all(not w.content_widget.isVisibleTo(w) for w in tool_widgets)
+    finally:
+        dispose(window)
+
+
+def test_quick_copilot_has_the_same_thoughts_toggle(tmp_path):
+    qt_app, bridge, _service, window = make_window(QuickCopilotWindow, tmp_path)
+    try:
+        run_events = [
+            events.ToolStarted(
+                turn_id="turn-tools",
+                conversation_id=window.current_conversation_id,
+                tool_run_id="run-q",
+                tool_name="web.search",
+            ),
+            events.ToolProgress(
+                turn_id="turn-tools",
+                conversation_id=window.current_conversation_id,
+                tool_run_id="run-q",
+                tool_name="web.search",
+                message="2 + 2 = 4",
+            ),
+        ]
+        for event in run_events:
+            _service.apply_event(event)
+        window.sync_from_shared_state()
+        qt_app.processEvents()
+        assert window.thoughts_button.isVisibleTo(window)
+        window.thoughts_button.click()
+        qt_app.processEvents()
+        widget = next(iter(window.message_widgets.values()))
+        assert widget.content_widget.isVisibleTo(widget)
+        assert window.thoughts_button.accessibleName() == "Collapse all tool activity"
+    finally:
+        dispose(window)
+
+
+def test_thoughts_button_text_adapts_to_header_width(tmp_path):
+    qt_app, _bridge, _service, window = make_window(QuickCopilotWindow, tmp_path)
+    try:
+        window.resize(680, 460)
+        window.show()
+        qt_app.processEvents()
+        assert window.thoughts_button.text() == "Thoughts", (
+            "narrow header must use the short thoughts label so it stops clipping"
+        )
+
+        window.resize(940, 460)
+        qt_app.processEvents()
+        assert window.thoughts_button.text() == "Expand thoughts"
+
+        window.thoughts_button.click()
+        qt_app.processEvents()
+        assert window.thoughts_button.text() == "Collapse thoughts"
+
+        window.resize(680, 460)
+        qt_app.processEvents()
+        assert window.thoughts_button.text() == "Thoughts"
+        assert window.thoughts_button.accessibleName() == "Collapse all tool activity"
+    finally:
+        dispose(window)
+
+
+def test_new_tool_activity_follows_current_global_mode(tmp_path):
+    qt_app, bridge, _service, window = make_window(FullChatWindow, tmp_path)
+    try:
+        emit_tool_activity(bridge, window.current_conversation_id, "run-a")
+        window.thoughts_button.click()
+        qt_app.processEvents()
+
+        emit_tool_activity(bridge, window.current_conversation_id, "run-b", detail="parsing results")
+        qt_app.processEvents()
+        widgets = {w.message.tool_run_id: w for w in window.message_widgets.values()}
+        assert widgets["run-b"].content_widget.isVisibleTo(widgets["run-b"]), (
+            "new tool activity should follow the current global expansion mode"
+        )
+        assert window.thoughts_button.text() == "Collapse thoughts"
+    finally:
+        dispose(window)
