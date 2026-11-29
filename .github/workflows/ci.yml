@@ -6,9 +6,12 @@ on:
       - master
   pull_request:
 
+# One heavy pipeline at a time per PR: this group is shared with
+# org-android-ui.yml so its Gradle/evidence run queues behind the test
+# suite instead of colliding on the shared runner host.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: heavy-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -266,6 +269,10 @@ jobs:
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
     timeout-minutes: 60
+    # The evidence workflow may run its own Gradle build concurrently on
+    # this single host; cap the daemon so the pair stays under host memory.
+    env:
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3g
 
     steps:
       - name: Check out repository
