@@ -1,0 +1,108 @@
+#+title: Coding Agent Sessions
+
+Zara can start, drive, and stop external coding agents — opencode, Claude
+Code, or any custom harness — as bounded, tracked sessions. The integration is
+harness-agnostic: Zara never hardcodes a vendor. Each harness is a declarative
+spec (argv templates + session-flag contract), built-ins ship for opencode and
+claude, and `[coding_agents.harnesses.<name>]` config entries override or add
+harnesses without code changes.
+
+The subsystem is disabled by default; starting external coding agents is an
+explicit opt-in.
+
+* Two session modes
+
+- *headless* (default): Zara owns every turn. Each prompt runs one bounded
+  harness invocation in the project directory with a stable session id, so
+  conversations resume across turns. No long-lived child process is kept
+  between turns; timeouts and output are bounded by config.
+- *tmux*: the harness runs interactively inside a detached tmux session
+  (=tmux new-session -d=) so the human can attach while Zara types prompts
+  (=send-keys -l=) and reads panes (=capture-pane=).
+
+Session ids are readable, e.g. =session-1a2b3c4d=. Tmux sessions are named
+after the id. Harnesses get a separate internal UUID because Claude Code's
+=--session-id= requires a valid UUID while opencode accepts any string.
+
+* Configuration
+
+#+begin_src toml
+[coding_agents]
+enabled = false                  # gate for tools, skills, and voice intents
+default_harness = "opencode"
+max_sessions = 4                 # active sessions; overflow rejected, not queued
+command_timeout_seconds = 1200.0
+max_output_chars = 20000
+
+[coding_agents.projects]
+# Voice-friendly aliases -> absolute paths.
+# zarathushtra = "~/Documents/Projects/Zarathushtra"
+
+[coding_agents.harnesses.aider]
+# Override built-ins or define new harnesses. Commands run without a shell;
+# {session} is substituted with the session id; the prompt is always the
+# final argv element; the harness runs with the project as its cwd.
+interactive = ["aider"]
+headless_prefix = ["aider", "--message"]
+new_session_args = ["--load", "{session}"]
+resume_args = ["--load", "{session}"]
+#+end_src
+
+A config harness with the same name as a built-in replaces it entirely.
+Harnesses without =headless_prefix= can only be launched interactively
+(tmux); harnesses without session args run promptless-resume turns fresh.
+
+* Voice surface
+
+Gated as one family by =[coding_agents].enabled= (mirrors the todo surface):
+
+| Utterance                       | Result                                  |
+|---------------------------------+-----------------------------------------|
+| "code zarathushtra"             | start headless session in the project   |
+| "code in zarathushtra terminal" | start session attached to a tmux pane   |
+| "close zarathushtra"            | stop all sessions for that project      |
+| "code sessions" / "coding sessions" | list sessions                       |
+
+=code=, =coding=, =develop=, and =dev= all start; =close= stops. The Prolog
+side exposes the family through =coding_python_skill_intent/3= gated by
+=kb_intents:set_coding_intents_enabled/1=, which the tool registry syncs from
+config at startup.
+
+* Agent tools
+
+When enabled, the LLM agent gets five StructuredTools subject to the usual
+approval policy (=CODE_SESSION_TOOL_NAMES= in
+=zara/agent/tools/registry.py=):
+
+- =code_session_start(project, harness?, tmux?)=
+- =code_session_send(session_id, prompt)= — headless turns only
+- =code_session_read(session_id, lines?)= — last headless output or pane capture
+- =code_session_list()=
+- =code_session_stop(session_id)=
+
+* Architecture
+
+#+begin_example
+kb/intents.pl (coding_python_skill_intent/3, coding_intents_enabled gate)
+  └── modules/intent_resolver.pl (verb_intent -> python(Skill))
+        └── zara/coding/skills.py (voice bridge, sync -> asyncio.run)
+zara/agent/tools/builtin_tools.py (build_code_session_tools)
+  └── zara/coding/sessions.py (CodingSessionManager)
+        ├── zara/coding/harnesses.py (HarnessSpec, argv builders, config merge)
+        └── injectable executor (asyncio subprocess; fakes in tests)
+#+end_example
+
+=ToolRegistry.load_builtin_tools= constructs the manager from
+=get_coding_agents_config()=, configures the voice skills, and toggles the
+Prolog surface — the same flow todos use. All manager operations are
+fail-closed: unknown projects, harnesses, and sessions raise typed errors;
+output is bounded; commands never run through a shell.
+
+* Built-in harness contracts (verified against local CLIs)
+
+- opencode: =opencode run --format json --session <id> "<prompt>"= —
+  =--session= continues or creates, so one flag covers new and resumed turns.
+- claude: =claude --print --output-format json --session-id <uuid> "<prompt>"=
+  for the first turn, =--resume <uuid>= afterwards.
+- tmux 3.8: =new-session -d -s <name> -c <dir> <cmd>=, =send-keys -l= + =Enter=,
+  =capture-pane -p -t <name> -S -<lines>=, =kill-session=.

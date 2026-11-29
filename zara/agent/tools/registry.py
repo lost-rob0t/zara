@@ -32,6 +32,16 @@ TODO_TOOL_NAMES = frozenset(
     }
 )
 
+CODE_SESSION_TOOL_NAMES = frozenset(
+    {
+        "code_session_start",
+        "code_session_send",
+        "code_session_read",
+        "code_session_list",
+        "code_session_stop",
+    }
+)
+
 _APPROVAL_REQUIRED_METADATA_KEY = "zara_requires_approval"
 
 
@@ -164,7 +174,15 @@ class ToolRegistry:
         from pathlib import Path
 
         from .builtin_tools import get_builtin_tools
+        from .expert_tools import (
+            DEFAULT_HANDLERS,
+            build_expert_registry,
+            resolve_expert_roots,
+            workspace_identity,
+        )
         from ...python_skills import python_skills
+        from ...coding.skills import configure_manager
+        from ...coding.sessions import CodingSessionManager
 
         repo_root = Path(__file__).resolve().parents[3]
         tool_config = self.config.get_tool_config() if self.config else {}
@@ -172,6 +190,25 @@ class ToolRegistry:
         file_tool_config = None
         if self.config and tool_config.get("file_tools", False):
             file_tool_config = self.config.get_file_tool_config(repo_root)
+
+        expert_config = None
+        if self.config:
+            experts_config = self.config.get_experts_config()
+            if experts_config["enabled"]:
+                try:
+                    expert_config = {
+                        "registry": build_expert_registry(handlers=DEFAULT_HANDLERS),
+                        "roots": resolve_expert_roots(
+                            repo_root,
+                            experts_config["extra_roots"],
+                        ),
+                        "workspace": workspace_identity(repo_root),
+                    }
+                except Exception as error:
+                    logger.warning(
+                        "Expert tools disabled: canonical registry seeding failed: %r",
+                        error,
+                    )
 
         todos_enabled = todo_config.get("enabled", True)
         if not isinstance(todos_enabled, bool):
@@ -189,13 +226,43 @@ class ToolRegistry:
                 "Built-in todo tools, Python skills, and intents disabled by todo.enabled=false"
             )
 
+        coding_config = self.config.get_section("coding_agents") if self.config else {}
+        coding_enabled = coding_config.get("enabled", False)
+        if not isinstance(coding_enabled, bool):
+            raise ValueError("coding_agents.enabled must be true or false")
+
+        python_skills.set_coding_enabled(coding_enabled)
+        if self.prolog_engine is not None:
+            coding_atom = "true" if coding_enabled else "false"
+            self.prolog_engine.query_once(
+                f"kb_intents:set_coding_intents_enabled({coding_atom})"
+            )
+
+        code_session_manager = None
+        if coding_enabled:
+            code_session_manager = CodingSessionManager(
+                self.config.get_coding_agents_config()
+            )
+            configure_manager(code_session_manager)
+        elif not coding_enabled and coding_config:
+            logger.info(
+                "Coding session tools, skills, and intents disabled by "
+                "coding_agents.enabled=false"
+            )
+
         all_tools = get_builtin_tools(
             self.prolog_engine,
             memory_manager=memory_manager,
             file_tool_config=file_tool_config,
+            expert_config=expert_config,
+            code_session_manager=code_session_manager,
         )
         if not todos_enabled:
             all_tools = [tool for tool in all_tools if tool.name not in TODO_TOOL_NAMES]
+        if not coding_enabled:
+            all_tools = [
+                tool for tool in all_tools if tool.name not in CODE_SESSION_TOOL_NAMES
+            ]
 
         if self.config:
             tools_to_register = [
