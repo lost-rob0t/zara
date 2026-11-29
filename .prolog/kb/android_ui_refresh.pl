@@ -31,3 +31,13 @@ logic_workspace_surfaces("query echo + bounded solutions + honest notices; per-s
 
 % Verified gates at head ce40e79a (prolog-verify observed).
 ui_refresh_gate_evidence("944 unit tests; scripts/test-android.sh full gate ok (16 APKs); pytest contract+changelog+parity green").
+
+% CI state at merge time (2026-11-29): Forgejo git.starintel.actor test job is
+% red platform-wide (v17.0.2, actions log APIs absent; ~85% of recent runs
+% failed/cancelled across pushes AND PRs). Master head 7a81bbef itself failed
+% CI/test. The branch fixed master's reproducible test failures (cli_client
+% curve_client fakes, wake-words pyswip ordering) — full pytest 3289 green,
+% test-all.sh ALL PHASES PASSED, AGENTIC 10/10, nix flake check green, nix
+% build exit 0 locally at the PR head. Remaining blocker is Forgejo-side:
+% job logs need a browser session (API 404s); requires operator inspection.
+ci_blocker("forgejo_test_job_red_platform_wide", "PR 386 head d30a5eff; local gates all green; logs need web session; github push needs workflow-scope or master sync").
