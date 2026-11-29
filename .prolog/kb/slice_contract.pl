@@ -125,6 +125,12 @@ done(chat_virtualized_list, '19c72486', 'ChatListProjectionTest green; ChatSurfa
 done(streaming_typing_render, '19c72486', 'TypingIndicator + running-turn projection green; remote deltas now stream to the UI via the slice-1 turn listener (prolog-verify observed)').
 done(activity_blocks_ui, '19c72486', 'TurnActivityBlocksTest green; AssistantMessage renders collapsed chip and expandable thought/command blocks with distinct state icons (prolog-verify observed)').
 done(composer_slots, '19c72486', 'ComposerSlotsTest green: icon-only dictation/voice-mode/send-stop slots per DESIGN.md; dictation slot hidden until its slice-3 handler (prolog-verify observed)').
+done(voice_loop_state_machine, '309ae03b', 'VoiceLoopStateMachineTest + VoiceLoopRelistenTest + VoiceLoopEventMapperTest green; host wiring pure-mapper based (prolog-verify observed)').
+done(voice_orb_component, '309ae03b', 'VoiceOrbContractTest green in shared-ui: per-state colors, accessibility descriptions, reduced-glow, pulse rates (prolog-verify observed)').
+done(voice_surface_rework, '309ae03b', 'VoiceSurfaceContractTest green: orb-first loop screen with transcript, hands-free, stop/cancel, permission states (prolog-verify observed)').
+done(dictation_controller, '309ae03b', 'DictationControllerTest green; mic button types partials/finals into the chat draft via AndroidSpeechDictationEngine (prolog-verify observed)').
+done(overlay_orb, '309ae03b', 'VoiceOrbOverlayContractTest green: assistant overlay renders VoiceOrbView with loop palettes, no Button shell (prolog-verify observed)').
+done(hands_free_relisten, '309ae03b', 'VoiceLoopRelistenTest green: re-listen after reply, barge-in, cancel, error recovery, mid-turn toggle (prolog-verify observed)').
 
 % Query surface ----------------------------------------------------------------
 
