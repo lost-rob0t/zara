@@ -7,5 +7,11 @@
 :- ensure_loaded(android_model_providers).
 :- ensure_loaded(desktop_prolog_ide).
 :- ensure_loaded(desktop_pairing_host).
+:- ensure_loaded(slice_contract).
+:- ensure_loaded(expert_tools_surface).
+:- ensure_loaded(ci_forgejo_gate).
+:- ensure_loaded(coding_agents).
+:- ensure_loaded(forgejo_ci_platform).
+:- ensure_loaded(pytest_isolation).
 :- consult('kb/voice_output_tts.pl').
 :- consult('kb/pet_task_notifier.pl').

@@ -34,9 +34,6 @@ on:
       - "emacs/zara-conversation-cancel-replay-test.el"
       - ".github/workflows/emacs-conversation.yml"
 
-permissions:
-  contents: read
-
 jobs:
   ert:
     runs-on: ubuntu-latest
