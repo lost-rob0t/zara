@@ -46,6 +46,7 @@ The local Android action grammar is closed to:
 open_app(AppAlias).
 open_uri("https://example.com").
 app_search(AppAlias, "query").
+web_search(BrowserAlias, "query").
 ui_click(text("Label")).
 ui_click(view_id("package:id/view")).
 ui_click(description("Description")).
@@ -59,6 +60,24 @@ global_action(notifications).
 
 Plans are bounded to 32 actions.  Atoms and strings are bounded and parsed as
 data.  Unknown actions fail closed.
+
+=web_search(BrowserAlias, "query")= opens a deterministic search URL in a
+reviewed browser: alias =chrome= targets Chrome's reviewed package directly,
+alias =browser= resolves Samsung Internet -> Chrome -> Brave -> Firefox
+(first installed wins).  The v1 engine URL is Google Search; =open_uri= is
+the general http(s) escape hatch for any other engine.  =web_search= needs
+no special access.  User-facing walkthrough:
+=android/docs/tutorial-automation.md=.
+
+The user-extensible intent vocabulary: =kb_intents:declared_python_skill_intent/3=
+is dynamic and multifile, so Android workspace sources may register
+brand-new skill verbs as plain facts; =resolve_frames/4= projects them as
+typed ={skill, Name}= frames with a =query= slot (bare verbs stay open
+with =missing([query])=).  Trealla only accepts multifile foreign clause
+additions for facts-only predicates, so the gated todo skills remain a
+separate rule view (=python_skill_intent/3=) instead of sharing the fact
+base.  Parity is enforced by =scripts/test-android-semantic-parity.sh=
+(user-workspace case included) and =t/test_user_skill_intents.py=.
 
 * YouTube demo
 
@@ -76,6 +95,11 @@ automation(psytrance_both,
     actions([
         app_search(youtube, "psytrance"),
         app_search(youtube_revanced, "psytrance")
+    ])).
+
+automation(chrome_search_zara,
+    actions([
+        web_search(chrome, "zara project")
     ])).
 #+end_src
 
@@ -201,6 +225,26 @@ android_adb_screenshot (verify)
 =confirm_each_action= policy allows a single typed mutation only through the
 normal approval controller.  No vision result can name a raw command, package
 manager operation, Intent, or executable.
+
+* Termux tier (roadmap)
+
+=android/termux-bridge/= onboards the last tier toward total device
+control: install Termux, grant the Zara Termux Bridge the =RUN_COMMAND=
+permission, set =allow-external-apps=true=, and run the probe.  The bridge
+state machine reports =TERMUX_MISSING= -> =RUN_COMMAND_PERMISSION_REQUIRED=
+-> =EXTERNAL_APPS_*= -> =READY= and stops where the user-owned grant chain
+stops.  A typed =termux_command= action family will route through this
+consent chain when the execution pipe ships.  Prolog keeps selecting typed
+data; Termux's own sandbox stays the execution boundary.
+
+* Tiered control model
+
+User-facing summary: device intents (no grant) + accessibility (user
+enabled service) + wireless ADB (user paired) + Termux (user consented)
+compose into full device control without ever widening the Prolog surface
+into a shell.  Every tier is fail-closed; plans stop at the first
+unavailable action with a typed error; access screens are opened for the
+user, never self-granted.  See =android/docs/tutorial-automation.md=.
 
 * Git config template import
 

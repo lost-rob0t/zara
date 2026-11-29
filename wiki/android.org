@@ -340,6 +340,7 @@ Use the live issue state rather than this page as the sole scheduler. This page 
 
 * Related docs
 
+- [[file:../android/docs/README.md][android/docs/README.md]] — user tutorials (using Zara, intents + experts, automation) with a docs-truth gate in =android/AGENTS.md=.
 - [[file:../docs/architecture.org][docs/architecture.org]] — overall client/runtime ownership.
 - [[file:../docs/server.org][docs/server.org]] — =ZARA/1=, auth, principals, voice transport.
 - [[file:../docs/development.org][docs/development.org]] — build/test workflow.

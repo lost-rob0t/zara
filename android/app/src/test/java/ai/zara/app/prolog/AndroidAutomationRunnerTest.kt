@@ -7,10 +7,13 @@ import ai.zara.app.control.AndroidControlAccess
 import ai.zara.app.device.AppLauncher
 import ai.zara.app.device.AppSearchAdapter
 import ai.zara.app.device.AppSearchLauncher
+import ai.zara.app.device.DeviceActionErrorCode
 import ai.zara.app.device.DeviceActionResult
 import ai.zara.app.device.OpenAppAdapter
 import ai.zara.app.device.OpenUriAdapter
 import ai.zara.app.device.UriLauncher
+import ai.zara.app.device.WebSearchAdapter
+import ai.zara.app.device.WebSearchLauncher
 import ai.zara.app.runtime.LocalQueryResult
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -68,6 +71,50 @@ class AndroidAutomationRunnerTest {
     }
 
     @Test
+    fun `web search executes without special access`() {
+        val webSearch = FakeWebSearchLauncher(setOf("chrome"))
+        val runner = runner(
+            result = "actions([web_search(chrome, 'zara project')])",
+            search = FakeSearchLauncher(emptySet()),
+            accessibilityGranted = false,
+            webSearch = webSearch,
+        )
+
+        val outcome = runner.run("chrome_search_zara").get()
+
+        assertEquals(
+            AndroidAutomationResult.Completed(
+                AndroidAutomationPlan(
+                    "chrome_search_zara",
+                    listOf(AndroidAutomationAction.WebSearch("chrome", "zara project")),
+                )
+            ),
+            outcome,
+        )
+        assertEquals(
+            listOf("chrome" to "https://www.google.com/search?q=zara%20project"),
+            webSearch.opens,
+        )
+    }
+
+    @Test
+    fun `web search stops at first failing action`() {
+        val webSearch = FakeWebSearchLauncher(emptySet())
+        val runner = runner(
+            result = "actions([web_search(chrome, 'zara project'), open_uri('https://example.com')])",
+            search = FakeSearchLauncher(emptySet()),
+            accessibilityGranted = false,
+            webSearch = webSearch,
+        )
+
+        val outcome = runner.run("chrome_search_zara").get()
+
+        val failed = outcome as AndroidAutomationResult.Failed
+        assertEquals(0, failed.actionIndex)
+        assertEquals(DeviceActionErrorCode.Unavailable, failed.error)
+    }
+
+    @Test
     fun `accessibility action stops and requests access before side effect`() {
         val runner = runner(
             result = "actions([ui_click(text('Play'))])",
@@ -87,6 +134,7 @@ class AndroidAutomationRunnerTest {
         search: FakeSearchLauncher,
         accessibilityGranted: Boolean,
         adb: AdbAutomationPort = FakeAdbPort(),
+        webSearch: FakeWebSearchLauncher = FakeWebSearchLauncher(emptySet()),
     ): AndroidAutomationRunner = AndroidAutomationRunner(
         queryProlog = { query ->
             CompletableFuture.completedFuture(LocalQueryResult(query, listOf(result), 1))
@@ -94,6 +142,7 @@ class AndroidAutomationRunnerTest {
         openApp = OpenAppAdapter(FakeAppLauncher()),
         openUri = OpenUriAdapter(FakeUriLauncher()),
         appSearch = AppSearchAdapter(search),
+        webSearch = WebSearchAdapter(webSearch),
         accessibility = AccessibilityAutomationAdapter(),
         adb = adb,
         accessGranted = { access -> access == AndroidControlAccess.Accessibility && accessibilityGranted },
@@ -157,6 +206,17 @@ class AndroidAutomationRunnerTest {
         override fun search(alias: String, query: String) {
             check(alias in available)
             searches += alias to query
+        }
+    }
+
+    private class FakeWebSearchLauncher(
+        private val available: Set<String>,
+    ) : WebSearchLauncher {
+        val opens = mutableListOf<Pair<String, String>>()
+        override fun isAvailable(alias: String): Boolean = alias in available
+        override fun open(alias: String, url: String) {
+            check(alias in available)
+            opens += alias to url
         }
     }
 }

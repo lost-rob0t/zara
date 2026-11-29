@@ -137,6 +137,34 @@ class AndroidAutomationPlanParserTest {
         assertRejected("actions([$actions])")
     }
 
+    @Test
+    fun `web search parses into typed browser action`() {
+        val plan = AndroidAutomationPlanParser.parse(
+            "chrome_search_zara",
+            "actions([web_search(chrome, \"zara project\")])",
+        )
+
+        assertEquals(
+            listOf(AndroidAutomationAction.WebSearch("chrome", "zara project")),
+            plan.actions,
+        )
+        assertRejected("actions([web_search(com.android.chrome, 'zara project')])")
+        assertRejected("actions([web_search(chrome, zara)])")
+    }
+
+    @Test
+    fun `chrome is a reviewed semantic alias`() {
+        val plan = AndroidAutomationPlanParser.parse(
+            "open_chrome",
+            "actions([open_app(chrome)])",
+        )
+
+        assertEquals(
+            listOf(AndroidAutomationAction.OpenApp("chrome")),
+            plan.actions,
+        )
+    }
+
     private fun assertRejected(term: String) {
         val error = runCatching { AndroidAutomationPlanParser.parse("demo", term) }.exceptionOrNull()
         assertTrue("Expected plan to fail closed: $term", error is IllegalArgumentException)

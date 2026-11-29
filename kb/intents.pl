@@ -9,6 +9,9 @@
 
 :- dynamic verb_intent/3.
 :- discontiguous verb_intent/3.
+:- dynamic declared_python_skill_intent/3.
+:- discontiguous declared_python_skill_intent/3.
+:- multifile declared_python_skill_intent/3.
 :- dynamic todo_intents_enabled/0.
 
 todo_intents_enabled.
@@ -130,9 +133,15 @@ verb_intent(explain, ask, rest).
 verb_intent(say, speak, rest).
 
 % Python skills
-python_skill_intent(greet, say_hello, rest).
-python_skill_intent(weather, noaa_weather, rest).
-python_skill_intent(forecast, noaa_weather, rest).
+%
+% declared_python_skill_intent/3 is the workspace-extensible fact base:
+% it is dynamic and multifile, so user sources (including the Android
+% Prolog workspace) may register brand-new skill verbs by adding plain
+% facts. Trealla only accepts multifile clause additions for facts-only
+% predicates, so the todo gate below must stay a separate rule view.
+declared_python_skill_intent(greet, say_hello, rest).
+declared_python_skill_intent(weather, noaa_weather, rest).
+declared_python_skill_intent(forecast, noaa_weather, rest).
 
 % Voice profile switches (normal <-> game audio output)
 python_skill_intent(gamemode, set_game_mode, 0).
@@ -186,6 +195,10 @@ todo_python_skill_intent(prioritize, todo_brief, rest).
 todo_python_skill_intent(priorities, todo_brief, rest).
 todo_python_skill_intent(agenda, todo_brief, rest).
 
+% Effective python skill view: declared skills (including workspace
+% additions) plus the gated built-in todo skills.
+python_skill_intent(Word, Skill, Arity) :-
+    declared_python_skill_intent(Word, Skill, Arity).
 python_skill_intent(Word, Skill, Arity) :-
     todo_intents_enabled,
     todo_python_skill_intent(Word, Skill, Arity).

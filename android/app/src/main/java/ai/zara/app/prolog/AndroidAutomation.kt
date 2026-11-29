@@ -13,6 +13,7 @@ import ai.zara.app.device.DeviceActionErrorCode
 import ai.zara.app.device.DeviceActionResult
 import ai.zara.app.device.OpenAppAdapter
 import ai.zara.app.device.OpenUriAdapter
+import ai.zara.app.device.WebSearchAdapter
 import ai.zara.app.runtime.LocalQueryResult
 import java.util.concurrent.CompletableFuture
 
@@ -20,6 +21,7 @@ sealed interface AndroidAutomationAction {
     data class OpenApp(val alias: String) : AndroidAutomationAction
     data class OpenUri(val uri: String) : AndroidAutomationAction
     data class SearchApp(val alias: String, val query: String) : AndroidAutomationAction
+    data class WebSearch(val alias: String, val query: String) : AndroidAutomationAction
     data class UiClick(val selector: AccessibilitySelector) : AndroidAutomationAction
     data class UiSetText(val selector: AccessibilitySelector, val text: String) : AndroidAutomationAction
     data class UiScrollForward(val selector: AccessibilitySelector) : AndroidAutomationAction
@@ -59,6 +61,23 @@ sealed interface AndroidAutomationResult {
 object AndroidAutomationPlanParser {
     private val atom = Regex("[a-z][a-z0-9_]{0,63}")
 
+    /** The closed v1 action grammar. Single source of truth for docs gates. */
+    val actionNames: Set<String> = setOf(
+        "open_app",
+        "open_uri",
+        "app_search",
+        "web_search",
+        "ui_click",
+        "ui_set_text",
+        "ui_scroll_forward",
+        "global_action",
+        "adb_tap",
+        "adb_swipe",
+        "adb_text",
+        "adb_key",
+        "adb_wait",
+    )
+
     fun parse(name: String, term: String): AndroidAutomationPlan {
         require(atom.matches(name)) { "automation name must be a bounded Prolog atom" }
         val source = term.trim()
@@ -82,6 +101,12 @@ object AndroidAutomationPlanParser {
         parseCall(term, "app_search", 2)?.let { args ->
             return AndroidAutomationAction.SearchApp(
                 alias = parseAtom(args[0], "app alias"),
+                query = parseText(args[1]),
+            )
+        }
+        parseCall(term, "web_search", 2)?.let { args ->
+            return AndroidAutomationAction.WebSearch(
+                alias = parseAtom(args[0], "web search alias"),
                 query = parseText(args[1]),
             )
         }
@@ -281,6 +306,7 @@ class AndroidAutomationRunner(
     private val openApp: OpenAppAdapter,
     private val openUri: OpenUriAdapter,
     private val appSearch: AppSearchAdapter,
+    private val webSearch: WebSearchAdapter,
     private val accessibility: AccessibilityAutomationAdapter,
     private val adb: AdbAutomationPort,
     private val accessGranted: (AndroidControlAccess) -> Boolean,
@@ -309,6 +335,9 @@ class AndroidAutomationRunner(
                 )
                 is AndroidAutomationAction.SearchApp -> appSearch.execute(
                     DeviceActionArguments.AppSearch(action.alias, action.query),
+                )
+                is AndroidAutomationAction.WebSearch -> webSearch.execute(
+                    DeviceActionArguments.WebSearch(action.alias, action.query),
                 )
                 is AndroidAutomationAction.UiClick -> accessibility.execute(
                     AccessibilityAutomationAction.Click(action.selector),
@@ -349,6 +378,7 @@ class AndroidAutomationRunner(
         is AndroidAutomationAction.OpenApp,
         is AndroidAutomationAction.OpenUri,
         is AndroidAutomationAction.SearchApp,
+        is AndroidAutomationAction.WebSearch,
         is AndroidAutomationAction.AdbTap,
         is AndroidAutomationAction.AdbSwipe,
         is AndroidAutomationAction.AdbText,

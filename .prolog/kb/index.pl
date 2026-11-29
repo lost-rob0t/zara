@@ -6,6 +6,7 @@
 :- ensure_loaded(android_toolchain).
 :- ensure_loaded(android_model_providers).
 :- ensure_loaded(android_pairing).
+:- ensure_loaded(android_automation_docs).
 :- ensure_loaded(desktop_prolog_ide).
 :- ensure_loaded(desktop_pairing_host).
 :- ensure_loaded(prolog_rlm_sidecar).

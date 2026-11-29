@@ -17,6 +17,7 @@ object AndroidAutomationCatalog {
                 %   open_app(AppAlias)
                 %   open_uri("https://example.com")
                 %   app_search(AppAlias, "query text")
+                %   web_search(BrowserAlias, "query text")
                 %   ui_click(text("Visible label"))
                 %   ui_click(view_id("package:id/view"))
                 %   ui_click(description("Accessibility description"))
@@ -31,6 +32,8 @@ object AndroidAutomationCatalog {
                 %
                 % Text is represented as a Prolog string so Result round-trips preserve type.
                 % AppAlias is semantic data. Android owns package resolution.
+                % web_search opens the reviewed browser alias (browser|chrome) on a
+                % deterministic search URL; no special access is required.
                 % UI/global actions require the user-enabled Zara AccessibilityService.
                 % adb_* actions target the currently authorized Wireless debugging connection.
                 % ADB text is further restricted by the native adapter to shell-safe characters.
@@ -66,6 +69,11 @@ object AndroidAutomationCatalog {
                     actions([
                         ui_click(text("Search")),
                         ui_set_text(view_id("com.example:id/query"), "psytrance")
+                    ])).
+
+                automation(chrome_search_zara,
+                    actions([
+                        web_search(chrome, "zara project")
                     ])).
 
                 automation(adb_home,
