@@ -8,12 +8,7 @@
 :- ensure_loaded(desktop_prolog_ide).
 :- ensure_loaded(slice_contract).
 :- ensure_loaded(expert_tools_surface).
-<<<<<<< HEAD
 :- ensure_loaded(coding_agents).
-||||||| merged common ancestors
-<<<<<<<<< Temporary merge branch 1
-=======
->>>>>>> forgejo/master
 :- ensure_loaded(ci_forgejo_gate).
 :- ensure_loaded(forgejo_ci_platform).
 :- ensure_loaded(pytest_isolation).
