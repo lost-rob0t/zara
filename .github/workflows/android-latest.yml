@@ -215,6 +215,7 @@ jobs:
 
       - name: Preserve this master SHA's APK payload
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: android-master-${{ github.sha }}
           path: dist/latest/
@@ -239,6 +240,7 @@ jobs:
 
       - name: Download exact-master rolling payload
         uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: android-master-${{ github.sha }}
           path: dist/latest

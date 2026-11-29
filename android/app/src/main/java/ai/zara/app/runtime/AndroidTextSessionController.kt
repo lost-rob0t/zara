@@ -1,5 +1,6 @@
 package ai.zara.app.runtime
 
+import ai.zara.app.conversations.TurnActivityBlock
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -14,6 +15,8 @@ interface TextSessionClient : AutoCloseable {
         conversationId: String?,
         text: String,
     ): CompletableFuture<TextTurnResult>
+
+    fun setTurnStreamListener(listener: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)?) {}
 
     fun disconnect(): CompletableFuture<Unit>
 
@@ -67,6 +70,13 @@ class AndroidTextSessionController(
             runtimeState
         }
         observer?.invoke(snapshot)
+    }
+
+    fun setTurnStreamListener(listener: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)?) {
+        synchronized(lock) {
+            check(!closed) { "Android text session controller is closed" }
+            client.setTurnStreamListener(listener)
+        }
     }
 
     fun connect(profile: ServerProfile): CompletableFuture<ConnectedTextSession> {
