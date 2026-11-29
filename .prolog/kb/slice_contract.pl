@@ -215,3 +215,6 @@ slice(1, "Restore per-chat file access registry pieces + land docs/web_search/AD
 task(registry_requires_approval_conversation_scoped, 1,
     'ToolRegistry keeps requires_approval(name, conversation_id) with ASK-mode escalation, attach_file_access_policy/file_access_policy surface, and get_builtin_tools policy wiring',
     'nix develop -c python -m pytest t/test_file_access_policy.py t/test_zara1_tool_approvals.py -q').
+
+done(registry_requires_approval_conversation_scoped, '3b24cbf8',
+    'pytest t/test_file_tool_permissions.py t/test_file_access_policy.py t/test_zara1_tool_approvals.py green (28 passed) at the repair tree; full ZARA-021 test-all re-run at the merge-prep head; prolog-verify observations in .prolog/runs/24b7b3124eee4c51b4b69d118983fd04').
