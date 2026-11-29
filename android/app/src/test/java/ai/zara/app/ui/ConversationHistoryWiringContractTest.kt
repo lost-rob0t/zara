@@ -50,7 +50,7 @@ class ConversationHistoryWiringContractTest {
         val host = File("src/main/java/ai/zara/app/MainActivity.kt").readText()
 
         assertTrue(session.contains("localConversationId: String = \"local-device\""))
-        assertTrue(session.contains("submitRemoteText(text, remoteConversationId)"))
+        assertTrue(session.contains("submitRemoteText(text, remoteConversationId, onTurnStream)"))
         assertTrue(host.contains("localConversationId = conversation.localConversationId"))
         assertTrue(host.contains("remoteConversationId = conversation.remoteConversationId"))
     }

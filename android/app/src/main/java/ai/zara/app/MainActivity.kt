@@ -1,6 +1,7 @@
 package ai.zara.app
 
 import ai.zara.app.conversations.withStreamingReply
+import ai.zara.app.conversations.TurnActivityBlock
 import ai.zara.app.conversations.cloudModelHistory
 
 import ai.zara.app.assistant.AssistantLifecycleFence
@@ -325,12 +326,27 @@ class MainActivity : ComponentActivity() {
                         conversationState = conversationStore.beginTurn(conversationId, text)
                         val expectedTurns = conversationState.conversation(conversationId)!!.turns.size
                         val streamingText = StringBuilder()
+                        val updateStreamingState: (String, List<TurnActivityBlock>) -> Unit = { text, activity ->
+                            runOnUiThread {
+                                if (!isDestroyed && turnUiToken == textTurnUiGeneration && operationBusy) {
+                                    conversationState = conversationStore.state().withStreamingReply(
+                                        conversationId, expectedTurns, text, activity)
+                                }
+                            }
+                        }
                         val onModelText: (String) -> Unit = { chunk ->
                             runOnUiThread {
                                 if (!isDestroyed && turnUiToken == textTurnUiGeneration && operationBusy) {
                                     if (streamingText.length + chunk.length <= 65_536) streamingText.append(chunk)
-                                    conversationState = conversationStore.state().withStreamingReply(
-                                        conversationId, expectedTurns, streamingText.toString())
+                                    updateStreamingState(streamingText.toString(), emptyList())
+                                }
+                            }
+                        }
+                        val onTurnStream: (String, List<TurnActivityBlock>) -> Unit = { text, activity ->
+                            runOnUiThread {
+                                if (!isDestroyed && turnUiToken == textTurnUiGeneration && operationBusy) {
+                                    if (text.length <= 65_536) streamingText.replace(0, streamingText.length, text)
+                                    updateStreamingState(text, activity)
                                 }
                             }
                         }
@@ -364,6 +380,7 @@ class MainActivity : ComponentActivity() {
                                             localConversationId = conversation.localConversationId,
                                             cloudHistory = checkNotNull(conversationStore.state().conversation(conversationId)).cloudModelHistory(),
                                             onText = onModelText,
+                                            onTurnStream = onTurnStream,
                                             remoteConversationId = conversation.remoteConversationId,
                                         )
                                     } else {
@@ -374,6 +391,7 @@ class MainActivity : ComponentActivity() {
                                             localConversationId = conversation.localConversationId,
                                             cloudHistory = checkNotNull(conversationStore.state().conversation(conversationId)).cloudModelHistory(),
                                             onText = onModelText,
+                                            onTurnStream = onTurnStream,
                                         )
                                     }
                                 },
@@ -407,6 +425,7 @@ class MainActivity : ComponentActivity() {
                                                 success = result.success,
                                                 errorDetails = capturedErrorDetails,
                                                 remoteConversationId = remoteConversationId,
+                                                activity = result.activity,
                                             )
                                             if (project != null && remoteConversationId != null &&
                                                 projectState.loadFailure == null

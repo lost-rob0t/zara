@@ -30,7 +30,7 @@ class LocalNaturalLanguageFallbackTest {
         val auto = source.substringAfter("private fun submitAutoRemoteFirst(")
             .substringBefore("private fun submitRemoteText")
         assertTrue(auto.contains("if (remoteConnected)"))
-        assertTrue(auto.contains("return submitRemoteText(text, remoteConversationId)"))
+        assertTrue(auto.contains("return submitRemoteText(text, remoteConversationId, onTurnStream)"))
         assertTrue(auto.contains("return submitLocalText(text, localConversationId)"))
     }
 

@@ -12,6 +12,7 @@ import ai.zara.app.auth.AndroidEnrollmentRepository
 import ai.zara.app.auth.EnrollmentRepository
 import ai.zara.app.auth.EnrollmentState
 import ai.zara.app.auth.JeroMqCurveKeyCodec
+import ai.zara.app.conversations.TurnActivityBlock
 import ai.zara.app.device.AndroidAppLauncher
 import ai.zara.app.device.AndroidUriLauncher
 import ai.zara.app.device.DeviceCapabilityRegistry
@@ -749,6 +750,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         remoteConversationId: String? = null,
         cloudHistory: CloudModelHistory? = null,
         onText: (String) -> Unit = {},
+        onTurnStream: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)? = null,
     ): CompletableFuture<TextTurnResult> {
         val remoteConnected = state().server is ServerConnection.Connected
         val cloudEnabled = cloudAi.state().config.enabled
@@ -771,7 +773,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
             RuntimeMode.Local -> return submitLocalText(text, localConversationId)
             RuntimeMode.Remote -> {
                 if (remoteConnected) {
-                    return submitRemoteText(text, remoteConversationId)
+                    return submitRemoteText(text, remoteConversationId, onTurnStream)
                 }
                 if (cloudEnabled) {
                     return submitCloudModelText(text, localConversationId, cloudHistory, onText)
@@ -785,6 +787,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
                 remoteConnected = remoteConnected,
                 localConversationId = localConversationId,
                 remoteConversationId = remoteConversationId,
+                onTurnStream = onTurnStream,
             )
         }
     }
@@ -794,6 +797,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         remoteConnected: Boolean,
         localConversationId: String = "local-device",
         remoteConversationId: String? = null,
+        onTurnStream: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)? = null,
     ): CompletableFuture<TextTurnResult> {
         val query = text.trim()
         val explicitSymbolic =
@@ -811,7 +815,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
                 "auto.remote_preferred",
                 mapOf("remote_connected" to true),
             )
-            return submitRemoteText(text, remoteConversationId)
+            return submitRemoteText(text, remoteConversationId, onTurnStream)
         }
 
         diagnostics.record(
@@ -872,7 +876,9 @@ class AndroidAppSession(context: Context) : AutoCloseable {
     private fun submitRemoteText(
         text: String,
         conversationId: String? = null,
+        onTurnStream: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)? = null,
     ): CompletableFuture<TextTurnResult> {
+        controller.setTurnStreamListener(onTurnStream)
         val future = controller.submitText(text, conversationId)
         future.whenComplete { result, error ->
             if (error != null) {
@@ -899,6 +905,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         localConversationId: String = "local-project:$projectId",
         cloudHistory: CloudModelHistory? = null,
         onText: (String) -> Unit = {},
+        onTurnStream: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)? = null,
     ): CompletableFuture<TextTurnResult> {
         val normalizedProjectId = projectId.trim()
         require(normalizedProjectId.isNotEmpty()) { "Project id is required" }
@@ -914,7 +921,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
             )
             RuntimeMode.Local -> submitLocalText(text, localConversationId)
             RuntimeMode.Remote -> when {
-                remoteConnected -> submitRemoteText(text, conversationId)
+                remoteConnected -> submitRemoteText(text, conversationId, onTurnStream)
                 cloudEnabled -> submitCloudModelText(text, localConversationId, cloudHistory, onText)
                 else -> {
                     val failure = RemoteUnavailableException()
@@ -927,6 +934,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
                 remoteConnected = remoteConnected,
                 localConversationId = localConversationId,
                 remoteConversationId = conversationId,
+                onTurnStream = onTurnStream,
             )
         }
     }

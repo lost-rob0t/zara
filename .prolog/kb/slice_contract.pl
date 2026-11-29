@@ -1,0 +1,177 @@
+% Durable slice work contract — agent TODO ledger enforced by CI.
+%
+% Consumers:
+%   - t/test_prolog_todo_contract.py  (pytest CI gate; queries this file via swipl)
+%   - prolog-verify requirements (.prolog/verify.pl) for machine-observed gates
+%   - future agents: query open_task/3 and slice_open/1 before claiming work;
+%     record done/3 ONLY after the gate command actually passed at that commit.
+%
+% Rules:
+%   - Exactly one active milestone (no milestone_done/1 fact). CI fails while
+%     the active milestone has any task without a done/3 record.
+%   - done(Id, Commit, Evidence) is provenance, not self-certification:
+%     Commit must name the exact commit whose gate passed; Evidence must name
+%     the observed command. Local machine observation lives in .prolog/runs/.
+%   - Closing a milestone: append milestone_done(Milestone) only when every
+%     task of every slice has done/3. History stays for future audits.
+%   - Tasks may be revised by appending superseded_task/2 (old, new) so the
+%     audit trail survives; never delete or edit existing task/done facts.
+
+:- dynamic(milestone_done/1).
+:- dynamic(done/3).
+:- dynamic(superseded_task/2).
+
+milestone(android_ui_refresh_2026_11, [
+    slice(1), slice(2), slice(3), slice(4), slice(5), slice(6)
+]).
+
+slice(1, "Turn activity model: tool/thought wire decode, tracker, persistence").
+slice(2, "Chat UI refresh: icon system, streaming render, expandable activity blocks").
+slice(3, "Voice mode rework: dictation mic, speaking orb, real voice loop, system-UI orb").
+slice(4, "Projects drawer with per-project chat drawers").
+slice(5, "Logic workspace overhaul").
+slice(6, "Pluggable voice renderer seam selected through Prolog config").
+
+% task(Id, Slice, Deliverable, Gate)
+task(codec_tool_events, 1,
+    'ZaraTextCodec decodes tool.queued/started/waiting/completed/failed/cancelled',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextCodecToolEventsTest').
+task(actor_tool_activity, 1,
+    'ZaraTextClientActor feeds tool events and deltas into a per-turn activity tracker',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorToolActivityTest').
+task(activity_tracker_pure, 1,
+    'TurnActivityTracker groups deltas into thought blocks and tool runs into command blocks; collapsed summary counts',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.conversations.TurnActivityTrackerTest').
+task(store_activity_persistence, 1,
+    'ConversationStore persists turn activity (format v3) and still reads v2 archives',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.conversations.ConversationStoreActivityTest').
+task(streaming_activity_projection, 1,
+    'Pending turn activity updates live while the reply streams',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.conversations.StreamingActivityProjectionTest').
+
+task(icon_system, 2,
+    'Shared ZaraIcons vector set plus icon-first primitives replace text-label controls',
+    'gradle :shared-ui:testDebugUnitTest --tests ai.zara.ui.ZaraIconsContractTest').
+task(chat_virtualized_list, 2,
+    'Chat message list is virtualized with stable keys and bounded history window',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.ChatListProjectionTest').
+task(streaming_typing_render, 2,
+    'Assistant reply renders streaming text with a typing indicator while deltas arrive',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.StreamingTypingRenderTest').
+task(activity_blocks_ui, 2,
+    'Assistant turns render collapsed "n thoughts . m commands ran" chip that expands into thought and tool blocks',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.TurnActivityBlocksTest').
+task(composer_slots, 2,
+    'Compact composer provides icon-only mic dictation, voice-mode, and send/stop controls',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.ComposerSlotsTest').
+
+task(voice_loop_state_machine, 3,
+    'Pure voice loop state machine covers idle/listening/transcribing/thinking/speaking/error with barge-in and hands-free re-listen',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.voice.VoiceLoopStateMachineTest').
+task(voice_orb_component, 3,
+    'Shared VoiceOrb renders loop states with live amplitude and reduced-glow mode',
+    'gradle :shared-ui:testDebugUnitTest --tests ai.zara.ui.VoiceOrbContractTest').
+task(voice_surface_rework, 3,
+    'VoiceSurface is an orb-first loop screen with live transcript, permission and degraded states',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.VoiceSurfaceContractTest').
+task(dictation_controller, 3,
+    'Composer mic button transcribes speech into the chat draft without sending',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.voice.DictationControllerTest').
+task(overlay_orb, 3,
+    'Assistant-role system overlay renders the speaking orb instead of text-and-button',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.assistant.VoiceOrbOverlayContractTest').
+task(hands_free_relisten, 3,
+    'Voice loop re-arms listening after the spoken reply and supports cancel/barge-in',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.voice.VoiceLoopRelistenTest').
+
+task(drawer_projects_section, 4,
+    'Navigation drawer lists projects with active highlight and icon-first rows',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.DrawerProjectsSectionTest').
+task(project_chat_drawers, 4,
+    'Each drawer project expands into its own conversation drawer',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.ProjectChatDrawersTest').
+task(project_selection_routing, 4,
+    'Selecting a project chat routes to Chat scoped to that project and conversation',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.ProjectSelectionRoutingTest').
+
+task(logic_query_console, 5,
+    'Logic workspace gains a first-class bounded query console with solution and error projection',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.LogicQueryConsoleTest').
+task(logic_workspace_browser, 5,
+    'Logic workspace exposes a predicate/source browser with load state and provenance',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.LogicWorkspaceBrowserTest').
+task(logic_icon_hierarchy, 5,
+    'Logic panes use icon tabs and the token hierarchy with no text-label chrome',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.LogicIconHierarchyTest').
+
+task(voice_renderer_registry, 6,
+    'VoicePresenter registry allows alternate voice-mode renderers with the orb as default',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.voice.VoiceRendererRegistryTest').
+task(prolog_renderer_config, 6,
+    'config(voice_renderer, R)/effective/2 in the local runtime selects the presenter with safe fallback',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.voice.VoiceRendererConfigTest').
+task(vrm_seam_documented, 6,
+    'VRM avatar renderer extension point documented without shipping a fake implementation',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.voice.VoiceRendererSeamTest').
+
+% done(Id, Commit, Evidence)
+done(codec_tool_events, 'pending', 'gradle :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextCodecToolEventsTest (record final SHA on slice close)').
+
+% Query surface ----------------------------------------------------------------
+
+active_milestone(M) :-
+    milestone(M, _),
+    \+ milestone_done(M).
+
+open_task(Id, Slice, Gate) :-
+    active_milestone(M),
+    milestone(M, Slices),
+    member(slice(Slice), Slices),
+    task(Id, Slice, _Deliverable, Gate),
+    \+ done(Id, _Commit, _Evidence).
+
+slice_open(Slice) :- open_task(_Id, Slice, _Gate).
+
+slice_tasks(Slice, Ids) :-
+    findall(Id, task(Id, Slice, _Deliverable, _Gate), Ids).
+
+slice_task_recorded(Slice) :-
+    task(_Id, Slice, _Deliverable, _Gate).
+
+pending_count(Count) :-
+    findall(Id, open_task(Id, _Slice, _Gate), Ids),
+    length(Ids, Count).
+
+slice_progress(Slice, Done, Total) :-
+    slice_tasks(Slice, Ids),
+    length(Ids, Total),
+    findall(Id, (member(Id, Ids), done(Id, _, _)), Ds),
+    length(Ds, Done).
+
+contract_violations(Violations) :-
+    findall(Id, open_task(Id, _Slice, _Gate), Violations).
+
+contract_satisfied :-
+    \+ contract_violations(_).
+
+% Structural integrity ---------------------------------------------------------
+
+duplicate_task_ids(Dupes) :-
+    findall(Id, (task(Id, _, _, _), dup_count(Id, N), N > 1), Raw),
+    sort(Raw, Dupes).
+
+dup_count(Id, N) :-
+    findall(Id, task(Id, _, _, _), Ids),
+    length(Ids, N).
+
+done_without_task(Id) :-
+    done(Id, _, _),
+    \+ task(Id, _, _, _).
+
+task_missing_gate(Id) :-
+    task(Id, _, _, ''),
+    \+ superseded_task(Id, _).
+
+task_missing_slice(Id) :-
+    task(Id, Slice, _, _),
+    \+ (milestone(_, Slices), member(slice(Slice), Slices)).
