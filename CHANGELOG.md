@@ -19,6 +19,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 ### Fixed
 
 - Forgejo CI is unblocked and runnable again: the Forgejo-unsupported `permissions:` field is removed from all workflows so the default job token applies (restoring test, deep-regression, shared-mic, android, evidence, and agentic-gate), unmirrored actions are pinned to their upstream GitHub URLs so the Nix install and emulator-runner steps resolve, distro-container jobs install node before checkout, gates are staged so no stage exceeds the runner pool's proven concurrency, and job timeouts match real runner duration.
+- When a second `zara-server` refuses to start because another instance already owns the runtime lease, the error now identifies the actual owner: the holder's PID, start time, and full command line are read from the lock file metadata and `/proc`, so journal lines like "another zara-server owns ..." immediately name the blocking process instead of leaving an unattributable crash loop.
 
 ## 0.4.0-alpha
 
