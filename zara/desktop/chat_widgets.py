@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import math
 import re
+from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QSize, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetrics, QKeyEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
@@ -22,7 +25,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from zara.desktop.attachments import MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_FILES, compose_turn_text
 from zara.desktop.conversation import MessageRecord, MessageRole, MessageStatus
+from zara.desktop.org_markup import detect_markup, org_to_html, split_org_blocks
 from zara.desktop.theme import refresh_dynamic_style
 
 _FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
@@ -57,15 +62,69 @@ class _MessageBody(QTextBrowser):
         self.setFixedHeight(max(32, min(self._maximum_body_height, target)))
 
 
+class BottomPinScroller(QObject):
+    """Keep a scroll area pinned to its bottom until the user scrolls away.
+
+    Layout churn above the viewport (composer growth, streaming content,
+    message body re-fits) changes the scrollbar range without a scroll
+    command; a pinned viewport follows every range change instead of
+    drifting up. Scrolling away unpins, scrolling back to the bottom
+    repins.
+    """
+
+    def __init__(
+        self,
+        scroll_area,
+        *,
+        tolerance: int = 16,
+        parent: Optional[QObject] = None,
+    ) -> None:
+        super().__init__(parent or scroll_area)
+        self._scroll_area = scroll_area
+        self._tolerance = tolerance
+        self._pinned = True
+        bar = self._bar()
+        bar.valueChanged.connect(self._on_value_changed)
+        bar.rangeChanged.connect(self._on_range_changed)
+
+    @property
+    def pinned(self) -> bool:
+        return self._pinned
+
+    def _bar(self):
+        return self._scroll_area.verticalScrollBar()
+
+    def _on_value_changed(self, value: int) -> None:
+        bar = self._bar()
+        self._pinned = value >= bar.maximum() - self._tolerance
+
+    def _on_range_changed(self, _minimum: int, maximum: int) -> None:
+        if self._pinned:
+            self._bar().setValue(maximum)
+
+    def scroll_to_bottom(self) -> None:
+        """Re-pin and jump to the bottom now and after pending layout."""
+        self._pinned = True
+        bar = self._bar()
+        bar.setValue(bar.maximum())
+        QTimer.singleShot(0, lambda: self._bar().setValue(self._bar().maximum()))
+
+
 class ChatComposer(QPlainTextEdit):
     """Multiline composer: Enter submits, Shift+Enter inserts a newline."""
 
     submit_requested = Signal()
 
-    def __init__(self, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        parent: Optional[QWidget] = None,
+        *,
+        minimum_height: int = 32,
+    ) -> None:
         super().__init__(parent)
-        self._preferred_height = 32
-        self._minimum_composer_height = 32
+        self._preferred_height = minimum_height
+        self._minimum_composer_height = minimum_height
+        self.setMinimumHeight(minimum_height)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.document().documentLayout().documentSizeChanged.connect(self._fit_document)
         self.textChanged.connect(self._fit_document)
@@ -91,8 +150,8 @@ class ChatComposer(QPlainTextEdit):
             return
         super().keyPressEvent(event)
 
-    def _fit_document(self) -> None:
-        line_count = max(1, self.document().blockCount())
+    def _fit_document(self, *_args) -> None:
+        line_count = max(1, self.document().lineCount())
         text_height = line_count * self.fontMetrics().lineSpacing()
         target = max(self._minimum_composer_height, text_height + 12)
         preferred_height = min(self.maximumHeight(), target)
@@ -102,6 +161,193 @@ class ChatComposer(QPlainTextEdit):
         self.setMinimumHeight(preferred_height)
         self.resize(self.width(), preferred_height)
         self.updateGeometry()
+
+
+class ChipFlowLayout(QLayout):
+    """Left-to-right wrapping layout for short chips; never scrolls."""
+
+    def __init__(self, parent: Optional[QWidget] = None, *, spacing: int = 6) -> None:
+        super().__init__(parent)
+        self._items: list = []
+        self._spacing = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item) -> None:  # noqa: N802 - Qt API
+        self._items.append(item)
+
+    def count(self) -> int:
+        return len(self._items)
+
+    def itemAt(self, index):  # noqa: N802 - Qt API
+        if 0 <= index < len(self._items):
+            return self._items[index]
+        return None
+
+    def takeAt(self, index):  # noqa: N802 - Qt API
+        if 0 <= index < len(self._items):
+            return self._items.pop(index)
+        return None
+
+    def expandingDirections(self) -> Qt.Orientation:  # noqa: N802 - Qt API
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt API
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt API
+        return self._do_layout(QRect(0, 0, width, 0), test_only=True)
+
+    def setGeometry(self, rect: QRect) -> None:  # noqa: N802 - Qt API
+        super().setGeometry(rect)
+        self._do_layout(rect, test_only=False)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        return self.minimumSize()
+
+    def minimumSize(self) -> QSize:  # noqa: N802 - Qt API
+        size = QSize()
+        for item in self._items:
+            size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        size += QSize(margins.left() + margins.right(), margins.top() + margins.bottom())
+        return size
+
+    def _do_layout(self, rect: QRect, *, test_only: bool) -> int:
+        margins = self.contentsMargins()
+        effective = rect.adjusted(
+            margins.left(), margins.top(), -margins.right(), -margins.bottom()
+        )
+        x = effective.x()
+        y = effective.y()
+        line_height = 0
+        for item in self._items:
+            hint = item.sizeHint()
+            next_x = x + hint.width() + self._spacing
+            if next_x - self._spacing > effective.right() + 1 and line_height > 0:
+                x = effective.x()
+                y = y + line_height + self._spacing
+                next_x = x + hint.width() + self._spacing
+                line_height = 0
+            if not test_only:
+                item.setGeometry(QRect(QPoint(x, y), hint))
+            x = next_x
+            line_height = max(line_height, hint.height())
+        return y + line_height - rect.y() + margins.bottom()
+
+
+class AttachmentBar(QWidget):
+    """Composer attachment state: removable wrapping chips, no scrollbars.
+
+    The attach ("+") button is owned here but embedded by the windows in
+    the prompt row; the chip strip hides itself while no files are chosen.
+    """
+
+    error_reported = Signal(str)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("zaraAttachmentBar")
+        self._files: list[str] = []
+        self._remove_buttons: dict[str, QPushButton] = {}
+
+        self.attach_button = QPushButton("+")
+        self.attach_button.setObjectName("zaraAttachButton")
+        self.attach_button.setAccessibleName("Attach files")
+        self.attach_button.setToolTip(
+            f"Attach up to {MAX_ATTACHMENT_FILES} small text files"
+        )
+        self.attach_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+
+        self.file_label = QLabel()
+        self.file_label.setObjectName("zaraAttachmentFiles")
+        self.file_label.setWordWrap(True)
+
+        self.chips_host = QWidget(self)
+        self.chips_host.setLayout(ChipFlowLayout(self.chips_host))
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(self.file_label)
+        layout.addWidget(self.chips_host)
+
+        self.attach_button.clicked.connect(self._attach_from_dialog)
+        self._sync_label()
+
+    def files(self) -> tuple[str, ...]:
+        return tuple(self._files)
+
+    def remove_button(self, path: str) -> QPushButton:
+        return self._remove_buttons[path]
+
+    def clear(self) -> None:
+        for button in self._remove_buttons.values():
+            button.deleteLater()
+        self._remove_buttons.clear()
+        self._files.clear()
+        self.file_label.clear()
+
+    def composed_text(self, base_text: str) -> str:
+        return compose_turn_text(base_text, self._files)
+
+    def add_files(self, paths) -> None:
+        for path in paths:
+            candidate = str(path)
+            if candidate in self._files:
+                continue
+            if len(self._files) >= MAX_ATTACHMENT_FILES:
+                self.error_reported.emit(
+                    f"attachment limit is {MAX_ATTACHMENT_FILES} files"
+                )
+                return
+            try:
+                stat = Path(candidate).stat()
+            except OSError as error:
+                self.error_reported.emit(f"Attachment cannot be read: {error}")
+                continue
+            if stat.st_size > MAX_ATTACHMENT_BYTES:
+                self.error_reported.emit(
+                    f"Attachment {Path(candidate).name} is too large "
+                    f"({stat.st_size} bytes, limit {MAX_ATTACHMENT_BYTES})"
+                )
+                continue
+            self._files.append(candidate)
+            self._add_chip(candidate)
+        self._sync_label()
+
+    def _add_chip(self, path: str) -> None:
+        name = Path(path).name
+        chip = QPushButton(f"{name} ×")
+        chip.setObjectName("zaraAttachmentChip")
+        chip.setToolTip(f"Remove attachment {name}")
+        chip.setAccessibleName(f"Remove attachment {name}")
+        chip.clicked.connect(lambda _checked=False, target=path: self._remove(target))
+        self._remove_buttons[path] = chip
+        self.chips_host.layout().addWidget(chip)
+
+    def _remove(self, path: str) -> None:
+        button = self._remove_buttons.pop(path, None)
+        if button is not None:
+            button.deleteLater()
+        if path in self._files:
+            self._files.remove(path)
+        self._sync_label()
+
+    def _sync_label(self) -> None:
+        if self._files:
+            names = ", ".join(Path(path).name for path in self._files)
+            self.file_label.setText(f"Attached: {names}")
+            self.setVisible(True)
+        else:
+            self.file_label.clear()
+            self.setVisible(False)
+
+    def _attach_from_dialog(self) -> None:
+        self.add_files(self._choose_files())
+
+    def _choose_files(self) -> list[str]:
+        selected, _filter = QFileDialog.getOpenFileNames(self, "Attach files")
+        return list(selected)
 
 
 class ComposerActionButton(QPushButton):
@@ -120,6 +366,8 @@ class ComposerActionButton(QPushButton):
     def set_action_mode(self, mode: str) -> None:
         if mode not in {"send", "stop"}:
             raise ValueError(f"unsupported composer action mode: {mode}")
+        if mode == self.action_mode:
+            return
         self.setProperty("actionMode", mode)
         if mode == "stop":
             icon = self.style().standardIcon(QStyle.StandardPixmap.SP_MediaStop)
@@ -136,11 +384,16 @@ class ComposerActionButton(QPushButton):
 class MessageWidget(QFrame):
     """Render one message without requiring WebEngine or rebuilding its siblings."""
 
+    regenerate_requested = Signal(str)
+
     def __init__(self, message: MessageRecord, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("zaraMessage")
         self.setFrameShape(QFrame.Shape.NoFrame)
-        self._message = message
+        self._message: Optional[MessageRecord] = None
+        self._rendered_signature: Optional[tuple[MessageRole, str]] = None
+        self._expanded = False
+        self._content_available = True
         self.code_copy_buttons: list[QPushButton] = []
         self.code_blocks: list[str] = []
         self.body_text = ""
@@ -161,6 +414,15 @@ class MessageWidget(QFrame):
         self.error_label.setWordWrap(True)
 
         header = QHBoxLayout()
+        self.expand_toggle = QPushButton("+")
+        self.expand_toggle.setObjectName("zaraExpandActivity")
+        self.expand_toggle.setAccessibleName("Expand activity")
+        self.expand_toggle.setToolTip("Expand tool activity")
+        self.expand_toggle.setVisible(False)
+        self.expand_toggle.clicked.connect(
+            lambda _checked=False: self.set_expanded(not self._expanded)
+        )
+        header.addWidget(self.expand_toggle)
         header.addWidget(self.role_label)
         header.addStretch(1)
         header.addWidget(self.status_label)
@@ -178,6 +440,26 @@ class MessageWidget(QFrame):
         bubble_layout.addWidget(self.content_widget)
         bubble_layout.addWidget(self.error_label)
 
+        self.reply_actions = QWidget()
+        self.reply_actions.setObjectName("zaraReplyActions")
+        actions_row = QHBoxLayout(self.reply_actions)
+        actions_row.setContentsMargins(0, 0, 0, 0)
+        actions_row.setSpacing(6)
+        self.copy_button = QPushButton("Copy")
+        self.copy_button.setObjectName("zaraMessageAction")
+        self.copy_button.setAccessibleName("Copy reply")
+        self.copy_button.setToolTip("Copy this reply")
+        self.copy_button.clicked.connect(self._copy_reply)
+        self.regenerate_button = QPushButton("Regenerate")
+        self.regenerate_button.setObjectName("zaraMessageAction")
+        self.regenerate_button.setAccessibleName("Regenerate reply")
+        self.regenerate_button.setToolTip("Ask Zara again with the same message")
+        self.regenerate_button.clicked.connect(self._request_regenerate)
+        actions_row.addStretch(1)
+        actions_row.addWidget(self.copy_button)
+        actions_row.addWidget(self.regenerate_button)
+        bubble_layout.addWidget(self.reply_actions)
+
         layout = QHBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
         layout.setSpacing(0)
@@ -194,7 +476,20 @@ class MessageWidget(QFrame):
         return self._message
 
     def set_message(self, message: MessageRecord) -> None:
+        # ConversationState mutates MessageRecord instances in place, so
+        # record equality cannot detect changes; compare immutable snapshots.
+        signature = (message.role, message.content)
+        content_unchanged = signature == self._rendered_signature
+        visible_unchanged = (
+            content_unchanged
+            and self._message is not None
+            and message.status == self._message.status
+            and message.error == self._message.error
+        )
         self._message = message
+        if visible_unchanged:
+            return
+        self._rendered_signature = signature
         self.setProperty("messageRole", message.role.value)
         message_kind = "activity" if message.role is MessageRole.TOOL else "chat"
         self.setProperty("messageKind", message_kind)
@@ -205,11 +500,16 @@ class MessageWidget(QFrame):
         self.body_text = body_text
         self.role_label.setText(role_text)
         self.role_label.setVisible(message.role is not MessageRole.USER)
+        self.reply_actions.setVisible(message.role is MessageRole.ASSISTANT)
+        if message.role is not MessageRole.TOOL:
+            self._expanded = True
         self.status_label.setText(self._status_text(message.role, message.status))
         self.status_label.setVisible(bool(self.status_label.text()))
         self.error_label.setText(message.error)
         self.error_label.setVisible(bool(message.error))
-        self._render_content(message, body_text)
+        if not content_unchanged:
+            self._render_content(message, body_text)
+        self._apply_expansion()
         self.setAccessibleName(f"{role_text or 'You'} message")
         self.layout().setAlignment(
             self.bubble,
@@ -222,8 +522,33 @@ class MessageWidget(QFrame):
         refresh_dynamic_style(self.bubble)
         refresh_dynamic_style(self.status_label)
 
+    def set_expanded(self, expanded: bool) -> None:
+        """Expand or collapse this message's detail body (tool activity)."""
+        self._expanded = bool(expanded)
+        self._apply_expansion()
+
+    def _apply_expansion(self) -> None:
+        is_tool = self._message.role is MessageRole.TOOL
+        self.expand_toggle.setVisible(is_tool)
+        if not is_tool:
+            self.content_widget.setVisible(True)
+            return
+        expanded = self._expanded
+        self.expand_toggle.setText("–" if expanded else "+")
+        self.expand_toggle.setAccessibleName("Collapse activity" if expanded else "Expand activity")
+        self.expand_toggle.setToolTip(
+            "Collapse tool activity" if expanded else "Expand tool activity"
+        )
+        self.content_widget.setVisible(expanded and self._content_available)
+
     def copy_code(self, index: int) -> None:
         QApplication.clipboard().setText(self.code_blocks[index])
+
+    def _copy_reply(self) -> None:
+        QApplication.clipboard().setText(self._message.content)
+
+    def _request_regenerate(self) -> None:
+        self.regenerate_requested.emit(self._message.id)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
@@ -238,21 +563,23 @@ class MessageWidget(QFrame):
                 widget.deleteLater()
         self.code_copy_buttons.clear()
         self.code_blocks.clear()
-        self.content_widget.show()
 
-        if message.role is MessageRole.TOOL and content.lower() in {
-            "queued",
-            "running",
-            "waiting for approval",
-            "completed",
-            "failed",
-            "cancelled",
-        }:
-            self.content_widget.hide()
+        self._content_available = not (
+            message.role is MessageRole.TOOL
+            and content.lower() in {
+                "queued",
+                "running",
+                "waiting for approval",
+                "completed",
+                "failed",
+                "cancelled",
+            }
+        )
+        if not self._content_available:
             return
 
         if message.role is MessageRole.ASSISTANT:
-            self._render_markdown_with_code(content or "...")
+            self._render_reply_markup(content or "...")
             return
 
         text = _MessageBody(maximum_height=220)
@@ -261,6 +588,23 @@ class MessageWidget(QFrame):
         else:
             text.setMarkdown(content)
         self.content_layout.addWidget(text)
+
+    def _render_reply_markup(self, content: str) -> None:
+        """Render assistant content in Org mode or Markdown, per its markers."""
+
+        if detect_markup(content) == "org":
+            for kind, payload, language in split_org_blocks(content):
+                if kind == "code":
+                    self._add_code_block(language, payload)
+                else:
+                    self._add_html(org_to_html(payload))
+            return
+        self._render_markdown_with_code(content)
+
+    def _add_html(self, html_text: str) -> None:
+        view = _MessageBody()
+        view.setHtml(html_text)
+        self.content_layout.addWidget(view)
 
     def _render_markdown_with_code(self, content: str) -> None:
         cursor = 0
@@ -365,4 +709,11 @@ class MessageWidget(QFrame):
         }[status]
 
 
-__all__ = ["ChatComposer", "ComposerActionButton", "MessageWidget"]
+__all__ = [
+    "AttachmentBar",
+    "BottomPinScroller",
+    "ChatComposer",
+    "ChipFlowLayout",
+    "ComposerActionButton",
+    "MessageWidget",
+]
