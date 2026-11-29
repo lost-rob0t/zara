@@ -134,6 +134,9 @@ done(hands_free_relisten, '309ae03b', 'VoiceLoopRelistenTest green: re-listen af
 done(drawer_projects_section, '25596ab0', 'DrawerProjectsProjectionTest green; drawer PROJECTS section with folder icons and active highlight (prolog-verify observed)').
 done(project_chat_drawers, '25596ab0', 'ProjectChatDrawersTest green: expandable per-project conversation drawers, bounded rows, status dots (prolog-verify observed)').
 done(project_selection_routing, '25596ab0', 'ProjectSelectionRoutingTest green: select project+conversation, route to scoped Chat, no implicit moves (prolog-verify observed)').
+done(logic_query_console, '62133654', 'LogicQueryConsoleTest green: bounded numbered solutions, honest notices, Console pane first with send-icon run (prolog-verify observed)').
+done(logic_workspace_browser, '62133654', 'LogicQueryConsoleTest green: browse() indexes sources via analyzer with load state, counts, deduped provenance; KB pane renders it (prolog-verify observed)').
+done(logic_icon_hierarchy, '62133654', 'LogicIconHierarchyTest green: every StudioPane carries a dedicated shared icon; Console first (prolog-verify observed)').
 
 % Query surface ----------------------------------------------------------------
 
