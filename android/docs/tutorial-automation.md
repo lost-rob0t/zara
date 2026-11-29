@@ -20,7 +20,7 @@ through an explicit, Android-owned grant that only you can give.
 | **Device intents** | none | `open_app`, `open_uri`, `app_search`, `web_search` | Launch reviewed apps and URIs, in-app searches, deterministic web search in a chosen browser |
 | **Accessibility** | Zara AccessibilityService (you enable it in Android settings) | `ui_click`, `ui_set_text`, `ui_scroll_forward`, `global_action` | Drive any app's UI by text/view-id/description; Back/Home/Recents/Notifications |
 | **Wireless ADB** | Wireless debugging pairing (you pair it) | `adb_tap`, `adb_swipe`, `adb_text`, `adb_key`, `adb_wait` | Input injection anywhere on the device, bounded keys, PNG screencap |
-| **ADB system** *(roadmap)* | the same wireless debugging pairing — nothing new to install | typed command families: `am start`, `settings`, `appops`, `pm grant/revoke`, `svc`, `wm`, bounded `logcat` | OS-level control: permissions, system settings, service toggles, display, app starts |
+| **ADB system** | the same wireless debugging pairing — nothing new to install | `adb_settings_put(Namespace, Key, Value)`, `adb_svc(Service, State)` — more families (permissions, display, bounded logcat) land as reviewed follow-ups | OS-level control: system settings and service toggles |
 
 The union of the tiers is total device control, unlocked tier by tier.
 Every tier is fail-closed: plans stop at the first unavailable action,
@@ -170,6 +170,37 @@ ADB actions run only while Zara already owns the authorized wireless
 debugging connection; pairing and debug authorization remain explicit
 Android-controlled steps.
 
+**System commands over the same connection.** Two typed command families
+ship today, both runnable from the Automation screen's *System* demo
+buttons:
+
+```prolog
+% Keep the screen awake while charging (Settings → System → Developer-ish
+% toggle, scripted deterministically).
+automation(stay_awake,
+    actions([
+        adb_settings_put(global, stay_on_while_plugged_in, "1")
+    ])).
+
+% Turn Wi-Fi off without leaving your current app.
+automation(wifi_off,
+    actions([
+        adb_svc(wifi, disable)
+    ])).
+```
+
+Rules for the system family:
+
+- `adb_settings_put(Namespace, Key, Value)` — namespace is
+  `system | secure | global`; keys are bounded lowercase dotted atoms;
+  values are bounded shell-safe strings (no spaces, quotes, `$`, `;`,
+  backticks, pipes).
+- `adb_svc(Service, State)` — service is `wifi | data`; state is
+  `enable | disable`.
+- Nothing is ever interpolated into a shell: the adapter builds fixed
+  command strings from the typed values and rejects anything outside the
+  alphabets above.
+
 ## 5. Plans fail honestly
 
 `automation(Name, actions([...]))` executes top to bottom:
@@ -212,22 +243,20 @@ approval) with an observe → decide → act → verify vision loop governed by
 `confirm_each_action` allows one typed mutation per approval. See
 `wiki/android-automation.org` for the full desktop-side contract.
 
-## 8. The system tier — roadmap to "literally anything"
+## 8. The system tier — where it goes next
 
-The last tier reuses the **wireless debugging connection Zara already
+The system tier rides the **wireless debugging connection Zara already
 owns** — no third-party app, no second toolchain, nothing new to install.
-On a user build, an authorized ADB shell can drive OS-level controls:
-grant/revoke runtime permissions (`pm`), change system settings
-(`settings put/get` per namespace), toggle services (`svc wifi/bluetooth/
-data`), launch components directly (`am start`), adjust display density,
-and pull bounded diagnostics (`logcat -d`, `screencap`).
+It shipped with two reviewed families (settings and service toggles,
+section 4 above). The remaining families land the same way, each as a
+typed, allowlisted, bounded action — never a shell string:
 
-The roadmap ships those as **typed, allowlisted command families** —
-`adb_settings_put(Namespace, Key, Value)`, `adb_grant(Permission)`,
-`adb_am_start(Component)`, `adb_svc(Wifi)` — never as an arbitrary shell
-string. Each family gets bounds, validation, and the same fail-closed
-plan semantics as the input tier. Prolog keeps selecting typed data;
-`adb shell` stays unreachable from the grammar.
+- runtime permissions (`pm grant`/`pm revoke`) — under design review,
+  deliberately not shipped yet: self-granting Zara persistent privileges
+  would amplify authority beyond the ADB session;
+- direct component starts (`am start`) — overlaps `open_app` unless it
+  grows a reviewed component registry;
+- display (`wm` density/size) and bounded diagnostics (`logcat -d`).
 
 This deliberately replaces the earlier Termux plan. Termux would have
 required every user to sideload a second terminal app, grant a special

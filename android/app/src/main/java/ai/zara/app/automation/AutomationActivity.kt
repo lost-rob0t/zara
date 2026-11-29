@@ -280,6 +280,27 @@ private fun AutomationScreen(
             Text("Chrome · zara project")
         }
 
+        Text("System (Wireless debugging)", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                modifier = Modifier.weight(1f),
+                enabled = !busy,
+                onClick = { onRun("stay_awake") },
+            ) {
+                Text("Stay awake")
+            }
+            Button(
+                modifier = Modifier.weight(1f),
+                enabled = !busy,
+                onClick = { onRun("wifi_off") },
+            ) {
+                Text("Wi-Fi off")
+            }
+        }
+
         Text("Android control access", style = MaterialTheme.typography.titleMedium)
         Text("Android grants each special access explicitly. Prolog rules cannot self-grant permissions.")
         AndroidControlAccess.entries.forEach { item ->

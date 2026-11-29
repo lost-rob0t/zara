@@ -153,7 +153,8 @@ silently inheriting local power.
 * Wireless ADB automation
 
 Android can reuse the same authenticated Wireless debugging connection already
-used by the Wear installer.  Prolog plans gain a second closed action family:
+used by the Wear installer.  Prolog plans gain two closed action families:
+typed input and typed system commands.
 
 #+begin_src prolog
 adb_tap(540, 1700).
@@ -161,6 +162,8 @@ adb_swipe(540, 1700, 540, 400, 300).
 adb_text("hello world").
 adb_key(home).
 adb_wait(250).
+adb_settings_put(global, stay_on_while_plugged_in, "1").
+adb_svc(wifi, disable).
 #+end_src
 
 The native adapter accepts only bounded coordinates, durations, an allowlisted
@@ -168,6 +171,13 @@ key set, and a restricted text alphabet.  It builds fixed =input= commands from
 those typed values; the Prolog surface never receives =adb shell= or an
 arbitrary command string.  =screenshotPng()= uses bounded binary ADB =exec:=
 with =screencap -p= and validates the PNG signature before returning bytes.
+
+The system families build fixed =settings put= and =svc= commands the same
+way: =adb_settings_put/3= namespaces are =system|secure|global=, keys are
+bounded lowercase dotted atoms, values are bounded shell-safe strings
+(no spaces, quotes, =$=, =;=, backticks, pipes); =adb_svc/2= services are
+=wifi|data= and states are =enable|disable=.  Both are runnable from the
+Automation screen's System demo buttons (=stay_awake=, =wifi_off=).
 
 ADB actions are available only while Zara already owns an authorized ADB
 connection.  Pairing/debug authorization remains an explicit Android-controlled
@@ -226,16 +236,19 @@ android_adb_screenshot (verify)
 normal approval controller.  No vision result can name a raw command, package
 manager operation, Intent, or executable.
 
-* System tier (roadmap)
+* ADB system tier
 
-The last tier reuses the wireless debugging connection Zara already owns —
-no third-party app, nothing new to install.  On a user build, an authorized
-ADB shell drives OS-level controls: =pm grant/revoke=, =settings put/get=,
-=svc wifi/bluetooth/data=, =am start=, =wm= density, bounded =logcat -d= and
-=screencap=.  The roadmap ships these as typed, allowlisted command families
-(=adb_settings_put/3=, =adb_grant/1=, =adb_am_start/1=, =adb_svc/1=), never
-as an arbitrary shell string; each family gets bounds, validation and the
-same fail-closed plan semantics as the input tier.
+The system tier rides the wireless debugging connection Zara already owns —
+no third-party app, nothing new to install.  Shipped families:
+=adb_settings_put/3= and =adb_svc/2= (see Wireless ADB automation above).
+Remaining families land as typed, allowlisted, bounded actions, never a
+shell string:
+
+- =pm grant/revoke= — under design review; self-granting Zara persistent
+  privileges would amplify authority beyond the ADB session.
+- =am start= — overlaps =open_app= unless it grows a reviewed component
+  registry.
+- =wm= density/size and bounded =logcat -d=.
 
 This replaces the earlier Termux plan: Termux required every user to
 sideload a second terminal app, grant a bridge special access, and

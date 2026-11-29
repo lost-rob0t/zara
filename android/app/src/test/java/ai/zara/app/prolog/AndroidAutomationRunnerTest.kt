@@ -3,6 +3,9 @@ package ai.zara.app.prolog
 import ai.zara.app.accessibility.AccessibilityAutomationAdapter
 import ai.zara.app.automation.AdbAutomationKey
 import ai.zara.app.automation.AdbAutomationPort
+import ai.zara.app.automation.AdbAutomationService
+import ai.zara.app.automation.AdbAutomationServiceState
+import ai.zara.app.automation.AdbSettingsNamespace
 import ai.zara.app.control.AndroidControlAccess
 import ai.zara.app.device.AppLauncher
 import ai.zara.app.device.AppSearchAdapter
@@ -115,6 +118,43 @@ class AndroidAutomationRunnerTest {
     }
 
     @Test
+    fun `ADB system plan executes only through typed port`() {
+        val adb = FakeAdbPort()
+        val runner = runner(
+            result = "actions([adb_settings_put(global, stay_on, \"1\"), adb_svc(wifi, disable)])",
+            search = FakeSearchLauncher(emptySet()),
+            accessibilityGranted = false,
+            adb = adb,
+        )
+
+        val outcome = runner.run("system_demo").get()
+
+        assertEquals(
+            AndroidAutomationResult.Completed(
+                AndroidAutomationPlan(
+                    "system_demo",
+                    listOf(
+                        AndroidAutomationAction.AdbSettingsPut(
+                            AdbSettingsNamespace.Global,
+                            "stay_on",
+                            "1",
+                        ),
+                        AndroidAutomationAction.AdbSvc(
+                            AdbAutomationService.Wifi,
+                            AdbAutomationServiceState.Disable,
+                        ),
+                    ),
+                )
+            ),
+            outcome,
+        )
+        assertEquals(
+            listOf("settings:global:stay_on:1", "svc:wifi:disable"),
+            adb.actions,
+        )
+    }
+
+    @Test
     fun `accessibility action stops and requests access before side effect`() {
         val runner = runner(
             result = "actions([ui_click(text('Play'))])",
@@ -155,6 +195,23 @@ class AndroidAutomationRunnerTest {
 
         override fun tap(x: Int, y: Int): DeviceActionResult {
             actions += "tap:$x:$y"
+            return DeviceActionResult.Completed
+        }
+
+        override fun settingsPut(
+            namespace: AdbSettingsNamespace,
+            key: String,
+            value: String,
+        ): DeviceActionResult {
+            actions += "settings:${namespace.wire}:$key:$value"
+            return DeviceActionResult.Completed
+        }
+
+        override fun svc(
+            service: AdbAutomationService,
+            state: AdbAutomationServiceState,
+        ): DeviceActionResult {
+            actions += "svc:${service.wire}:${state.wire}"
             return DeviceActionResult.Completed
         }
 

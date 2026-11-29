@@ -3,6 +3,9 @@ package ai.zara.app.prolog
 import ai.zara.app.accessibility.AccessibilityGlobalAction
 import ai.zara.app.accessibility.AccessibilitySelector
 import ai.zara.app.automation.AdbAutomationKey
+import ai.zara.app.automation.AdbAutomationService
+import ai.zara.app.automation.AdbAutomationServiceState
+import ai.zara.app.automation.AdbSettingsNamespace
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -91,6 +94,40 @@ class AndroidAutomationPlanParserTest {
             AndroidAutomationAction.GlobalAction(AccessibilityGlobalAction.Back),
             plan.actions[4],
         )
+    }
+
+    @Test
+    fun `ADB system grammar parses into typed actions`() {
+        val plan = AndroidAutomationPlanParser.parse(
+            "system_demo",
+            "actions([adb_settings_put(global, stay_on_while_plugged_in, \"1\"), " +
+                "adb_svc(wifi, disable)])",
+        )
+
+        assertEquals(
+            listOf(
+                AndroidAutomationAction.AdbSettingsPut(
+                    AdbSettingsNamespace.Global,
+                    "stay_on_while_plugged_in",
+                    "1",
+                ),
+                AndroidAutomationAction.AdbSvc(
+                    AdbAutomationService.Wifi,
+                    AdbAutomationServiceState.Disable,
+                ),
+            ),
+            plan.actions,
+        )
+    }
+
+    @Test
+    fun `ADB system grammar rejects unknown namespaces services states and unsafe keys`() {
+        assertRejected("actions([adb_settings_put(foo, key, '1')])")
+        assertRejected("actions([adb_settings_put(global, 'Bad-Key', '1')])")
+        assertRejected("actions([adb_settings_put(global, 'a b', '1')])")
+        assertRejected("actions([adb_settings_put(global, key, 1)])")
+        assertRejected("actions([adb_svc(bluetooth, disable)])")
+        assertRejected("actions([adb_svc(wifi, toggle)])")
     }
 
     @Test
