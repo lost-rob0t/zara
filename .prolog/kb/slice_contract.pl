@@ -202,3 +202,16 @@ task_missing_gate(Id) :-
 task_missing_slice(Id) :-
     task(Id, Slice, _, _),
     \+ (milestone(_, Slices), member(slice(Slice), Slices)).
+
+% --- Lane: android-docs-modernization merge (2026-11-29) -----------------------
+% Registry regression repair: merge ffaeea65 resolved registry.py to the
+% pre-#372 signature while graph.py kept the conversation-scoped call, so
+% every production ZARA/1 turn with a tool call died on TypeError before
+% ToolWaitingForUser was published. Master itself was red (test#270/#334).
+milestone(android_docs_websearch_2026_11, [slice(1)]).
+
+slice(1, "Restore per-chat file access registry pieces + land docs/web_search/ADB-tier lane").
+
+task(registry_requires_approval_conversation_scoped, 1,
+    'ToolRegistry keeps requires_approval(name, conversation_id) with ASK-mode escalation, attach_file_access_policy/file_access_policy surface, and get_builtin_tools policy wiring',
+    'nix develop -c python -m pytest t/test_file_access_policy.py t/test_zara1_tool_approvals.py -q').

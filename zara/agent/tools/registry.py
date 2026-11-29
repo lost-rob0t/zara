@@ -47,7 +47,7 @@ CODE_SESSION_TOOL_NAMES = frozenset(
 
 _APPROVAL_REQUIRED_METADATA_KEY = "zara_requires_approval"
 
-
+logger = logging.getLogger(__name__)
 def _tool_requires_approval(tool: LangChainTool) -> bool:
     metadata = getattr(tool, "metadata", None)
     if metadata is None:
