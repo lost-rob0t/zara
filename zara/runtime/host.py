@@ -20,19 +20,24 @@ from zara.actors import (
     TurnStartedReply,
 )
 from zara.latency import JSONLMetricsSink, LatencyTrace, metrics_path
+from zara.context import validate_context_reference
 from zara.plugins.api import RuntimeStatus
-from zara.plugins.manager import PluginDiagnostic, PluginManager
+from zara.plugins.manager import PluginDiagnostic, PluginManager, PluginState
 
 from . import bridge, events
 from .backend import AgentRuntimeBackend, RuntimeBackend, RuntimeTurnResult, UnsupportedRuntimeCommand
 from .clarification import ClarificationCoordinator, SessionCloseReason
 from .commands import (
+    AcquireTextContext,
     ApproveTool,
     CancelTurn,
     CommandReceipt,
+    ContextAcquiredReceipt,
+    ContextRevokedReceipt,
     MuteSpeech,
     PrologQueryReceipt,
     RejectTool,
+    RevokeTextContext,
     RestartRuntime,
     RuntimeCommand,
     RunPrologQuery,
@@ -41,7 +46,7 @@ from .commands import (
     StopVoice,
     SubmitTurn,
 )
-from .symbols import ProgrammableSymbolRegistry
+from .symbols import ProgrammableSymbolRegistry, SymbolLookupError
 from .turn_context import TurnCapabilityLease, bind_turn_capability_lease
 
 logger = logging.getLogger(__name__)
@@ -122,6 +127,10 @@ class RuntimeHost:
         ] = []
 
         self._backend: Optional[RuntimeBackend] = None
+        self._context_summary_work = None
+        self._memory_provider_ready = False
+        self._selected_memory_plugin: Optional[str] = None
+        self._bound_memory_registration: Optional[int] = None
         self._coordinator = None
         self._turn_tasks: dict[str, asyncio.Task] = {}
         self._turn_capability_leases: dict[str, TurnCapabilityLease] = {}
@@ -232,7 +241,11 @@ class RuntimeHost:
 
         recovery_command = isinstance(command, (RestartRuntime, ShutdownRuntime))
         if state is RuntimeHostState.RUNNING:
-            pass
+            if isinstance(command, SubmitTurn):
+                try:
+                    self._require_memory_provider_ready()
+                except RuntimeNotReady as error:
+                    return _failed_future(error)
         elif state is RuntimeHostState.DEGRADED and recovery_command:
             pass
         else:
@@ -292,7 +305,14 @@ class RuntimeHost:
             for task in pending:
                 task.cancel()
             if pending:
-                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+                done, survivors = loop.run_until_complete(
+                    asyncio.wait(pending, timeout=self._shutdown_timeout)
+                )
+                for task in done:
+                    if not task.cancelled():
+                        task.exception()
+                if survivors:
+                    logger.warning("%d runtime background task(s) remain quarantined after shutdown deadline", len(survivors))
             self._invalidate_all_turn_capability_leases()
             loop.close()
             with self._state_lock:
@@ -304,6 +324,7 @@ class RuntimeHost:
             self._thread_id = None
 
     async def _run(self) -> None:
+        self._memory_provider_ready = False
         self._async_stop = asyncio.Event()
         try:
             self._coordinator = TurnCoordinator.start()
@@ -348,15 +369,19 @@ class RuntimeHost:
                 try:
                     await self._start_api_service()
                     await self._start_plugins()
+                    await self._bind_configured_memory_provider()
                     await self._start_task_runner()
-                    await self._require_backend().finalize_tools()
+                    finalize_tools = getattr(self._require_backend(), "finalize_tools", None)
+                    if callable(finalize_tools):
+                        await finalize_tools()
                 except Exception as error:
                     startup_error = error
                     with self._state_lock:
                         self._state = RuntimeHostState.DEGRADED
                     self._publisher(events.RuntimeError(
-                        reason=f"runtime tool configuration failed: {error}",
-                        fatal=False, label="runtime-host",
+                        reason="runtime service startup failed",
+                        fatal=False,
+                        label="runtime-host",
                     ))
                     if not self._startup_future.done():
                         self._startup_future.set_exception(error)
@@ -381,6 +406,9 @@ class RuntimeHost:
         candidate.bind_event_publisher(self._publisher)
         try:
             await candidate.start()
+            bind_summary = getattr(candidate, "bind_context_summary_work", None)
+            if callable(bind_summary):
+                self._context_summary_work = bind_summary(self._context_summary_work)
         except BaseException:
             try:
                 await candidate.stop()
@@ -388,6 +416,12 @@ class RuntimeHost:
                 logger.debug("Runtime backend cleanup after failed start failed", exc_info=True)
             raise
         self._backend = candidate
+
+    @property
+    def backend(self) -> Optional[RuntimeBackend]:
+        """The active runtime backend, when started."""
+
+        return self._backend
 
     async def _start_api_service(self) -> None:
         try:
@@ -506,6 +540,7 @@ class RuntimeHost:
             raise RuntimeHostError(f"task turn capability lease is unavailable: {turn_id!r}")
         try:
             with bind_turn_capability_lease(lease):
+                self._require_memory_provider_ready()
                 return await self._require_backend().submit_turn(
                     text,
                     turn_id=turn_id,
@@ -655,6 +690,67 @@ class RuntimeHost:
             await manager.stop()
             self._last_plugin_diagnostics = manager.diagnostics()
 
+    async def _bind_configured_memory_provider(self) -> None:
+        from zara.memory import memory_provider_plugin
+
+        config = self._config
+        if config is None:
+            from zara.config import get_config
+            config = get_config()
+        get_section = getattr(config, "get_section", None)
+        settings = get_section("memory") if callable(get_section) else {}
+        name = memory_provider_plugin(settings)
+        self._selected_memory_plugin = name
+        self._bound_memory_registration = None
+        if name is None:
+            self._memory_provider_ready = True
+            return
+        manager = self._plugin_manager
+        if manager is None or not any(
+            item.name == name and item.state is PluginState.RUNNING
+            for item in manager.diagnostics()
+        ):
+            raise RuntimeError(f"configured memory provider is unavailable: {name}")
+        try:
+            registration = self._symbol_registry.resolve("memory.provider")
+        except SymbolLookupError as error:
+            raise RuntimeError(f"configured memory provider did not publish memory.provider: {name}") from error
+        if registration.owner != f"plugin:{name}" or registration.kind != "memory-provider":
+            raise RuntimeError("configured memory provider symbol has the wrong owner or kind")
+        timeout = config.get_plugin_runtime_config()["lifecycle_timeout"]
+        try:
+            await asyncio.wait_for(
+                self._require_backend().bind_memory_provider(registration.value),
+                timeout=timeout,
+            )
+        except Exception as error:
+            raise RuntimeError("configured memory provider binding failed") from error
+        self._bound_memory_registration = registration.registration_id
+        self._memory_provider_ready = True
+        self._require_memory_provider_ready()
+
+    def _require_memory_provider_ready(self) -> None:
+        if not self._memory_provider_ready:
+            raise RuntimeNotReady("memory provider is not ready")
+        name = self._selected_memory_plugin
+        if name is None:
+            return
+        manager = self._plugin_manager
+        running = manager is not None and any(
+            item.name == name and item.state is PluginState.RUNNING
+            for item in manager.diagnostics()
+        )
+        try:
+            registration = self._symbol_registry.resolve("memory.provider")
+        except SymbolLookupError:
+            registration = None
+        registration_matches = (
+            registration is not None
+            and registration.registration_id == self._bound_memory_registration
+        )
+        if not running or not registration_matches:
+            raise RuntimeNotReady("configured memory provider is unavailable")
+
     def _plugin_runtime_status(self) -> RuntimeStatus:
         return RuntimeStatus(
             state=self.state.value,
@@ -698,8 +794,36 @@ class RuntimeHost:
             if not future.done():
                 future.set_exception(error)
 
+    def _update_text_context(
+        self, command: AcquireTextContext | RevokeTextContext,
+    ) -> CommandReceipt:
+        if self.state is not RuntimeHostState.RUNNING:
+            raise RuntimeNotReady("runtime is not ready for context acquisition")
+        backend = self._require_backend()
+        if isinstance(command, AcquireTextContext):
+            reference = backend.acquire_text_context(
+                command.text, conversation_id=command.conversation_id,
+                display_name=command.display_name, sensitivity=command.sensitivity,
+            )
+            if not isinstance(reference, str) or not reference.startswith("ctx-") or len(reference) > 128:
+                raise RuntimeHostError("runtime backend returned an invalid context reference")
+            validate_context_reference(reference, command.conversation_id)
+            return ContextAcquiredReceipt(
+                request_id=command.request_id, detail="context acquired",
+                context_id=reference, conversation_id=command.conversation_id,
+            )
+        revoked = backend.revoke_text_context(command.context_id, conversation_id=command.conversation_id)
+        if type(revoked) is not bool:
+            raise RuntimeHostError("runtime backend returned an invalid context revocation")
+        return ContextRevokedReceipt(
+            request_id=command.request_id, detail="context revocation checked",
+            context_id=command.context_id, revoked=revoked,
+        )
+
     async def _dispatch(self, command: RuntimeCommand) -> CommandReceipt:
         try:
+            if isinstance(command, (AcquireTextContext, RevokeTextContext)):
+                return self._update_text_context(command)
             if isinstance(command, SubmitTurn):
                 return await self._submit_turn(command)
             if isinstance(command, CancelTurn):
@@ -735,12 +859,16 @@ class RuntimeHost:
                 return await self._shutdown(command)
             raise TypeError(f"unsupported runtime command type: {type(command).__name__}")
         except UnsupportedRuntimeCommand:
+            if isinstance(command, (AcquireTextContext, RevokeTextContext)):
+                raise UnsupportedRuntimeCommand("text context is unavailable in this runtime backend") from None
             raise
         except Exception as error:
             if not isinstance(command, SubmitTurn):
                 reason = str(error)
                 if isinstance(command, RunPrologQuery):
                     reason = "Prolog query failed"
+                if isinstance(command, (AcquireTextContext, RevokeTextContext)):
+                    reason = "Text context update failed. Check input limits and runtime state."
                 self._publisher(
                     events.RuntimeError(
                         reason=reason,
@@ -748,6 +876,8 @@ class RuntimeHost:
                         label=type(command).__name__,
                     )
                 )
+                if isinstance(command, (AcquireTextContext, RevokeTextContext)):
+                    raise RuntimeHostError(reason) from None
             raise
 
     async def _submit_turn(self, command: SubmitTurn) -> CommandReceipt:
@@ -808,6 +938,7 @@ class RuntimeHost:
         try:
             try:
                 with bind_turn_capability_lease(lease):
+                    self._require_memory_provider_ready()
                     result = await backend.submit_turn(
                         command.text,
                         turn_id=turn_id,
@@ -933,6 +1064,7 @@ class RuntimeHost:
         )
 
     async def _restart(self, command: RestartRuntime) -> CommandReceipt:
+        self._memory_provider_ready = False
         with self._state_lock:
             self._state = RuntimeHostState.STARTING
         await self._cancel_all_turns(reason="runtime restart")
@@ -969,8 +1101,16 @@ class RuntimeHost:
 
         await self._start_api_service()
         await self._start_plugins()
-        await self._start_task_runner()
-        await self._require_backend().finalize_tools()
+        try:
+            await self._bind_configured_memory_provider()
+            await self._start_task_runner()
+            finalize_tools = getattr(self._require_backend(), "finalize_tools", None)
+            if callable(finalize_tools):
+                await finalize_tools()
+        except Exception:
+            with self._state_lock:
+                self._state = RuntimeHostState.DEGRADED
+            raise
         self._publisher(events.RuntimeStarted(label="runtime-host"))
         return CommandReceipt(request_id=command.request_id, detail="runtime restarted")
 
