@@ -42,7 +42,7 @@ class ZaraTray(QSystemTrayIcon):
         self.open_action.triggered.connect(self._request_quick)
         menu.addAction(self.open_action)
 
-        self.full_chat_action = QAction("Open Full Chat", menu)
+        self.full_chat_action = QAction("Open Copilot", menu)
         self.full_chat_action.triggered.connect(self.full_chat_requested.emit)
         menu.addAction(self.full_chat_action)
         self.settings_action = QAction("Settings", menu)
