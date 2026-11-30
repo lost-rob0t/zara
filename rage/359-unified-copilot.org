@@ -154,3 +154,46 @@ fixture render /tmp/opencode/ui-review/*.png.
   blob, oversized chrome) are resolved; no new rubric findings.
 - CHANGELOG: three Fixed entries under Unreleased (header clipping, docked
   panel, tray label).
+
+** Exact-head full-suite evidence and base comparison
+- =scripts/test-all.sh= at =49b8233c=: phases up to pytest green; the
+  pytest phase died without a summary after six =faulthandler_timeout=
+  dumps (desktop shell/theme tests). The identical full pytest rerun on
+  the same head completed cleanly, so the death was a one-off local
+  invocation failure, not a reproducible suite failure.
+- Blame check :: full =python -m pytest -q -o faulthandler_timeout=15 t/=
+  on untouched base =7cfaf290= (worktree =/tmp/opencode/base-7cfad290=):
+  =2 failed, 3945 passed= (=test_speak_text_defaults_to_llamacpp_provider=
+  + a flaky zmq demux socket test) and 22 of the same watchdog dumps — the
+  >15s desktop stalls pre-exist on master locally.
+- Full pytest on branch head =49b8233c= :: =2 failed, 3962 passed= — the
+  same llamacpp environment failure, one flaky zmq test that passed this
+  time, and the then-open =test_prolog_todo_contract= gate. The branch
+  adds exactly one failure: the deliberately-open slice contract.
+- Contract closed at =eb38fe86=: =t/test_prolog_todo_contract.py= 4
+  passed. =nix flake check= result recorded below.
+- Pre-existing local failure =test_speak_text_defaults_to_llamacpp_provider=
+  fails deterministically at the base (verified standalone) —
+  environment-dependent, not reachable by this branch; Forgejo CI is the
+  authoritative exact-head gate for the full repository-native suite.
+- =nix flake check= comparison :: branch =3 failed, 3956 passed=; base
+  =nix build .#checks.x86_64-linux.pytest= =2 failed, 3940 passed= with
+  the same =test_viewport_stays_pinned_while_typing_grows_composer=
+  (legacy =FullChatWindow=, sandbox font geometry) and
+  =test_code_file_integration= (sandbox unavailable) failures. The third
+  branch run failure was a subprocess-timeout flake in
+  =test_runtime_shutdown_bounds_resistant_background_drain= that swaps
+  sides between runs. The branch adds zero reproducible failures; the
+  remaining reds are pre-existing local-environment issues, and Forgejo
+  CI on the exact pushed SHA is the merge gate.
+
+* Outcome
+- Iteration 1 result :: branch =rage/359-unified-copilot= complete for
+  nsaspy/zara#359 at head recorded below; all four contract tasks carry
+  =done/3= and =milestone_done(unified_copilot_359_2026_11)= is appended.
+- Acceptance state :: one adaptive Copilot renderer with structural
+  layout hard-gates and teeth, deterministic 16-state screenshot matrix
+  rendered by CI with PR-head provenance, unified tray label, and
+  architecture documentation no longer claiming the two-window design.
+- Remaining epic children :: #358 (voice sessions -> durable chats,
+  automatic title/summary) is the next eligible issue of epic #360.
