@@ -203,12 +203,19 @@ fixture render /tmp/opencode/ui-review/*.png.
   =test_code_file_integration=); every new test passes under sandboxing.
 
 * Outcome
-- Iteration 1 result :: branch =rage/359-unified-copilot= complete for
-  nsaspy/zara#359 at head recorded below; all four contract tasks carry
-  =done/3= and =milestone_done(unified_copilot_359_2026_11)= is appended.
-- Acceptance state :: one adaptive Copilot renderer with structural
-  layout hard-gates and teeth, deterministic 16-state screenshot matrix
-  rendered by CI with PR-head provenance, unified tray label, and
-  architecture documentation no longer claiming the two-window design.
+- Iteration 1 result :: branch =rage/359-unified-copilot= at head
+  =2489e0c3= (reconciled merge of origin/master ec05d1a3 into the forgejo
+  line; CHANGELOG Unreleased consolidated, .prolog/handoff.pl resolved to
+  the newest record). All four contract tasks carry =done/3= and
+  =milestone_done(unified_copilot_359_2026_11)= is appended. Local ZARA-021
+  gate passed ALL PHASES at this exact head (push-gh7.log).
+- PRs :: Forgejo nsaspy/zara#389 and GitHub lost-rob0t/zara#1548, both at
+  head =2489e0c3=.
+- Merge state :: merge-on-green on GitHub PR #1548 reports
+  =review_required= — branch protection requires a human review. The
+  repository precedent (Forgejo PR #386) merged on explicit operator
+  authorization. This is the remaining operator decision; the agent stops
+  here rather than self-authorizing a merge.
 - Remaining epic children :: #358 (voice sessions -> durable chats,
-  automatic title/summary) is the next eligible issue of epic #360.
+  automatic title/summary) is the next eligible issue of epic #360 once
+  #359 merges.
