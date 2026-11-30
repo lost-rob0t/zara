@@ -1,0 +1,102 @@
+:PROPERTIES:
+:ID:       zara-rage-359-unified-copilot
+:END:
+#+title: RAGE #359 — collapse Quick/Full into one adaptive Copilot and add screenshot CI
+#+status: ACTIVE
+
+* Iteration 1
+** Consumption
+- Issue :: nsaspy/zara#359 (P0 child of epic #360)
+- Immutable RAGE start :: =7cfaf290f11c81e870edc37dcd7310ab8325d2b7= (canonical =forgejo/master=)
+- Branch :: =rage/359-unified-copilot= (worktree off latest forgejo master)
+- Scope :: Zara Core desktop presentation/CI/docs only. No =android/**=, no daemon/protocol, no provider, no voice-stack, no Prolog-stack changes.
+
+** Inherited state reconciliation
+The prior #324 r2 transaction already landed the core architecture on master:
+- =CopilotWindow(CopilotPresentation.COMPACT|EXPANDED)= is the one canonical
+  renderer; =DesktopController= owns exactly one instance and keeps
+  =quick_window= only as an identity alias.
+- =zara/desktop/ui_fixtures.py= renders the closed 16-fixture PNG matrix with
+  =QWidget.grab()= plus =manifest.json=; CI invokes it under offscreen Qt with
+  PR-head SHA provenance and always uploads =artifacts/=.
+- Expanded history palette/search/rename, independent compact/expanded
+  geometry, full-message projection (legacy six-message cap removed from the
+  canonical surface), close-to-hide, and controller-collapse contracts all
+  have existing deterministic tests.
+- Slice 5 of the epic (tray toggle + =zara --toggle-desktop=) landed via #326.
+
+Fresh empirical audit at the immutable start (offscreen spikes, and a local
+fixture render reviewed as pixels) found the remaining #359 acceptance gaps:
+
+1. *Docked history panel is never positioned.* =CopilotWindow= has both a
+   summoned palette and a persistent expanded panel over the same
+   =history_panel= widget. =_apply_presentation()= calls
+   =setVisible(self._history_panel_visible)= (default True) but only the
+   palette path ever calls =_position_history_palette()=. The default
+   =copilot-expanded.png= fixture renders the panel as an unpositioned
+   360x30 strip at (0,0) overlapping the header title and clipping the
+   primary New chat button — visible as a magenta blob in the reviewed PNG.
+2. *Header controls clip at narrow widths.* The generic =QPushButton= theme
+   rule sets =padding: 0 14px; min-height: 36px=. Five packed header buttons
+   plus the status pill exceed 680px, so the layout compresses buttons below
+   their text width and glyphs are cut: "New cha", "Startin", "iew cha",
+   "houghts", "nspector" at the 680x460 default; worse ("listor", "ough",
+   "spect") at the 480x320 minimum. Measured: every visible header button at
+   480x320 renders at 61-62px against an 80px text requirement.
+3. *No structural hard-gate.* The layout invariants #359 hard-gates
+   (composer inside viewport at minimum size, no key-control overlap,
+   nonzero viewport, bounded long text, pathological-detail safety) are
+   currently satisfied but asserted nowhere; the screenshot test only checks
+   PNG/manifest shape.
+4. *Tray still advertises "Open Full Chat"* — a leftover of the obsolete
+   two-window design in primary UX. The action already expands the one
+   canonical window (no handoff), only the label is stale.
+5. *=docs/desktop-copilot-design.md= still diagrams the two-window
+   Quick+Full architecture as the target design*, which the migration
+   section explicitly retires.
+
+Sources: =zara/desktop/windows/copilot.py=, =quick.py=, =tray/tray.py=,
+=zara/desktop/theme.py= (QPushButton rule ~line 846), =zara/desktop/ui_fixtures.py=,
+=t/test_adaptive_copilot.py=, =t/test_copilot_screenshot_fixtures.py=,
+rage/324-unified-copilot-r2.org, rage/326-desktop-toggle.org,
+.prolog/kb/desktop_copilot_ui.pl, empirical offscreen spikes
+(/tmp/opencode/spike_layout_invariants.py, spike_header_audit.py), local
+fixture render /tmp/opencode/ui-review/*.png.
+
+** Design decisions
+- *Docked panel positioning:* when expanded and the persistent panel is
+  visible while the palette is closed, position it right-docked inside the
+  window between header bottom and composer top; reposition on resize and
+  presentation change. Palette summon keeps its existing centered overlay
+  geometry and semantics. No reparenting: geometry-only, so the palette and
+  docked states cannot fight over layout ownership.
+- *Header density:* extend =_apply_header_density()= with a narrow tier that
+  hides the global Thoughts toggle below 560px (per-widget activity toggles
+  remain — demotion, not feature loss) and mark the window with a
+  =density= property; the theme gains a compact QPushButton rule with
+  reduced padding so relabeled buttons actually shrink below the 28px
+  default padding. Title elides with an ellipsis instead of mid-glyph
+  clipping. Accessibility names/roles are unchanged.
+- *Structural gate:* =t/test_copilot_layout_invariants.py= hard-gates the
+  #359 invariants with violation-detection "teeth" (each detector must flag
+  a deliberately broken layout) so the gate is provably non-vacuous.
+- *Tray label:* rename the action to "Open Copilot"; signal names stay for
+  API compatibility. Behavior unchanged: expands the one renderer.
+- *Docs:* rewrite the architecture section of =docs/desktop-copilot-design.md=
+  around the one adaptive Copilot; pin the migration with a small doc test.
+- Rejected alternative: docking the persistent panel into the body layout.
+  Rejected because the palette and the persistent panel share one widget;
+  reparenting between layout item and positioned overlay adds flag churn
+  exactly where #359 demands stability. Geometry-only positioning keeps one
+  owner.
+
+** Slice plan (slice contract =unified_copilot_359_2026_11=)
+1. =copilot_layout_invariants= — RED structural gate; GREEN header density +
+   docked positioning fix. Gate: =nix develop -c pytest t/test_copilot_layout_invariants.py -q=.
+2. =tray_copilot_label= — RED label contract; GREEN rename. Gate:
+   =nix develop -c pytest t/test_desktop_toggle_control.py t/test_desktop_shell.py -q=.
+3. =copilot_architecture_doc= — RED doc migration contract; GREEN doc rewrite.
+   Gate: =nix develop -c pytest t/test_copilot_architecture_doc.py -q=.
+4. Exact-head close: fixture re-render + pixel re-review, full
+   =scripts/test-all.sh= + =nix flake check= at the candidate head,
+   CHANGELOG entry, then milestone_done.

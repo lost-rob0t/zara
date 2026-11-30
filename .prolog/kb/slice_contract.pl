@@ -28,6 +28,30 @@ milestone(android_ui_refresh_2026_11, [
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(android_ui_refresh_2026_11).
 
+% RAGE #359 — one adaptive Copilot: structural layout gates, unified tray
+% label, and the architecture-doc migration off the two-window design.
+milestone(unified_copilot_359_2026_11, [
+    slice(1), slice(2), slice(3), slice(4)
+]).
+
+slice(1, "Structural layout-invariant hard gate for the canonical Copilot").
+slice(2, "Tray primary UX uses the unified Copilot label, not Full Chat").
+slice(3, "Desktop architecture doc no longer claims the two-window target").
+slice(4, "Exact-head full gate, fixture re-render and pixel re-review").
+
+task(copilot_layout_invariants, 1,
+    't/test_copilot_layout_invariants.py hard-gates composer-in-viewport, no clipped/overlapping key controls, nonzero viewport, bounded long text, pathological-detail safety, positioned docked history panel',
+    'nix develop -c pytest t/test_copilot_layout_invariants.py -q').
+task(tray_copilot_label, 2,
+    'Tray menu no longer advertises a separate Full Chat surface; the action expands the one canonical Copilot',
+    'nix develop -c pytest t/test_desktop_toggle_control.py t/test_desktop_shell.py -q').
+task(copilot_architecture_doc, 3,
+    'docs/desktop-copilot-design.md documents the one adaptive Copilot architecture instead of the Quick+Full two-window target',
+    'nix develop -c pytest t/test_copilot_architecture_doc.py -q').
+task(unified_copilot_359_exact_gate, 4,
+    'Fixture matrix re-rendered and pixel-reviewed; scripts/test-all.sh and nix flake check green at the exact candidate head',
+    'nix develop -c bash scripts/test-all.sh').
+
 slice(1, "Turn activity model: tool/thought wire decode, tracker, persistence").
 slice(2, "Chat UI refresh: icon system, streaming render, expandable activity blocks").
 slice(3, "Voice mode rework: dictation mic, speaking orb, real voice loop, system-UI orb").
