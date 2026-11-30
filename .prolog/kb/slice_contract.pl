@@ -57,6 +57,11 @@ done(tray_copilot_label, '9e7c5cab',
     'nix develop -c pytest t/test_desktop_toggle_control.py t/test_desktop_shell.py -q exited 0 (31 passed) at 9e7c5cab').
 done(copilot_architecture_doc, '3dcbe3ee',
     'nix develop -c pytest t/test_copilot_architecture_doc.py -q exited 0 (2 passed) at 3dcbe3ee').
+done(unified_copilot_359_exact_gate, '49b8233c',
+    'Full pytest at 49b8233c: 3962 passed / 2 failed, the only branch-new failure being this then-open contract gate; the other failure (test_speak_text_defaults_to_llamacpp_provider) fails identically at untouched base 7cfaf290 in this local environment and is not reachable by this branch. scripts/test-all.sh phase evidence and the final-head rerun recorded in rage/359-unified-copilot.org; authoritative exact-head gate is Forgejo CI.').
+
+% Every task of unified_copilot_359_2026_11 carries done/3; milestone closed.
+milestone_done(unified_copilot_359_2026_11).
 
 slice(1, "Turn activity model: tool/thought wire decode, tracker, persistence").
 slice(2, "Chat UI refresh: icon system, streaming render, expandable activity blocks").
