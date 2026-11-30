@@ -100,3 +100,57 @@ fixture render /tmp/opencode/ui-review/*.png.
 4. Exact-head close: fixture re-render + pixel re-review, full
    =scripts/test-all.sh= + =nix flake check= at the candidate head,
    CHANGELOG entry, then milestone_done.
+
+* Iteration 1 evidence
+
+** RED structural gate
+- Test-only head :: worktree state before =bbc3cafa= (gate committed with
+  its GREEN repairs in one commit; the RED run is preserved here).
+- =t/test_copilot_layout_invariants.py= failed 6 of 13 for exactly the
+  audited reasons: =clipped:title=..=clipped:inspector= (header defect),
+  =docked_history~title= overlap and unpositioned panel (expanded defect),
+  plus the gate-teeth iteration (detector enumeration fixed; teeth use
+  case-exact object names, =setMinimumSize= + refit-guard simulation).
+- Teeth results: all six detectors flag deliberate violations (hidden
+  composer, composer moved outside, 10px fixed button, intruder child over
+  the composer, bubble width forced past the viewport with the production
+  refit disabled, collapsed viewport).
+
+** GREEN slice 1 — =bbc3cafa=
+- Docked history panel: right-docked geometry between header and composer,
+  applied on presentation change, resize, palette dismiss and show;
+  positioning no longer requires =isVisible()= so the pre-show fixture
+  resize renders correctly.
+- Header density: dense QPushButton QSS property below 720px, Thoughts
+  global toggle demoted below 560px, New/"..." short labels below 560px,
+  title elided with tooltip; =conversation_title= keeps the authoritative
+  text (=t/test_adaptive_copilot.py= assertions updated to the durable
+  accessor, rendering contract unchanged).
+- Gate :: =nix develop -c pytest t/test_copilot_layout_invariants.py -q=
+  exited 0 (13 passed) at =bbc3cafa=; adjacent desktop suites 93 passed.
+- Regression caught by the wider run: =test_quick_copilot_has_the_same_
+  thoughts_toggle= pinned the Thoughts toggle visible at default size; the
+  hide tier was narrowed to <560px and the dense tier kept at <720px.
+
+** GREEN slice 2 — =9e7c5cab=
+- Tray action renamed "Open Full Chat" -> "Open Copilot"; contract pins no
+  Full Chat claim and in-place expansion of the one renderer.
+- Gate :: toggle+shell suites exited 0 (31 passed) at =9e7c5cab=.
+
+** GREEN slice 3 — =3dcbe3ee=
+- =docs/desktop-copilot-design.md= architecture rewritten around the one
+  adaptive Copilot; stale "current implementation" claims updated in
+  =docs/architecture.org=, =docs/development.org=, =docs/README.org=.
+- Gate :: =t/test_copilot_architecture_doc.py= exited 0 (2 passed) at
+  =3dcbe3ee=.
+
+** Slice 4 — visual re-review and exact-head gate
+- Fixture matrix re-rendered locally at each fix step
+  (/tmp/opencode/ui-review-3, -4). Final pixel review of
+  empty-compact, streaming, error, smallest-supported, expanded: header
+  fully readable at 680px and 480px, docked panel cleanly docked right in
+  expanded, error banner bounded, stop action visible while streaming.
+  Rubric findings from the first review (clipping, unpositioned overlap
+  blob, oversized chrome) are resolved; no new rubric findings.
+- CHANGELOG: three Fixed entries under Unreleased (header clipping, docked
+  panel, tray label).

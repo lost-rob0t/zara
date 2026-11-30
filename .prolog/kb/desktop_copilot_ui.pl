@@ -17,6 +17,21 @@ desktop_android_theme(light, available).
 desktop_theme_projection('zara/desktop/theme.py', deterministic_semantic_roles).
 desktop_ui_regression_test('t/test_desktop_mobile_parity.py').
 
+% --- Verified 2026-11-29: RAGE #359 structural layout hard-gates ---
+desktop_layout_invariant(composer_visible_inside_window_at_minimum_size, 480x320).
+desktop_layout_invariant(no_clipped_header_controls, width_bounds_480_to_expanded).
+desktop_layout_invariant(docked_history_panel_between_header_and_composer, never_over_header_or_composer).
+desktop_layout_gate('t/test_copilot_layout_invariants.py', detector_teeth_flag_deliberate_violations).
+
+desktop_header_density(dense_qss_property_below_720, 'QPushButton[dense="true"]' padding_0_8_min_height_28).
+desktop_header_density(thoughts_toggle_hidden_below_560_only, per_widget_activity_toggles_remain).
+desktop_header_density(title_elides_with_tooltip, conversation_title_property_keeps_authoritative_text).
+desktop_render_trap(header_density_override_in_copilot_window, base_init_runs_before_copilot_buttons_use_getattr_guard).
+
+desktop_docked_panel_trap(positioning_must_not_require_isVisible, fixture_resizes_window_before_show).
+desktop_history_panel_presentation(docked_persistent_expanded_panel_vs_centered_palette, same_widget_geometry_only_switching).
+desktop_tray_label(open_copilot, no_separate_Full_Chat_surface_in_primary_UX).
+
 % --- Verified 2026-11-27: high-priority desktop chat slice (feat/desktop-ui-high-priority) ---
 desktop_scroll_contract(bottom_pin, 'zara/desktop/chat_widgets.py' BottomPinScroller).
 desktop_scroll_invariant(pinned_viewport_follows_rangeChanged_until_user_scrolls_above_tolerance).

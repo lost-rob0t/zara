@@ -25,6 +25,7 @@ from zara.desktop.file_access import FileAccessControl
 from zara.desktop.inspector import InspectorDrawer
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.state import DesktopRuntimeState
+from zara.desktop.theme import refresh_dynamic_style
 from zara.desktop.windows.quick import QuickCopilotWindow
 
 
@@ -82,6 +83,8 @@ class CopilotWindow(QuickCopilotWindow):
         self.inspector_button.setObjectName("zaraSecondaryAction")
         self.inspector_button.setAccessibleName("Toggle Prolog inspector")
         self.inspector_button.setToolTip("Toggle the Prolog inspector (Ctrl+I)")
+        self.inspector_button.setProperty("dense", self._dense_header)
+        refresh_dynamic_style(self.inspector_button)
         header_layout = self.header_frame.layout()
         header_layout.insertWidget(
             header_layout.indexOf(self.settings_button),
@@ -184,6 +187,8 @@ class CopilotWindow(QuickCopilotWindow):
         self.history_toggle_button = QPushButton("Hide history")
         self.history_toggle_button.setObjectName("zaraSecondaryAction")
         self.history_toggle_button.setAccessibleName("Toggle chat history panel")
+        self.history_toggle_button.setProperty("dense", self._dense_header)
+        refresh_dynamic_style(self.history_toggle_button)
         header_layout = self.header_frame.layout()
         header_layout.insertWidget(
             header_layout.indexOf(self.expand_button) + 1,
@@ -276,10 +281,13 @@ class CopilotWindow(QuickCopilotWindow):
         self.inspector.raise_()
 
     def _position_docked_history_panel(self) -> None:
-        """Dock the persistent expanded panel between header and composer."""
+        """Dock the persistent expanded panel between header and composer.
+
+        Geometry is applied even while the window is still hidden so a
+        presentation switch before :meth:`show` renders correctly.
+        """
         if (
             self._presentation is not CopilotPresentation.EXPANDED
-            or not self.history_panel.isVisible()
             or self._history_palette_open
         ):
             return
@@ -294,6 +302,12 @@ class CopilotWindow(QuickCopilotWindow):
             max(120, bottom - top),
         )
         self.history_panel.raise_()
+
+    def showEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().showEvent(event)
+        if self.inspector.isVisible():
+            self._position_inspector_overlay()
+        self._position_docked_history_panel()
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
@@ -455,11 +469,12 @@ class CopilotWindow(QuickCopilotWindow):
         return self._full_title
 
     def _header_density_buttons(self) -> tuple[QPushButton, ...]:
-        return (
-            *super()._header_density_buttons(),
-            self.inspector_button,
-            self.history_toggle_button,
-        )
+        buttons = list(super()._header_density_buttons())
+        for name in ("inspector_button", "history_toggle_button"):
+            button = getattr(self, name, None)
+            if button is not None:
+                buttons.append(button)
+        return tuple(buttons)
 
     def _apply_presentation(self) -> None:
         expanded = self._presentation is CopilotPresentation.EXPANDED

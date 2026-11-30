@@ -6,6 +6,9 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- The desktop Copilot no longer clips its own header: buttons and the status pill stay fully readable at every width down to the minimum size (dense compact chrome below 720px, the global Thoughts toggle demotes only at very narrow widths), and a long conversation title elides with a tooltip instead of being cut mid-letter.
+- The expanded Copilot's persistent history panel now docks between the header and composer instead of rendering as an unpositioned strip over the title, and follows resizes and presentation changes without overlapping the composer.
+- The tray menu now offers "Open Copilot" (expanding the one adaptive chat window) instead of advertising a separate "Full Chat" surface.
 - Back-to-back voice tasks no longer race a zombie turn: when a daemon turn times out, the wake listener now cancels it (and stops its playback) before listening again, so the next spoken task starts clean instead of interleaving with the abandoned turn's late output or clobbered bookkeeping.
 - The desktop chat viewport no longer drifts upward while typing: the conversation stays pinned to the bottom as the composer grows or replies stream in, streaming no longer yanks the view away when you scroll up to read history, and returning to the bottom re-pins it.
 - The desktop composer now grows with soft-wrapped long lines (not just explicit newlines), expands up to roughly eleven lines before capping, and shrinks back after clearing.

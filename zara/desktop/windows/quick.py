@@ -533,12 +533,13 @@ class QuickCopilotWindow(QWidget):
         self.composer.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
 
     def _apply_header_density(self) -> None:
-        compact = self.width() < 560
+        compact = self.width() < 720
+        minimum = self.width() < 560
         self.brand_label.hide()
         self.runtime_status_label.setVisible(not compact)
-        self.new_chat_button.setText("New" if compact else "New chat")
-        self.settings_button.setText("..." if compact else "Settings")
-        self.thoughts_button.setVisible(not compact)
+        self.new_chat_button.setText("New" if minimum else "New chat")
+        self.settings_button.setText("..." if minimum else "Settings")
+        self.thoughts_button.setVisible(not minimum)
         if compact is not self._dense_header:
             self._dense_header = compact
             for button in self._header_density_buttons():

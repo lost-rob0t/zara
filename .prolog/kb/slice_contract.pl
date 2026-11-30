@@ -51,6 +51,12 @@ task(copilot_architecture_doc, 3,
 task(unified_copilot_359_exact_gate, 4,
     'Fixture matrix re-rendered and pixel-reviewed; scripts/test-all.sh and nix flake check green at the exact candidate head',
     'nix develop -c bash scripts/test-all.sh').
+done(copilot_layout_invariants, 'bbc3cafa',
+    'nix develop -c pytest t/test_copilot_layout_invariants.py -q exited 0 (13 passed) at bbc3cafa; adjacent desktop suites 93 passed incl. fixture render; visual re-review pending slice 4').
+done(tray_copilot_label, '9e7c5cab',
+    'nix develop -c pytest t/test_desktop_toggle_control.py t/test_desktop_shell.py -q exited 0 (31 passed) at 9e7c5cab').
+done(copilot_architecture_doc, '3dcbe3ee',
+    'nix develop -c pytest t/test_copilot_architecture_doc.py -q exited 0 (2 passed) at 3dcbe3ee').
 
 slice(1, "Turn activity model: tool/thought wire decode, tracker, persistence").
 slice(2, "Chat UI refresh: icon system, streaming render, expandable activity blocks").
