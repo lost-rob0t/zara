@@ -171,14 +171,14 @@ def test_viewport_stays_pinned_while_typing_grows_composer(tmp_path):
 
         # Qt applies the composer resize across several layout passes; on
         # loaded/shared runners two pumps leave a stale scrollbar maximum.
-        # Pump until the composer height settles (bounded), then measure.
-        previous_height = None
-        for _ in range(12):
+        # Pump until the asserted quantity itself stabilizes (bounded).
+        previous_maximum = None
+        for _ in range(20):
             qt_app.processEvents()
-            current_height = window.composer.height()
-            if current_height == previous_height:
+            current_maximum = bar.maximum()
+            if current_maximum == previous_maximum:
                 break
-            previous_height = current_height
+            previous_maximum = current_maximum
 
         assert bar.maximum() > maximum_before, "growing composer must shrink the viewport"
         assert bar.value() == bar.maximum(), (
