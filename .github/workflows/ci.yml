@@ -18,7 +18,9 @@ jobs:
     name: test
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
-    timeout-minutes: 90
+    # The serial single-slot runner pays phases 1-10 plus cold-store
+    # packaging builds; healthy runs land ~40m, loaded runs need 2h+.
+    timeout-minutes: 150
     env:
       ARTIFACT_DIR: ${{ github.workspace }}/artifacts
 
