@@ -88,9 +88,9 @@ When working on Android:
 
 * Desktop development
 
-The current desktop implementation still has Quick Copilot and Full Chat presentation code. The accepted design direction is one adaptive Copilot window.
+The desktop consolidation has landed: one adaptive Copilot window with compact and expanded presentations, one conversation renderer, and tray toggle behavior.
 
-Until that consolidation lands:
+For desktop UI changes:
 
 - do not create a third chat renderer;
 - preserve exact durable conversation identity across surfaces;

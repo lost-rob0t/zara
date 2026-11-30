@@ -182,9 +182,9 @@ See [[file:../wiki/plugins.org][wiki/plugins.org]].
 
 * Desktop UI
 
-Current implementation contains Quick Copilot and Full Chat as separate top-level presentation surfaces over shared conversation/runtime state.
+The desktop has one adaptive =CopilotWindow= as its canonical chat renderer: compact and expanded presentations share the same widgets, conversation id and runtime wiring, and =DesktopController= owns exactly one instance. Legacy =FullChatWindow= and =QuickCopilotWindow= classes remain only as compatibility wrappers for existing embedders/tests.
 
-The accepted next architecture is one adaptive =CopilotWindow= with compact and expanded modes. That work should reduce duplicated presentation state without changing the runtime authority described above.
+Surface work must not create a second chat renderer or reintroduce window-to-window handoff.
 
 The adaptive window target does *not* justify moving conversation ownership into UI code.
 

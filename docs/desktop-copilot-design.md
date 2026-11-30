@@ -4,7 +4,7 @@
 
 The native desktop now treats customization as part of the same application boundary:
 
-- a semantic theme registry applies one complete palette and stylesheet across Quick Copilot, Full Chat, Settings, and status surfaces;
+- a semantic theme registry applies one complete palette and stylesheet across the adaptive Copilot, Settings, and status surfaces;
 - Signal Cabin, Dotfiles Outrun, Nord, Dracula, and ChatGPT Neutral are built-in choices, with unknown legacy theme keys falling back safely;
 - the composer has one accessible icon action that sends when idle and becomes Stop while the active turn streams;
 - Settings writes supported values to the existing XDG `config.toml` and identifies runtime changes that require restart;
@@ -27,33 +27,35 @@ The target architecture is:
 
 ```text
                          Zara Desktop Shell
-                  (one QApplication, one main tray)
+              (one QApplication, one main tray)
                               |
-             +----------------+----------------+
-             |                                 |
-       Quick Copilot                      Full Chat
-       summon window                    conversation UI
-             |                                 |
-             +---------------+-----------------+
-                             |
-                    Desktop Controller
-                             |
-                    Qt <-> Runtime Bridge
-                             |
-                 Zara Application Runtime
-                             |
+                one adaptive Copilot window
+           (compact <-> expanded presentation, one renderer)
+                              |
+                     Desktop Controller
+                              |
+                     Qt <-> Runtime Bridge
+                              |
+                  Zara Application Runtime
+                              |
           +----------+-------+--------+---------+
           |          |                |         |
         Voice      Prolog            LLMs      Tools
           |          |                |         |
           +----------+-------+--------+---------+
-                             |
-                    neutral runtime events
-                             |
-               +-------------+-------------+
-               |                           |
-             Desktop                       Pets
+                              |
+                     neutral runtime events
+                              |
+                +-------------+-------------+
+                |                           |
+              Desktop                       Pets
 ```
+
+The canonical chat surface is `zara/desktop/windows/copilot.py`
+(`CopilotWindow`): exactly one process-owned renderer whose compact and
+expanded presentations share the same widgets, conversation id, composer and
+runtime state. Visibility is ordinary show/hide; presentation is a layout
+mode, never a second window or a state handoff.
 
 The most important architectural change is not a widget: Zara needs a stable, desktop-neutral application boundary. Qt widgets should issue application commands and consume structured runtime events. They should not call `AgentManager`, `PrologEngine`, wake internals, or individual tools directly.
 
@@ -63,7 +65,7 @@ The most important architectural change is not a widget: Zara needs a stable, de
 |---|---|
 | Qt binding | PySide6 |
 | Desktop process | One `QApplication` and one canonical Zara tray |
-| Quick/full UI | Separate windows backed by the same conversation/context models |
+| Quick/full UI | One adaptive `CopilotWindow`; compact and expanded presentations backed by the same conversation/context models |
 | Runtime integration | In-process application boundary first; optional IPC only where useful |
 | Concurrency | Qt GUI thread stays UI-only; Zara runtime owns a dedicated worker/async thread |
 | Event model | Promote provider-neutral events out of the pet subsystem into a runtime-level contract |
@@ -277,14 +279,18 @@ Current desktop assistants converge on several useful patterns:
 - background operation with a small tray/menu-bar presence;
 - native permission prompts for screen/microphone/application access.
 
-Raycast's split between Quick AI and full AI Chat is particularly suitable for Zara: quick interaction should not become a miniature second conversation implementation. Microsoft Copilot and ChatGPT likewise demonstrate quick companion surfaces that coexist with a full application.
+Raycast's split between Quick AI and AI Chat demonstrates quick interaction
+that does not become a miniature second conversation implementation. Zara
+adopts the same goal through a different shape: one adaptive Copilot whose
+compact and expanded presentations share one renderer, so there is no handoff
+between implementations at all.
 
 ## Adopt
 
 - instant summon and autofocus;
 - `Escape` to hide quick UI;
 - `Enter` to submit and `Shift+Enter` for newline;
-- quick/full handoff preserving the exact conversation/context;
+- compact/expanded presentation change preserving the exact conversation/context;
 - explicit attachment chips;
 - compact tool progress with expandable details;
 - stop/cancel at all long-running stages;
@@ -397,28 +403,32 @@ If the environment cannot provide a global shortcut:
 
 # 9. Conversation architecture
 
-Quick Copilot and Full Chat should be separate Qt windows backed by the same `ConversationModel` and `ConversationService`.
+The desktop chat is one adaptive `CopilotWindow` (`zara/desktop/windows/copilot.py`)
+owned by `DesktopController`, backed by the shared `ConversationService`.
 
-Why separate windows:
+Why one adaptive window instead of separate windows:
 
-- they have materially different geometry and focus semantics;
-- quick mode may use tool/frameless/always-on-top flags;
-- full chat is a normal resizable application window;
-- maintaining one giant widget that continually transforms between modes creates unnecessary layout/state coupling.
+- compact and expanded modes share the same widgets, conversation id,
+  composer draft, message widgets and runtime wiring;
+- visibility is ordinary show/hide state and never changes runtime ownership;
+- a presentation switch saves and restores compact/expanded geometry
+  independently without recreating or copying renderer state;
+- there is no handoff path that could duplicate or lose conversation state.
 
-The handoff operation should be approximately:
+The presentation operation is approximately:
 
 ```text
-QuickWindow(conversation_id = C)
+CopilotWindow(presentation = COMPACT, conversation_id = C)
         |
-      expand
+  set_presentation(EXPANDED)
         v
-FullChatWindow.open(conversation_id = C)
-        |
-QuickWindow.hide()
+CopilotWindow(presentation = EXPANDED, conversation_id = C)
 ```
 
-No message/context copy is needed because both surfaces reference the same model.
+No message/context copy exists because both presentations are the same
+renderer over the same model. Expanded mode adds the history palette, the
+persistent history panel and the Prolog inspector; compact mode stays a
+tight summon surface.
 
 ## Persistence
 
@@ -853,7 +863,7 @@ Use Qt's testing facilities, preferably pytest + `pytest-qt` if added consistent
 
 Cover:
 
-- quick/full window creation;
+- adaptive Copilot presentation transitions;
 - close-to-hide lifecycle;
 - explicit quit;
 - keyboard submit/newline/Escape;
@@ -906,9 +916,10 @@ Create `QApplication`, canonical tray, close-to-hide lifecycle and runtime statu
 
 Create shared models, full chat and deterministic streaming/tool rendering.
 
-## Stage 4 — Quick Copilot
+## Stage 4 — Adaptive Copilot presentation
 
-Add quick summon surface and conversation-preserving handoff.
+Collapse the quick summon and the conversation view into one adaptive
+Copilot window with compact/expanded presentations (landed; see #359).
 
 ## Stage 5 — Desktop context and voice
 
@@ -936,8 +947,8 @@ The issue boundaries should follow current repository dependencies rather than o
 | P0 | RuntimeHost + Qt/runtime command bridge | runtime events |
 | P0 | PySide6 desktop shell + canonical tray lifecycle | RuntimeHost |
 | P0 | Shared conversation model + full chat event rendering | RuntimeHost/events |
-| P1 | Quick Copilot window + shared handoff | shell + conversation model |
-| P1 | Linux global shortcut service (portal + X11 backend) | quick window |
+| P1 | Adaptive Copilot presentation + screenshot evidence | shell + conversation model |
+| P1 | Linux global shortcut service (portal + X11 backend) | adaptive Copilot |
 | P1 | Context attachment desktop service/UI | existing context-management backend roadmap |
 | P1 | Structured tool run + approval UI | events + conversation UI |
 | P1 | Voice state + desktop notifications | shell + events |
@@ -1010,8 +1021,7 @@ The precise classes should reuse/extend existing `zara.actors` semantics instead
 
 ## Hide
 
-- closing Quick Copilot hides it;
-- closing Full Chat normally hides the window;
+- closing the Copilot hides it;
 - wake/runtime/tray continue;
 - Pet continues if enabled.
 
@@ -1086,11 +1096,12 @@ The external products are pattern references only. Zara should preserve its own 
    global shortcut                         tray click
           |                                   |
           v                                   v
- +----------------+                   +----------------+
- | Quick Copilot  | ---- expand ----> | Full Zara Chat |
- +-------+--------+                   +-------+--------+
-         |                                    |
-         +----------------+-------------------+
+ +----------------------------------------------------+
+ |              one adaptive Copilot window           |
+ |     compact summon <-> expanded conversation       |
+ +------------------------+---------------------------+
+          |                                    |
+          +----------------+-------------------+
                           |
                    Runtime boundary
                           |

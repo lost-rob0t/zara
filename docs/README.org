@@ -64,7 +64,7 @@ See [[file:server.org][server.org]].
 
 ** Desktop consolidation
 
-The repository currently contains separate Quick Copilot and Full Chat presentation code. The accepted direction is one adaptive Copilot surface with compact and expanded modes, one conversation renderer, tray-toggle behavior, durable voice-session conversation ownership, automatic conversation naming/summarization, and deterministic screenshot artifacts in CI.
+The desktop now ships one adaptive Copilot surface with compact and expanded modes, one conversation renderer, tray-toggle behavior, and deterministic screenshot artifacts in CI. Durable voice-session conversation ownership and automatic conversation naming/summarization are the remaining epic children (#358).
 
 See [[file:research/002-unified-copilot-voice-visual-ci.md][research/002-unified-copilot-voice-visual-ci.md]].
 
