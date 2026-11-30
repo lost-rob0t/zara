@@ -166,7 +166,8 @@ def test_expanded_history_search_selection_and_rename_use_same_renderer(tmp_path
         window.rename_current("Renamed in Copilot")
         qt_app.processEvents()
         assert service.get_state(target.conversation.id).conversation.title == "Renamed in Copilot"
-        assert window.title_label.text() == "Renamed in Copilot"
+        assert window.conversation_title == "Renamed in Copilot"
+        assert window.title_label.toolTip() == "Renamed in Copilot"
 
         window.set_presentation(CopilotPresentation.COMPACT)
         qt_app.processEvents()
@@ -197,7 +198,7 @@ def test_new_chat_immediately_clears_stale_messages_and_selects_new_history(tmp_
         assert window.current_conversation_id != previous_id
         assert window.message_widgets == {}
         assert not window.empty_state.isHidden()
-        assert window.title_label.text() == "New chat"
+        assert window.conversation_title == "New chat"
         assert window.history_list.currentItem() is not None
         assert window.history_list.currentItem().data(Qt.ItemDataRole.UserRole) == window.current_conversation_id
         assert bridge.commands == []

@@ -853,6 +853,11 @@ QPushButton {{
     font-weight: 600;
 }}
 
+QPushButton[dense="true"] {{
+    min-height: 28px;
+    padding: 0 8px;
+}}
+
 QPushButton:hover {{ background: {colors["line"]}; }}
 QPushButton:focus {{ border-color: {colors["primary"]}; }}
 QPushButton:disabled {{

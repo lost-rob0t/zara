@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QRect, QSettings, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QSettings, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
@@ -275,12 +275,33 @@ class CopilotWindow(QuickCopilotWindow):
         )
         self.inspector.raise_()
 
+    def _position_docked_history_panel(self) -> None:
+        """Dock the persistent expanded panel between header and composer."""
+        if (
+            self._presentation is not CopilotPresentation.EXPANDED
+            or not self.history_panel.isVisible()
+            or self._history_palette_open
+        ):
+            return
+        header_bottom = self.header_frame.geometry().bottom()
+        composer_top = self.composer_shell.mapTo(self, QPoint(0, 0)).y()
+        top = header_bottom + 6
+        bottom = min(self.height() - 12, composer_top - 6)
+        self.history_panel.setGeometry(
+            max(0, self.width() - self.history_panel.width() - 12),
+            top,
+            self.history_panel.width(),
+            max(120, bottom - top),
+        )
+        self.history_panel.raise_()
+
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
         if self.inspector.isVisible():
             self._position_inspector_overlay()
         if self._history_palette_open:
             self._position_history_palette()
+        self._position_docked_history_panel()
 
     # -- history palette ---------------------------------------------------
 
@@ -301,6 +322,7 @@ class CopilotWindow(QuickCopilotWindow):
     def _dismiss_history_palette(self) -> None:
         self._history_palette_open = False
         self.history_panel.hide()
+        self._position_docked_history_panel()
 
     def _position_history_palette(self) -> None:
         header_bottom = self.header_frame.geometry().bottom()
@@ -411,7 +433,7 @@ class CopilotWindow(QuickCopilotWindow):
 
     def _sync_conversation_title(self) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
-        self.title_label.setText(state.conversation.title)
+        self.set_conversation_title(state.conversation.title)
 
     def _project_messages(self, state):
         return state.messages
@@ -427,6 +449,18 @@ class CopilotWindow(QuickCopilotWindow):
         if geometry.isValid():
             self._settings.setValue(_GEOMETRY_KEYS[self._presentation], geometry)
 
+    @property
+    def conversation_title(self) -> str:
+        """The authoritative conversation title, before header eliding."""
+        return self._full_title
+
+    def _header_density_buttons(self) -> tuple[QPushButton, ...]:
+        return (
+            *super()._header_density_buttons(),
+            self.inspector_button,
+            self.history_toggle_button,
+        )
+
     def _apply_presentation(self) -> None:
         expanded = self._presentation is CopilotPresentation.EXPANDED
         self.setProperty("presentation", self._presentation.value)
@@ -435,6 +469,7 @@ class CopilotWindow(QuickCopilotWindow):
         self.history_toggle_button.setVisible(expanded)
         if expanded:
             self.history_panel.setVisible(self._history_panel_visible)
+            self._position_docked_history_panel()
             self.history_toggle_button.setText(
                 "Hide history" if self._history_panel_visible else "Show history"
             )

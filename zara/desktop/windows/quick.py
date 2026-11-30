@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Optional, Sequence
 
 from PySide6.QtCore import QRect, QSettings, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCloseEvent, QCursor, QHideEvent, QKeyEvent, QResizeEvent, QShowEvent
+from PySide6.QtGui import QCloseEvent, QCursor, QFontMetrics, QHideEvent, QKeyEvent, QResizeEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -141,6 +141,8 @@ class QuickCopilotWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
         self.setMinimumSize(480, 320)
         self.resize(_DEFAULT_SIZE)
+        self._dense_header = False
+        self._full_title = "New chat"
 
         self.brand_label = QLabel()
         self.brand_label.setObjectName("zaraBrandName")
@@ -532,12 +534,50 @@ class QuickCopilotWindow(QWidget):
 
     def _apply_header_density(self) -> None:
         compact = self.width() < 560
-        narrow = self.width() < 720
         self.brand_label.hide()
         self.runtime_status_label.setVisible(not compact)
         self.new_chat_button.setText("New" if compact else "New chat")
         self.settings_button.setText("..." if compact else "Settings")
+        self.thoughts_button.setVisible(not compact)
+        if compact is not self._dense_header:
+            self._dense_header = compact
+            for button in self._header_density_buttons():
+                button.setProperty("dense", compact)
+                refresh_dynamic_style(button)
+        self._elide_title()
         self._sync_thoughts_button()
+
+    def _header_density_buttons(self) -> tuple[QPushButton, ...]:
+        return (
+            self.new_chat_button,
+            self.expand_button,
+            self.thoughts_button,
+            self.settings_button,
+        )
+
+    def set_conversation_title(self, title: str) -> None:
+        """Set the natural conversation title, eliding it to the header room."""
+        self._full_title = title
+        self._elide_title()
+
+    def _title_available_width(self) -> int:
+        header_layout = self.header_frame.layout()
+        used = 0
+        for index in range(header_layout.count()):
+            item = header_layout.itemAt(index)
+            widget = item.widget() if item is not None else None
+            if widget is None or widget is self.title_label or not widget.isVisibleTo(self):
+                continue
+            used += widget.minimumSizeHint().width() + header_layout.spacing()
+        return max(48, self.header_frame.width() - used - 8)
+
+    def _elide_title(self) -> None:
+        available = self._title_available_width()
+        metrics = QFontMetrics(self.title_label.font())
+        self.title_label.setText(
+            metrics.elidedText(self._full_title, Qt.TextElideMode.ElideRight, available)
+        )
+        self.title_label.setToolTip(self._full_title)
 
     def _request_expand(self) -> None:
         self.expand_requested.emit(self.current_conversation_id)
