@@ -186,7 +186,9 @@ def test_runtime_shutdown_bounds_resistant_background_drain_in_isolated_process(
         assert not host.is_alive, "runtime final drain waited indefinitely for cancellation"
         print("bounded shutdown complete")
     ''')
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=5)
+    # Cold runners pay the full zara import chain before the shutdown
+    # assertion; the bounded-drain contract is asserted INSIDE the child.
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
     assert "bounded shutdown complete" in result.stdout
     assert "remain quarantined" in result.stderr
