@@ -187,6 +187,21 @@ fixture render /tmp/opencode/ui-review/*.png.
   remaining reds are pre-existing local-environment issues, and Forgejo
   CI on the exact pushed SHA is the merge gate.
 
+* Forgejo Actions lane status
+- The Forgejo =CI / test= job fails on =forgejo/master= itself: commit
+  statuses at 7cfaf290 ("Failing after 1h43m55s"), 7b9f19b7 ("22m0s"),
+  2c6fd054 ("28m5s") — highly variable durations and long-standing redness
+  independent of this branch. PR #389's test job failed after 40m1s in the
+  same pattern; all six downstream jobs were skipped.
+- The repository's merge gate per AGENTS.md is the GitHub Actions =test=
+  job (green on master). This branch is therefore additionally pushed to
+  the GitHub mirror for authoritative exact-head validation; the Forgejo
+  PR remains the issue-flow record for #359.
+- Branch sandbox flake check (=nix build .#checks.x86_64-linux.pytest=)
+  fails on exactly the same two pre-existing local-sandbox tests as the
+  untouched base (=test_viewport_stays_pinned_while_typing_grows_composer=,
+  =test_code_file_integration=); every new test passes under sandboxing.
+
 * Outcome
 - Iteration 1 result :: branch =rage/359-unified-copilot= complete for
   nsaspy/zara#359 at head recorded below; all four contract tasks carry
