@@ -1,12 +1,37 @@
 import json
+import shutil
 import subprocess
 from types import SimpleNamespace
+
+import pytest
 
 from zara.plugins.builtin.code_environment import CodeEnvironmentPlugin
 from zara.tasks.repository_state import RepositoryTaskState
 
 
+def _require_bwrap():
+    """Skip when bubblewrap cannot run (nix build sandboxes cannot nest)."""
+    binary = shutil.which("bwrap")
+    if binary is None:
+        pytest.skip("Bubblewrap unavailable")
+    probe = subprocess.run(
+        [binary, "--ro-bind", "/", "/", "--", "/bin/true"],
+        capture_output=True, text=True, check=False, timeout=5,
+    )
+    if probe.returncode:
+        detail = probe.stderr.lower()
+        if any(message in detail for message in (
+            "setting up uid map: permission denied",
+            "no permissions to create new namespace",
+            "creating new namespace failed: operation not permitted",
+        )):
+            pytest.skip("Bubblewrap user namespaces unavailable")
+        pytest.fail(f"Bubblewrap prerequisite probe failed: {probe.stderr}")
+    return binary
+
+
 def test_code_task_uses_prolog_repository_and_returns_persisted_result(tmp_path, monkeypatch):
+    _require_bwrap()
     repository = tmp_path / "worktree"
     repository.mkdir()
     subprocess.run(["git", "init", "-q", str(repository)], check=True)
