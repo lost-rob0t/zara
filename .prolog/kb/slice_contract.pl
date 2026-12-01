@@ -20,6 +20,9 @@
 :- dynamic(milestone_done/1).
 :- dynamic(done/3).
 :- dynamic(superseded_task/2).
+:- discontiguous(milestone/2).
+:- discontiguous(slice/2).
+:- discontiguous(task/4).
 
 milestone(android_ui_refresh_2026_11, [
     slice(1), slice(2), slice(3), slice(4), slice(5), slice(6)
@@ -237,3 +240,43 @@ task_missing_gate(Id) :-
 task_missing_slice(Id) :-
     task(Id, Slice, _, _),
     \+ (milestone(_, Slices), member(slice(Slice), Slices)).
+
+% Milestone 2026-12-01: operator-reported mobile refresh gaps (post-landing).
+% Evidence: api-36 google_apis emulator (nix devShells.emulator), screenshots
+% under /tmp/opencode/mobile-gaps/, prolog-verify run 3fd91f6fc26f4a509cbd185453e9bc2b.
+milestone(mobile_refresh_gap_fixes_2026_12, [slice(1),slice(2),slice(3),slice(4),slice(5)]).
+slice(1, "Voice mode crash: shared-ui compose compiler alignment").
+slice(2, "Mic one-shot: dictation active-state callback").
+slice(3, "Chat dual menu removal; voice entered via composer voice button").
+slice(4, "Composer prompt container: full-width input, buttons inside").
+slice(5, "IME resize so the composer docks above the keyboard").
+
+task(voice_crash_compose_compiler, 1,
+    'shared-ui applies libs.plugins.kotlin.compose so VoiceOrb signatures match :app',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.ComposeCompilerContractTest').
+task(dictation_active_callback, 2,
+    'DictationController broadcasts onActiveChanged and MainActivity tracks it',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.voice.DictationControllerTest').
+task(chat_single_menu, 3,
+    'tabRoutesFor hides the Voice tab; chat screen renders one menu',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.AppNavigationTest').
+task(composer_prompt_container, 4,
+    'CompactComposer is one bordered container with the buttons inside it',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.ComposerSlotsTest').
+task(ime_adjust_resize, 5,
+    'MainActivity declares adjustResize; composer stays above the IME',
+    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.ComposerSlotsTest').
+% done(Id, Commit, Evidence) — machine/falsifier-backed per prolog-verification.
+done(voice_crash_compose_compiler, '5e5082c3', 'ComposeCompilerContractTest green; emulator evidence: pre-fix apk crashed (NoSuchMethodError logcat), post-fix voice surface renders orb with zero FATAL entries').
+done(dictation_active_callback, '5e5082c3', 'DictationControllerTest green (observer transitions); emulator: repeated mic sessions leave composer.dictate enabled=true across recognizer LANGUAGE_PACK_ERROR cycles').
+done(chat_single_menu, '5e5082c3', 'AppNavigationTest green incl. chatShowsASingleMenuAndVoiceEntersThroughTheComposerButton; emulator ui dump: 0 zara.route tags on chat screen, voice reachable via composer voice-mode button').
+done(composer_prompt_container, '5e5082c3', 'ComposerSlotsTest green; emulator: EditText 970px wide inside bordered container, mic/symbolic/voice/send inside').
+done(ime_adjust_resize, '5e5082c3', 'ComposerSlotsTest manifest contract green; emulator screenshot with IME raised: window resizes, composer docks above keyboard (no pan)').
+done(full_android_gate, '5e5082c3', 'scripts/test-android.sh ALL GATES ok under nix develop ./android (16 APKs: app, code-editor, termux-bridge, llm-serve+adversary, org-fleet, wear-app, wear-voice)').
+milestone_done(mobile_refresh_gap_fixes_2026_12).
+
+% task(full_android_gate) appended 2026-12-01 after its done/3 was recorded
+% first — the repository gate covers all slices above.
+task(full_android_gate, 5,
+    'Repository android gate: scripts/test-android.sh green under nix dev shell',
+    'bash scripts/test-android.sh').

@@ -28,12 +28,23 @@ object AppNavigationWiringContract {
 
     fun tabsAreScrollableAndLabeled() {
         val source = bars()
-        check(source.contains("if (navigation.menu == AppMenu.Settings) return"))
         check(source.contains("ScrollableTabRow("))
-        check(source.contains("routesFor(navigation.menu)"))
+        check(source.contains("tabRoutesFor(navigation.menu)"))
+        check(source.contains("routes.size < 2) return") || source.contains("routes.size < 2 return"))
         check(source.contains("selected = route == navigation.route"))
         check(source.contains("Text(route.label"))
         check(source.contains("heightIn(min = 48.dp)"))
+    }
+
+    fun chatScreenShowsOneMenuAndVoiceLivesInTheComposer() {
+        val bars = bars()
+        check(!bars.contains("routesFor(navigation.menu)")) {
+            "Route tabs must come from tabRoutesFor so Voice has no tab on the chat screen"
+        }
+        val composer = app().substringAfter("private fun CompactComposer(")
+            .substringBefore("private fun UserMessage(")
+        check(composer.contains("onVoiceMode"))
+        check(composer.contains("testTag(\"zara.composer.voice-mode\")"))
     }
 
     fun settingsSectionsDoNotRemainOneLongForm() {
@@ -76,8 +87,9 @@ object AppNavigationWiringContract {
         stateIsSavedPerRoute()
         drawerAndRailShareExactlyThreeMenus()
         tabsAreScrollableAndLabeled()
+        chatScreenShowsOneMenuAndVoiceLivesInTheComposer()
         settingsSectionsDoNotRemainOneLongForm()
         adaptiveLayoutAndImeInsetsAreWired()
-        println("PASS: 5 source-wiring contracts (not Android rendering tests)")
+        println("PASS: 6 source-wiring contracts (not Android rendering tests)")
     }
 }

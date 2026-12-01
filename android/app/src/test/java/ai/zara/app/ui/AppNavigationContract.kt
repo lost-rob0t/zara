@@ -18,6 +18,17 @@ object AppNavigationContract {
         check(AppMenu.entries.flatMap(::routesFor).size == AppRoute.entries.size)
     }
 
+    fun chatShowsASingleMenuAndVoiceEntersThroughTheComposerButton() {
+        check(tabRoutesFor(AppMenu.Chat) == listOf(AppRoute.Chat))
+        check(tabRoutesFor(AppMenu.Workspace) == listOf(
+            AppRoute.Logic, AppRoute.Health, AppRoute.Projects, AppRoute.Scheduled,
+        ))
+        check(tabRoutesFor(AppMenu.Settings).isEmpty())
+        check(AppRoute.Voice in routesFor(AppMenu.Chat)) {
+            "Voice stays a real route: the composer voice button navigates there"
+        }
+    }
+
     fun everyRouteCanBeSelected() {
         for (start in AppRoute.entries) {
             for (destination in AppRoute.entries) {
@@ -102,6 +113,7 @@ object AppNavigationContract {
     fun main(args: Array<String>) {
         threeMenus()
         completeRouteInventory()
+        chatShowsASingleMenuAndVoiceEntersThroughTheComposerButton()
         everyRouteCanBeSelected()
         menuSelectionsAreIndependent()
         savedStateRoundTrips()

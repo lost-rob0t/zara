@@ -109,7 +109,7 @@ Settings
 Chat and Workspace use horizontally scrollable, labeled tab bars. Settings follows Android's settings pattern instead: a grouped overview list opens focused child screens.
 
 ```text
-Chat:      Chat | Voice
+Chat:      Chat (single destination — voice mode is entered through the composer voice button; 2026-12-01 operator revision)
 Workspace: Logic | Projects | Scheduled
 Settings:  overview -> Runtime & local AI / Connection / Permissions / Appearance / Plugins / Updates / Diagnostics / About
 ```

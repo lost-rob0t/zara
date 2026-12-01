@@ -52,3 +52,43 @@ adb_source(devshell_platform_tools).
 % Settings overview -> child screens).
 ui_authority(android_design_md).
 ui_authority(epic_648).
+
+% Emulator work is nix-driven: devShells.emulator (android/flake.nix) merges the
+% build SDK with the emulator + google_apis x86_64 api-36 system image.
+% Verified 2026-12-01 in worktree fix/mobile-refresh-gaps (emulator-5554 booted).
+emulator_devshell("nix develop ./android#emulator").
+emulator_avd_home("ANDROID_AVD_HOME=$HOME/.config/.android/avd; AVDs live under ~/.config/.android/avd (XDG), not ~/.android").
+emulator_boot_recipe([
+    step(1, 'hand-write ~/.config/.android/avd/<name>.ini + .avd/config.ini (image.sysdir.1=system-images/android-36/google_apis/x86_64/; omit hw.device.name so devices.xml is not needed)'),
+    step(2, 'nix develop ./android#emulator -c bash -c "ANDROID_AVD_HOME=$HOME/.config/.android/avd emulator -avd <name> -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect"'),
+    step(3, 'adb shell getprop sys.boot_completed == 1; screencap via adb exec-out; uiautomator dump for geometry (app exposes testTagsAsResourceId)')
+]).
+
+% Compose cross-module binary compatibility (verified root cause 2026-12-01,
+% mobile_refresh_gap_fixes_2026_12 slice 1): an AGP-9 library module WITHOUT
+% org.jetbrains.kotlin.plugin.compose compiles @Composable functions through
+% AGP's built-in Kotlin compose transform, which emits a different Compose
+% stability hash than kotlin.plugin.compose 2.3.21. The consumer crashes at
+% composition with NoSuchMethodError (VoiceOrb-Z4HSEVQ vs VoiceOrb-noubbzI).
+% Unit tests cannot catch it; it only detonates on device/emulator composition.
+compose_compiler_invariant("every library module with @Composable sources consumed cross-module must alias libs.plugins.kotlin.compose; guarded by ComposeCompilerContractTest").
+
+% Emulator work is nix-driven: devShells.emulator (android/flake.nix) merges the
+% build SDK with the emulator + google_apis x86_64 api-36 system image.
+% Verified 2026-12-01 in worktree fix/mobile-refresh-gaps (emulator-5554 booted).
+emulator_devshell("nix develop ./android#emulator").
+emulator_avd_home("ANDROID_AVD_HOME=$HOME/.config/.android/avd; AVDs live under ~/.config/.android/avd (XDG), not ~/.android").
+emulator_boot_recipe([
+    step(1, 'hand-write ~/.config/.android/avd/<name>.ini + .avd/config.ini (image.sysdir.1=system-images/android-36/google_apis/x86_64/; omit hw.device.name so devices.xml is not needed)'),
+    step(2, 'nix develop ./android#emulator -c bash -c \'ANDROID_AVD_HOME=$HOME/.config/.android/avd emulator -avd <name> -no-window -no-snapshot -no-audio -no-boot-anim -gpu swiftshader_indirect\''),
+    step(3, 'adb shell getprop sys.boot_completed == 1; screencap via adb exec-out; uiautomator dump for geometry (app exposes testTagsAsResourceId)')
+]).
+
+% Compose cross-module binary compatibility (verified root cause 2026-12-01,
+% mobile_refresh_gap_fixes_2026_12 slice 1): an AGP-9 library module WITHOUT
+% org.jetbrains.kotlin.plugin.compose compiles @Composable functions through
+% AGP's built-in Kotlin compose transform, which emits a different Compose
+% stability hash than kotlin.plugin.compose 2.3.21. The consumer crashes at
+% composition with NoSuchMethodError (VoiceOrb-Z4HSEVQ vs VoiceOrb-noubbzI).
+% Unit tests cannot catch it; it only detonates on device/emulator composition.
+compose_compiler_invariant("every library module with @Composable sources consumed cross-module must alias libs.plugins.kotlin.compose; guarded by ComposeCompilerContractTest").

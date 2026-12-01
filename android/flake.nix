@@ -79,6 +79,42 @@
             done
           '';
 
+          emulatorEnv = pkgs.androidenv.composeAndroidPackages {
+            cmdLineToolsVersion = "11";
+            platformVersions = [ "36" ];
+            includeEmulator = true;
+            includeSystemImages = true;
+            systemImageTypes = [ "google_apis" ];
+            abiVersions = [ "x86_64" ];
+            includeNDK = false;
+            includeSources = false;
+          };
+
+          emulatorSdk = pkgs.runCommand "zara-android-emulator-sdk" { } ''
+            sdk=$out/libexec/android-sdk
+            mkdir -p $sdk/licenses
+            for entry in ${androidSdk}/libexec/android-sdk/*; do
+              ln -s "$entry" $sdk/$(basename "$entry")
+            done
+            mkdir -p $sdk/system-images
+            ${pkgs.lib.concatMapStrings (img: ''
+              for apiDir in ${img}/libexec/android-sdk/system-images/*; do
+                api=$(basename "$apiDir")
+                for tagDir in "$apiDir"/*; do
+                  tag=$(basename "$tagDir")
+                  mkdir -p "$sdk/system-images/$api/$tag"
+                  for abiDir in "$tagDir"/*; do
+                    ln -s "$abiDir" "$sdk/system-images/$api/$tag/$(basename "$abiDir")"
+                  done
+                done
+              done
+            '') emulatorEnv."system-images"}
+            mkdir -p $out/bin
+            for executable in ${emulatorEnv.platform-tools}/bin/*; do
+              ln -s "$executable" $out/bin
+            done
+          '';
+
           treallaSource = pkgs.fetchFromGitHub {
             owner = "trealla-prolog";
             repo = "trealla";
@@ -108,6 +144,29 @@
               export ZARA_ANDROID_NDK_VERSION=${androidEnv.ndk-bundle.version}
               export ZARA_TREALLA_SOURCE_DIR=${treallaSource}
               echo "Zara Android toolchain ready: Gradle 9 + JDK 21 + SDK 37 + NDK ${androidEnv.ndk-bundle.version}"
+            '';
+          };
+          devShells.emulator = pkgs.mkShell {
+            name = "zara-android-emulator-shell";
+
+            packages = [
+              pkgs.jdk21
+              pkgs.gradle_9
+              pkgs.gnumake
+              pkgs.python3
+              pkgs.swi-prolog
+              emulatorEnv.emulator
+              emulatorSdk
+            ];
+
+            shellHook = ''
+              export ANDROID_HOME=${emulatorSdk}/libexec/android-sdk
+              export ANDROID_SDK_ROOT=$ANDROID_HOME
+              export ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/${androidEnv.ndk-bundle.version}
+              export JAVA_HOME=${pkgs.jdk21.home}
+              export ZARA_ANDROID_NDK_VERSION=${androidEnv.ndk-bundle.version}
+              export ZARA_TREALLA_SOURCE_DIR=${treallaSource}
+              echo "Zara Android emulator shell: Gradle 9 + JDK 21 + SDK 36 google_apis image + emulator"
             '';
           };
         };

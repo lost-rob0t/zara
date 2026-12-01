@@ -78,6 +78,47 @@ class DictationControllerTest {
         assertEquals("keep", controller.draft)
         assertTrue(engine.cancelled)
     }
+
+    @Test fun `observers see activation and self-completion so ui state cannot desync`() {
+        val engine = FakeDictationEngine(startOk = true)
+        val states = mutableListOf<Boolean>()
+        val controller = DictationController(engine, onActiveChanged = { states += it })
+
+        controller.start("")
+        controller.onFinal("buy milk")
+        assertEquals(listOf(true, false), states)
+    }
+
+    @Test fun `observers see errors release the session`() {
+        val engine = FakeDictationEngine(startOk = true)
+        val states = mutableListOf<Boolean>()
+        val controller = DictationController(engine, onActiveChanged = { states += it })
+
+        controller.start("")
+        controller.onError("recognizer busy")
+        assertEquals(listOf(true, false), states)
+    }
+
+    @Test fun `observers see explicit stop and cancel release the session`() {
+        val engine = FakeDictationEngine(startOk = true)
+        val states = mutableListOf<Boolean>()
+        val controller = DictationController(engine, onActiveChanged = { states += it })
+
+        controller.start("")
+        controller.stop()
+        controller.start("")
+        controller.cancel()
+        assertEquals(listOf(true, false, true, false), states)
+    }
+
+    @Test fun `failed start never reports activation`() {
+        val engine = FakeDictationEngine(startOk = false)
+        val states = mutableListOf<Boolean>()
+        val controller = DictationController(engine, onActiveChanged = { states += it })
+
+        assertFalse(controller.start("base"))
+        assertEquals(emptyList<Boolean>(), states)
+    }
 }
 
 private class FakeDictationEngine(startOk: Boolean) : DictationEngine {
