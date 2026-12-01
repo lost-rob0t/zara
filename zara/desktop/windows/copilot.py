@@ -113,7 +113,7 @@ class CopilotWindow(QuickCopilotWindow):
         self.inspector_hint_dismiss.setObjectName("zaraInspectorHintDismiss")
         self.inspector_hint_dismiss.setAccessibleName("Dismiss inspector hint")
         self.inspector_hint_dismiss.setToolTip("Dismiss this hint")
-        make_icon_button(self.inspector_hint_dismiss, "chevron-up")
+        make_icon_button(self.inspector_hint_dismiss, "close")
         self.inspector_hint_dismiss.setFixedSize(20, 20)
         self.inspector_hint_dismiss.clicked.connect(self.dismiss_inspector_hint)
         hint_row = QWidget(self)
@@ -343,13 +343,29 @@ class CopilotWindow(QuickCopilotWindow):
 
     def _open_history_palette(self) -> None:
         self._history_palette_open = True
-        self.history_panel.show()
-        self._position_history_palette()
+        self._apply_history_panel_surface()
         self.search_edit.setFocus()
 
     def _dismiss_history_palette(self) -> None:
         self._history_palette_open = False
-        self.history_panel.hide()
+        self._apply_history_panel_surface()
+
+    def _apply_history_panel_surface(self) -> None:
+        """Dock the panel in expanded mode; float it only while the palette is open."""
+        expanded = self._presentation is CopilotPresentation.EXPANDED
+        if expanded and not self._history_palette_open:
+            if self.history_panel.parent() is not self.copilot_body:
+                self.history_panel.setParent(self.copilot_body)
+                self._body_layout.insertWidget(0, self.history_panel)
+            self.history_panel.setVisible(self._history_panel_visible)
+        else:
+            if self.history_panel.parent() is not self:
+                self.history_panel.setParent(self)
+            if self._history_palette_open:
+                self.history_panel.show()
+                self._position_history_palette()
+            else:
+                self.history_panel.hide()
 
     def _position_history_palette(self) -> None:
         header_bottom = self.header_frame.geometry().bottom()
@@ -483,21 +499,17 @@ class CopilotWindow(QuickCopilotWindow):
         self.expand_button.setToolTip("Show history palette" if expanded else "Show history")
         self.history_toggle_button.setVisible(expanded)
         if expanded:
-            self.history_panel.setVisible(self._history_panel_visible)
             self.history_toggle_button.setText(
                 "Hide history" if self._history_panel_visible else "Show history"
             )
             self.history_toggle_button.setToolTip(
                 "Hide chat history" if self._history_panel_visible else "Show chat history"
             )
-        else:
-            self.history_panel.setVisible(False)
         self.new_chat_button.setVisible(not expanded)
         self._apply_header_density()
-        if expanded and self._history_palette_open:
-            self._open_history_palette()
-        elif not expanded:
+        if not expanded:
             self._history_palette_open = False
+        self._apply_history_panel_surface()
         if expanded:
             self.refresh_history()
         self.setWindowTitle("Zara — Copilot" if expanded else "Ask Zara")

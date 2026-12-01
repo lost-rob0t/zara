@@ -19,7 +19,7 @@ import pytest
 from PySide6.QtCore import QSettings, QSize
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from zara.database import DatabaseManager
 from zara.desktop.conversation import ConversationService, ConversationStore
@@ -32,7 +32,8 @@ from zara.desktop.icons import (
     role_for_state,
 )
 from zara.desktop.state import DesktopRuntimeState, DesktopStatus
-from zara.desktop.windows import CopilotWindow
+from zara.desktop.theme import desktop_stylesheet
+from zara.desktop.windows import CopilotPresentation, CopilotWindow
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -288,3 +289,131 @@ def test_inspector_hint_has_dismiss_button_and_stays_dismissed(tmp_path, monkeyp
 
     window2 = next(make_window(tmp_path, settings=settings))
     assert not window2.inspector_hint.isVisible()
+
+
+# -- operator verdict round 2 (2026-12-01): pixels over claims ----------
+
+
+def test_message_actions_render_below_bubble_right_aligned(tmp_path):
+    """Copy/retry sit under the bubble's right edge, with no painted row box."""
+    from PySide6.QtCore import QPoint
+    from zara.desktop.conversation.models import MessageRole
+
+    window = next(make_window(tmp_path))
+    window.resize(700, 520)
+    sample_message(window.conversations, window)
+    window.show()
+    qt_app = app()
+    qt_app.processEvents()
+
+    widget = next(
+        w
+        for w in window._message_widgets.values()
+        if w.message.role is MessageRole.ASSISTANT
+    )
+    row = widget.reply_actions
+    assert row.parentWidget() is widget, "actions row must leave the bubble frame"
+    bubble_top_left = widget.bubble.mapTo(widget, QPoint(0, 0))
+    row_top_left = row.mapTo(widget, QPoint(0, 0))
+    assert row_top_left.y() >= bubble_top_left.y() + widget.bubble.height(), (
+        "message actions render below the bubble"
+    )
+    assert row.width() == widget.bubble.width(), "actions track the bubble width"
+    assert (
+        row.mapTo(widget, QPoint(row.width(), 0)).x()
+        == widget.bubble.mapTo(widget, QPoint(widget.bubble.width(), 0)).x()
+    ), "actions right-align with the bubble edge"
+
+    stylesheet = desktop_stylesheet()
+    blocks = [
+        block for block in stylesheet.split("}") if "QWidget#zaraReplyActions" in block
+    ]
+    assert blocks, "the actions row needs an explicit transparent rule"
+    joined = "\n".join(blocks)
+    assert "background: transparent" in joined
+    assert "border: none" in joined
+    widget_row_hide = widget.hide()
+    window.hide()
+
+
+def test_icon_buttons_have_no_outline_boxes(tmp_path):
+    """Glyph-only buttons are flat: the global boxed QPushButton rule loses."""
+    from zara.desktop.icons import make_icon_button as _make
+
+    stylesheet = desktop_stylesheet()
+    blocks = [
+        block for block in stylesheet.split("}") if 'QPushButton[iconButton="true"]' in block
+    ]
+    assert blocks, "icon buttons need a flat rule overriding the global box"
+    joined = "\n".join(blocks)
+    assert "border: none" in joined
+    assert "background: transparent" in joined
+    assert "min-height: 0" in joined, "the 36px min-height must not box glyphs"
+
+    button = QPushButton()
+    _make(button, "copy")
+    assert button.property("iconButton") is True
+    assert button.text() == ""
+    assert not button.icon().isNull()
+
+    window = next(make_window(tmp_path))
+    for name in (
+        "new_chat_button",
+        "expand_button",
+        "thoughts_button",
+        "settings_button",
+        "inspector_button",
+        "sidebar_new_chat_button",
+        "rename_button",
+    ):
+        assert getattr(window, name).property("iconButton") is True, name
+
+
+def test_inspector_hint_dismiss_is_a_close_icon(tmp_path):
+    """The hint reads as dismissable: an explicit X affordance, not a chevron."""
+    from zara.desktop.icons import icon as make_icon
+
+    close = make_icon("close")
+    assert not close.isNull()
+    window = next(make_window(tmp_path))
+    dismiss = window.inspector_hint_dismiss
+    assert dismiss.text() == ""
+    assert not dismiss.icon().isNull()
+    assert dismiss.property("iconButton") is True
+    assert dismiss.toolTip(), "dismiss needs a tooltip"
+    assert dismiss.accessibleName() == "Dismiss inspector hint"
+
+
+def test_expanded_history_panel_docks_into_body_not_over_header(tmp_path):
+    """Expanded sidebar is a real docked column, not a 30px sliver at (0,0)."""
+    from PySide6.QtCore import QPoint
+
+    window = next(make_window(tmp_path))
+    window.resize(1440, 900)
+    window.set_presentation(CopilotPresentation.EXPANDED)
+    window.show()
+    qt_app = app()
+    qt_app.processEvents()
+
+    panel = window.history_panel
+    assert panel.parent() is window.copilot_body, "panel docks into the body"
+    assert panel.isVisible()
+    assert panel.height() >= 200, f"panel collapsed to {panel.height()}px"
+    top_left = panel.mapTo(window, QPoint(0, 0))
+    header_bottom = window.header_frame.geometry().bottom()
+    assert top_left.y() >= header_bottom, "panel must not overlap the header"
+    assert top_left.x() <= 20, "panel docks at the left edge"
+
+    # The floating Ctrl+K palette still works in expanded mode...
+    window.toggle_history_palette()
+    qt_app.processEvents()
+    assert panel.parent() is window, "palette floats over the window"
+    window.toggle_history_palette()
+    qt_app.processEvents()
+    assert panel.parent() is window.copilot_body, "docking resumes after dismiss"
+
+    # ...and compact mode goes back to a hidden window child.
+    window.set_presentation(CopilotPresentation.COMPACT)
+    qt_app.processEvents()
+    assert panel.parent() is window
+    assert not panel.isVisible()

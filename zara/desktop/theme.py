@@ -778,6 +778,11 @@ QPushButton#zaraMessageAction {{
     padding: 2px;
 }}
 
+QWidget#zaraReplyActions {{
+    background: transparent;
+    border: none;
+}}
+
 QPushButton#zaraMessageAction:hover {{ background: {colors["panel_lift"]}; }}
 
 QPushButton#zaraMessageAction:pressed {{ background: {colors["panel_deep"]}; }}
@@ -905,6 +910,18 @@ QPushButton {{
 
 QPushButton:hover {{ background: {colors["line"]}; }}
 QPushButton:focus {{ border-color: {colors["primary"]}; }}
+
+QPushButton[iconButton="true"] {{
+    min-height: 0;
+    padding: 4px;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+}}
+
+QPushButton[iconButton="true"]:hover {{ background: {colors["panel_lift"]}; }}
+
+QPushButton[iconButton="true"]:pressed {{ background: {colors["panel_deep"]}; }}
 QPushButton:disabled {{
     color: {colors["text_muted"]};
     background: {colors["panel"]};

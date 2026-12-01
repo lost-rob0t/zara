@@ -26,6 +26,7 @@ _REQUIRED = (
     "regenerate",
     "chevron-down",
     "chevron-up",
+    "close",
     "inspector",
     "new-chat",
     "history",
@@ -108,6 +109,14 @@ def _draw_chevron_up(painter, rect, color):
         p.moveTo(rect.left() + 4, rect.top() + 10),
         p.lineTo(rect.center().x(), rect.top() + 5),
         p.lineTo(rect.right() - 4, rect.top() + 10)))
+
+
+def _draw_close(painter, rect, color):
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 4, rect.top() + 4),
+        p.lineTo(rect.right() - 4, rect.bottom() - 4),
+        p.moveTo(rect.right() - 4, rect.top() + 4),
+        p.lineTo(rect.left() + 4, rect.bottom() - 4)))
 
 
 def _draw_inspector(painter, rect, color):
@@ -226,6 +235,7 @@ _GLYPHS = {
     "chevron-up": _draw_chevron_up,
     "inspector": _draw_inspector,
     "new-chat": _draw_new_chat,
+    "close": _draw_close,
     "history": _draw_history,
     "settings": _draw_settings,
     "rename": _draw_rename,
@@ -321,9 +331,12 @@ def make_icon_button(button, name: str, *, role: str = "text",
     glyph. objectName and all connections are untouched.
     """
     button.setText("")
+    button.setProperty("iconButton", True)
     button.setIcon(icon(name, role, size, theme_key))
     button.setIconSize(QSize(size, size))
     button.setToolTip(button.toolTip() or button.accessibleName() or name)
+    button.style().unpolish(button)
+    button.style().polish(button)
 
 
 class SpinnerIcon(QObject):

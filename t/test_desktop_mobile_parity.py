@@ -198,9 +198,13 @@ def test_adaptive_copilot_uses_mobile_first_header_hierarchy(tmp_path) -> None:
         window.expand_button.click()
         qt_app.processEvents()
         assert not window.history_panel.isHidden()
+        assert window.history_panel.parent() is window, "palette floats"
         window.expand_button.click()
         qt_app.processEvents()
-        assert window.history_panel.isHidden()
+        assert window.history_panel.parent() is window.copilot_body, (
+            "dismiss restores the docked sidebar per its persisted visibility"
+        )
+        assert not window.history_panel.isHidden()
     finally:
         window.prepare_for_quit()
         window.close()

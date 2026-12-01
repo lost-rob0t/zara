@@ -251,12 +251,13 @@ class AttachmentBar(QWidget):
         self._files: list[str] = []
         self._remove_buttons: dict[str, QPushButton] = {}
 
-        self.attach_button = QPushButton("+")
+        self.attach_button = QPushButton()
         self.attach_button.setObjectName("zaraAttachButton")
         self.attach_button.setAccessibleName("Attach files")
         self.attach_button.setToolTip(
             f"Attach up to {MAX_ATTACHMENT_FILES} small text files"
         )
+        make_icon_button(self.attach_button, "new-chat")
         self.attach_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
         self.file_label = QLabel()
@@ -543,12 +544,12 @@ class MessageWidget(QFrame):
         actions_row.addStretch(1)
         actions_row.addWidget(self.copy_button)
         actions_row.addWidget(self.regenerate_button)
-        bubble_layout.addWidget(self.reply_actions)
 
-        layout = QHBoxLayout(self)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
-        layout.setSpacing(0)
+        layout.setSpacing(3)
         layout.addWidget(self.bubble)
+        layout.addWidget(self.reply_actions)
 
         self.set_message(message)
 
@@ -764,6 +765,7 @@ class MessageWidget(QFrame):
         )
         desired = max(body_width, header_width)
         self.bubble.setFixedWidth(max(150, min(maximum, desired)))
+        self.reply_actions.setFixedWidth(self.bubble.width())
 
     @staticmethod
     def _presentation_text(message: MessageRecord) -> tuple[str, str]:
