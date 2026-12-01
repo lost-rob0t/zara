@@ -21,6 +21,10 @@ import re
 import subprocess
 import sys
 
+import yaml
+from yaml.constructor import SafeConstructor
+from yaml.resolver import BaseResolver
+
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
@@ -95,6 +99,38 @@ def test_nightly_workflow_carries_the_heavy_tier() -> None:
         )
     assert "/issues/383/comments" in workflow, (
         "nightly failures must reach the evidence issue"
+    )
+
+
+def test_workflow_yaml_has_no_duplicate_keys() -> None:
+    # Forgejo's workflow parser rejects duplicate mapping keys and fails
+    # the whole workflow with a synthetic job named after the commit
+    # (run 393, 2026-12-01: deep-regression carried two env: blocks).
+    # PyYAML's default loader silently keeps the last duplicate, so parse
+    # strictly and pin the invariant across every workflow.
+    problems = []
+
+    class StrictLoader(yaml.SafeLoader):
+        pass
+
+    def construct_mapping(loader, node, deep=False):
+        seen = set()
+        for key_node, _ in node.value:
+            key = loader.construct_object(key_node, deep=True)
+            if key in seen:
+                problems.append(
+                    f"{node.start_mark.name}: duplicate key {key!r} "
+                    f"near line {key_node.start_mark.line + 1}"
+                )
+            seen.add(key)
+        return SafeConstructor.construct_mapping(loader, node, deep)
+
+    StrictLoader.add_constructor(BaseResolver.DEFAULT_MAPPING_TAG, construct_mapping)
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        yaml.load(path.read_text(encoding="utf-8"), Loader=StrictLoader)
+    assert not problems, (
+        "duplicate YAML keys reject whole workflows on Forgejo:\n"
+        + "\n".join(problems)
     )
 
 

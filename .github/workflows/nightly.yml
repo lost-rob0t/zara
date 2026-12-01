@@ -130,8 +130,6 @@ jobs:
   deep-regression:
     name: deep regression / hash seed ${{ matrix.seed }}
     runs-on: ubuntu-latest
-    env:
-      ARTIFACT_DIR: ${{ github.workspace }}/artifacts
     # The full pytest suite alone costs ~2h30m+ on a cold store; the old
     # 90-minute timeout killed this job before the suite could finish even
     # though the runner's own wall is 3h.
@@ -143,6 +141,7 @@ jobs:
           - "1"
           - "31337"
     env:
+      ARTIFACT_DIR: ${{ github.workspace }}/artifacts
       PYTHONHASHSEED: ${{ matrix.seed }}
       PYTHONASYNCIODEBUG: "1"
       QT_QPA_PLATFORM: offscreen
