@@ -73,6 +73,7 @@ _CATEGORIES = (
     "Appearance",
     "Assistant",
     "Connections",
+    "Plugins",
     "Voice & Speech",
     "Tools & Privacy",
     "Prolog IDE",
@@ -351,6 +352,7 @@ class SettingsWindow(QWidget):
         prolog_query: Callable[[str, int], object] | None = None,
         device_lister: Callable[[ZaraConfig], tuple[dict[str, object], ...]] = default_device_lister,
         device_renamer: Callable[[ZaraConfig, str, str], object] = default_device_renamer,
+        catalog_provider: Callable[[], object] | None = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -370,6 +372,8 @@ class SettingsWindow(QWidget):
         self.prolog_query = prolog_query
         self._device_lister = device_lister
         self._device_renamer = device_renamer
+        self._catalog_provider = catalog_provider
+        self._plugin_entry_labels: list[QLabel] = []
         self._prolog_query_generation = 0
         self._console = QueryConsoleController(prolog_query, self)
         self._console.query_finished.connect(self._finish_prolog_query)
@@ -398,6 +402,7 @@ class SettingsWindow(QWidget):
         self.stack.addWidget(self._appearance_page())
         self.stack.addWidget(self._assistant_page())
         self.stack.addWidget(self._connections_page())
+        self.stack.addWidget(self._plugins_page())
         self.stack.addWidget(self._voice_page())
         self.stack.addWidget(self._tools_page())
         self.stack.addWidget(self._prolog_page())
@@ -787,6 +792,71 @@ class SettingsWindow(QWidget):
         self.feedback_label.setText(
             f"Desktop paired with {endpoint}. Restart Zara to use the authenticated server."
         )
+
+    def _plugins_page(self) -> QWidget:
+        page, form = self._page(
+            "Plugins",
+            "Installed and discovered plugins with health, capabilities, and configuration entry points.",
+        )
+        self._plugins_status_label = QLabel("Plugin runtime state is unavailable.")
+        self._plugins_status_label.setObjectName("zaraSettingsHint")
+        self._plugins_status_label.setWordWrap(True)
+        form.addRow("Runtime state", self._plugins_status_label)
+
+        refresh_button = QPushButton("Refresh plugin state")
+        refresh_button.setObjectName("zaraSecondaryAction")
+        refresh_button.clicked.connect(self.refresh_plugins_page)
+        form.addRow("", refresh_button)
+
+        self._plugins_entries_host = QWidget()
+        self._plugins_entries_layout = QVBoxLayout(self._plugins_entries_host)
+        self._plugins_entries_layout.setContentsMargins(0, 0, 0, 0)
+        self._plugins_entries_layout.setSpacing(8)
+        form.addRow("Installed plugins", self._plugins_entries_host)
+        self.refresh_plugins_page()
+        return page
+
+    def refresh_plugins_page(self) -> None:
+        for label in self._plugin_entry_labels:
+            self._plugins_entries_layout.removeWidget(label)
+            label.deleteLater()
+        self._plugin_entry_labels = []
+
+        if self._catalog_provider is None:
+            self._plugins_status_label.setText(
+                "Plugin runtime state is unavailable: this window has no runtime catalog provider."
+            )
+            return
+        try:
+            catalog = self._catalog_provider()
+        except Exception as error:
+            self._plugins_status_label.setText(
+                f"Plugin runtime state is unavailable: {type(error).__name__}"
+            )
+            return
+
+        entries = list(getattr(catalog, "entries", ()))
+        truncated = bool(getattr(catalog, "truncated", False))
+        summary = f"{len(entries)} plugin(s) discovered"
+        if truncated:
+            summary += " (catalog truncated)"
+        self._plugins_status_label.setText(summary)
+
+        for entry in entries:
+            lines = [
+                f"<b>{entry.name}</b> {entry.version} ({entry.source})",
+                f"health: {entry.health.value} · enabled: {'yes' if entry.enabled else 'no'}",
+                f"capabilities: {', '.join(entry.capabilities) or 'none'}",
+                f"composable capabilities: {', '.join(entry.composable_capabilities) or 'none'}",
+                f"configure: {entry.config_key} in config.toml",
+            ]
+            if entry.diagnostic:
+                lines.append(f"diagnostic: {entry.diagnostic}")
+            label = QLabel("<br/>".join(lines))
+            label.setWordWrap(True)
+            label.setTextFormat(Qt.TextFormat.RichText)
+            self._plugins_entries_layout.addWidget(label)
+            self._plugin_entry_labels.append(label)
 
     def _voice_page(self) -> QWidget:
         page, form = self._page("Voice & Speech", "Wake sensitivity, speech recognition, and voice output.")

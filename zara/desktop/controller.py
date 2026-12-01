@@ -64,6 +64,7 @@ class DesktopController(QObject):
             lambda: SettingsWindow(
                 get_config(),
                 prolog_query=self.prolog_query,
+                catalog_provider=self._plugin_catalog_provider,
             )
         )
 
@@ -130,6 +131,10 @@ class DesktopController(QObject):
         except Exception:
             return None
         return ManagedFactStore(config.config_dir / "config.pl")
+
+    def _plugin_catalog_provider(self):
+        """Canonical plugin catalog for the settings Plugins page (issue #655)."""
+        return self.bridge.host.plugin_catalog()
 
     @property
     def quitting(self) -> bool:

@@ -64,6 +64,7 @@ def test_settings_has_complete_navigation_and_many_real_controls(tmp_path):
             "Appearance",
             "Assistant",
             "Connections",
+            "Plugins",
             "Voice & Speech",
             "Tools & Privacy",
             "Prolog IDE",

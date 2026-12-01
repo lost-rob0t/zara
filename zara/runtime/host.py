@@ -760,7 +760,9 @@ class RuntimeHost:
             thread_id=self.thread_id,
         )
 
-    def _plugin_catalog_receipt(self, command) -> CommandReceipt:
+    def plugin_catalog(self, health=None) -> "object":
+        """Project the canonical plugin catalog for UI surfaces (read-only)."""
+
         from zara.plugins.catalog import (
             HEALTH_BY_STATE,
             PluginCatalogHealth,
@@ -768,18 +770,20 @@ class RuntimeHost:
         )
 
         diagnostics = self.plugin_diagnostics()
-        if command.health is not None:
-            wanted = PluginCatalogHealth(command.health)
+        if health is not None:
+            wanted = PluginCatalogHealth(health)
             diagnostics = tuple(
                 item
                 for item in diagnostics
                 if HEALTH_BY_STATE.get(item.state) is wanted
             )
-        configuration_provider = self._plugin_configuration_provider()
-        catalog = build_plugin_catalog(
+        return build_plugin_catalog(
             diagnostics,
-            configuration_provider=configuration_provider,
+            configuration_provider=self._plugin_configuration_provider(),
         )
+
+    def _plugin_catalog_receipt(self, command) -> CommandReceipt:
+        catalog = self.plugin_catalog(command.health)
         return PluginCatalogReceipt(
             request_id=command.request_id,
             detail=f"{len(catalog.entries)} plugins",
