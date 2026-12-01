@@ -113,7 +113,9 @@ def test_agent_mode_is_not_loaded_without_explicit_enable(tmp_path):
     try:
         host.start().result(timeout=5)
         assert backend.tools == []
-        assert host.plugin_diagnostics() == ()
+        assert all(
+            item.state is PluginState.DISABLED for item in host.plugin_diagnostics()
+        )
     finally:
         stop_host(host)
 
@@ -149,8 +151,9 @@ def test_agent_mode_registers_tools_when_enabled_and_runs_scheduled_turn(
             "set_random_questions",
             "agent_mode_status",
         }
-        diagnostic = host.plugin_diagnostics()[0]
-        assert diagnostic.name == "agent-mode"
+        diagnostic = {
+            item.name: item for item in host.plugin_diagnostics()
+        }["agent-mode"]
         assert diagnostic.state is PluginState.RUNNING
 
         schedule = next(tool for tool in backend.tools if tool.name == "schedule_recurring_task")

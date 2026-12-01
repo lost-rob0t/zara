@@ -44,6 +44,7 @@ class PluginState(str, enum.Enum):
     STOPPED = "stopped"
     FAILED = "failed"
     INCOMPATIBLE = "incompatible"
+    DISABLED = "disabled"
 
 
 @dataclass(frozen=True)
@@ -53,6 +54,8 @@ class PluginDiagnostic:
     plugin_type: str
     state: PluginState
     error: str = ""
+    tools: tuple[str, ...] = ()
+    source: str = "user"
 
 
 @dataclass
@@ -68,6 +71,7 @@ class _PluginRecord:
     tool_names: tuple[str, ...] = ()
     generation: int = 0
     active_invocations: int = 0
+    source: str = "user"
 
 
 @dataclass
@@ -150,10 +154,15 @@ class PluginManager:
                     plugin_type=record.metadata.plugin_type,
                     state=record.state,
                     error=record.error,
+                    tools=record.tool_names,
+                    source=record.source,
                 )
                 for record in self._records
             ]
             return tuple(self._diagnostics + service_diagnostics)
+
+    def _source_for(self, file_path: Path) -> str:
+        return "builtin" if file_path.parent == self._paths[0] else "user"
 
     def discover(self) -> None:
         with self._lock:
@@ -204,6 +213,15 @@ class PluginManager:
                 if not isinstance(enabled, bool):
                     raise TypeError("plugin enabled setting must be a boolean")
                 if not enabled:
+                    self._append_diagnostic(
+                        PluginDiagnostic(
+                            name=metadata.name,
+                            version=metadata.version,
+                            plugin_type="service",
+                            state=PluginState.DISABLED,
+                            source=self._source_for(file_path),
+                        )
+                    )
                     continue
 
                 if metadata.name in names:
@@ -213,6 +231,7 @@ class PluginManager:
                     path=file_path,
                     metadata=metadata,
                     instance=instance,
+                    source=self._source_for(file_path),
                 )
                 if metadata.api_version != PLUGIN_API_VERSION:
                     record.state = PluginState.INCOMPATIBLE
