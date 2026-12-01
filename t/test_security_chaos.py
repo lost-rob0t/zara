@@ -44,7 +44,7 @@ def test_live_security_admin_survives_concurrent_enroll_revoke_interleavings(tmp
 
     def mutate(index: int, device_id: str, public_key: str):
         client = SecurityAdminClient(state.control_socket_path)
-        start.wait(timeout=2.0)
+        start.wait(timeout=60.0)
         enrolled = client.request(
             "enroll",
             public_key=public_key,

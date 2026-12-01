@@ -155,14 +155,17 @@ jobs:
 
     steps:
       - name: Check out repository
+        id: checkout
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install Nix
+        id: nix_install
         uses: https://github.com/cachix/install-nix-action@v31
 
       - name: Run full Python suite under adversarial runtime settings
+        id: suite
         run: |
           set -o pipefail
           nix develop -c python -m pytest -q -o faulthandler_timeout=15 t/ 2>&1 | tee "$ARTIFACT_DIR/deep-regression.log"
@@ -179,6 +182,12 @@ jobs:
           {
             echo "deep-regression (hash seed $SEED) failed at head ${GITHUB_SHA} (run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT})"
             echo
+            echo "Step outcomes (identifies pre-suite failures):"
+            echo '```'
+            echo "checkout: ${{ steps.checkout.outcome }}"
+            echo "nix_install: ${{ steps.nix_install.outcome }}"
+            echo "suite: ${{ steps.suite.outcome }}"
+            echo '```'
             echo "Failure/error lines:"
             echo '```'
             grep -nE "FAILED|ERROR|Error:|Traceback|assert" "$ARTIFACT_DIR/deep-regression.log" 2>/dev/null | tail -20 || true

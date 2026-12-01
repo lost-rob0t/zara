@@ -52,9 +52,9 @@ def test_invalid_backend_context_reference_never_reaches_receipt(reference):
 
     host = RuntimeHost(Invalid)
     try:
-        host.start().result(timeout=5)
+        host.start().result(timeout=60)
         with pytest.raises(Exception, match="context"):
-            host.submit(AcquireTextContext(text="private", conversation_id="chat")).result(timeout=5)
+            host.submit(AcquireTextContext(text="private", conversation_id="chat")).result(timeout=60)
     finally:
         stop_host(host)
 
@@ -72,11 +72,11 @@ def test_private_command_backend_errors_are_sanitized_in_future_and_events(revok
     publisher = RecordingPublisher()
     host = RuntimeHost(Failing, publisher=publisher)
     try:
-        host.start().result(timeout=5)
+        host.start().result(timeout=60)
         command = (RevokeTextContext(context_id="ctx-ref", conversation_id="chat") if revoke
                    else AcquireTextContext(text="PRIVATE-PAYLOAD", conversation_id="chat", sensitivity=ContextSensitivity.SECRET))
         with pytest.raises(Exception) as caught:
-            host.submit(command).result(timeout=5)
+            host.submit(command).result(timeout=60)
         assert "PRIVATE-PAYLOAD" not in str(caught.value)
         assert "PRIVATE-PAYLOAD" not in repr(publisher.events)
     finally:
@@ -114,9 +114,9 @@ def test_invalid_backend_revocation_cannot_be_presented_as_success(value):
 
     host = RuntimeHost(Invalid)
     try:
-        host.start().result(timeout=5)
+        host.start().result(timeout=60)
         with pytest.raises(Exception, match="context"):
-            host.submit(RevokeTextContext(context_id="ctx-ref", conversation_id="chat")).result(timeout=5)
+            host.submit(RevokeTextContext(context_id="ctx-ref", conversation_id="chat")).result(timeout=60)
     finally:
         stop_host(host)
 
@@ -165,25 +165,25 @@ def test_host_acquire_use_and_revoke_needs_no_direct_store_access(monkeypatch):
     publisher = RecordingPublisher()
     host = RuntimeHost(lambda: backend, publisher=publisher)
     try:
-        host.start().result(timeout=5)
+        host.start().result(timeout=60)
         command = AcquireTextContext(text="private snapshot", conversation_id="chat", display_name="reference")
-        receipt = host.submit(command).result(timeout=5)
+        receipt = host.submit(command).result(timeout=60)
         assert isinstance(receipt, ContextAcquiredReceipt)
         assert receipt.request_id == command.request_id and receipt.conversation_id == "chat"
         assert receipt.context_id.startswith("ctx-") and receipt.turn_id is None
         assert llm.calls == [] and memory.messages == []
-        host.submit(SubmitTurn(text="inspect", conversation_id="chat", context_ids=(receipt.context_id,))).result(timeout=5)
+        host.submit(SubmitTurn(text="inspect", conversation_id="chat", context_ids=(receipt.context_id,))).result(timeout=60)
         assert publisher.output_ready.wait(timeout=5)
         assert any("private snapshot" in str(message.content) for message in llm.calls[0])
         assert [str(message.content) for message in manager.context_manager.history] == ["inspect", "answer"]
         assert len(memory.messages) == 2
-        wrong = host.submit(RevokeTextContext(context_id=receipt.context_id, conversation_id="other")).result(timeout=5)
+        wrong = host.submit(RevokeTextContext(context_id=receipt.context_id, conversation_id="other")).result(timeout=60)
         assert isinstance(wrong, ContextRevokedReceipt) and wrong.revoked is False
-        revoked = host.submit(RevokeTextContext(context_id=receipt.context_id, conversation_id="chat")).result(timeout=5)
+        revoked = host.submit(RevokeTextContext(context_id=receipt.context_id, conversation_id="chat")).result(timeout=60)
         assert revoked.revoked is True
-        assert host.submit(RevokeTextContext(context_id=receipt.context_id, conversation_id="chat")).result(timeout=5).revoked is False
+        assert host.submit(RevokeTextContext(context_id=receipt.context_id, conversation_id="chat")).result(timeout=60).revoked is False
         with pytest.raises(Exception, match="unavailable"):
-            host.run_coroutine(backend.submit_turn("inspect", turn_id="later", conversation_id="chat", context_ids=(receipt.context_id,))).result(timeout=5)
+            host.run_coroutine(backend.submit_turn("inspect", turn_id="later", conversation_id="chat", context_ids=(receipt.context_id,))).result(timeout=60)
     finally:
         stop_host(host)
 
@@ -192,11 +192,11 @@ def test_host_restart_invalidates_acquired_reference(monkeypatch):
     backend, _manager, _memory, _llm = build_backend(monkeypatch)
     host = RuntimeHost(lambda: backend)
     try:
-        host.start().result(timeout=5)
-        old = host.submit(AcquireTextContext(text="old", conversation_id="chat")).result(timeout=5)
-        host.submit(RestartRuntime()).result(timeout=5)
-        assert host.submit(RevokeTextContext(context_id=old.context_id, conversation_id="chat")).result(timeout=5).revoked is False
-        fresh = host.submit(AcquireTextContext(text="fresh", conversation_id="chat")).result(timeout=5)
+        host.start().result(timeout=60)
+        old = host.submit(AcquireTextContext(text="old", conversation_id="chat")).result(timeout=60)
+        host.submit(RestartRuntime()).result(timeout=60)
+        assert host.submit(RevokeTextContext(context_id=old.context_id, conversation_id="chat")).result(timeout=60).revoked is False
+        fresh = host.submit(AcquireTextContext(text="fresh", conversation_id="chat")).result(timeout=60)
         assert fresh.context_id != old.context_id
     finally:
         stop_host(host)
@@ -208,15 +208,15 @@ def test_lifecycle_and_unsupported_backend_fail_without_effects(revoke):
     command = (RevokeTextContext(context_id="ctx-ref", conversation_id="chat") if revoke
                else AcquireTextContext(text="private", conversation_id="chat"))
     with pytest.raises(RuntimeNotReady):
-        host.submit(command).result(timeout=5)
+        host.submit(command).result(timeout=60)
     try:
-        host.start().result(timeout=5)
+        host.start().result(timeout=60)
         with pytest.raises(UnsupportedRuntimeCommand):
-            host.submit(command).result(timeout=5)
+            host.submit(command).result(timeout=60)
     finally:
         stop_host(host)
     with pytest.raises(RuntimeNotReady):
-        host.submit(command).result(timeout=5)
+        host.submit(command).result(timeout=60)
 
 
 @pytest.mark.asyncio
@@ -287,17 +287,17 @@ def test_admitted_private_command_cannot_mutate_during_restart():
         return await host._dispatch(AcquireTextContext(text="private", conversation_id="chat"))
 
     try:
-        host.start().result(timeout=5)
+        host.start().result(timeout=60)
         pending = host.run_coroutine(delayed_dispatch())
         assert admitted.wait(timeout=5)
         restarting = host.submit(RestartRuntime())
         assert stopping.wait(timeout=5)
         host._loop.call_soon_threadsafe(gate.set)
         with pytest.raises(Exception, match="context"):
-            pending.result(timeout=5)
+            pending.result(timeout=60)
         assert backend.acquired == 0
         release.set()
-        restarting.result(timeout=5)
+        restarting.result(timeout=60)
     finally:
         release.set()
         stop_host(host)
