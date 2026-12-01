@@ -40,7 +40,13 @@ from zara.protocol import (
     decode_message,
     encode_message,
 )
-from zara.protocol_runtime import RuntimeCodecError, command_from_message, runtime_event_to_message
+from zara.protocol_runtime import (
+    RuntimeCodecError,
+    command_from_message,
+    plugin_catalog_body,
+    plugin_catalog_entries_from_wire,
+    runtime_event_to_message,
+)
 from zara.runtime import bridge, events
 from zara.runtime.commands import (
     AcquireTextContext,
@@ -49,8 +55,10 @@ from zara.runtime.commands import (
     CommandReceipt,
     ContextAcquiredReceipt,
     ContextRevokedReceipt,
+    PluginCatalogReceipt,
     PrologQueryReceipt,
     RejectTool,
+    RequestPluginCatalog,
     RevokeTextContext,
     RuntimeCommand,
     RunPrologQuery,
@@ -895,6 +903,7 @@ class ZaraZmqGateway:
             "tool.approve",
             "tool.reject",
             "prolog.query",
+            "plugin.catalog",
             "context.text.acquire",
             "context.text.revoke",
         }:
@@ -1401,6 +1410,7 @@ class ZaraZmqGateway:
                     "tool.approve": "tool.approve.accepted",
                     "tool.reject": "tool.reject.accepted",
                     "prolog.query": "prolog.query.completed",
+                    "plugin.catalog": "plugin.catalog.completed",
                     "context.text.acquire": "context.text.acquired",
                     "context.text.revoke": "context.text.revoked",
                 }
@@ -1415,6 +1425,8 @@ class ZaraZmqGateway:
                     response_body = {"context_id": receipt.context_id, "revoked": receipt.revoked}
                 if isinstance(receipt, PrologQueryReceipt):
                     response_body = {"solutions": list(receipt.solutions)}
+                if isinstance(receipt, PluginCatalogReceipt):
+                    response_body = plugin_catalog_body(receipt)
                 response = ProtocolMessage(
                     type=response_types[message.type],
                     id=_message_id(),
@@ -2223,6 +2235,7 @@ class ZmqZaraClient(ZaraClient):
                 "tool.approve.accepted",
                 "tool.reject.accepted",
                 "prolog.query.completed",
+                "plugin.catalog.completed",
                 "context.text.acquired",
                 "context.text.revoked",
             }:
@@ -2251,6 +2264,21 @@ class ZmqZaraClient(ZaraClient):
                             PrologQueryReceipt(
                                 request_id=message.reply_to or "",
                                 solutions=tuple(solutions),
+                            )
+                        )
+                elif message.type == "plugin.catalog.completed":
+                    try:
+                        entries = plugin_catalog_entries_from_wire(message.body or {})
+                    except (RuntimeCodecError, KeyError, TypeError, ValueError) as error:
+                        pending.future.set_exception(
+                            ProtocolValidationError(f"invalid plugin catalog response: {error}")
+                        )
+                    else:
+                        pending.future.set_result(
+                            PluginCatalogReceipt(
+                                request_id=message.reply_to or "",
+                                entries=entries,
+                                truncated=bool((message.body or {}).get("truncated", False)),
                             )
                         )
                 else:
@@ -2596,6 +2624,18 @@ class ZmqZaraClient(ZaraClient):
                     "goal": command.goal,
                     "max_solutions": command.max_solutions,
                 },
+            )
+        elif isinstance(command, RequestPluginCatalog):
+            body = {}
+            if command.health is not None:
+                body["health"] = command.health.value
+            message = ProtocolMessage(
+                type="plugin.catalog",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body=body,
             )
         else:
             raise TypeError(

@@ -155,6 +155,13 @@ class RunPrologQuery(RuntimeCommand):
             raise ValueError("max_solutions must be between 1 and 100")
 
 
+@dataclass(frozen=True, kw_only=True)
+class RequestPluginCatalog(RuntimeCommand):
+    """Read-only projection request; never loads, enables, or authorizes."""
+
+    health: Optional[Any] = None
+
+
 @dataclass(frozen=True)
 class CommandReceipt:
     """Immediate acknowledgement that a runtime command was accepted."""
@@ -167,6 +174,12 @@ class CommandReceipt:
 @dataclass(frozen=True)
 class PrologQueryReceipt(CommandReceipt):
     solutions: tuple[dict[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class PluginCatalogReceipt(CommandReceipt):
+    entries: tuple[Any, ...] = ()
+    truncated: bool = False
 
 
 @dataclass(frozen=True)

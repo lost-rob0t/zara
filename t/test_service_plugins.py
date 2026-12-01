@@ -145,9 +145,11 @@ def test_external_service_plugin_lifecycle_tools_events_config_and_diagnostics(t
         assert isinstance(module.SUBSCRIPTION.get(timeout=1).event, events.RuntimeStarted)
 
         diagnostics = host.plugin_diagnostics()
-        assert [(item.name, item.version, item.plugin_type, item.state) for item in diagnostics] == [
-            ("test-service", "1.2.3", "service", PluginState.RUNNING)
-        ]
+        assert [
+            (item.name, item.version, item.plugin_type, item.state)
+            for item in diagnostics
+            if item.name == "test-service"
+        ] == [("test-service", "1.2.3", "service", PluginState.RUNNING)]
     finally:
         stop_host(host)
 
@@ -155,7 +157,8 @@ def test_external_service_plugin_lifecycle_tools_events_config_and_diagnostics(t
     assert module.STOP_COUNT == 1
     assert module.SUBSCRIPTION.closed is True
     assert backend.tools == []
-    assert host.plugin_diagnostics()[0].state is PluginState.STOPPED
+    stopped = {item.name: item for item in host.plugin_diagnostics()}
+    assert stopped["test-service"].state is PluginState.STOPPED
 
 
 def test_service_worker_dispatches_on_runtime_thread_and_is_cleaned_up(tmp_path):
@@ -263,7 +266,7 @@ def test_service_lifecycle_failures_are_contained(
 
     assert module.START_COUNT == 1
     assert module.STOP_COUNT == 1
-    diagnostic = host.plugin_diagnostics()[0]
+    diagnostic = {item.name: item for item in host.plugin_diagnostics()}["test-service"]
     assert diagnostic.state is PluginState.FAILED
     assert error_text in diagnostic.error
     assert any(
@@ -294,15 +297,16 @@ WORKER = runtime.start_worker("broken", worker)
         host.start().result(timeout=5)
         deadline = time.monotonic() + 2
         while time.monotonic() < deadline:
-            diagnostics = host.plugin_diagnostics()
-            if diagnostics and diagnostics[0].state is PluginState.FAILED:
+            diagnostics = {item.name: item for item in host.plugin_diagnostics()}
+            if diagnostics.get("test-service") is not None and diagnostics["test-service"].state is PluginState.FAILED:
                 break
             time.sleep(0.01)
 
+        diagnostics = {item.name: item for item in host.plugin_diagnostics()}
         assert host.state is RuntimeHostState.RUNNING
         assert host.is_alive is True
-        assert host.plugin_diagnostics()[0].state is PluginState.FAILED
-        assert "worker boom" in host.plugin_diagnostics()[0].error
+        assert diagnostics["test-service"].state is PluginState.FAILED
+        assert "worker boom" in diagnostics["test-service"].error
     finally:
         stop_host(host)
 
@@ -319,7 +323,7 @@ def test_incompatible_service_plugin_is_not_started(tmp_path):
     try:
         host.start().result(timeout=5)
         module = load_plugin_module(plugin_path)
-        diagnostic = host.plugin_diagnostics()[0]
+        diagnostic = {item.name: item for item in host.plugin_diagnostics()}["test-service"]
 
         assert module.CREATE_COUNT == 1
         assert module.START_COUNT == 0

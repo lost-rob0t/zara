@@ -35,8 +35,10 @@ from .commands import (
     ContextAcquiredReceipt,
     ContextRevokedReceipt,
     MuteSpeech,
+    PluginCatalogReceipt,
     PrologQueryReceipt,
     RejectTool,
+    RequestPluginCatalog,
     RevokeTextContext,
     RestartRuntime,
     RuntimeCommand,
@@ -758,6 +760,45 @@ class RuntimeHost:
             thread_id=self.thread_id,
         )
 
+    def plugin_catalog(self, health=None) -> "object":
+        """Project the canonical plugin catalog for UI surfaces (read-only)."""
+
+        from zara.plugins.catalog import (
+            HEALTH_BY_STATE,
+            PluginCatalogHealth,
+            build_plugin_catalog,
+        )
+
+        diagnostics = self.plugin_diagnostics()
+        if health is not None:
+            wanted = PluginCatalogHealth(health)
+            diagnostics = tuple(
+                item
+                for item in diagnostics
+                if HEALTH_BY_STATE.get(item.state) is wanted
+            )
+        return build_plugin_catalog(
+            diagnostics,
+            configuration_provider=self._plugin_configuration_provider(),
+        )
+
+    def _plugin_catalog_receipt(self, command) -> CommandReceipt:
+        catalog = self.plugin_catalog(command.health)
+        return PluginCatalogReceipt(
+            request_id=command.request_id,
+            detail=f"{len(catalog.entries)} plugins",
+            entries=catalog.entries,
+            truncated=catalog.truncated,
+        )
+
+    def _plugin_configuration_provider(self):
+        config = self._config
+        if config is None:
+            from zara.config import get_config
+
+            config = get_config()
+        return config.get_plugin_config
+
     async def _complete_startup_shutdown_requests(
         self,
         requests: list[tuple[ShutdownRuntime, concurrent.futures.Future]],
@@ -853,6 +894,8 @@ class RuntimeHost:
                     detail=f"{len(solutions)} solutions",
                     solutions=solutions,
                 )
+            if isinstance(command, RequestPluginCatalog):
+                return self._plugin_catalog_receipt(command)
             if isinstance(command, RestartRuntime):
                 return await self._restart(command)
             if isinstance(command, ShutdownRuntime):

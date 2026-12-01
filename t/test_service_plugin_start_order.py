@@ -87,6 +87,10 @@ def manager_for(tmp_path, registry, published, *, mode=None):
     )
 
 
+def manager_diagnostic(manager, name="configured-service"):
+    return {item.name: item for item in manager.diagnostics()}[name]
+
+
 @pytest.mark.asyncio
 async def test_tools_use_completed_start_configuration_then_are_removed_on_stop(tmp_path):
     module = configured_plugin(tmp_path / "configured.py")
@@ -98,7 +102,7 @@ async def test_tools_use_completed_start_configuration_then_are_removed_on_stop(
         assert module.ORDER == ["start", "tools"]
         assert registry.list_tools() == ["configured_echo"]
         assert registry.get_tool("configured_echo").invoke({"value": "ready"}) == "ready"
-        assert manager.diagnostics()[0].state is PluginState.RUNNING
+        assert manager_diagnostic(manager).state is PluginState.RUNNING
         assert published == []
     finally:
         await manager.stop()
@@ -118,7 +122,7 @@ async def test_tools_failure_rolls_back_started_plugin_and_owned_resources(tmp_p
     assert module.ORDER == ["start", "tools", "stop"]
     assert registry.list_tools() == []
     assert module.SUBSCRIPTION.closed
-    assert manager.diagnostics()[0].state is PluginState.FAILED
+    assert manager_diagnostic(manager).state is PluginState.FAILED
     assert len(published) == 1
     await manager.stop()
     assert module.ORDER.count("stop") == 1
@@ -137,7 +141,7 @@ async def test_duplicate_registration_preserves_existing_tool_and_stops_new_plug
     assert registry.list_tools() == ["configured_echo"]
     assert registry.get_tool("configured_echo").description == "Existing owner"
     assert module.SUBSCRIPTION.closed
-    assert manager.diagnostics()[0].state is PluginState.FAILED
+    assert manager_diagnostic(manager).state is PluginState.FAILED
     assert len(published) == 1
     await manager.stop()
     assert registry.list_tools() == ["configured_echo"]
@@ -154,7 +158,7 @@ async def test_unsuccessful_start_never_constructs_or_registers_tools(tmp_path, 
     assert registry.list_tools() == []
     assert module.SUBSCRIPTION.closed
     expected = PluginState.UNAVAILABLE if mode == "unavailable" else PluginState.FAILED
-    assert manager.diagnostics()[0].state is expected
+    assert manager_diagnostic(manager).state is expected
     await manager.stop()
     assert module.ORDER == ["start", "stop"]
 

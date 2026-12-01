@@ -204,6 +204,58 @@ class ZaraTextClientActor(
         }
     }
 
+    /**
+     * Request the canonical plugin catalog from the remote runtime (issue #655).
+     * Read-only projection: the wire reply carries no configuration values.
+     */
+    override fun pluginCatalog(
+        generation: Long,
+        sessionId: String,
+    ): CompletableFuture<ai.zara.app.plugins.PluginCatalogState> = submit {
+        val current = session
+            ?: throw StaleTextSessionException("text client is not connected")
+        if (current.generation != generation || current.sessionId != sessionId) {
+            throw StaleTextSessionException("text request belongs to a stale session")
+        }
+        val active = dealer ?: throw StaleTextSessionException("text dealer is unavailable")
+        val requestId = nextRequestId()
+        active.send(
+            ZaraTextCodec.encodePluginCatalog(requestId, current.sessionId, nextTimestamp())
+        )
+        while (true) {
+            when (val reply = receiveMessage(active)) {
+                is TextServerMessage.PluginCatalogCompleted -> {
+                    if (reply.replyTo != requestId) {
+                        throw ZaraWireException("plugin catalog reply correlation mismatch")
+                    }
+                    verifySession(reply.sessionId, current.sessionId)
+                    return@submit ai.zara.app.plugins.PluginCatalogState(
+                        origin = ai.zara.app.plugins.PluginCatalogOrigin.REMOTE,
+                        entries = reply.entries,
+                        truncated = reply.truncated,
+                        error = null,
+                    )
+                }
+                is TextServerMessage.ProtocolError -> {
+                    if (reply.replyTo != null && reply.replyTo != requestId) continue
+                    throw ZaraWireException(
+                        "plugin catalog request failed: ${reply.code}",
+                        code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_SERVER_ERROR,
+                        serverCode = reply.code,
+                        retryable = reply.retryable,
+                    )
+                }
+                is TextServerMessage.RuntimeStopped -> throw ZaraWireException(
+                    "server runtime stopped during plugin catalog request: ${reply.reason}",
+                    code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_RUNTIME_STOPPED,
+                    retryable = true,
+                )
+                else -> Unit
+            }
+        }
+        throw StaleTextSessionException("text session closed during plugin catalog request")
+    }
+
     private fun submitTextInternal(
         generation: Long,
         sessionId: String,
@@ -374,6 +426,11 @@ class ZaraTextClientActor(
                             retryable = true,
                         )
                     }
+                    is TextServerMessage.PluginCatalogCompleted ->
+                        throw ZaraWireException(
+                            "unexpected response during assistant turn",
+                            code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
+                        )
                     is TextServerMessage.HelloOk, is TextServerMessage.TurnAccepted ->
                         throw ZaraWireException(
                             "unexpected response during assistant turn",
@@ -615,6 +672,7 @@ class ZaraTextClientActor(
             is TextServerMessage.TurnCompleted,
             is TextServerMessage.AssistantResponse,
             is TextServerMessage.ToolEvent,
+            is TextServerMessage.PluginCatalogCompleted,
             -> return null
         }
     }

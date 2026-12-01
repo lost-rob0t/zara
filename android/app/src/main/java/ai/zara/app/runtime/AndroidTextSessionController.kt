@@ -18,6 +18,16 @@ interface TextSessionClient : AutoCloseable {
 
     fun setTurnStreamListener(listener: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)?) {}
 
+    /**
+     * Request the canonical plugin catalog (issue #655). Default: unsupported,
+     * so existing session fakes stay valid without a second loader surface.
+     */
+    fun pluginCatalog(
+        generation: Long,
+        sessionId: String,
+    ): CompletableFuture<ai.zara.app.plugins.PluginCatalogState> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("plugin catalog is not supported"))
+
     fun disconnect(): CompletableFuture<Unit>
 
     override fun close()
@@ -107,6 +117,22 @@ class AndroidTextSessionController(
      */
     fun submitText(text: String, conversationId: String?): CompletableFuture<TextTurnResult> =
         submitTextInternal(text, conversationId, adoptConversation = false)
+
+    /**
+     * Project the connected runtime's plugin catalog (issue #655). Requires a
+     * connected remote session; there is no Android-local plugin loader.
+     */
+    fun pluginCatalog(): CompletableFuture<ai.zara.app.plugins.PluginCatalogState> {
+        val request = synchronized(lock) {
+            check(!closed) { "Android text session controller is closed" }
+            val connected = runtimeState.server as? ServerConnection.Connected
+                ?: throw IllegalStateException("Android text client is not connected")
+            val sessionId = runtimeState.sessionId
+                ?: throw IllegalStateException("connected state requires a session id")
+            connected.generation to sessionId
+        }
+        return client.pluginCatalog(request.first, request.second)
+    }
 
     private fun submitTextInternal(
         text: String,
