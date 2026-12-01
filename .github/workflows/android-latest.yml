@@ -21,6 +21,12 @@ jobs:
     timeout-minutes: 60
     env:
       ARTIFACT_DIR: ${{ github.workspace }}/artifacts
+      # The shared runner kills unbounded gradle daemons mid-build
+      # ("daemon disappeared unexpectedly", runs 388/394/397/400). The
+      # proven cap is org-android-ui's: a 1536m heap keeps every module
+      # build inside the container's memory even while nix cold-copies
+      # store paths in the same job.
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx1536m -Dorg.gradle.workers.max=2
 
     steps:
       - name: Check out exact master SHA

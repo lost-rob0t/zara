@@ -128,6 +128,17 @@ def test_android_latest_reports_build_failures_to_issue_383():
     assert "/api/v1/repos/${GITHUB_REPOSITORY}/issues/383/comments" in build_job
 
 
+def test_android_latest_caps_gradle_memory_like_the_proven_gate():
+    # Four consecutive android-latest builds lost their gradle daemons
+    # ("disappeared unexpectedly", runs 388/394/397/400 on 2026-12-01)
+    # while org-android-ui passed repeatedly with a bounded heap. The
+    # rolling-channel build must carry the same proven cap.
+    workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
+    build_job = workflow.split("\n  build-android-latest:", 1)[1].split("\n  publish-android-latest:", 1)[0]
+    assert "-Xmx1536m" in build_job
+    assert "org.gradle.workers.max" in build_job
+
+
 def test_android_latest_verifies_code_editor_stable_signer_before_publish():
     workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
 
