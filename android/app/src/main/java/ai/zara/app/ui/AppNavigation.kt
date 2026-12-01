@@ -26,6 +26,18 @@ enum class AppRoute(val menu: AppMenu, val label: String) {
 
 fun routesFor(menu: AppMenu): List<AppRoute> = AppRoute.entries.filter { it.menu == menu }
 
+/**
+ * Routes shown as tab bar entries. The chat screen keeps a single menu:
+ * voice mode is entered through the composer's voice button, which navigates
+ * to the [AppRoute.Voice] route. Settings follows the Android settings
+ * pattern (grouped overview, no tabs); Workspace exposes its tab set.
+ */
+fun tabRoutesFor(menu: AppMenu): List<AppRoute> = when (menu) {
+    AppMenu.Chat -> routesFor(menu).filterNot { it == AppRoute.Voice }
+    AppMenu.Workspace -> routesFor(menu)
+    AppMenu.Settings -> emptyList()
+}
+
 fun usesNavigationRail(availableWidthDp: Float): Boolean =
     availableWidthDp.isFinite() && availableWidthDp >= 600f
 

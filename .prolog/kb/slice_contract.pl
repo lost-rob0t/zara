@@ -20,6 +20,9 @@
 :- dynamic(milestone_done/1).
 :- dynamic(done/3).
 :- dynamic(superseded_task/2).
+:- discontiguous(milestone/2).
+:- discontiguous(slice/2).
+:- discontiguous(task/4).
 
 milestone(android_ui_refresh_2026_11, [
     slice(1), slice(2), slice(3), slice(4), slice(5), slice(6)
@@ -27,6 +30,41 @@ milestone(android_ui_refresh_2026_11, [
 
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(android_ui_refresh_2026_11).
+
+% ---- Milestone: forgejo CI green + test tiering (2026-11-30 .. 2026-12-01) ----
+% Provenance: the Forgejo gate unblock + test-tiering slice. Every
+% deliverable was gate-proven at its commit before this milestone was
+% closed; machine-observed evidence lives in .prolog/runs/run-ci-green.pl.
+milestone(ci_green_forgejo_2026_11, [
+    slice(1), slice(2), slice(3), slice(4)
+]).
+
+slice(1, "Unblock the forgejo gate: stage every ci.yml job under the instance ~3h wall").
+slice(2, "Android release workflow failure evidence channel").
+slice(3, "Runner landscape attribution in the durable KB").
+slice(4, "Tier the regression battery: push / nightly / release").
+
+% task(Id, Slice, Deliverable, Gate)
+task(split_test_job_3h_wall, 1,
+    'ci.yml staged so every job fits the wall (test 170m, flake-gates 175m, package-gates 90m, deep-regression 175m), contract-pinned',
+    'nix develop -c python -m pytest -q t/test_cross_platform_evidence_gate.py').
+task(android_report_channel, 2,
+    'android-latest tees the gate log and reports failures to issue 383 with Gradle what-went-wrong context',
+    'nix develop -c python -m pytest -q t/test_android_release_contract.py').
+task(runner_landscape_kb, 3,
+    'KB records source-build-ubuntu-latest attribution plus local runner and instance-timeout facts with provenance',
+    'nix develop -c bash scripts/test-all.sh').
+task(tier_the_battery, 4,
+    'push tier (fast-gates + 6 pytest shards + security scripts ~30m), nightly carries the heavy battery, release unchanged, workflows strictly parse',
+    'nix develop -c python -m pytest -q t/test_ci_tiering_contract.py t/test_cross_platform_evidence_gate.py').
+
+done(split_test_job_3h_wall, 'd94c53cf', 'budget/split contract tests green; run 389 test job SUCCESS on the forgejo runner 2026-12-01 - first completion of that job on this instance; full battery 13/13 at the 540ef3e1 tree (prolog-verify observed)').
+done(android_report_channel, '540ef3e1', 'release-contract tests green; channel validated live: run 388 failure report landed on issue 383 at 2026-12-01T03:49Z with gate/error lines').
+done(runner_landscape_kb, 'af34ad49', 'full battery 13/13 at that commit; attribution evidence: jobs-page HTML for runs 386/387 plus user-reported remote capacity').
+done(tier_the_battery, 'bd83b4a7', 'tiering contract suite green including strict no-duplicate-keys parse across all workflows; fast gate 11/11 phases end-to-end; full battery 13/13 phases end-to-end (prolog-verify observed)').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(ci_green_forgejo_2026_11).
 
 slice(1, "Turn activity model: tool/thought wire decode, tracker, persistence").
 slice(2, "Chat UI refresh: icon system, streaming render, expandable activity blocks").

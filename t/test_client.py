@@ -38,10 +38,10 @@ def test_in_process_client_hides_runtime_host_and_delivers_events():
     client = InProcessZaraClient(backend_factory=lambda: backend, shutdown_timeout=10.0)
     subscription = client.subscribe()
 
-    client.start().result(timeout=30.0)
+    client.start().result(timeout=60.0)
     assert client.state is ZaraClientState.READY
 
-    receipt = client.submit(SubmitTurn(text="hello")).result(timeout=30.0)
+    receipt = client.submit(SubmitTurn(text="hello")).result(timeout=60.0)
     assert receipt.turn_id
 
     response = None

@@ -62,3 +62,22 @@ desktop_pairing_evidence('2026-11-27' enrolled_desktop-6f9d6968175b_handshake_gr
 
 voice_daemon_turn_timeout(active_mode_async_cancels_abandoned_turn_before_next_utterance).
 voice_back_to_back_invariant(completed_turns_never_cancel_timed_out_turns_always_cancel).
+
+% Icon-first chrome pass (operator UI judgment 2026-12-01, slice-ui-icons
+% branch, commit c6d911bb; verdicts recorded in
+% planning/desktop-ui-judgment-2026-12-01.org).
+desktop_icon_factory(canonical, 'zara/desktop/icons.py').
+desktop_icon_discipline(painter_glyphs_over_existing_semantic_roles_only).
+desktop_icon_button_protocol(make_icon_button_clears_text_keeps_tooltip_and_accessible_name).
+desktop_status_contract(icon_glyph_per_desktop_runtime_state, no_state_text).
+desktop_status_animation(states(starting, thinking, tool_running, listening), spinner_90ms).
+desktop_status_spinner_protocol(compare_and_clear_token_is_engine_side, spinner_applies_immediately_on_start).
+desktop_message_action_style(flat, border_none, kills_inherited_boxed_border).
+desktop_black_line_root_cause(inherited_global_qpushbutton_box_style_on_zaraMessageAction).
+desktop_header_density(icon_buttons_removed_the_compact_text_swap_paths).
+desktop_fixture_pattern(synthetic_wire_events_and_real_set_status_through_real_render_path).
+desktop_fixture_limitation(no_daemon_renders_honest_empty_inspector, inspector_facts_state_tasks_shots_identical_without_transport).
+desktop_first_run_hint(explicit_dismiss_button, qsettings_once_means_once, dismiss_hides_label_and_row).
+desktop_parity_migration(icon_first, calm_console_c8_equal_or_stronger_icon_assertions).
+desktop_ui_regression_test('t/test_desktop_icon_chrome.py', 15_gates).
+desktop_open_judgment_items(expanded_mode_rationale_owed, inspector_autocomplete_and_interaction_review_deferred, per_message_chip_click_toggle, tool_row_clipping_recheck, smallest_size_recheck).

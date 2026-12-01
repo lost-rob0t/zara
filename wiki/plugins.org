@@ -199,10 +199,12 @@ service is started.
 * Failures, diagnostics, and shutdown
 
 =RuntimeHost.plugin_diagnostics()= returns bounded =PluginDiagnostic= records
-with only =name=, =version=, =plugin_type=, =state=, and sanitized =error=.
-Lifecycle states distinguish =installed=, =loaded=, =running=, =stopped=,
-=failed=, and =incompatible=. Tool-only plugins report =loaded= because they do
-not have a service lifecycle.
+with =name=, =version=, =plugin_type=, =state=, sanitized =error=, registered
+tool names, and a =builtin=/=user= source classification. Lifecycle states
+distinguish =installed=, =loaded=, =running=, =stopped=, =failed=,
+=incompatible=, and =disabled=. Config-disabled service plugins are visible as
+=disabled= instead of silently disappearing. Tool-only plugins report =loaded=
+because they do not have a service lifecycle.
 
 An incompatible API version is not started. Import, factory, tool, startup,
 managed-worker, and shutdown failures are isolated to that plugin and emit a
@@ -213,6 +215,28 @@ On RuntimeHost shutdown, each started service is stopped in reverse discovery
 order. Its subscriptions are closed, managed workers are signalled and joined,
 and registered tools are removed. Repeated host start or shutdown calls do not
 duplicate lifecycle calls.
+
+* Plugin catalog surfaces
+
+=RuntimeHost.plugin_catalog()= projects the diagnostics plus each plugin's
+enabled and =compose_capabilities= policy into a read-only typed catalog
+(=zara.plugins.catalog=) for UI surfaces. The projection is bounded to 256
+entries, sorted by name, and carries no configuration values, so nothing
+secret can render. Health maps running/loaded to =ready=, =disabled= to
+=disabled=, =unavailable= to =unavailable=, =stopped= to =degraded=, and
+failed/incompatible to =error=. A capability summary never implies authority:
+approval and composition decisions stay inside the canonical plugin manager
+and tool-approval policy.
+
+The desktop Settings window renders this catalog on its Plugins page with a
+refresh control and an explicit unavailable state when the runtime catalog
+provider is missing or fails. Remote clients project the same catalog over
+ZARA/1 through the allowlisted =plugin.catalog= request and
+=plugin.catalog.completed= response (256-entry and 32-capability wire bounds,
+closed field sets on both ends). The Android Plugins surface consumes that
+response, offers bounded name search, and states plainly that plugins run in
+the desktop runtime when the phone is offline — there is deliberately no
+Android plugin loader.
 
 * Code environment
 

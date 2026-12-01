@@ -137,6 +137,8 @@ class MainActivity : ComponentActivity() {
     private var pinnedServerPublicKey by mutableStateOf<String?>(null)
     private var pairingDialog by mutableStateOf<PairingDialogState?>(null)
     private var pairingUiGeneration = 0L
+    private var pluginCatalogState by mutableStateOf<ai.zara.app.plugins.PluginCatalogState?>(null)
+    private var pluginCatalogBusy by mutableStateOf(false)
     private lateinit var samsungHealthController: SamsungHealthUiController
     private var samsungHealthState by mutableStateOf(SamsungHealthUiState())
     private lateinit var healthGoalStore: HealthGoalStore
@@ -203,7 +205,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 SpeechRecognizer.createSpeechRecognizer(applicationContext)
             }
-        })
+        }, onActiveChanged = { dictationActive = it })
         samsungHealthController = SamsungHealthUiController(
             plugin = (application as ZaraApplication).samsungHealthPlugin,
             publish = { state -> runOnUiThread { samsungHealthState = state } },
@@ -593,6 +595,9 @@ class MainActivity : ComponentActivity() {
                 cloudModelState = cloudModelState,
                 cloudModelBusy = cloudModelBusy,
                 projectState = projectState,
+                pluginCatalogState = pluginCatalogState,
+                pluginCatalogBusy = pluginCatalogBusy,
+                onRefreshPluginCatalog = { refreshPluginCatalog() },
                 healthState = samsungHealthState,
                 healthGoals = healthGoals,
                 healthGpgRecipientCount = healthOpenPgpRecipientCount,
@@ -1080,7 +1085,6 @@ class MainActivity : ComponentActivity() {
     private fun onDictationToggle() {
         if (dictationController.active) {
             dictationDraft = dictationController.stop()
-            dictationActive = false
             return
         }
         if (!microphonePermissionGranted) {
@@ -1088,9 +1092,7 @@ class MainActivity : ComponentActivity() {
             microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        if (dictationController.start(dictationDraft.orEmpty())) {
-            dictationActive = true
-        } else {
+        if (!dictationController.start(dictationDraft.orEmpty())) {
             operationError = "Dictation could not start on this device."
         }
     }
@@ -1272,6 +1274,26 @@ class MainActivity : ComponentActivity() {
             packageManager.getLaunchIntentForPackage(LOCAL_COMPANION_PACKAGE) == null -> "not installed"
             !localCompanionTrusted -> "incompatible signing certificate; install the APK from the same Zara build"
             else -> "installed; shares Zara's on-device model and catalog"
+        }
+    }
+
+    private fun refreshPluginCatalog() {
+        if (pluginCatalogBusy) return
+        pluginCatalogBusy = true
+        appSession.pluginCatalog().whenComplete { state, error ->
+            runOnUiThread {
+                if (!isDestroyed) {
+                    pluginCatalogBusy = false
+                    pluginCatalogState = when {
+                        error != null -> {
+                            operationError = UiOperationFailure.summarize(error)
+                            ai.zara.app.plugins.PluginCatalogState.localUnavailable()
+                        }
+                        state != null -> state
+                        else -> ai.zara.app.plugins.PluginCatalogState.localUnavailable()
+                    }
+                }
+            }
         }
     }
 

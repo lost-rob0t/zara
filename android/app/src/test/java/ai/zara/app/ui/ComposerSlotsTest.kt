@@ -38,9 +38,41 @@ class ComposerSlotsTest {
         assertTrue(composer.contains("enabled = ready && onMicToggle != null && !dictating"))
     }
 
+    @Test fun `composer is one bordered prompt container with the buttons inside it`() {
+        val composer = source.substringAfter("private fun CompactComposer(")
+            .substringBefore("private fun UserMessage(")
+        assertTrue(composer.contains("Surface("))
+        assertTrue(composer.contains("BorderStroke(1.dp, tokens.border)"))
+        assertTrue(!composer.contains("singleLine = true"))
+        assertTrue(composer.contains("maxLines = 4"))
+    }
+
+    @Test fun `prompt input owns the composer width`() {
+        val composer = source.substringAfter("private fun CompactComposer(")
+            .substringBefore("private fun UserMessage(")
+        val field = composer.substringAfter("OutlinedTextField(")
+            .substringBefore("IconButton(")
+        assertTrue(field.contains("fillMaxWidth()"))
+        assertTrue(!field.contains("Modifier.weight(1f)"))
+    }
+
+    @Test fun `mainactivity resizes for the ime instead of panning the prompt away`() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        val activity = manifest.substringAfter("android:name=\".MainActivity\"")
+            .substringBefore("</activity>")
+        assertTrue(activity.contains("android:windowSoftInputMode=\"adjustResize\""))
+    }
+
     @Test fun `symbolic tool slot is a real contextual control`() {
         val host = File("src/main/java/ai/zara/app/MainActivity.kt").readText()
         assertTrue(host.contains("ConversationExecutionPolicy.PURE_SYMBOLIC"))
         assertTrue(host.contains("onToggleSymbolicMode = {"))
+    }
+
+    @Test fun `dictation ui state tracks the controller so the mic cannot disable itself`() {
+        val host = File("src/main/java/ai/zara/app/MainActivity.kt").readText()
+        assertTrue(host.contains("onActiveChanged = { dictationActive = it }"))
+        assertTrue(!host.contains("dictationActive = true"))
+        assertTrue(!host.contains("dictationActive = false"))
     }
 }

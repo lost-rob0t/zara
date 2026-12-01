@@ -40,7 +40,7 @@ def stop_host(host: RuntimeHost) -> None:
 
     if host.state not in {RuntimeHostState.NEW, RuntimeHostState.STOPPED}:
         try:
-            host.shutdown("test cleanup").result(timeout=5)
+            host.shutdown("test cleanup").result(timeout=60)
         except Exception:
             pass
     host.join(timeout=5)
@@ -59,13 +59,13 @@ def test_restart_drops_open_clarification_sessions():
     host = RuntimeHost(lambda: ImmediateBackend())
 
     try:
-        host.start().result(timeout=5)
+        host.start().result(timeout=60)
         opened = host.clarifications.open(
             TIMER_SET_TEMPLATE, principal="alice", conversation_id="c1"
         )
         assert opened.kind == "opened"
 
-        host.submit(RestartRuntime(reason="test restart")).result(timeout=10)
+        host.submit(RestartRuntime(reason="test restart")).result(timeout=60)
 
         outcome = host.clarifications.submit_follow_up(
             "twenty minutes", principal="alice", conversation_id="c1"
@@ -78,13 +78,13 @@ def test_restart_drops_open_clarification_sessions():
 
 def test_shutdown_drops_open_clarification_sessions():
     host = RuntimeHost(lambda: ImmediateBackend())
-    host.start().result(timeout=5)
+    host.start().result(timeout=60)
     opened = host.clarifications.open(
         TIMER_SET_TEMPLATE, principal="alice", conversation_id="c1"
     )
     assert opened.kind == "opened"
 
-    host.shutdown("test shutdown").result(timeout=10)
+    host.shutdown("test shutdown").result(timeout=60)
     host.join(timeout=5)
 
     outcome = host.clarifications.submit_follow_up(

@@ -1,7 +1,9 @@
 from pathlib import Path
 
 
-WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
+# The Android gate lives in nightly.yml since the tiering change
+# (wiki/ci-test-tiering.org); these pins guard its steps, not its tier.
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "nightly.yml"
 
 
 def test_android_screenshot_gate_retries_transient_emulator_package_downloads() -> None:

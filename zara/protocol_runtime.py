@@ -18,12 +18,17 @@ from zara.runtime.commands import (
     AcquireTextContext,
     ApproveTool,
     CancelTurn,
+    PluginCatalogReceipt,
     RejectTool,
     RevokeTextContext,
+    RequestPluginCatalog,
     RunPrologQuery,
     RuntimeCommand,
     SubmitTurn,
 )
+
+MAX_WIRE_CATALOG_ENTRIES = 256
+MAX_WIRE_CAPABILITIES = 32
 
 
 class RuntimeCodecError(ValueError):
@@ -180,6 +185,20 @@ def command_from_message(message: ProtocolMessage) -> RuntimeCommand:
         except (TypeError, ValueError) as error:
             raise RuntimeCodecError(str(error)) from error
 
+    if message.type == "plugin.catalog":
+        from zara.plugins.catalog import PluginCatalogHealth
+
+        body = _closed_body(message, allowed=frozenset({"health"}))
+        health = body.get("health")
+        if health is None:
+            return RequestPluginCatalog(request_id=message.id)
+        if not isinstance(health, str) or health not in {item.value for item in PluginCatalogHealth}:
+            raise RuntimeCodecError("plugin.catalog health filter is invalid")
+        return RequestPluginCatalog(
+            request_id=message.id,
+            health=PluginCatalogHealth(health),
+        )
+
     raise RuntimeCodecError("unsupported runtime command message")
 
 
@@ -321,6 +340,81 @@ def runtime_event_to_message(
     )
 
 
+def plugin_catalog_body(receipt) -> dict[str, Any]:
+    """Serialize a PluginCatalogReceipt into a bounded, redacted wire body."""
+
+    from zara.plugins.catalog import PluginCatalogEntry
+
+    if not isinstance(receipt, PluginCatalogReceipt):
+        raise RuntimeCodecError("plugin catalog response requires a catalog receipt")
+
+    entries: list[dict[str, Any]] = []
+    for entry in receipt.entries[:MAX_WIRE_CATALOG_ENTRIES]:
+        if not isinstance(entry, PluginCatalogEntry):
+            raise RuntimeCodecError("plugin catalog entries must be catalog entries")
+        entries.append(
+            {
+                "name": _wire_tool_text("name", entry.name),
+                "version": _wire_tool_text("version", entry.version),
+                "plugin_type": _wire_tool_text("plugin_type", entry.plugin_type),
+                "source": _wire_tool_text("source", entry.source),
+                "health": entry.health.value,
+                "enabled": bool(entry.enabled),
+                "capabilities": [
+                    _wire_tool_token("capability", name, max_bytes=128)
+                    for name in entry.capabilities[:MAX_WIRE_CAPABILITIES]
+                ],
+                "composable_capabilities": [
+                    _wire_tool_token("capability", name, max_bytes=128)
+                    for name in entry.composable_capabilities[:MAX_WIRE_CAPABILITIES]
+                ],
+                "config_key": _wire_tool_text("config_key", entry.config_key),
+                "diagnostic": _wire_tool_text("diagnostic", entry.diagnostic),
+            }
+        )
+    return {"entries": entries, "truncated": bool(receipt.truncated)}
+
+
+def plugin_catalog_entries_from_wire(body: dict[str, Any]) -> tuple:
+    """Decode a plugin.catalog.completed body back into typed catalog entries."""
+
+    from zara.plugins.catalog import PluginCatalogEntry, PluginCatalogHealth
+
+    raw_entries = body.get("entries")
+    if not isinstance(raw_entries, list):
+        raise RuntimeCodecError("plugin catalog response requires an entries list")
+    decoded: list[PluginCatalogEntry] = []
+    for raw in raw_entries[:MAX_WIRE_CATALOG_ENTRIES]:
+        if not isinstance(raw, dict):
+            raise RuntimeCodecError("plugin catalog entry must be an object")
+        try:
+            decoded.append(
+                PluginCatalogEntry(
+                    name=_wire_tool_text("name", raw["name"]),
+                    version=_wire_tool_text("version", raw.get("version", "")),
+                    plugin_type=_wire_tool_text("plugin_type", raw.get("plugin_type", "service")),
+                    source=_wire_tool_text("source", raw.get("source", "user")),
+                    health=PluginCatalogHealth(raw["health"]),
+                    enabled=bool(raw.get("enabled", False)),
+                    capabilities=tuple(
+                        _wire_tool_token("capability", name, max_bytes=128)
+                        for name in raw.get("capabilities", ())
+                    ),
+                    composable_capabilities=tuple(
+                        _wire_tool_token("capability", name, max_bytes=128)
+                        for name in raw.get("composable_capabilities", ())
+                    ),
+                    config_key=_wire_tool_text("config_key", raw.get("config_key", "")),
+                    diagnostic=_wire_tool_text("diagnostic", raw.get("diagnostic", "")),
+                )
+            )
+        except KeyError as error:
+            raise RuntimeCodecError(f"plugin catalog entry is missing {error}") from error
+        except ValueError as error:
+            raise RuntimeCodecError(f"plugin catalog entry is invalid: {error}") from error
+    return tuple(decoded)
+
+
 def protocol_error_from_exception(
     error: BaseException,
     *,
@@ -349,6 +443,8 @@ def protocol_error_from_exception(
 __all__ = [
     "RuntimeCodecError",
     "command_from_message",
+    "plugin_catalog_body",
+    "plugin_catalog_entries_from_wire",
     "protocol_error_from_exception",
     "runtime_event_to_message",
 ]

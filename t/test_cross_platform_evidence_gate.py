@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -12,7 +13,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATOR = ROOT / "scripts" / "validate-ui-evidence.py"
+# The Android gate, screenshots, and formal gates live in nightly.yml
+# since the tiering change (wiki/ci-test-tiering.org); ci.yml is the
+# push tier. Pins on Android/heavy content read the nightly workflow.
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+NIGHTLY = ROOT / ".github" / "workflows" / "nightly.yml"
 DEVICE_ACCEPTANCE = ROOT / "android" / "integration" / "device_acceptance.py"
 
 
@@ -193,7 +198,7 @@ def test_dual_surface_validator_rejects_manifest_path_escape(tmp_path: Path) -> 
 
 
 def test_ci_generates_android_screenshots_and_validates_both_surfaces() -> None:
-    workflow = WORKFLOW.read_text(encoding="utf-8")
+    workflow = NIGHTLY.read_text(encoding="utf-8")
     emulator_smoke = (ROOT / "scripts/test-android-emulator-install.sh").read_text(encoding="utf-8")
 
     assert "reactivecircus/android-emulator-runner@v2" in workflow
@@ -215,7 +220,7 @@ def test_ci_generates_android_screenshots_and_validates_both_surfaces() -> None:
 
 
 def test_ci_dual_surface_validation_does_not_depend_on_artifact_transport() -> None:
-    workflow = WORKFLOW.read_text(encoding="utf-8")
+    workflow = NIGHTLY.read_text(encoding="utf-8")
 
     # The standalone evidence job validated artifact downloads that Forgejo
     # can never deliver; the validator must live inside the Android job and
@@ -230,27 +235,50 @@ def test_ci_dual_surface_validation_does_not_depend_on_artifact_transport() -> N
 def test_ci_artifact_steps_are_best_effort_on_forgejo() -> None:
     # upload-artifact@v4 aborts with GHESNotSupportedError on Forgejo after
     # every test has passed, silently vetoing green runs. Every artifact
-    # action must therefore be continue-on-error.
-    workflow = WORKFLOW.read_text(encoding="utf-8")
-    lines = workflow.splitlines()
-    for number, line in enumerate(lines):
-        if "actions/upload-artifact@v4" in line or "actions/download-artifact@v4" in line:
-            window = "\n".join(lines[number + 1:number + 3])
-            assert "continue-on-error: true" in window, (
-                f"artifact action at line {number + 1} must be continue-on-error"
-            )
+    # action must therefore be continue-on-error, in every workflow.
+    for workflow_path in (WORKFLOW, NIGHTLY):
+        workflow = workflow_path.read_text(encoding="utf-8")
+        lines = workflow.splitlines()
+        for number, line in enumerate(lines):
+            if "actions/upload-artifact@v4" in line or "actions/download-artifact@v4" in line:
+                window = "\n".join(lines[number + 1:number + 3])
+                assert "continue-on-error: true" in window, (
+                    f"artifact action at {workflow_path.name}:{number + 1} must be continue-on-error"
+                )
 
 
 def test_ci_runs_one_heavy_instance_per_change() -> None:
     # A pushed PR branch fires both the push event and the PR synchronize
-    # event with different concurrency groups, which duplicated every heavy
-    # suite and self-contended the single weak shared runner (the 22m-vs-7m
-    # symptom and the transient test-job failures of 2026-11-28). Branch CI
-    # is covered by the PR run; master keeps direct push runs.
+    # event with different concurrency groups, which duplicated every
+    # suite and self-contended the shared runner (the transient test-job
+    # failures of 2026-11-28). Branch CI is covered by the PR run; master
+    # keeps direct push runs. The push tier has exactly three gated jobs:
+    # fast-gates, pytest, integration-scripts.
     workflow = WORKFLOW.read_text(encoding="utf-8")
     assert workflow.count(
         "if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'"
-    ) == 5
+    ) == 3
+
+
+def test_ci_jobs_fit_runner_time_budget() -> None:
+    # Jobs are claimed by whichever runner offers the matching label (a
+    # remote build runner as of 2026-11-30, plus the local arh runners),
+    # and the Forgejo instance caps any job at ~3h by default regardless
+    # of runner config, making a workflow timeout-minutes above that cap
+    # inert. A killed job cannot run its if:failure() report step. Every
+    # job in every workflow must pin a timeout below the wall.
+    for workflow_path in (WORKFLOW, NIGHTLY):
+        workflow = workflow_path.read_text(encoding="utf-8")
+        timeouts = [int(value) for value in re.findall(r"timeout-minutes: (\d+)", workflow)]
+        assert timeouts, f"{workflow_path.name} must pin explicit timeout-minutes"
+        assert max(timeouts) <= 175, (
+            f"{workflow_path.name} jobs must stay under the runner's 3h hard "
+            f"kill; found {max(timeouts)}"
+        )
+    test_job = WORKFLOW.read_text(encoding="utf-8")
+    assert "bash scripts/test-all.sh" not in test_job, (
+        "the push tier must run the fast gate, not the full battery"
+    )
 
 
 def test_android_interop_fixtures_allow_cold_nix_readiness() -> None:
@@ -275,7 +303,7 @@ def test_zara1_protocol_gates_tolerate_slow_runners() -> None:
 
 
 def test_ci_refreshes_android_command_line_tools_before_emulator_provisioning() -> None:
-    workflow = WORKFLOW.read_text(encoding="utf-8")
+    workflow = NIGHTLY.read_text(encoding="utf-8")
 
     assert 'android_cli_tools_build="15859902"' in workflow
     assert 'android_cli_tools_sha256="4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583"' in workflow
@@ -287,7 +315,7 @@ def test_ci_refreshes_android_command_line_tools_before_emulator_provisioning() 
 
 
 def test_ci_targets_the_action_managed_emulator_explicitly() -> None:
-    workflow = WORKFLOW.read_text(encoding="utf-8")
+    workflow = NIGHTLY.read_text(encoding="utf-8")
     emulator_smoke = (ROOT / "scripts/test-android-emulator-install.sh").read_text(encoding="utf-8")
 
     assert 'serial="emulator-5554"' in workflow
@@ -299,7 +327,7 @@ def test_ci_targets_the_action_managed_emulator_explicitly() -> None:
 
 
 def test_ci_adds_independent_deep_regression_matrix() -> None:
-    workflow = WORKFLOW.read_text(encoding="utf-8")
+    workflow = NIGHTLY.read_text(encoding="utf-8")
 
     assert "deep-regression:" in workflow
     assert "PYTHONHASHSEED" in workflow
@@ -308,13 +336,19 @@ def test_ci_adds_independent_deep_regression_matrix() -> None:
 
 
 def test_ci_checks_out_exact_reviewed_source_and_success_gates_candidate_apks() -> None:
-    workflow = WORKFLOW.read_text(encoding="utf-8")
+    push = WORKFLOW.read_text(encoding="utf-8")
+    nightly = NIGHTLY.read_text(encoding="utf-8")
     exact_ref = "ref: ${{ github.event.pull_request.head.sha || github.sha }}"
 
-    assert workflow.count(exact_ref) >= 5
-    assert "Verify exact source checkout" in workflow
-    assert "name: Upload exact-SHA phone debug APK\n        if: success()" in workflow
-    assert "name: Upload Wear debug APK\n        if: success()" in workflow
+    # Every push-tier job and every nightly job checks out the exact
+    # reviewed source; candidate APK uploads stay success-gated in the
+    # nightly Android gate.
+    assert push.count(exact_ref) >= 3
+    assert nightly.count(exact_ref) >= 6
+    assert "Verify exact source checkout" in push
+    assert "Verify exact source checkout" in nightly
+    assert "name: Upload exact-SHA phone debug APK\n        if: success()" in nightly
+    assert "name: Upload Wear debug APK\n        if: success()" in nightly
 
 
 def test_android_acceptance_dismisses_only_pixel_launcher_anr(

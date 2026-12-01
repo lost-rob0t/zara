@@ -1,5 +1,12 @@
 name: Android latest
 
+# Shares the fixed `zara-gate` group with ci.yml and nightly.yml so the
+# Gradle build never overlaps a pytest-grade gate: concurrent heavy jobs
+# OOM-kill each other on the shared runner (runs 388/394, 2026-12-01).
+concurrency:
+  group: zara-gate
+  cancel-in-progress: false
+
 on:
   push:
     branches:
@@ -12,6 +19,14 @@ jobs:
     if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      ARTIFACT_DIR: ${{ github.workspace }}/artifacts
+      # The shared runner kills unbounded gradle daemons mid-build
+      # ("daemon disappeared unexpectedly", runs 388/394/397/400). The
+      # proven cap is org-android-ui's: a 1536m heap keeps every module
+      # build inside the container's memory even while nix cold-copies
+      # store paths in the same job.
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx1536m -Dorg.gradle.workers.max=2
 
     steps:
       - name: Check out exact master SHA
@@ -80,7 +95,42 @@ jobs:
             android/wear-app/libs/samsung-health-sensor-api-1.4.1.aar
 
       - name: Build and test phone + Code + LLM Serve + Org + Wear APKs
-        run: nix develop ./android -c bash scripts/test-android.sh
+        run: |
+          set -o pipefail
+          mkdir -p "$ARTIFACT_DIR"
+          nix develop ./android -c bash scripts/test-android.sh 2>&1 | tee "$ARTIFACT_DIR/test-android.log"
+
+      - name: Report failure summary
+        if: failure()
+        continue-on-error: true
+        env:
+          ACTIONS_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          {
+            echo "android-latest build failed at head ${GITHUB_SHA} (run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT})"
+            echo
+            echo "Gate/error lines:"
+            echo '```'
+            grep -nE "FAIL|FAILED|Error:|ERROR:|Traceback|failure|exit" "$ARTIFACT_DIR/test-android.log" 2>/dev/null | tail -20 || true
+            echo '```'
+            echo "Gradle what-went-wrong:"
+            echo '```'
+            grep -A 14 "What went wrong:" "$ARTIFACT_DIR/test-android.log" 2>/dev/null | head -20 || true
+            grep -B 2 -A 14 "FAILURE: Build failed" "$ARTIFACT_DIR/test-android.log" 2>/dev/null | head -20 || true
+            echo '```'
+            echo "Log tail:"
+            echo '```'
+            tail -c 6000 "$ARTIFACT_DIR/test-android.log" 2>/dev/null || echo "(build log missing: failure occurred before the build step)"
+            echo '```'
+          } > /tmp/failure-report.md
+          body=$(python3 -c 'import json; print(json.dumps({"body": open("/tmp/failure-report.md", encoding="utf-8").read()}))')
+          curl -sS --max-time 30 -X POST \
+            -H "Authorization: token ${ACTIONS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$body" \
+            "${GITHUB_SERVER_URL%/}/api/v1/repos/${GITHUB_REPOSITORY}/issues/383/comments" \
+            || echo "failure report upload failed; continuing"
 
       - name: Verify update-compatible APK signing certificates
         shell: bash

@@ -96,3 +96,34 @@ forgejo_api(no_rerun_endpoint).
 % Local gate evidence at head c3f18ece: scripts/test-all.sh 13/13 phases
 % (3289 pytest tests), contract tests 21 passed.
 gate_evidence(c3f18ece, all_phases_passed).
+
+% ---- Runner landscape update 2026-11-30 (supersedes the single-runner
+% facts above on capacity and attribution, not on local runner config) ----
+% Jobs are claimed by whichever runner offers the matching label. The
+% jobs API does not expose the runner name; attribution came from the
+% job-page HTML ("runner <name> (<uuid>)") for runs 386/387.
+%   - source-build-ubuntu-latest: remote build runner, claimed the
+%     2026-11-30 ci.yml test job AND both android-latest 24s failures;
+%     capacity 10 per user report (unverifiable without admin scope).
+%   - arh-repo-runner: local forgejo-runner-repo.service, capacity 1
+%     (config untouched since 2026-09-06), labels [nix host
+%     ubuntu-latest:docker catthehacker], timeout 3h.
+%   - arh-host-runner: local, labels [nix host] only, capacity 1.
+% The instance-side ~3h job timeout applies to every runner; runner-side
+% timeout config varies. Evidence the new runner exists: two jobs created
+% the same second (2026-11-30T18:12:01Z) ran concurrently - impossible on
+% the local capacity-1 daemon.
+runner_claiming_zara_ci('source-build-ubuntu-latest', remote, capacity_10_user_reported, provenance('user statement 2026-11-30; jobs-page HTML runs 386/387')).
+runner_local('arh-repo-runner', forgejo_runner_repo_service, capacity_1, labels([nix, host, 'ubuntu-latest:docker-catthehacker'])).
+runner_local('arh-host-runner', forgejo_runner_service, capacity_1, labels([nix, host])).
+runner_attribution_channel(jobs_page_html).
+runner_oom_signature(sigkill_minus_nine, gradle_daemon_disappeared, truncated_log, missing_failure_report).
+runner_capacity_reality(slots_10, host_memory_insufficient_for_concurrent_heavy_jobs).
+concurrency_tempering(shared_group_zara_gate, pytest_max_parallel_2, nightly_chained_needs_graph).
+
+% --- Verified 2026-12-01: plugin catalog PR #394 CI evidence ---
+forgejo_ci_known_flake('t/test_server.py::test_supervisor_shutdown_cancels_active_runtime_turn',
+    submit_wall_0_5s_under_shared_runner_load, startup_degraded_warning_precedes_timeout).
+forgejo_ci_preexisting_red(master_18e90575, [daemon_lifecycle_security_scripts, pytest_shard_4, android_latest_build]).
+forgejo_ci_merge_rule(operator_authorized_merge_allowed, when_single_failure_is_pre_existing_master_red_and_passes_locally_at_head).
+forgejo_ci_shard_load_effect(seven_concurrent_jobs_on_source_build_ubuntu_latest, job_duration_60m_vs_53m_baseline).

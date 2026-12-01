@@ -13,6 +13,7 @@ import ai.zara.app.localai.LocalModelQuantization
 import ai.zara.app.localai.LocalModelSpec
 import ai.zara.app.model.CloudModelConfig
 import ai.zara.app.model.CloudModelState
+import ai.zara.app.plugins.PluginCatalogState
 import ai.zara.app.projects.ProjectContext
 import ai.zara.app.projects.ProjectContextState
 import ai.zara.app.runtime.AssistantRole
@@ -174,7 +175,7 @@ enum class AppSurface(val label: String, val glyph: String, val gatedIssue: Stri
     Projects("Projects", "◇", "#653"),
     Remote("Remote", "⇄"),
     Scheduled("Scheduled", "◷", "#654"),
-    Plugins("Plugins", "⬡", "#655"),
+    Plugins("Plugins", "⬡"),
     Themes("Themes", "◐"),
     Diagnostics("Diagnostics", "⌁"),
     Settings("Settings", "⚙"),
@@ -269,6 +270,9 @@ fun ZaraApp(
     healthState: SamsungHealthUiState,
     healthGoals: List<HealthGoalTarget>,
     healthGpgRecipientCount: Int,
+    pluginCatalogState: PluginCatalogState? = null,
+    pluginCatalogBusy: Boolean = false,
+    onRefreshPluginCatalog: () -> Unit = {},
     onSelectTheme: (ZaraTheme) -> Unit,
     onSelectRuntimeMode: (RuntimeMode) -> Unit,
     onSetLocalEmbeddingEnabled: (Boolean) -> Unit,
@@ -538,7 +542,12 @@ fun ZaraApp(
                                                 padding = padding,
                                             )
                                             AppSurface.Scheduled -> GatedSurface(selected, padding)
-                                            AppSurface.Plugins -> GatedSurface(selected, padding)
+                                            AppSurface.Plugins -> PluginsSurface(
+                                                state = pluginCatalogState,
+                                                busy = pluginCatalogBusy,
+                                                onRefresh = onRefreshPluginCatalog,
+                                                padding = padding,
+                                            )
                                             AppSurface.Themes -> ThemesSurface(
                                                 selected = selectedTheme,
                                                 onSelectTheme = onSelectTheme,
@@ -1457,93 +1466,106 @@ private fun CompactComposer(
     onMicToggle: (() -> Unit)? = null,
 ) {
     val tokens = LocalZaraTokens.current
-    Row(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Bottom,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        color = tokens.surfaceInput,
+        border = BorderStroke(1.dp, tokens.border),
+        shape = MaterialTheme.shapes.extraLarge,
     ) {
-        IconButton(
-            onClick = onMicToggle ?: {},
-            enabled = ready && onMicToggle != null && !dictating,
-            modifier = Modifier.semantics {
-                contentDescription = when {
-                    dictating -> "Stop dictation"
-                    onMicToggle == null -> "Dictation unavailable on this device"
-                    else -> "Dictate message"
-                }
-            }.testTag("zara.composer.dictate"),
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 5.dp, vertical = 3.dp),
         ) {
-            Icon(
-                if (onMicToggle == null) MicOffIcon else MicIcon,
-                contentDescription = null,
-                tint = when {
-                    dictating -> tokens.accentCyan
-                    onMicToggle == null || !ready -> tokens.textMuted.copy(alpha = 0.4f)
-                    else -> tokens.textMuted
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = ready && !operationBusy,
+                minLines = 1,
+                maxLines = 4,
+                placeholder = {
+                    Text(
+                        when {
+                            dictating -> "Listening…"
+                            ready -> "Ask anything…"
+                            else -> "Open Settings → Connection"
+                        },
+                        color = tokens.textMuted,
+                    )
                 },
+                shape = MaterialTheme.shapes.large,
+                colors = fieldColors(),
             )
-        }
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier.weight(1f),
-            enabled = ready && !operationBusy,
-            singleLine = true,
-            placeholder = {
-                Text(
-                    when {
-                        dictating -> "Listening…"
-                        ready -> "Ask anything…"
-                        else -> "Open Settings → Connection"
-                    },
-                    color = tokens.textMuted,
-                )
-            },
-            shape = MaterialTheme.shapes.extraLarge,
-            colors = fieldColors(),
-        )
-        IconButton(
-            onClick = onToggleSymbolicMode,
-            enabled = ready && !operationBusy,
-            modifier = Modifier.semantics {
-                contentDescription = if (symbolicMode) {
-                    "Symbolic mode on — runs the symbolic runtime only"
-                } else {
-                    "Symbolic mode off — tap to run the symbolic runtime only"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                IconButton(
+                    onClick = onMicToggle ?: {},
+                    enabled = ready && onMicToggle != null && !dictating,
+                    modifier = Modifier.semantics {
+                        contentDescription = when {
+                            dictating -> "Stop dictation"
+                            onMicToggle == null -> "Dictation unavailable on this device"
+                            else -> "Dictate message"
+                        }
+                    }.testTag("zara.composer.dictate"),
+                ) {
+                    Icon(
+                        if (onMicToggle == null) MicOffIcon else MicIcon,
+                        contentDescription = null,
+                        tint = when {
+                            dictating -> tokens.accentCyan
+                            onMicToggle == null || !ready -> tokens.textMuted.copy(alpha = 0.4f)
+                            else -> tokens.textMuted
+                        },
+                    )
                 }
-            }.testTag("zara.composer.tool-mode"),
-        ) {
-            Icon(
-                CodeIcon,
-                contentDescription = null,
-                tint = if (symbolicMode) tokens.accentMagenta else tokens.textMuted,
-            )
-        }
-        IconButton(
-            onClick = onVoiceMode,
-            enabled = ready,
-            modifier = Modifier.semantics {
-                contentDescription = "Open voice mode"
-            }.testTag("zara.composer.voice-mode"),
-        ) {
-            Icon(
-                VoiceModeIcon,
-                contentDescription = null,
-                tint = if (ready) tokens.accentCyan else tokens.textMuted,
-            )
-        }
-        IconButton(
-            onClick = if (operationBusy) onCancelReply else onSend,
-            enabled = if (operationBusy) true else ready && value.isNotBlank(),
-            modifier = Modifier.semantics {
-                contentDescription = if (operationBusy) "Stop reply" else "Send message"
-            }.testTag("zara.composer.send"),
-        ) {
-            Icon(
-                if (operationBusy) StopIcon else SendIcon,
-                contentDescription = null,
-                tint = if (operationBusy || (ready && value.isNotBlank())) tokens.primary else tokens.textMuted,
-            )
+                IconButton(
+                    onClick = onToggleSymbolicMode,
+                    enabled = ready && !operationBusy,
+                    modifier = Modifier.semantics {
+                        contentDescription = if (symbolicMode) {
+                            "Symbolic mode on — runs the symbolic runtime only"
+                        } else {
+                            "Symbolic mode off — tap to run the symbolic runtime only"
+                        }
+                    }.testTag("zara.composer.tool-mode"),
+                ) {
+                    Icon(
+                        CodeIcon,
+                        contentDescription = null,
+                        tint = if (symbolicMode) tokens.accentMagenta else tokens.textMuted,
+                    )
+                }
+                IconButton(
+                    onClick = onVoiceMode,
+                    enabled = ready,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Open voice mode"
+                    }.testTag("zara.composer.voice-mode"),
+                ) {
+                    Icon(
+                        VoiceModeIcon,
+                        contentDescription = null,
+                        tint = if (ready) tokens.accentCyan else tokens.textMuted,
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(
+                    onClick = if (operationBusy) onCancelReply else onSend,
+                    enabled = if (operationBusy) true else ready && value.isNotBlank(),
+                    modifier = Modifier.semantics {
+                        contentDescription = if (operationBusy) "Stop reply" else "Send message"
+                    }.testTag("zara.composer.send"),
+                ) {
+                    Icon(
+                        if (operationBusy) StopIcon else SendIcon,
+                        contentDescription = null,
+                        tint = if (operationBusy || (ready && value.isNotBlank())) tokens.primary else tokens.textMuted,
+                    )
+                }
+            }
         }
     }
 }

@@ -45,7 +45,7 @@ class AndroidTestBundleTest(unittest.TestCase):
                 self.assertFalse(output.exists())
 
     def test_ci_upload_survives_acceptance_failure_but_requires_successful_build(self):
-        workflow = (ROOT / '.github/workflows/ci.yml').read_text()
+        workflow = (ROOT / '.github/workflows/nightly.yml').read_text()
         step = workflow.split('      - name: Upload unverified Android test APKs\n')[1].split('\n      - name:')[0]
         self.assertIn("always() && steps.android_build.outcome == 'success'", step)
         self.assertIn('android-test-unverified-${{ github.event.pull_request.head.sha || github.sha }}', step)

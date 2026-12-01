@@ -4,8 +4,19 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Changed
+
+- CI now tiers its testing instead of running the whole battery four to five times per change. Every push runs a fast tier (deterministic phases, the pytest suite sharded six ways across parallel jobs, and the daemon-lifecycle security scripts) that reports in roughly half an hour; the heavy battery (hash-seed matrices, sandboxed suite re-run, packaged builds, microphone stacks, emulator device acceptance, formal gates) moved to a scheduled nightly workflow with the same failure reporting as the push tier; and releases keep gating on the full battery via the unchanged single `scripts/test-all.sh` command. See `wiki/ci-test-tiering.org`.
+
 ### Fixed
 
+- Android voice mode no longer crashes on entry: the shared UI library now runs the same Compose compiler as the app, so the voice orb's generated signature matches what the app compiled against instead of dying with NoSuchMethodError the moment the voice surface composes.
+- The Android chat mic no longer disables itself after one use: dictation ending on its own (final result, no-speech timeout, or recognizer error) now reaches the composer through a controller callback, so the button re-arms for the next press instead of staying stuck on "Stop dictation".
+- The Android chat composer stays put when the keyboard opens: the main activity now resizes for the IME instead of panning the whole window, so the prompt remains docked above the keyboard rather than drifting to mid-screen.
+- The Android chat screen shows one menu again: the Chat|Voice tab bar is gone (Workspace keeps its tabs, Settings keeps its grouped overview), and voice mode is entered through the composer's voice button.
+- The Android chat composer is a full-width bordered prompt box: the input owns the width (up to four lines) with the mic, symbolic toggle, voice, and send controls inside the container instead of squeezing the field between floating icons.
+
+- The Forgejo CI gate can now actually finish: the monolithic `test` job chained test-all, the flake check (which re-runs the whole pytest suite), formal verification, packaged builds, and screenshots into one job that the runner hard-kills at its 3-hour wall — so master was ungreenable no matter what landed. The job is now staged (`test`, `flake-gates`, `package-gates`, each with its own budget under the wall), the deep-regression job's 90-minute timeout was raised to match the cold-store suite it runs, and the Android release workflow reports build failures to the CI evidence issue instead of failing invisibly.
 - Back-to-back voice tasks no longer race a zombie turn: when a daemon turn times out, the wake listener now cancels it (and stops its playback) before listening again, so the next spoken task starts clean instead of interleaving with the abandoned turn's late output or clobbered bookkeeping.
 - The desktop chat viewport no longer drifts upward while typing: the conversation stays pinned to the bottom as the composer grows or replies stream in, streaming no longer yanks the view away when you scroll up to read history, and returning to the bottom re-pins it.
 - The desktop composer now grows with soft-wrapped long lines (not just explicit newlines), expands up to roughly eleven lines before capping, and shrinks back after clearing.
@@ -13,6 +24,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- Settings gains a Plugins page: every installed, discovered, disabled, or failed service plugin appears with its version, builtin/user source, health (ready/disabled/unavailable/degraded/error), registered capabilities, the capabilities it may compose, and its `plugins.<name>` config entry point — read straight from the runtime's plugin manager, never rendering configuration values, with refresh and an explicit unavailable state when the runtime is not attached.
 - Desktop Connections settings gain "Pair Remote device": the desktop hosts a short-lived pairing window for any mesh device with a scannable QR code, the exact steps, the advertised endpoint data, a countdown, six-digit code verification with approve/reject, and operator nicknames ("Pixel 9", "Kitchen display") that persist with the enrolled device in the security state. Renaming paired devices is available from the same page.
 - The desktop Copilot gains a Prolog inspector drawer (Ctrl+I or the header Inspector button): a live, read-only view of the one authoritative engine with a bounded query console (generation-fenced results, honest cancel, 50-solution and 4096-byte caps), a KB facts browser over allowlisted `desktop_ade:*` projections, and the conversation's live symbolic state — no engine mutation, no new dependencies, and desktop themes keep projecting from the Android authority.
 - Conversation history in expanded mode is now a summoned palette (History button or Ctrl+K) instead of a permanent sidebar, keeping the chat column full width; search still surfaces matching chats and Escape or an outside click dismisses it.
@@ -24,6 +36,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 - The desktop Copilot chat gains a per-chat file access selector: when Zara owns the runtime in-process, the composer header shows the effective mode (Ask / Sandbox / Read-only / Full access) for the open conversation, applies revision-safe changes, surfaces conflicts honestly, and follows conversation switches; without runtime ownership the selector stays hidden rather than pretending to control a remote daemon.
 ### Added
 
+- The Android Plugins surface is real: it shows the paired desktop runtime's plugin catalog over the encrypted link with bounded name search, per-plugin health (ready/disabled/unavailable/degraded/error), capabilities, and config keys, and it states plainly when plugins are unavailable because the on-device runtime has no plugin loader — no Android-only plugin execution was added.
 - Android voice mode is rebuilt around a real voice loop with a speaking orb: the orb shows idle, listening, transcribing, thinking, speaking, and error states, hands-free mode re-listens automatically after every spoken reply, and barge-in interrupts playback. The assistant-role system overlay now renders the same pulsing orb instead of a text-and-button shell.
 - Android composer has a mic dictation button that types speech directly into the chat box (partials stream live, finals merge with the existing draft, never auto-sent) and a rings button that opens voice mode.
 - Assistant replies now stream into the chat as they are generated, with a typing indicator while the model works.

@@ -5,7 +5,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_ci_names_phone_apk_artifact_with_exact_source_sha():
-    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    # The Android gate (and its artifacts) live in nightly.yml since the
+    # tiering change; the exact-source-sha provenance contract is unchanged.
+    workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
 
     assert "zara-android-debug-${{ github.event.pull_request.head.sha || github.sha }}" in workflow
     assert "zara-android-debug-${SOURCE_SHA}.apk" in workflow
@@ -13,7 +15,7 @@ def test_ci_names_phone_apk_artifact_with_exact_source_sha():
 
 
 def test_android_release_candidate_apk_uploads_require_green_gate():
-    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
     android_job = workflow.split("\n  android:\n", 1)[1]
 
     for upload_name in (
@@ -101,7 +103,7 @@ def test_android_gate_validates_code_editor_apk_structure_and_signature():
 
 
 def test_ci_installs_and_launches_code_editor_on_emulator():
-    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
     smoke = (ROOT / "scripts/test-android-emulator-install.sh").read_text()
 
     assert 'bash scripts/test-android-emulator-install.sh "$serial" "$SOURCE_SHA"' in workflow
@@ -109,6 +111,32 @@ def test_ci_installs_and_launches_code_editor_on_emulator():
     assert 'cmd package path ai.zara.code.editor' in smoke
     assert 'am start -W -n ai.zara.code.editor/.MainActivity' in smoke
     assert 'pidof ai.zara.code.editor' in smoke
+
+
+def test_android_latest_reports_build_failures_to_issue_383():
+    # Forgejo has no job-log API and no artifact backend, so the only
+    # machine-readable failure evidence is an issue comment. The ci.yml
+    # test job already reports this way; the android-latest build job must
+    # report its failures through the same channel or its failures (the
+    # 24s fast-fails of 2026-11-30) stay invisible.
+    workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
+
+    build_job = workflow.split("\n  build-android-latest:", 1)[1].split("\n  publish-android-latest:", 1)[0]
+    assert "name: Report failure summary" in build_job
+    assert "if: failure()" in build_job
+    assert "continue-on-error: true" in build_job
+    assert "/api/v1/repos/${GITHUB_REPOSITORY}/issues/383/comments" in build_job
+
+
+def test_android_latest_caps_gradle_memory_like_the_proven_gate():
+    # Four consecutive android-latest builds lost their gradle daemons
+    # ("disappeared unexpectedly", runs 388/394/397/400 on 2026-12-01)
+    # while org-android-ui passed repeatedly with a bounded heap. The
+    # rolling-channel build must carry the same proven cap.
+    workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
+    build_job = workflow.split("\n  build-android-latest:", 1)[1].split("\n  publish-android-latest:", 1)[0]
+    assert "-Xmx1536m" in build_job
+    assert "org.gradle.workers.max" in build_job
 
 
 def test_android_latest_verifies_code_editor_stable_signer_before_publish():

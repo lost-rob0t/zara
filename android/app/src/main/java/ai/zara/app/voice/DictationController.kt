@@ -23,7 +23,10 @@ interface DictationListener {
  * The engine is toggled; partial results type live, final results complete the
  * session.
  */
-class DictationController(private val engine: DictationEngine) {
+class DictationController(
+    private val engine: DictationEngine,
+    private val onActiveChanged: (Boolean) -> Unit = {},
+) {
 
     var active: Boolean = false
         private set
@@ -49,13 +52,17 @@ class DictationController(private val engine: DictationEngine) {
                 override fun onError(message: String) = this@DictationController.onError(message)
             },
         )
-        active = started
+        if (started) {
+            active = true
+            onActiveChanged(true)
+        }
         return started
     }
 
     fun stop(): String {
         if (!active) return draft
         active = false
+        onActiveChanged(false)
         engine.stop()
         return draft
     }
@@ -66,6 +73,7 @@ class DictationController(private val engine: DictationEngine) {
         draft = baseDraft
         baseDraft = ""
         partial = null
+        onActiveChanged(false)
         engine.cancel()
     }
 
@@ -83,12 +91,14 @@ class DictationController(private val engine: DictationEngine) {
         if (spoken.isNotEmpty()) partial = spoken
         draft = merge(baseDraft, partial.orEmpty())
         active = false
+        onActiveChanged(false)
     }
 
     fun onError(message: String) {
         if (!active) return
         active = false
         error = message.trim()
+        onActiveChanged(false)
     }
 
     private fun merge(base: String, spoken: String): String {
