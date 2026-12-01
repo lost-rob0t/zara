@@ -133,7 +133,7 @@ class CopilotWindow(QuickCopilotWindow):
 
         self.history_panel = QWidget(self)
         self.history_panel.setObjectName("zaraConversationHistoryPanel")
-        self.history_panel.setFixedWidth(360)
+        self.history_panel.setFixedWidth(300)
         self.history_panel.hide()
         history_layout = QVBoxLayout(self.history_panel)
         history_layout.setContentsMargins(12, 12, 12, 12)
@@ -144,6 +144,7 @@ class CopilotWindow(QuickCopilotWindow):
         self.sidebar_new_chat_button.setAccessibleName("Start a new chat")
         self.sidebar_new_chat_button.setToolTip("Start a new chat")
         make_icon_button(self.sidebar_new_chat_button, "new-chat")
+        self.sidebar_new_chat_button.setFixedSize(36, 36)
 
         history_header = QHBoxLayout()
         history_label = QLabel("Conversations")
@@ -155,6 +156,8 @@ class CopilotWindow(QuickCopilotWindow):
         )
         self.rename_button.setToolTip("Rename this conversation")
         make_icon_button(self.rename_button, "rename")
+        history_header.addWidget(self.sidebar_new_chat_button)
+        history_header.addSpacing(8)
         history_header.addWidget(history_label)
         history_header.addStretch(1)
         history_header.addWidget(self.rename_button)
@@ -167,7 +170,6 @@ class CopilotWindow(QuickCopilotWindow):
         self.history_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.history_list.setTextElideMode(Qt.TextElideMode.ElideRight)
 
-        history_layout.addWidget(self.sidebar_new_chat_button)
         history_layout.addLayout(history_header)
         history_layout.addWidget(self.search_edit)
         history_layout.addWidget(self.history_list)
@@ -495,6 +497,9 @@ class CopilotWindow(QuickCopilotWindow):
     def _apply_presentation(self) -> None:
         expanded = self._presentation is CopilotPresentation.EXPANDED
         self.setProperty("presentation", self._presentation.value)
+        # Docked sidebar + drawer + stream must all fit; a smaller window
+        # is refused instead of starving the chat column.
+        self.setMinimumWidth(1040 if expanded else 480)
         self.expand_button.setText("")
         self.expand_button.setToolTip("Show history palette" if expanded else "Show history")
         self.history_toggle_button.setVisible(expanded)

@@ -279,7 +279,7 @@ class QuickCopilotWindow(QWidget):
         composer_row = QHBoxLayout()
         composer_row.setSpacing(8)
         composer_row.addWidget(
-            self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignBottom
+            self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
         composer_row.addWidget(self.composer, 1)
         composer_row.addLayout(buttons)

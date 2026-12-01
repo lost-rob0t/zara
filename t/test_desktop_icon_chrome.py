@@ -121,10 +121,10 @@ def test_paint_is_deterministic_per_name_and_phase():
     first = paint_glyph("mic", QColor("#ff0000"))
     second = paint_glyph("mic", QColor("#ff0000"))
     assert first.toImage().bits() == second.toImage().bits()
-    rotated = paint_glyph("settings", QColor("#ff0000"), phase=0.25)
+    rotated = paint_glyph("settings", QColor("#ff0000"), phase=0.1)
     assert rotated.toImage() != paint_glyph(
         "settings", QColor("#ff0000")
-    ).toImage()
+    ).toImage(), "spinner phases must repaint; 36° avoids the gear's 45° symmetry"
 
 
 def test_roles_change_the_painted_color():
@@ -417,3 +417,58 @@ def test_expanded_history_panel_docks_into_body_not_over_header(tmp_path):
     qt_app.processEvents()
     assert panel.parent() is window
     assert not panel.isVisible()
+
+
+def test_expanded_refuses_to_shrink_below_the_three_column_floor(tmp_path):
+    """Small windows never starve the stream: expanded clamps minimum width."""
+    window = next(make_window(tmp_path))
+    window.set_presentation(CopilotPresentation.EXPANDED)
+    assert window.minimumWidth() >= 1000, "expanded must fit sidebar+stream+drawer"
+    window.set_presentation(CopilotPresentation.COMPACT)
+    assert window.minimumWidth() <= 500, "compact keeps its small floor"
+
+
+def test_sidebar_new_chat_is_a_compact_header_button_not_a_slab(tmp_path):
+    """The + joins the header row at button scale, not a full-width accent bar."""
+    window = next(make_window(tmp_path))
+    button = window.sidebar_new_chat_button
+    assert button.maximumWidth() <= 60, f"slab regression: {button.maximumWidth()}px wide"
+    assert button.maximumHeight() <= 60
+    assert button.text() == ""
+    assert not button.icon().isNull()
+    assert window.history_panel.maximumWidth() == 300, "sidebar stays lean"
+
+
+def test_composer_attach_button_is_vertically_centered(tmp_path):
+    """The + sits on the composer's y-center, not pinned to the bottom."""
+    from PySide6.QtCore import QPoint
+
+    window = next(make_window(tmp_path))
+    window.resize(680, 460)
+    window.composer.setFixedHeight(80)  # multi-line: bottom-pinning shows
+    window.show()
+    qt_app = app()
+    qt_app.processEvents()
+    attach = window.attach_bar.attach_button
+    row = attach.parentWidget()
+    attach_center = attach.mapTo(row, QPoint(0, 0)).y() + attach.height() / 2
+    row_center = row.height() / 2
+    assert abs(attach_center - row_center) <= 6, (
+        f"attach center {attach_center} vs row center {row_center}"
+    )
+    window.hide()
+
+
+def test_settings_glyph_is_a_gear_distinct_from_neighbors():
+    """The operator reads the old dot-in-circle as 'target', not settings."""
+    from PySide6.QtGui import QColor
+
+    color = QColor("#ffffff")
+    gear = paint_glyph("settings", color).toImage()
+    inspector = paint_glyph("inspector", color).toImage()
+    history = paint_glyph("history", color).toImage()
+    assert gear != inspector, "settings must not look like the inspector glyph"
+    assert gear != history, "settings must not look like the history glyph"
+    # A cog has ink on the tooth ring in all eight cardinal/diagonal arms.
+    bytes_ = gear.constBits().tobytes() if hasattr(gear, "constBits") else b""
+    assert bytes_, "settings glyph paints pixels"

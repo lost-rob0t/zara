@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 
 from zara.desktop.theme import resolve_theme
@@ -147,11 +147,28 @@ def _draw_history(painter, rect, color):
 
 
 def _draw_settings(painter, rect, color):
-    _path(painter, color, lambda p: p.addEllipse(QRectF(
-        rect.left() + 3, rect.top() + 3, 10, 10)))
-    _pen(painter, color, 1.4)
-    painter.drawEllipse(QRectF(rect.center().x() - 2,
-                               rect.center().y() - 2, 4, 4))
+    """Cog: outer ring, eight teeth, hub hole — reads as a gear at 16px."""
+    import math
+
+    center = rect.center()
+    radius = min(rect.width(), rect.height()) / 2 - 1
+    _pen(painter, color, 1.8)
+    painter.drawEllipse(center, radius - 0.6, radius - 0.6)
+    tooth_inner = radius - 0.9
+    tooth_outer = radius + 0.9
+    for step in range(8):
+        angle = math.radians(step * 45)
+        painter.drawLine(
+            QPointF(
+                center.x() + tooth_inner * math.cos(angle),
+                center.y() + tooth_inner * math.sin(angle),
+            ),
+            QPointF(
+                center.x() + tooth_outer * math.cos(angle),
+                center.y() + tooth_outer * math.sin(angle),
+            ),
+        )
+    painter.drawEllipse(center, 1.5, 1.5)
 
 
 def _draw_rename(painter, rect, color):
