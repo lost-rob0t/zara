@@ -185,12 +185,14 @@ def test_adaptive_copilot_uses_mobile_first_header_hierarchy(tmp_path) -> None:
         window.show()
         qt_app.processEvents()
         assert window.brand_label.isHidden()
-        assert window.expand_button.text() == "History"
+        assert window.expand_button.text() == ""
+        assert not window.expand_button.icon().isNull()
 
         window.set_presentation(CopilotPresentation.EXPANDED)
         qt_app.processEvents()
         assert window.brand_label.isHidden()
-        assert window.expand_button.text() == "History"
+        assert window.expand_button.text() == ""
+        assert not window.expand_button.icon().isNull()
 
         # The header history affordance summons the palette, not a collapse.
         window.expand_button.click()

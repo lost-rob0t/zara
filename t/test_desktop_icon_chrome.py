@@ -1,0 +1,290 @@
+"""Icon-first desktop chrome (operator UI judgment 2026-12-01).
+
+Covers: painter icon factory determinism, icon-only header/message
+buttons with preserved accessibility, icon-based runtime status with
+animated in-progress states, the flat message-action style (no black
+line), the activity chip click-to-toggle, and the once-only inspector
+hint with an explicit dismiss button.
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QSettings, QSize
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from zara.database import DatabaseManager
+from zara.desktop.conversation import ConversationService, ConversationStore
+from zara.desktop.icons import (
+    SpinnerIcon,
+    glyph_for_state,
+    icon,
+    paint_glyph,
+    required_icon_names,
+    role_for_state,
+)
+from zara.desktop.state import DesktopRuntimeState, DesktopStatus
+from zara.desktop.windows import CopilotWindow
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+# QPixmap/QPainter require a QApplication before first use; the offscreen
+# platform is forced above.
+_APP = QApplication([])
+_APP.setQuitOnLastWindowClosed(False)
+
+
+def app() -> QApplication:
+    instance = QApplication.instance()
+    assert instance is None or isinstance(instance, QApplication)
+    result = instance or QApplication([])
+    result.setQuitOnLastWindowClosed(False)
+    return result
+
+
+class FakeBridge:
+    def submit(self, command):
+        import concurrent.futures
+
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        future.set_result(None)
+        return future
+
+
+def make_window(tmp_path, settings=None):
+    qt_app = app()
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "icon-chrome.db"))
+    )
+    window = CopilotWindow(FakeBridge(), service, settings=settings)  # type: ignore[arg-type]
+    qt_app.processEvents()
+    yield window
+    window.prepare_for_quit()
+    window.close()
+    window.deleteLater()
+    app().processEvents()
+
+
+def sample_message(service, window, *, role="assistant"):
+    from zara.runtime import events
+
+    conversation_id = window.current_conversation_id
+    service.add_user_message(
+        conversation_id, "Judge the chrome.", request_id="chrome-req"
+    )
+    if role == "assistant":
+        service.apply_event(
+            events.ResponseText(
+                conversation_id=conversation_id,
+                turn_id="chrome-1",
+                text="Icon-first chrome reply.",
+            )
+        )
+    if role == "tool":
+        service.apply_event(
+            events.ToolStarted(
+                conversation_id=conversation_id,
+                turn_id="chrome-tool-turn",
+                tool_run_id="chrome-tool",
+                tool_name="chrome.probe",
+            )
+        )
+    window.sync_from_shared_state()
+    app().processEvents()
+
+
+# -- icon factory -------------------------------------------------------
+
+
+def test_icon_factory_covers_every_required_name():
+    for name in required_icon_names():
+        built = icon(name)
+        assert not built.isNull(), name
+        assert not built.pixmap(QSize(16, 16)).isNull(), name
+
+
+def test_unknown_icon_name_is_rejected():
+    with pytest.raises(KeyError):
+        icon("definitely-not-a-glyph")
+
+
+def test_paint_is_deterministic_per_name_and_phase():
+    first = paint_glyph("mic", QColor("#ff0000"))
+    second = paint_glyph("mic", QColor("#ff0000"))
+    assert first.toImage().bits() == second.toImage().bits()
+    rotated = paint_glyph("settings", QColor("#ff0000"), phase=0.25)
+    assert rotated.toImage() != paint_glyph(
+        "settings", QColor("#ff0000")
+    ).toImage()
+
+
+def test_roles_change_the_painted_color():
+    plain = paint_glyph("spark", QColor("#111111")).toImage()
+    danger = paint_glyph("spark", QColor("#ee3333")).toImage()
+    assert plain.bits() != danger.bits()
+
+
+def test_state_mapping_is_total_and_role_bound():
+    for state in DesktopRuntimeState:
+        glyph = glyph_for_state(state.value)
+        assert glyph, state
+        assert role_for_state(state.value), state
+
+
+# -- header chrome: icon-only buttons -----------------------------------
+
+
+def test_header_action_buttons_are_icon_only(tmp_path):
+    window = next(make_window(tmp_path))
+    for name in (
+        "new_chat_button",
+        "expand_button",
+        "thoughts_button",
+        "settings_button",
+    ):
+        button = getattr(window, name)
+        assert button.text() == "", (name, button.text())
+        assert not button.icon().isNull(), name
+        assert button.toolTip(), name
+        assert button.accessibleName(), name
+
+
+def test_copilot_header_buttons_are_icon_only(tmp_path):
+    window = next(make_window(tmp_path))
+    for name in ("inspector_button", "sidebar_new_chat_button", "rename_button"):
+        button = getattr(window, name)
+        assert button.text() == "", (name, button.text())
+        assert not button.icon().isNull(), name
+        assert button.accessibleName(), name
+
+
+def test_gated_object_names_survive_the_icon_conversion(tmp_path):
+    window = next(make_window(tmp_path))
+    expected = {
+        "new_chat_button": "zaraSecondaryAction",
+        "expand_button": "zaraSecondaryAction",
+        "settings_button": "zaraSecondaryAction",
+        "thoughts_button": "zaraThoughtsToggle",
+        "inspector_button": "zaraSecondaryAction",
+        "sidebar_new_chat_button": "zaraPrimaryAction",
+        "rename_button": "zaraSecondaryAction",
+    }
+    for attr, object_name in expected.items():
+        assert getattr(window, attr).objectName() == object_name, attr
+
+
+# -- message actions ----------------------------------------------------
+
+
+def test_copy_and_regenerate_are_icon_only(tmp_path):
+    window = next(make_window(tmp_path))
+    sample_message(window.conversations, window)
+    from zara.desktop.conversation.models import MessageRole
+
+    widget = next(
+        w
+        for w in window._message_widgets.values()
+        if w.message.role is MessageRole.ASSISTANT
+    )
+    assert widget.copy_button.text() == ""
+    assert not widget.copy_button.icon().isNull()
+    assert widget.copy_button.accessibleName() == "Copy reply"
+    assert widget.regenerate_button.text() == ""
+    assert not widget.regenerate_button.icon().isNull()
+    assert widget.regenerate_button.objectName() == "zaraMessageAction"
+
+
+def test_message_action_style_is_flat_no_black_line(tmp_path):
+    from zara.desktop.theme import desktop_stylesheet
+
+    stylesheet = desktop_stylesheet()
+    blocks = [
+        block
+        for block in stylesheet.split("}")
+        if "QPushButton#zaraMessageAction" in block
+    ]
+    assert blocks, "message action buttons need a dedicated flat style"
+    joined = "\n".join(blocks)
+    assert "border: none" in joined
+    assert "border-bottom" not in joined
+
+
+# -- runtime status -----------------------------------------------------
+
+
+def test_runtime_status_is_icon_based_without_state_text(tmp_path):
+    window = next(make_window(tmp_path))
+    window.set_status(
+        DesktopStatus(DesktopRuntimeState.STARTING, "Starting Zara runtime…")
+    )
+    assert window.runtime_status_label.text() == ""
+    assert not window.runtime_status_label.pixmap().isNull()
+    assert "Starting" not in window.runtime_status_label.text()
+
+
+def test_runtime_status_spinner_runs_only_for_in_progress_states(tmp_path):
+    window = next(make_window(tmp_path))
+    assert isinstance(window.runtime_status_spinner, SpinnerIcon)
+    window.set_status(DesktopStatus(DesktopRuntimeState.STARTING))
+    assert window.runtime_status_spinner.running
+    window.set_status(DesktopStatus(DesktopRuntimeState.READY))
+    assert not window.runtime_status_spinner.running
+    window.set_status(DesktopStatus(DesktopRuntimeState.TOOL_RUNNING))
+    assert window.runtime_status_spinner.running
+
+
+def test_runtime_status_icon_reflects_the_state(tmp_path):
+    window = next(make_window(tmp_path))
+    window.set_status(DesktopStatus(DesktopRuntimeState.DISCONNECTED))
+    assert glyph_for_state("disconnected") == "plug"
+    assert role_for_state("disconnected") == "text_muted"
+    window.set_status(DesktopStatus(DesktopRuntimeState.ERROR))
+    assert glyph_for_state("error") == "alert"
+    assert role_for_state("error") == "danger"
+
+
+# -- activity chip toggle -----------------------------------------------
+
+
+def test_expand_toggle_is_a_clickable_icon_toggle(tmp_path):
+    window = next(make_window(tmp_path))
+    sample_message(window.conversations, window, role="tool")
+    from zara.desktop.conversation.models import MessageRole
+
+    widget = next(
+        w
+        for w in window._message_widgets.values()
+        if w.message.role is MessageRole.TOOL
+    )
+    assert widget.expand_toggle.text() == ""
+    assert not widget.expand_toggle.icon().isNull()
+    was_expanded = widget._expanded
+    QTest.mouseClick(widget.expand_toggle, __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.MouseButton.LeftButton)
+    assert widget._expanded != was_expanded
+
+
+# -- inspector hint: once + explicit dismiss ----------------------------
+
+
+def test_inspector_hint_has_dismiss_button_and_stays_dismissed(tmp_path, monkeypatch):
+    settings = QSettings(str(tmp_path / "ui" / "chrome.ini"), QSettings.Format.IniFormat)
+    window = next(make_window(tmp_path, settings=settings))
+    assert not window.inspector_hint.isHidden()
+    assert hasattr(window, "inspector_hint_dismiss")
+    QTest.mouseClick(
+        window.inspector_hint_dismiss,
+        __import__("PySide6.QtCore", fromlist=["Qt"]).Qt.MouseButton.LeftButton,
+    )
+    assert not window.inspector_hint.isVisible()
+    assert settings.value("desktop/copilot/inspector-hint-shown") in (True, "true", 1)
+
+    window2 = next(make_window(tmp_path, settings=settings))
+    assert not window2.inspector_hint.isVisible()

@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from zara.desktop.conversation import ConversationService
 from zara.desktop.file_access import FileAccessControl
+from zara.desktop.icons import make_icon_button
 from zara.desktop.inspector import InspectorDrawer
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.state import DesktopRuntimeState
@@ -47,6 +48,11 @@ _INSPECTOR_VISIBLE_KEYS = {
 }
 
 _INSPECTOR_OVERLAY_WIDTH = 400
+_INSPECTOR_HINT_SHOWN_KEY = "desktop/copilot/inspector-hint-shown"
+_INSPECTOR_HINT_TEXT = (
+    "The Prolog inspector is live: press Ctrl+I or Inspector "
+    "to browse the engine."
+)
 
 
 class CopilotWindow(QuickCopilotWindow):
@@ -78,10 +84,11 @@ class CopilotWindow(QuickCopilotWindow):
         self._presentation = CopilotPresentation.COMPACT
         self.setObjectName("zaraCopilot")
 
-        self.inspector_button = QPushButton("Inspector")
+        self.inspector_button = QPushButton()
         self.inspector_button.setObjectName("zaraSecondaryAction")
         self.inspector_button.setAccessibleName("Toggle Prolog inspector")
         self.inspector_button.setToolTip("Toggle the Prolog inspector (Ctrl+I)")
+        make_icon_button(self.inspector_button, "inspector")
         header_layout = self.header_frame.layout()
         header_layout.insertWidget(
             header_layout.indexOf(self.settings_button),
@@ -99,6 +106,31 @@ class CopilotWindow(QuickCopilotWindow):
         )
         self.inspector.hide()
 
+        self.inspector_hint = QLabel(_INSPECTOR_HINT_TEXT)
+        self.inspector_hint.setObjectName("zaraInspectorFirstRunHint")
+        self.inspector_hint.setWordWrap(True)
+        self.inspector_hint_dismiss = QPushButton()
+        self.inspector_hint_dismiss.setObjectName("zaraInspectorHintDismiss")
+        self.inspector_hint_dismiss.setAccessibleName("Dismiss inspector hint")
+        self.inspector_hint_dismiss.setToolTip("Dismiss this hint")
+        make_icon_button(self.inspector_hint_dismiss, "chevron-up")
+        self.inspector_hint_dismiss.setFixedSize(20, 20)
+        self.inspector_hint_dismiss.clicked.connect(self.dismiss_inspector_hint)
+        hint_row = QWidget(self)
+        hint_row.setObjectName("zaraInspectorHintRow")
+        hint_layout = QHBoxLayout(hint_row)
+        hint_layout.setContentsMargins(0, 0, 0, 0)
+        hint_layout.addWidget(self.inspector_hint, 1)
+        hint_layout.addWidget(self.inspector_hint_dismiss)
+        root_layout = self.layout()
+        root_layout.insertWidget(
+            root_layout.indexOf(self.header_frame) + 1,
+            hint_row,
+        )
+        if self._settings.value(_INSPECTOR_HINT_SHOWN_KEY, False, type=bool):
+            self.inspector_hint.hide()
+            hint_row.hide()
+
         self.history_panel = QWidget(self)
         self.history_panel.setObjectName("zaraConversationHistoryPanel")
         self.history_panel.setFixedWidth(360)
@@ -107,15 +139,22 @@ class CopilotWindow(QuickCopilotWindow):
         history_layout.setContentsMargins(12, 12, 12, 12)
         history_layout.setSpacing(10)
 
-        self.sidebar_new_chat_button = QPushButton("New chat")
+        self.sidebar_new_chat_button = QPushButton()
         self.sidebar_new_chat_button.setObjectName("zaraPrimaryAction")
         self.sidebar_new_chat_button.setAccessibleName("Start a new chat")
+        self.sidebar_new_chat_button.setToolTip("Start a new chat")
+        make_icon_button(self.sidebar_new_chat_button, "new-chat")
 
         history_header = QHBoxLayout()
         history_label = QLabel("Conversations")
         history_label.setObjectName("zaraSurfaceName")
-        self.rename_button = QPushButton("Rename")
+        self.rename_button = QPushButton()
         self.rename_button.setObjectName("zaraSecondaryAction")
+        self.rename_button.setAccessibleName(
+            self.rename_button.accessibleName() or "Rename conversation"
+        )
+        self.rename_button.setToolTip("Rename this conversation")
+        make_icon_button(self.rename_button, "rename")
         history_header.addWidget(history_label)
         history_header.addStretch(1)
         history_header.addWidget(self.rename_button)
@@ -236,9 +275,18 @@ class CopilotWindow(QuickCopilotWindow):
         if visible:
             self.inspector.refresh_live_state()
             self._position_inspector_overlay()
+        self.dismiss_inspector_hint()
         self.inspector_button.setAccessibleName(
             "Hide Prolog inspector" if visible else "Toggle Prolog inspector"
         )
+
+    def dismiss_inspector_hint(self) -> None:
+        """Hide the first-run hint for good; once means once."""
+        self.inspector_hint.hide()
+        hint_row = self.inspector_hint.parentWidget()
+        if hint_row is not None and hint_row is not self:
+            hint_row.hide()
+        self._settings.setValue(_INSPECTOR_HINT_SHOWN_KEY, True)
 
     def _render_live_state(self) -> str:
         """Project the canonical symbolic projection; zero runtime commands."""
@@ -431,7 +479,7 @@ class CopilotWindow(QuickCopilotWindow):
     def _apply_presentation(self) -> None:
         expanded = self._presentation is CopilotPresentation.EXPANDED
         self.setProperty("presentation", self._presentation.value)
-        self.expand_button.setText("History")
+        self.expand_button.setText("")
         self.expand_button.setToolTip("Show history palette" if expanded else "Show history")
         self.history_toggle_button.setVisible(expanded)
         if expanded:

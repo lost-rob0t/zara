@@ -771,6 +771,24 @@ QFrame#zaraMessageBubble[messageKind="activity"] {{
 }}
 
 QLabel#zaraMessageRole,
+QPushButton#zaraMessageAction {{
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 2px;
+}}
+
+QPushButton#zaraMessageAction:hover {{ background: {colors["panel_lift"]}; }}
+
+QPushButton#zaraMessageAction:pressed {{ background: {colors["panel_deep"]}; }}
+
+QPushButton#zaraInspectorHintDismiss,
+QPushButton#zaraExpandActivity {{
+    background: transparent;
+    border: none;
+    padding: 0px;
+}}
+
 QLabel#zaraMessageStatus {{
     color: {colors["text_muted"]};
     font-family: "Hack Nerd Font Mono";
