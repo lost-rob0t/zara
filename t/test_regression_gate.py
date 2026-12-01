@@ -23,6 +23,7 @@ import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GATE_SCRIPT = ROOT / "scripts" / "test-all.sh"
+PHASES_LIB = ROOT / "scripts" / "phases.sh"
 FIXTURE_GENERATOR = ROOT / "scripts" / "generate-audio-fixtures.py"
 FIXTURE_DIR = ROOT / "t" / "fixtures" / "audio"
 
@@ -38,14 +39,23 @@ def test_gate_uses_fail_fast():
 
 
 def test_gate_has_cleanup_trap():
-    source = GATE_SCRIPT.read_text()
-    assert "trap" in source and "rm -rf" in source, (
-        "gate must have a cleanup trap that removes the temp dir"
-    )
+    # The trap lives in scripts/phases.sh since the phase-library
+    # extraction; every gate consumer (test-all, test-fast,
+    # test-security-scripts) inherits it by sourcing that library.
+    for script in (GATE_SCRIPT, PHASES_LIB):
+        source = script.read_text()
+        if script == GATE_SCRIPT:
+            assert "phases.sh" in source, "gate must source the shared phase library"
+            continue
+        assert "trap" in source and "rm -rf" in source, (
+            "phase library must have a cleanup trap that removes the temp dir"
+        )
 
 
 def test_gate_sets_isolated_environment():
-    source = GATE_SCRIPT.read_text()
+    # The isolated environment lives in scripts/phases.sh; sourcing it is
+    # what gives every gate consumer the sandbox.
+    source = PHASES_LIB.read_text()
     required_vars = [
         "HOME=",
         "XDG_CONFIG_HOME=",
@@ -54,7 +64,7 @@ def test_gate_sets_isolated_environment():
         "ZARA_DICTATION_LOGFILE=",
     ]
     for var in required_vars:
-        assert var in source, f"gate must set {var}"
+        assert var in source, f"phase library must set {var}"
 
 
 def test_gate_phase_order_is_deterministic():
@@ -81,9 +91,12 @@ def test_gate_phase_order_is_deterministic():
 
 
 def test_gate_produces_junit_xml():
-    source = GATE_SCRIPT.read_text()
+    source = PHASES_LIB.read_text()
     assert "junit-xml" in source, "gate must produce JUnit XML output"
     assert "junit.xml" in source, "gate must write junit.xml to artifact dir"
+    assert GATE_SCRIPT.read_text().count("run_phase") >= 13, (
+        "the full gate must still run every phase of the battery"
+    )
 
 
 def test_gate_fails_on_failing_subscript():

@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Changed
+
+- CI now tiers its testing instead of running the whole battery four to five times per change. Every push runs a fast tier (deterministic phases, the pytest suite sharded six ways across parallel jobs, and the daemon-lifecycle security scripts) that reports in roughly half an hour; the heavy battery (hash-seed matrices, sandboxed suite re-run, packaged builds, microphone stacks, emulator device acceptance, formal gates) moved to a scheduled nightly workflow with the same failure reporting as the push tier; and releases keep gating on the full battery via the unchanged single `scripts/test-all.sh` command. See `wiki/ci-test-tiering.org`.
+
 ### Fixed
 
 - The Forgejo CI gate can now actually finish: the monolithic `test` job chained test-all, the flake check (which re-runs the whole pytest suite), formal verification, packaged builds, and screenshots into one job that the runner hard-kills at its 3-hour wall — so master was ungreenable no matter what landed. The job is now staged (`test`, `flake-gates`, `package-gates`, each with its own budget under the wall), the deep-regression job's 90-minute timeout was raised to match the cold-store suite it runs, and the Android release workflow reports build failures to the CI evidence issue instead of failing invisibly.

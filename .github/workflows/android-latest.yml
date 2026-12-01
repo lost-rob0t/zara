@@ -101,6 +101,11 @@ jobs:
             echo '```'
             grep -nE "FAIL|FAILED|Error:|ERROR:|Traceback|failure|exit" "$ARTIFACT_DIR/test-android.log" 2>/dev/null | tail -20 || true
             echo '```'
+            echo "Gradle what-went-wrong:"
+            echo '```'
+            grep -A 14 "What went wrong:" "$ARTIFACT_DIR/test-android.log" 2>/dev/null | head -20 || true
+            grep -B 2 -A 14 "FAILURE: Build failed" "$ARTIFACT_DIR/test-android.log" 2>/dev/null | head -20 || true
+            echo '```'
             echo "Log tail:"
             echo '```'
             tail -c 6000 "$ARTIFACT_DIR/test-android.log" 2>/dev/null || echo "(build log missing: failure occurred before the build step)"

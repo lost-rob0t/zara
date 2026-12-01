@@ -5,7 +5,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_ci_names_phone_apk_artifact_with_exact_source_sha():
-    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    # The Android gate (and its artifacts) live in nightly.yml since the
+    # tiering change; the exact-source-sha provenance contract is unchanged.
+    workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
 
     assert "zara-android-debug-${{ github.event.pull_request.head.sha || github.sha }}" in workflow
     assert "zara-android-debug-${SOURCE_SHA}.apk" in workflow
@@ -13,7 +15,7 @@ def test_ci_names_phone_apk_artifact_with_exact_source_sha():
 
 
 def test_android_release_candidate_apk_uploads_require_green_gate():
-    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
     android_job = workflow.split("\n  android:\n", 1)[1]
 
     for upload_name in (
@@ -101,7 +103,7 @@ def test_android_gate_validates_code_editor_apk_structure_and_signature():
 
 
 def test_ci_installs_and_launches_code_editor_on_emulator():
-    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+    workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
     smoke = (ROOT / "scripts/test-android-emulator-install.sh").read_text()
 
     assert 'bash scripts/test-android-emulator-install.sh "$serial" "$SOURCE_SHA"' in workflow

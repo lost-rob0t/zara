@@ -6,26 +6,25 @@ on:
       - master
   pull_request:
 
-# One heavy pipeline at a time per PR: this group is shared with
-# org-android-ui.yml so its Gradle/evidence run queues behind the test
-# suite instead of colliding on the shared runner host.
+# One pipeline at a time per PR: this group is shared with
+# org-android-ui.yml so its Gradle/evidence run queues behind the push
+# gate instead of colliding on the shared runner host.
 concurrency:
   group: heavy-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: false
 
+# Push tier: the fast correctness net. The heavy battery (hash-seed
+# matrices, sandboxed suite re-run, packaged builds, microphone stacks,
+# emulator evidence, formal gates) runs nightly in nightly.yml and at
+# release time — see wiki/ci-test-tiering.org. The full battery remains
+# available as the single ZARA-021 command: scripts/test-all.sh.
+
 jobs:
-  test:
-    name: test
+  fast-gates:
+    name: fast regression phases
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
-    # Runner-side timeouts vary (local arh runners: 3h; remote runner:
-    # unknown), and the Forgejo instance itself caps any job at ~3h by
-    # default. A killed job cannot run its report step. test-all alone measures 2h35m+ on a cold store, so this job
-    # runs test-all only: the flake check (which re-runs the whole pytest
-    # suite sandboxed), the formal verification, and the packaged builds
-    # live in the flake-gates and package-gates jobs below, each with its
-    # own budget.
-    timeout-minutes: 170
+    timeout-minutes: 60
     env:
       ARTIFACT_DIR: ${{ github.workspace }}/artifacts
 
@@ -62,11 +61,11 @@ jobs:
       - name: Install Nix
         uses: https://github.com/cachix/install-nix-action@v31
 
-      - name: Run all tests
+      - name: Run fast regression phases
         run: |
           set -o pipefail
           mkdir -p "$ARTIFACT_DIR"
-          nix develop -c bash scripts/test-all.sh 2>&1 | tee "$ARTIFACT_DIR/test-all.log"
+          nix develop -c bash scripts/test-fast.sh 2>&1 | tee "$ARTIFACT_DIR/test-fast.log"
 
       - name: Report failure summary
         if: failure()
@@ -76,23 +75,19 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "test job failed at head ${GITHUB_SHA} (run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT})"
+            echo "fast-gates job failed at head ${GITHUB_SHA} (run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT})"
             echo
             echo "Phase markers:"
             echo '```'
-            grep -E "=== Phase|PASS:|FAIL:|ALL PHASES PASSED|SOME PHASES FAILED" "$ARTIFACT_DIR/test-all.log" | tail -40 || true
-            echo '```'
-            echo "Last scripts reached in phase 11:"
-            echo '```'
-            grep -E "running scripts/" "$ARTIFACT_DIR/test-all.log" | tail -4 || true
+            grep -E "=== Phase|PASS:|FAIL:|ALL PHASES PASSED|SOME PHASES FAILED" "$ARTIFACT_DIR/test-fast.log" | tail -30 || true
             echo '```'
             echo "Failure/error lines:"
             echo '```'
-            grep -nE "FAIL:|FAILED|Error:|ERROR:|Traceback|exit" "$ARTIFACT_DIR/test-all.log" | tail -20 || true
+            grep -nE "FAIL:|FAILED|Error:|ERROR:|Traceback|exit" "$ARTIFACT_DIR/test-fast.log" | tail -20 || true
             echo '```'
             echo "Log tail:"
             echo '```'
-            tail -c 6000 "$ARTIFACT_DIR/test-all.log" || true
+            tail -c 6000 "$ARTIFACT_DIR/test-fast.log" || true
             echo '```'
           } > /tmp/failure-report.md
           body=$(python3 -c 'import json; print(json.dumps({"body": open("/tmp/failure-report.md", encoding="utf-8").read()}))')
@@ -103,226 +98,30 @@ jobs:
             "${GITHUB_SERVER_URL%/}/api/v1/repos/${GITHUB_REPOSITORY}/issues/383/comments" \
             || echo "failure report upload failed; continuing"
 
-  flake-gates:
-    name: flake + formal gates
-    needs: test
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
-    # nix flake check re-runs the entire pytest suite inside the sandbox
-    # (checks.pytest), which costs cold-store time comparable to test-all
-    # itself; giving it a dedicated job keeps both sides of the duplication
-    # inside the runner's 3h hard kill.
-    timeout-minutes: 175
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-
-      - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
-
-      - name: Run formal AGENTIC-15 verification
-        run: |
-          nix develop -c swipl -q \
-            -s verification/agentic_fleet_verify.pl \
-            -g "(agentic_fleet_verify:verify -> halt(0); halt(1))" \
-            -t "halt(1)"
-          nix develop -c swipl -q \
-            -s t/agentic_fleet_verify.pl \
-            -g "(run_tests -> halt(0); halt(1))" \
-            -t "halt(1)"
-
-      - name: Run flake checks
-        run: nix flake check
-
-  package-gates:
-    name: packaged build + screenshots
-    needs: test
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
-    timeout-minutes: 90
-    env:
-      ARTIFACT_DIR: ${{ github.workspace }}/artifacts
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          fetch-depth: 0
-
-      - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
-
-      - name: Build packaged Zara
-        run: nix build
-
-      - name: Render deterministic Copilot screenshots
-        env:
-          QT_QPA_PLATFORM: offscreen
-          ZARA_SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          nix develop -c python - <<'PY'
-          import os
-          from pathlib import Path
-
-          from zara.desktop.ui_fixtures import render_copilot_fixtures
-
-          render_copilot_fixtures(
-              Path(os.environ["ARTIFACT_DIR"]) / "ui",
-              source_commit=os.environ["ZARA_SOURCE_COMMIT"],
-          )
-          PY
-
-      - name: Upload test artifacts
+      - name: Upload fast-gate artifacts
         if: always()
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: regression-artifacts
+          name: fast-gate-artifacts
           path: artifacts/
           if-no-files-found: warn
 
-  deep-regression:
-    name: deep regression / hash seed ${{ matrix.seed }}
-    needs: test
+  pytest:
+    name: pytest shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
-    # The full pytest suite alone costs ~2h30m+ on a cold store; the old
-    # 90-minute timeout killed this job before the suite could finish even
-    # though the runner's own wall is 3h.
-    timeout-minutes: 175
+    # The suite once, six ways: shards run in parallel containers on the
+    # multi-slot runner, so the whole suite reports in roughly the time of
+    # its slowest shard instead of its cold monolithic total.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        seed:
-          - "1"
-          - "31337"
+        shard: [0, 1, 2, 3, 4, 5]
     env:
-      PYTHONHASHSEED: ${{ matrix.seed }}
-      PYTHONASYNCIODEBUG: "1"
-      QT_QPA_PLATFORM: offscreen
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-
-      - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
-
-      - name: Run full Python suite under adversarial runtime settings
-        run: nix develop -c python -m pytest -q -o faulthandler_timeout=15 t/
-
-  shared-mic:
-    name: shared mic / ${{ matrix.name }}
-    needs: [test, deep-regression]
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: Ubuntu 24.04
-            image: ubuntu:24.04
-            python: python3
-          - name: Arch Linux
-            image: ghcr.io/archlinux/archlinux:latest
-            python: python
-
-    container:
-      image: ${{ matrix.image }}
-
-    steps:
-      # JS actions (actions/checkout) need node; raw distro images do not
-      # ship it, so install it with a plain run step before any uses: step.
-      - name: Install node for JS actions
-        shell: bash
-        run: |
-          set -euxo pipefail
-          command -v node >/dev/null 2>&1 && exit 0
-          if command -v apt-get >/dev/null 2>&1; then
-            export DEBIAN_FRONTEND=noninteractive
-            apt-get update
-            apt-get install -y --no-install-recommends nodejs
-          else
-            pacman -Syu --noconfirm nodejs
-          fi
-
-      - name: Install distro audio stack
-        shell: bash
-        run: |
-          set -euxo pipefail
-          if command -v apt-get >/dev/null 2>&1; then
-            export DEBIAN_FRONTEND=noninteractive
-            apt-get update
-            apt-get install -y --no-install-recommends \
-              ca-certificates \
-              git \
-              build-essential \
-              libffi-dev \
-              libportaudio2 \
-              portaudio19-dev \
-              pulseaudio \
-              pulseaudio-utils \
-              python3 \
-              python3-pip \
-              python3-venv
-          else
-            pacman -Syu --noconfirm \
-              base-devel \
-              ca-certificates \
-              git \
-              libffi \
-              portaudio \
-              pulseaudio \
-              python \
-              python-pip
-          fi
-
-      - name: Check out repository
-        uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-
-      - name: Install Python audio dependencies
-        shell: bash
-        run: |
-          set -euxo pipefail
-          ${{ matrix.python }} -m venv .venv
-          .venv/bin/python -m pip install --disable-pip-version-check --upgrade pip
-          .venv/bin/python -m pip install --disable-pip-version-check numpy sounddevice pytest
-
-      - name: Run audio unit tests
-        shell: bash
-        run: |
-          set -euxo pipefail
-          export PYTHONPATH="$GITHUB_WORKSPACE"
-          .venv/bin/python -m pytest -q t/test_audio_shared_input.py
-
-      - name: Run Discord-style concurrent capture probe
-        shell: bash
-        run: |
-          set -euxo pipefail
-          id zara >/dev/null 2>&1 || useradd --create-home --shell /bin/bash zara
-          chown -R zara:zara "$GITHUB_WORKSPACE"
-          su zara -s /bin/bash -c "cd '$GITHUB_WORKSPACE' && HOME=/home/zara RUNNER_TEMP=/tmp PATH='$GITHUB_WORKSPACE/.venv/bin':\$PATH bash scripts/test-linux-shared-audio.sh"
-
-  android:
-    name: android + wear gate
-    needs: [test, shared-mic]
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
-    timeout-minutes: 60
-    # The evidence workflow may run its own Gradle build concurrently on
-    # this single host; cap the daemon so the pair stays under host memory.
-    env:
-      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3g
+      ARTIFACT_DIR: ${{ github.workspace }}/artifacts
+      SHARD: ${{ matrix.shard }}
 
     steps:
       - name: Check out repository
@@ -346,279 +145,107 @@ jobs:
       - name: Install Nix
         uses: https://github.com/cachix/install-nix-action@v31
 
-      - name: Load update-compatible Android signing key for rolling master builds
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        shell: bash
-        env:
-          ZARA_ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ZARA_ANDROID_DEBUG_KEYSTORE_B64 }}
+      - name: Run pytest shard
         run: |
-          set -euo pipefail
-          if [[ -z "$ZARA_ANDROID_DEBUG_KEYSTORE_B64" ]]; then
-            echo "Zara Android signing secret is unavailable." >&2
-            exit 1
-          fi
-          keystore="$RUNNER_TEMP/zara-android-debug.keystore"
-          printf '%s' "$ZARA_ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > "$keystore"
-          chmod 600 "$keystore"
-          echo "ZARA_ANDROID_DEBUG_KEYSTORE=$keystore" >> "$GITHUB_ENV"
+          set -o pipefail
+          mkdir -p "$ARTIFACT_DIR"
+          files="$(python scripts/pytest-shard.py 6 "$SHARD")"
+          echo "shard $SHARD files:"
+          echo "$files" | tr ' ' '\n' | sed 's/^/  /'
+          nix develop -c bash -c "python -m pytest -q -o faulthandler_timeout=15 --junit-xml=\"$ARTIFACT_DIR/junit-$SHARD.xml\" $files" 2>&1 | tee "$ARTIFACT_DIR/pytest-shard-$SHARD.log"
 
-      - name: Load optional approved Samsung Health SDKs
-        shell: bash
-        env:
-          ZARA_SAMSUNG_HEALTH_DATA_AAR_B64: ${{ secrets.ZARA_SAMSUNG_HEALTH_DATA_AAR_B64 }}
-          ZARA_SAMSUNG_HEALTH_DATA_AAR_SHA256: ${{ secrets.ZARA_SAMSUNG_HEALTH_DATA_AAR_SHA256 }}
-          ZARA_SAMSUNG_HEALTH_SENSOR_AAR_B64: ${{ secrets.ZARA_SAMSUNG_HEALTH_SENSOR_AAR_B64 }}
-          ZARA_SAMSUNG_HEALTH_SENSOR_AAR_SHA256: ${{ secrets.ZARA_SAMSUNG_HEALTH_SENSOR_AAR_SHA256 }}
-        run: |
-          set -euo pipefail
-          install_sdk() {
-            local payload="$1" expected="$2" destination="$3"
-            if [[ -z "$payload" ]]; then
-              return 0
-            fi
-            test -n "$expected" || { echo "Samsung SDK checksum secret is required." >&2; exit 1; }
-            printf '%s' "$payload" | base64 --decode > "$destination"
-            chmod 600 "$destination"
-            printf '%s  %s\n' "$expected" "$destination" | sha256sum --check
-          }
-          install_sdk "$ZARA_SAMSUNG_HEALTH_DATA_AAR_B64" "$ZARA_SAMSUNG_HEALTH_DATA_AAR_SHA256" \
-            android/app/libs/samsung-health-data-api-1.1.0.aar
-          install_sdk "$ZARA_SAMSUNG_HEALTH_SENSOR_AAR_B64" "$ZARA_SAMSUNG_HEALTH_SENSOR_AAR_SHA256" \
-            android/wear-app/libs/samsung-health-sensor-api-1.4.1.aar
-
-      - name: Run Android/Wear gate (unit tests + native Trealla + debug APKs + secret inspection)
-        id: android_build
-        run: nix develop ./android -c bash scripts/test-android.sh
-
-      - name: Upload Android parity diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Report failure summary
+        if: failure()
         continue-on-error: true
-        with:
-          name: android-semantic-parity-diagnostics
-          path: android/app/build/reports/semantic-parity/
-          if-no-files-found: warn
-
-      - name: Enable KVM access for emulator acceptance
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-
-      - name: Install Android emulator host runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          apt-cache policy libpulse0
-          sudo apt-get install -y --no-install-recommends libpulse0
-          ldconfig -p | grep -F 'libpulse.so.0' >/dev/null || {
-            echo "required emulator host library libpulse.so.0 is unavailable" >&2
-            exit 1
-          }
-
-      - name: Prime Android emulator SDK with current command-line tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:?ANDROID SDK root is unavailable}}"
-          emulator_bin="$sdk_root/emulator/emulator"
-          android_cache="${HOME:?HOME is unavailable}/.android/cache"
-          android_cli_tools_build="15859902"
-          android_cli_tools_sha256="4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583"
-          android_cli_tools_archive="commandlinetools-linux-${android_cli_tools_build}_latest.zip"
-          android_cli_tools_url="https://dl.google.com/android/repository/${android_cli_tools_archive}"
-          android_cli_tools_tmp="$(mktemp -d)"
-          trap 'rm -rf "$android_cli_tools_tmp"' EXIT
-
-          curl --fail --location --retry 3 --retry-delay 2 \
-            "$android_cli_tools_url" \
-            --output "$android_cli_tools_tmp/$android_cli_tools_archive"
-          printf '%s  %s\n' \
-            "$android_cli_tools_sha256" \
-            "$android_cli_tools_tmp/$android_cli_tools_archive" \
-            | sha256sum --check
-          unzip -q \
-            "$android_cli_tools_tmp/$android_cli_tools_archive" \
-            -d "$android_cli_tools_tmp/unpacked"
-
-          rm -rf "$sdk_root/cmdline-tools/latest"
-          mkdir -p "$sdk_root/cmdline-tools/latest"
-          cp -R \
-            "$android_cli_tools_tmp/unpacked/cmdline-tools/." \
-            "$sdk_root/cmdline-tools/latest/"
-
-          sdkmanager_bin="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
-          test -x "$sdkmanager_bin" || {
-            echo "current sdkmanager install is unavailable: $sdkmanager_bin" >&2
-            exit 1
-          }
-          "$sdkmanager_bin" --version
-
-          if test -x "$emulator_bin" && "$emulator_bin" -version; then
-            echo "host Android emulator SDK is already healthy"
-            exit 0
-          fi
-
-          for attempt in 1 2 3; do
-            echo "emulator SDK install attempt ${attempt}/3"
-            rm -rf "$sdk_root/emulator" "$sdk_root/.temp" "$sdk_root/.downloadIntermediates" "$android_cache"
-            if "$sdkmanager_bin" --sdk_root="$sdk_root" --install platform-tools --channel=0 \
-              && "$sdkmanager_bin" --sdk_root="$sdk_root" --install emulator --channel=0 \
-              && test -x "$emulator_bin" \
-              && "$emulator_bin" -version; then
-              exit 0
-            fi
-            echo "emulator SDK install failed or verification failed; clearing package state" >&2
-            rm -rf "$sdk_root/emulator" "$sdk_root/.temp" "$sdk_root/.downloadIntermediates" "$android_cache"
-            sleep "$((attempt * 2))"
-          done
-          echo "emulator SDK install failed after 3 attempts" >&2
-          exit 1
-
-      - name: Capture Android screenshot evidence and verify Zara Code install
-        id: android_acceptance
-        uses: https://github.com/reactivecircus/android-emulator-runner@v2
         env:
-          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          script: |
-            serial="emulator-5554"
-            bash scripts/test-android-emulator-install.sh "$serial" "$SOURCE_SHA"
-
-      - name: Validate dual-surface screenshot evidence
-        env:
-          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          QT_QPA_PLATFORM: offscreen
+          ACTIONS_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # Desktop fixtures render deterministically from the exact source SHA,
-          # so this job can prove both surfaces locally without relying on the
-          # artifact transport, which Forgejo cannot provide via @v4 actions.
-          nix develop -c python - <<'PY'
-          import os
-          from pathlib import Path
-
-          from zara.desktop.ui_fixtures import render_copilot_fixtures
-
-          render_copilot_fixtures(
-              Path("artifacts/ui"),
-              source_commit=os.environ["SOURCE_SHA"],
-          )
-          PY
-          nix develop -c python scripts/validate-ui-evidence.py \
-            --source-sha "$SOURCE_SHA" \
-            --desktop artifacts/ui/manifest.json \
-            --android android/app/build/reports/device/manifest.json
-
-      - name: Upload Android UI evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: android-ui-evidence
-          path: android/app/build/reports/device/
-          if-no-files-found: error
-
-      - name: Prepare unverified Android test APKs
-        if: always() && steps.android_build.outcome == 'success'
-        env:
-          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-          ACCEPTANCE_STATUS: ${{ steps.android_acceptance.outcome }}
-        run: python scripts/prepare-android-test-artifacts.py --source-sha "$SOURCE_SHA" --acceptance-status "$ACCEPTANCE_STATUS" --output artifacts/android-test
-
-      - name: Upload unverified Android test APKs
-        if: always() && steps.android_build.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: android-test-unverified-${{ github.event.pull_request.head.sha || github.sha }}
-          path: artifacts/android-test/
-          if-no-files-found: error
-
-      - name: Prepare exact-SHA phone APK artifact
-        shell: bash
-        env:
-          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          set -euo pipefail
-          artifact_dir="artifacts/android-debug"
-          apk="$artifact_dir/zara-android-debug-${SOURCE_SHA}.apk"
-          mkdir -p "$artifact_dir"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "$apk"
-          sha256sum "$apk" > "${apk}.sha256"
           {
-            echo "schema=1"
-            echo "source_sha=${SOURCE_SHA}"
-            echo "apk=$(basename "$apk")"
-            echo "apk_sha256=$(sha256sum "$apk" | awk '{print $1}')"
-          } > "$artifact_dir/manifest.txt"
+            echo "pytest shard $SHARD failed at head ${GITHUB_SHA} (run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT})"
+            echo
+            echo "Failure/error lines:"
+            echo '```'
+            grep -nE "FAILED|ERROR|Error:|Traceback|assert" "$ARTIFACT_DIR/pytest-shard-$SHARD.log" | tail -20 || true
+            echo '```'
+            echo "Log tail:"
+            echo '```'
+            tail -c 6000 "$ARTIFACT_DIR/pytest-shard-$SHARD.log" || true
+            echo '```'
+          } > /tmp/failure-report.md
+          body=$(python3 -c 'import json; print(json.dumps({"body": open("/tmp/failure-report.md", encoding="utf-8").read()}))')
+          curl -sS --max-time 30 -X POST \
+            -H "Authorization: token ${ACTIONS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$body" \
+            "${GITHUB_SERVER_URL%/}/api/v1/repos/${GITHUB_REPOSITORY}/issues/383/comments" \
+            || echo "failure report upload failed; continuing"
 
-      - name: Upload exact-SHA phone debug APK
-        if: success()
+      - name: Upload shard artifacts
+        if: always()
         uses: actions/upload-artifact@v4
         continue-on-error: true
         with:
-          name: zara-android-debug-${{ github.event.pull_request.head.sha || github.sha }}
-          path: artifacts/android-debug/
+          name: pytest-shard-${{ matrix.shard }}-artifacts
+          path: artifacts/
           if-no-files-found: warn
 
-      - name: Upload Code Editor debug APK
-        if: success()
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: zara-code-editor-debug-${{ github.event.pull_request.head.sha || github.sha }}
-          path: android/code-editor/build/outputs/apk/debug/code-editor-debug.apk
-          if-no-files-found: warn
-
-      - name: Upload LLM Serve debug APK
-        if: success()
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: zara-llm-serve-debug-${{ github.event.pull_request.head.sha || github.sha }}
-          path: android/llm-serve/build/outputs/apk/debug/llm-serve-debug.apk
-          if-no-files-found: warn
-
-      - name: Upload Wear debug APK
-        if: success()
-        uses: actions/upload-artifact@v4
-        continue-on-error: true
-        with:
-          name: zara-wear-debug-${{ github.event.pull_request.head.sha || github.sha }}
-          path: android/wear-app/build/outputs/apk/debug/wear-app-debug.apk
-          if-no-files-found: warn
-
-  agentic-gate:
-    name: agentic formal + live app gate
-    needs:
-      - test
-      - android
+  integration-scripts:
+    name: daemon-lifecycle security scripts
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
-    timeout-minutes: 10
+    timeout-minutes: 60
+    env:
+      ARTIFACT_DIR: ${{ github.workspace }}/artifacts
 
     steps:
-      - name: Check out exact source
+      - name: Check out repository
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
 
       - name: Install Nix
         uses: https://github.com/cachix/install-nix-action@v31
 
-      - name: Re-run formal proof after live-app gates
+      - name: Run security script battery
         run: |
-          nix develop -c swipl -q \
-            -s verification/agentic_fleet_verify.pl \
-            -g "(agentic_fleet_verify:verify -> halt(0); halt(1))" \
-            -t "halt(1)"
-          echo "AGENTIC-15 formal proof + exact-APK Android automation + dual-surface evidence passed."
+          set -o pipefail
+          mkdir -p "$ARTIFACT_DIR"
+          nix develop -c bash scripts/test-security-scripts.sh 2>&1 | tee "$ARTIFACT_DIR/security-scripts.log"
+
+      - name: Report failure summary
+        if: failure()
+        continue-on-error: true
+        env:
+          ACTIONS_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          {
+            echo "integration-scripts job failed at head ${GITHUB_SHA} (run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT})"
+            echo
+            echo "Failing scripts and error lines:"
+            echo '```'
+            grep -nE "FAIL:|FAILED|Error:|ERROR:|Traceback|running scripts/" "$ARTIFACT_DIR/security-scripts.log" | tail -20 || true
+            echo '```'
+            echo "Log tail:"
+            echo '```'
+            tail -c 6000 "$ARTIFACT_DIR/security-scripts.log" || true
+            echo '```'
+          } > /tmp/failure-report.md
+          body=$(python3 -c 'import json; print(json.dumps({"body": open("/tmp/failure-report.md", encoding="utf-8").read()}))')
+          curl -sS --max-time 30 -X POST \
+            -H "Authorization: token ${ACTIONS_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d "$body" \
+            "${GITHUB_SERVER_URL%/}/api/v1/repos/${GITHUB_REPOSITORY}/issues/383/comments" \
+            || echo "failure report upload failed; continuing"
+
+      - name: Upload integration artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: integration-artifacts
+          path: artifacts/
+          if-no-files-found: warn

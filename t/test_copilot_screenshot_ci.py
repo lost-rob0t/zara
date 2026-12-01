@@ -3,7 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 
-WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "ci.yml"
+# The Copilot screenshot rendering lives in nightly.yml's package-gates
+# job since the tiering change (wiki/ci-test-tiering.org).
+WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "nightly.yml"
 
 
 def test_ci_renders_deterministic_copilot_artifacts_before_upload() -> None:

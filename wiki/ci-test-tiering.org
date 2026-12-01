@@ -1,0 +1,118 @@
+#+title: CI test tiering — push / nightly / release
+#+subtitle: Stop running the full battery five times per change; keep the single full command and the release barrier intact
+
+* Purpose
+
+The full regression battery (13 phases, 3,289 pytest tests, ~20
+daemon-spawning integration scripts) currently runs four to five times
+for every change: the local pre-push hook, the ci.yml =test= job, the
+sandboxed =nix flake check= re-run, and the =deep-regression= hash-seed
+matrix twice. On the cold-store runner each pass costs 2h30m+. That is
+duplication, not rigor — and it made master structurally ungreenable
+under the ~3h per-job wall.
+
+This design re-schedules the battery into three tiers. *No test is
+deleted.* Every tier-2 job moves off the push path intact, the nightly
+schedule keeps master continuously validated on the heavy paths, and
+the release gate stays the final barrier.
+
+* Tiers
+
+** Tier 1 — push (ci.yml, every push and PR)
+
+Target: a green/red verdict in ~30 minutes cold.
+
+- =fast-gates= job: phases 1–6, 9, 12 of the battery (compile/import,
+  fixtures, Prolog load, resolver corpus, capability plans,
+  api_service, S1-mini, latency budgets) via a new
+  =scripts/test-fast.sh= that sources the shared phase library.
+- =pytest= matrix job: the suite *once*, sharded six ways with
+  =scripts/pytest-shard.py= (deterministic round-robin over sorted
+  test files; shards exactly partition the suite — no skips, no
+  double-runs). Six shards × ~20 minutes cold fits comfortably in the
+  ~3h per-job wall with room for stragglers.
+- =integration-scripts= job: the phase-11 security script battery
+  (config, process safety, file tools, daemon lifecycles).
+
+** Tier 2 — nightly (nightly.yml, cron + manual dispatch)
+
+The environment-sensitive, expensive battery, unchanged but scheduled:
+
+- =deep-regression= hash-seed matrix (the flakiness net)
+- =flake-gates= (formal AGENTIC-15 verification + =nix flake check=
+  with its sandboxed suite re-run)
+- =package-gates= (=nix build= + deterministic screenshots)
+- =shared-mic= (audio stack capture probes)
+- =android= (emulator device acceptance + dual-surface evidence)
+- =agentic-gate=
+
+Failures report to the CI evidence issue (#383) through the existing
+Actions-token channel, the same as the push tier.
+
+** Tier 3 — release (release.yml, v* tags)
+
+Everything, as today: the release gate keeps running the full battery
+before any immutable publication. Releases are rare; hours are
+acceptable exactly there.
+
+* Mechanisms
+
+** Sharding
+
+=scripts/pytest-shard.py TOTAL INDEX= prints the test files for shard
+=INDEX=. Files are sorted for determinism and assigned round-robin, so
+shards stay balanced for any suite size. Contract tests pin the
+partition property (no gaps, no overlap), determinism, and argument
+validation. No new dependencies.
+
+** Nix store caching (follow-up, optional)
+
+Each job currently re-derives the nix environment from a cold store —
+the dominant cost. The runner exposes actions/cache; a cache step
+keyed on =flake.lock= hash restoring a =/nix/store= tarball before
+=Install Nix= can cut every job to a fraction. Cache steps must be
+best-effort (=continue-on-error=, miss ⇒ cold path unchanged) and are
+pinned by contract tests. Not in the first rollout: measure the
+tiered push gate first, add caching only if the ~30-minute target
+misses.
+
+** Local pre-push hook
+
+The hook currently runs the full battery (~1h warm). Once the tiered
+push gate is green on CI, the hook's default command switches to
+=scripts/test-fast.sh= (~15 minutes) with CI as the backstop for the
+full suite on every push anyway. This is a user-visible workflow
+change — confirm before flipping it.
+
+* Invariants (pinned by t/test_ci_tiering_contract.py)
+
+- shards exactly partition the suite; deterministic; validated args
+- ci.yml carries *no* heavy-gate markers (hash seeds, flake check,
+  emulator, mic stack)
+- nightly.yml carries every moved job, on a schedule, with the #383
+  evidence channel and ≤175-minute job budgets
+- =scripts/test-fast.sh= is a strict subset of =test-all.sh= by phase;
+  =test-all.sh= stays the untouched single full command (ZARA-021)
+- every job in every workflow stays under the runner wall
+
+* Rollout
+
+1. The staged split (already on master) proves green under the wall.
+2. This branch: contract tests RED → implement =nightly.yml=,
+   restructure =ci.yml=, add =test-fast.sh= + shared phase extraction
+   → GREEN locally.
+3. Push the branch; CI validates the tiered push gate speed on a real
+   run.
+4. Let the nightly schedule fire once; confirm the heavy tier's first
+   scheduled verdict.
+5. Flip the local hook default to the fast gate (user confirmation).
+
+* Open questions
+
+- Shard count: 6 (fits the 10-slot runner beside other branches'
+  jobs) — tune after the first real run's per-shard timing.
+- Nightly cron time: default 04:00 America/New_York (off-peak for the
+  desktop's own use of the machine).
+- android-latest cadence: keep per-master-push (the rolling update
+  channel needs freshness); revisit only if it starves the nightly
+  slots.
