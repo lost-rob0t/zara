@@ -35,6 +35,7 @@ CLIENT_MESSAGE_TYPES = frozenset(
         "tool.approve",
         "tool.reject",
         "prolog.query",
+        "plugin.catalog",
         "context.text.acquire",
         "context.text.revoke",
         "capability.snapshot",
@@ -58,6 +59,7 @@ SERVER_MESSAGE_TYPES = frozenset(
         "tool.approve.accepted",
         "tool.reject.accepted",
         "prolog.query.completed",
+        "plugin.catalog.completed",
         "context.text.acquired",
         "context.text.revoked",
         "tool.queued",
@@ -709,6 +711,96 @@ def _validate_prolog_envelope(message: ProtocolMessage) -> None:
             raise ProtocolValidationError("prolog.query.completed solutions are invalid")
 
 
+_PLUGIN_CATALOG_HEALTH_VALUES = ("ready", "disabled", "unavailable", "degraded", "error")
+_MAX_PLUGIN_CATALOG_ENTRIES = 256
+_MAX_PLUGIN_CAPABILITIES = 32
+
+
+def _validate_plugin_catalog_envelope(message: ProtocolMessage) -> None:
+    if message.type == "plugin.catalog":
+        if message.session_id is None or message.reply_to is not None:
+            raise ProtocolValidationError("plugin.catalog requires only session correlation")
+        if any(
+            value is not None
+            for value in (
+                message.conversation_id,
+                message.turn_id,
+                message.stream_id,
+                message.seq,
+                message.trace_id,
+                message.content_type,
+            )
+        ) or message.flags or message.payload_count != 0:
+            raise ProtocolValidationError("plugin.catalog has invalid fields")
+        body = dict(message.body or {})
+        if set(body) - {"health"}:
+            raise ProtocolValidationError("plugin.catalog body has invalid fields")
+        health = body.get("health")
+        if health is not None and (
+            not isinstance(health, str) or health not in _PLUGIN_CATALOG_HEALTH_VALUES
+        ):
+            raise ProtocolValidationError("plugin.catalog health filter is invalid")
+        return
+
+    if message.type == "plugin.catalog.completed":
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError(
+                "plugin.catalog.completed requires reply and session correlation"
+            )
+        if any(
+            value is not None
+            for value in (
+                message.conversation_id,
+                message.turn_id,
+                message.stream_id,
+                message.seq,
+                message.trace_id,
+                message.content_type,
+            )
+        ) or message.flags or message.payload_count != 0:
+            raise ProtocolValidationError("plugin.catalog.completed has invalid fields")
+        body = dict(message.body or {})
+        if set(body) != {"entries", "truncated"} or type(body["truncated"]) is not bool:
+            raise ProtocolValidationError("plugin.catalog.completed body is invalid")
+        entries = body["entries"]
+        if not isinstance(entries, list) or len(entries) > _MAX_PLUGIN_CATALOG_ENTRIES:
+            raise ProtocolValidationError("plugin.catalog.completed entries are invalid")
+        for entry in entries:
+            if not isinstance(entry, dict) or "config_summary" in entry:
+                raise ProtocolValidationError("plugin catalog entry is invalid")
+            unknown = set(entry) - {
+                "name",
+                "version",
+                "plugin_type",
+                "source",
+                "health",
+                "enabled",
+                "capabilities",
+                "composable_capabilities",
+                "config_key",
+                "diagnostic",
+            }
+            if unknown:
+                raise ProtocolValidationError("plugin catalog entry has invalid fields")
+            if type(entry.get("enabled")) is not bool:
+                raise ProtocolValidationError("plugin catalog entry enabled is invalid")
+            health = entry.get("health")
+            if health not in _PLUGIN_CATALOG_HEALTH_VALUES:
+                raise ProtocolValidationError("plugin catalog entry health is invalid")
+            for field in ("name", "version", "plugin_type", "source", "config_key", "diagnostic"):
+                _bounded_safe_text(f"plugin catalog {field}", entry.get(field, ""), max_bytes=256)
+            capabilities = entry.get("capabilities", ())
+            if not isinstance(capabilities, list) or len(capabilities) > _MAX_PLUGIN_CAPABILITIES:
+                raise ProtocolValidationError("plugin catalog capabilities are invalid")
+            for name in capabilities:
+                _validate_ascii_token("plugin capability", name, max_bytes=128)
+            composable = entry.get("composable_capabilities", ())
+            if not isinstance(composable, list) or len(composable) > _MAX_PLUGIN_CAPABILITIES:
+                raise ProtocolValidationError("plugin catalog composable capabilities are invalid")
+            for name in composable:
+                _validate_ascii_token("plugin capability", name, max_bytes=128)
+
+
 def _validate_device_action_args(capability: str, value: Any) -> None:
     if not isinstance(value, dict):
         raise ProtocolValidationError("device action args must be an object")
@@ -881,6 +973,7 @@ def _message_from_mapping(data: Mapping[str, Any], limits: ProtocolLimits) -> Pr
     _validate_visible_stt_envelope(message)
     _validate_tool_envelope(message)
     _validate_prolog_envelope(message)
+    _validate_plugin_catalog_envelope(message)
     _validate_context_envelope(message)
     _validate_device_envelope(message)
     return message

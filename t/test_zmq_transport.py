@@ -16,8 +16,10 @@ from zara.runtime.commands import (
     ApproveTool,
     CancelTurn,
     CommandReceipt,
+    PluginCatalogReceipt,
     PrologQueryReceipt,
     RejectTool,
+    RequestPluginCatalog,
     RunPrologQuery,
     SubmitTurn,
 )
@@ -52,6 +54,31 @@ class FakeSupervisor:
                 PrologQueryReceipt(
                     request_id=command.request_id,
                     solutions=({"X": "alpha"}, {"X": "beta"}),
+                )
+            )
+        elif isinstance(command, RequestPluginCatalog):
+            from zara.plugins import PluginDiagnostic, PluginState
+            from zara.plugins.catalog import build_plugin_catalog
+
+            catalog = build_plugin_catalog(
+                PluginDiagnostic(
+                    name="weather",
+                    version="1.0",
+                    plugin_type="service",
+                    state=PluginState.RUNNING,
+                    tools=("weather_lookup",),
+                ),
+                configuration_provider=lambda name: {
+                    "enabled": True,
+                    "compose_capabilities": (),
+                    "token": "secret-value",
+                },
+            )
+            future.set_result(
+                PluginCatalogReceipt(
+                    request_id=command.request_id,
+                    entries=catalog.entries,
+                    truncated=False,
                 )
             )
         else:
@@ -260,6 +287,17 @@ def test_client_handshake_ping_conversation_submit_cancel_and_runtime_event(
         solutions=({"X": "alpha"}, {"X": "beta"}),
     )
     assert supervisor.commands[-1] == (principal, query)
+
+    catalog_command = RequestPluginCatalog(request_id="request-catalog")
+    catalog_receipt = client.submit(catalog_command).result(timeout=1.0)
+    assert catalog_receipt.request_id == "request-catalog"
+    assert catalog_receipt.truncated is False
+    weather = catalog_receipt.entries[0]
+    assert weather.name == "weather"
+    assert weather.capabilities == ("weather_lookup",)
+    assert "secret-value" not in repr(catalog_receipt)
+    assert supervisor.commands[-1][1].health is None
+    assert supervisor.commands[-1][0] == principal
 
     supervisor.bus.publish(
         events.ResponseText(
