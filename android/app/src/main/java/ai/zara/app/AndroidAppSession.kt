@@ -349,6 +349,22 @@ class AndroidAppSession(context: Context) : AutoCloseable {
 
     fun state(): RuntimeState = controller.state()
 
+    /**
+     * Project the plugin catalog for the Plugins surface (issue #655).
+     * Remote mode reads the canonical desktop catalog over the wire; the
+     * local on-device runtime has no plugin loader and reports an explicit
+     * unavailable state instead of pretending otherwise.
+     */
+    fun pluginCatalog(): CompletableFuture<ai.zara.app.plugins.PluginCatalogState> {
+        val remoteConnected = state().server is ServerConnection.Connected
+        if (!remoteConnected) {
+            return CompletableFuture.completedFuture(
+                ai.zara.app.plugins.PluginCatalogState.localUnavailable()
+            )
+        }
+        return controller.pluginCatalog()
+    }
+
     fun runtimeMode(): RuntimeMode = runtimeMode
 
     fun setRuntimeMode(mode: RuntimeMode) {

@@ -157,6 +157,14 @@ sealed interface TextServerMessage {
         val sequence: Long?,
         val reason: String,
     ) : TextServerMessage
+
+    data class PluginCatalogCompleted(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val entries: List<ai.zara.app.plugins.PluginCatalogEntry>,
+        val truncated: Boolean,
+    ) : TextServerMessage
 }
 
 object ZaraTextCodec {
@@ -206,6 +214,26 @@ object ZaraTextCodec {
         envelope["timestamp_ns"] = timestampNs
         envelope["type"] = "turn.submit"
         return frames(envelope)
+    }
+
+    fun encodePluginCatalog(
+        requestId: String,
+        sessionId: String,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        requireTimestamp(timestampNs)
+        return frames(
+            linkedMapOf(
+                "body" to emptyMap<String, Any?>(),
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to "plugin.catalog",
+            )
+        )
     }
 
     fun decode(frames: List<ByteArray>): TextServerMessage {
@@ -360,6 +388,19 @@ object ZaraTextCodec {
                     turnId = turnId,
                     sequence = sequence,
                     reason = requireBoundedText(body, "reason"),
+                )
+            }
+            "plugin.catalog.completed" -> {
+                if (conversationId != null || turnId != null || sequence != null) {
+                    throw ZaraWireException("plugin.catalog.completed has invalid fields")
+                }
+                val (entries, truncated) = ai.zara.app.plugins.PluginCatalogWire.decodeEntries(body)
+                TextServerMessage.PluginCatalogCompleted(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "plugin.catalog.completed requires reply_to"),
+                    sessionId = wireRequired(sessionId, "plugin.catalog.completed requires session_id"),
+                    entries = entries,
+                    truncated = truncated,
                 )
             }
             else -> throw ZaraWireException(

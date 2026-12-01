@@ -13,6 +13,7 @@ import ai.zara.app.localai.LocalModelQuantization
 import ai.zara.app.localai.LocalModelSpec
 import ai.zara.app.model.CloudModelConfig
 import ai.zara.app.model.CloudModelState
+import ai.zara.app.plugins.PluginCatalogState
 import ai.zara.app.projects.ProjectContext
 import ai.zara.app.projects.ProjectContextState
 import ai.zara.app.runtime.AssistantRole
@@ -174,7 +175,7 @@ enum class AppSurface(val label: String, val glyph: String, val gatedIssue: Stri
     Projects("Projects", "◇", "#653"),
     Remote("Remote", "⇄"),
     Scheduled("Scheduled", "◷", "#654"),
-    Plugins("Plugins", "⬡", "#655"),
+    Plugins("Plugins", "⬡"),
     Themes("Themes", "◐"),
     Diagnostics("Diagnostics", "⌁"),
     Settings("Settings", "⚙"),
@@ -269,6 +270,9 @@ fun ZaraApp(
     healthState: SamsungHealthUiState,
     healthGoals: List<HealthGoalTarget>,
     healthGpgRecipientCount: Int,
+    pluginCatalogState: PluginCatalogState? = null,
+    pluginCatalogBusy: Boolean = false,
+    onRefreshPluginCatalog: () -> Unit = {},
     onSelectTheme: (ZaraTheme) -> Unit,
     onSelectRuntimeMode: (RuntimeMode) -> Unit,
     onSetLocalEmbeddingEnabled: (Boolean) -> Unit,
@@ -538,7 +542,12 @@ fun ZaraApp(
                                                 padding = padding,
                                             )
                                             AppSurface.Scheduled -> GatedSurface(selected, padding)
-                                            AppSurface.Plugins -> GatedSurface(selected, padding)
+                                            AppSurface.Plugins -> PluginsSurface(
+                                                state = pluginCatalogState,
+                                                busy = pluginCatalogBusy,
+                                                onRefresh = onRefreshPluginCatalog,
+                                                padding = padding,
+                                            )
                                             AppSurface.Themes -> ThemesSurface(
                                                 selected = selectedTheme,
                                                 onSelectTheme = onSelectTheme,
