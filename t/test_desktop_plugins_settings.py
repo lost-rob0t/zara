@@ -156,9 +156,6 @@ def test_plugins_page_survives_provider_failure_and_refreshes(tmp_path):
 
 
 def pagegrab(widget) -> str:
-    texts = []
-    for label in widget.findChildren(type(widget)):
-        pass
     from PySide6.QtWidgets import QLabel, QTableWidget, QTextBrowser
 
     parts: list[str] = []
