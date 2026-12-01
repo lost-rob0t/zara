@@ -25,3 +25,13 @@ pyswip_ordering_fix("reset asserted dynamic facts in-test", "kb_config:retractal
 % the obvious test file: grep -rn "<filename>" t/ (the stray reference lived in
 % t/test_android_local_session_api_contract.py).
 deleted_source_cleanup_rule("grep the full test tree for the deleted path").
+
+% Fleet live-contact incident (2026-11-30/12-01, desktop selfmod wave):
+% agents ran tests with ambient env, and test-module import resolves the
+% default config/DB — reads are harmless, but ensure-path writers
+% (config.toml/config.pl, schema_migrations) DO touch live state when the
+% target is absent. Verified: live zara.db was NOT modified (mtime
+% unchanged through the whole wave).
+fleet_live_contact_rule(fenced_home_xdg_in_the_same_command_as_every_pytest_run).
+fleet_live_contact_rule(orphaned_test_processes_hold_live_files, 'a killed-in-name-only pytest held the live zara.db open for 2h37m; verify by pid, not by claim').
+conftest_unconditional_fence(worktree_slice_ade_and_slice_self_source, 'force-set HOME+XDG roots honoring only ZARA_TEST_XDG_ROOT; setdefault is a no-op under exported XDG vars').
