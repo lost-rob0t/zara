@@ -11,6 +11,7 @@
 :- ensure_loaded(desktop_pairing_host).
 :- ensure_loaded(prolog_rlm_sidecar).
 :- ensure_loaded(code_environment).
+:- ensure_loaded(plugin_catalog).
 :- ensure_loaded(slice_contract).
 :- ensure_loaded(expert_tools_surface).
 :- ensure_loaded(coding_agents).

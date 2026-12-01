@@ -117,21 +117,13 @@ runner_claiming_zara_ci('source-build-ubuntu-latest', remote, capacity_10_user_r
 runner_local('arh-repo-runner', forgejo_runner_repo_service, capacity_1, labels([nix, host, 'ubuntu-latest:docker-catthehacker'])).
 runner_local('arh-host-runner', forgejo_runner_service, capacity_1, labels([nix, host])).
 runner_attribution_channel(jobs_page_html).
-instance_job_timeout_default('~3h', applies_to_all_runners).
-
-% ---- Runner OOM lesson (2026-12-01, runs 388/392/394) ----
-% The remote runner's 10 slots exceed what its host memory survives for
-% this repo's job weight. Under ~10 concurrent nix+pytest-grade jobs:
-% gradle daemons "disappeared unexpectedly", pytest-spawned packaged
-% servers died with SIGKILL (exit -9), server fixtures timed out, one
-% job log ended truncated mid-write, and a deep-regression job died
-% without running its if:failure() report (container-level kill).
-% Repo-side tempering (pinned by t/test_ci_tiering_contract.py):
-% ci.yml + nightly.yml + android-latest.yml share ONE fixed concurrency
-% group (zara-gate); the pytest matrix caps max-parallel: 2; the nightly
-% needs-graph chains package-gates behind flake-gates. Peak load: ~2-3
-% pytest-grade jobs. If the host gets memory or its capacity drops,
-% revisit via the contract tests.
 runner_oom_signature(sigkill_minus_nine, gradle_daemon_disappeared, truncated_log, missing_failure_report).
 runner_capacity_reality(slots_10, host_memory_insufficient_for_concurrent_heavy_jobs).
 concurrency_tempering(shared_group_zara_gate, pytest_max_parallel_2, nightly_chained_needs_graph).
+
+% --- Verified 2026-12-01: plugin catalog PR #394 CI evidence ---
+forgejo_ci_known_flake('t/test_server.py::test_supervisor_shutdown_cancels_active_runtime_turn',
+    submit_wall_0_5s_under_shared_runner_load, startup_degraded_warning_precedes_timeout).
+forgejo_ci_preexisting_red(master_18e90575, [daemon_lifecycle_security_scripts, pytest_shard_4, android_latest_build]).
+forgejo_ci_merge_rule(operator_authorized_merge_allowed, when_single_failure_is_pre_existing_master_red_and_passes_locally_at_head).
+forgejo_ci_shard_load_effect(seven_concurrent_jobs_on_source_build_ubuntu_latest, job_duration_60m_vs_53m_baseline).
