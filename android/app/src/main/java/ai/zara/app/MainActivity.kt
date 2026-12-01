@@ -203,7 +203,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 SpeechRecognizer.createSpeechRecognizer(applicationContext)
             }
-        })
+        }, onActiveChanged = { dictationActive = it })
         samsungHealthController = SamsungHealthUiController(
             plugin = (application as ZaraApplication).samsungHealthPlugin,
             publish = { state -> runOnUiThread { samsungHealthState = state } },
@@ -1080,7 +1080,6 @@ class MainActivity : ComponentActivity() {
     private fun onDictationToggle() {
         if (dictationController.active) {
             dictationDraft = dictationController.stop()
-            dictationActive = false
             return
         }
         if (!microphonePermissionGranted) {
@@ -1088,9 +1087,7 @@ class MainActivity : ComponentActivity() {
             microphonePermission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
-        if (dictationController.start(dictationDraft.orEmpty())) {
-            dictationActive = true
-        } else {
+        if (!dictationController.start(dictationDraft.orEmpty())) {
             operationError = "Dictation could not start on this device."
         }
     }

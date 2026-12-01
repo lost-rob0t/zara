@@ -77,6 +77,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
             android:process=":voice"
             android:taskAffinity="ai.zara.app.task.main">
             <intent-filter>
