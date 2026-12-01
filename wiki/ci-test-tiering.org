@@ -76,6 +76,25 @@ pinned by contract tests. Not in the first rollout: measure the
 tiered push gate first, add caching only if the ~30-minute target
 misses.
 
+** Runner load tempering (2026-12-01)
+
+The 10-slot runner OOM-kills concurrent heavy jobs: when several
+nix+pytest-grade workflows ran at once (a push wave on 2026-12-01),
+gradle daemons and pytest-spawned servers died by SIGKILL across five
+shards, two android builds, and one deep-regression shard. Repo-side
+tempering, pinned by contract tests:
+
+- ci.yml, nightly.yml and android-latest.yml share ONE fixed
+  concurrency group (=zara-gate=): at most one heavy workflow executes
+  at a time; pushes and PR runs queue behind it.
+- the pytest matrix caps itself at =max-parallel: 2= (three waves).
+- the nightly needs-graph chains package-gates behind flake-gates so
+  the intra-run peak stays at ~2-3 pytest-grade processes.
+
+If the operator raises the runner host's memory or lowers its
+capacity, these caps can be revisited — the contract tests are the
+record of what the host actually survived.
+
 ** Local pre-push hook
 
 The hook currently runs the full battery (~1h warm). Once the tiered

@@ -1,5 +1,12 @@
 name: Android latest
 
+# Shares the fixed `zara-gate` group with ci.yml and nightly.yml so the
+# Gradle build never overlaps a pytest-grade gate: concurrent heavy jobs
+# OOM-kill each other on the shared runner (runs 388/394, 2026-12-01).
+concurrency:
+  group: zara-gate
+  cancel-in-progress: false
+
 on:
   push:
     branches:

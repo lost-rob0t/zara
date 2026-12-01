@@ -134,6 +134,39 @@ def test_workflow_yaml_has_no_duplicate_keys() -> None:
     )
 
 
+def test_heavy_workflows_share_one_runner_lock() -> None:
+    # The 10-slot runner OOM-kills concurrent heavy jobs: runs 388/392/394
+    # (2026-12-01) lost gradle daemons and pytest-spawned servers to
+    # SIGKILL when several nix+pytest-grade workflows ran at once. ci.yml,
+    # nightly.yml and android-latest.yml must therefore share ONE fixed
+    # concurrency group so at most one of them executes at a time.
+    for path in (CI, NIGHTLY, ROOT / ".github" / "workflows" / "android-latest.yml"):
+        workflow = path.read_text(encoding="utf-8")
+        assert "group: zara-gate" in workflow, (
+            f"{path.name} must share the zara-gate runner lock"
+        )
+
+
+def test_pytest_shards_capped_against_runner_oom() -> None:
+    # Six server-spawning shards at once OOM-killed each other (run 392):
+    # the pytest matrix must cap its own parallelism.
+    workflow = CI.read_text(encoding="utf-8")
+    pytest_job = workflow.split("\n  pytest:", 1)[1].split("\n  integration-scripts:", 1)[0]
+    assert "max-parallel: 2" in pytest_job
+
+
+def test_nightly_chains_its_heavy_jobs() -> None:
+    # Within a nightly run the needs-graph must keep the peak at ~2-3
+    # pytest-grade jobs: package-gates queues behind flake-gates, and the
+    # mic/android/formal gates follow the regressions.
+    workflow = NIGHTLY.read_text(encoding="utf-8")
+    package_job = workflow.split("\n  package-gates:", 1)[1].split("\n  deep-regression:", 1)[0]
+    assert "needs: flake-gates" in package_job
+    assert "needs: [deep-regression]" in workflow
+    assert "needs: [shared-mic]" in workflow
+    assert "needs: [android]" in workflow
+
+
 def test_nightly_jobs_stay_under_the_runner_wall() -> None:
     workflow = NIGHTLY.read_text(encoding="utf-8")
     timeouts = [int(v) for v in re.findall(r"timeout-minutes: (\d+)", workflow)]

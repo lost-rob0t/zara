@@ -6,11 +6,14 @@ on:
       - master
   pull_request:
 
-# One pipeline at a time per PR: this group is shared with
-# org-android-ui.yml so its Gradle/evidence run queues behind the push
-# gate instead of colliding on the shared runner host.
+# One pipeline at a time, across every heavy workflow: ci.yml, nightly.yml
+# and android-latest.yml share the fixed `zara-gate` group because the
+# 10-slot runner OOM-kills gradle daemons and pytest-spawned servers when
+# several nix+pytest-grade jobs run concurrently (runs 388/392/394,
+# 2026-12-01). Pushes and PR runs therefore queue behind the active run;
+# cancel-in-progress stays false so an in-flight gate is never discarded.
 concurrency:
-  group: heavy-${{ github.event.pull_request.number || github.sha }}
+  group: zara-gate
   cancel-in-progress: false
 
 # Push tier: the fast correctness net. The heavy battery (hash-seed
@@ -117,6 +120,11 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
+      # Two shards at a time: six server-spawning pytest processes
+      # concurrently OOM-killed each other on the shared runner
+      # (run 392, 2026-12-01 - SIGKILLed packaged servers, fixture
+      # timeouts). Three waves of two keep the peak load survivable.
+      max-parallel: 2
       matrix:
         shard: [0, 1, 2, 3, 4, 5]
     env:

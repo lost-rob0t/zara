@@ -11,8 +11,14 @@ on:
     - cron: "0 9 * * *"  # 04:00 America/New_York
   workflow_dispatch:
 
+# Shares the fixed `zara-gate` group with ci.yml and android-latest.yml:
+# the runner OOM-kills concurrent heavy jobs (see ci.yml). Within this
+# run the needs-graph chains the heavy jobs so the peak stays at ~2-3
+# pytest-grade processes: flake-gates and the deep-regression pair run
+# together, package-gates queues behind flake-gates, and shared-mic ->
+# android -> agentic-gate follow the regressions.
 concurrency:
-  group: nightly-heavy
+  group: zara-gate
   cancel-in-progress: false
 
 jobs:
@@ -83,6 +89,7 @@ jobs:
 
   package-gates:
     name: packaged build + screenshots
+    needs: flake-gates
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
