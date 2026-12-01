@@ -18,9 +18,9 @@ jobs:
     name: test
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
-    # The runner daemon and the Forgejo instance both hard-kill any job at
-    # 3h regardless of this field, and a killed job cannot run its report
-    # step. test-all alone measures 2h35m+ on a cold store, so this job
+    # Runner-side timeouts vary (local arh runners: 3h; remote runner:
+    # unknown), and the Forgejo instance itself caps any job at ~3h by
+    # default. A killed job cannot run its report step. test-all alone measures 2h35m+ on a cold store, so this job
     # runs test-all only: the flake check (which re-runs the whole pytest
     # suite sandboxed), the formal verification, and the packaged builds
     # live in the flake-gates and package-gates jobs below, each with its

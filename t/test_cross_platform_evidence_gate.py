@@ -257,14 +257,16 @@ def test_ci_runs_one_heavy_instance_per_change() -> None:
 
 
 def test_ci_jobs_fit_runner_time_budget() -> None:
-    # The runner (forgejo-runner-repo.service) and the Forgejo instance both
-    # hard-kill any job at 3h regardless of timeout-minutes, and a killed
-    # job cannot run its if:failure() report step. The monolithic test job
-    # (test-all ~2h35m cold, plus flake check re-running the whole pytest
-    # suite sandboxed, plus packaged builds and screenshots) could never
-    # finish inside that wall, which is why master was ungreenable. Every
-    # job must pin a timeout below the wall, and the suite duplication must
-    # not share one job's budget.
+    # Jobs are claimed by whichever runner offers the matching label (a
+    # remote build runner as of 2026-11-30, plus the local arh runners),
+    # and the Forgejo instance caps any job at ~3h by default regardless
+    # of runner config, making a workflow timeout-minutes above that cap
+    # inert. A killed job cannot run its if:failure() report step. The
+    # monolithic test job (test-all ~2h35m cold, plus flake check
+    # re-running the whole pytest suite sandboxed, plus packaged builds
+    # and screenshots) could never finish inside that wall, which is why
+    # master was ungreenable. Every job must pin a timeout below the
+    # wall, and the suite duplication must not share one job's budget.
     workflow = WORKFLOW.read_text(encoding="utf-8")
     timeouts = [int(value) for value in re.findall(r"timeout-minutes: (\d+)", workflow)]
     assert timeouts, "every ci.yml job must pin an explicit timeout-minutes"

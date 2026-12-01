@@ -96,3 +96,25 @@ forgejo_api(no_rerun_endpoint).
 % Local gate evidence at head c3f18ece: scripts/test-all.sh 13/13 phases
 % (3289 pytest tests), contract tests 21 passed.
 gate_evidence(c3f18ece, all_phases_passed).
+
+% ---- Runner landscape update 2026-11-30 (supersedes the single-runner
+% facts above on capacity and attribution, not on local runner config) ----
+% Jobs are claimed by whichever runner offers the matching label. The
+% jobs API does not expose the runner name; attribution came from the
+% job-page HTML ("runner <name> (<uuid>)") for runs 386/387.
+%   - source-build-ubuntu-latest: remote build runner, claimed the
+%     2026-11-30 ci.yml test job AND both android-latest 24s failures;
+%     capacity 10 per user report (unverifiable without admin scope).
+%   - arh-repo-runner: local forgejo-runner-repo.service, capacity 1
+%     (config untouched since 2026-09-06), labels [nix host
+%     ubuntu-latest:docker catthehacker], timeout 3h.
+%   - arh-host-runner: local, labels [nix host] only, capacity 1.
+% The instance-side ~3h job timeout applies to every runner; runner-side
+% timeout config varies. Evidence the new runner exists: two jobs created
+% the same second (2026-11-30T18:12:01Z) ran concurrently - impossible on
+% the local capacity-1 daemon.
+runner_claiming_zara_ci('source-build-ubuntu-latest', remote, capacity_10_user_reported, provenance('user statement 2026-11-30; jobs-page HTML runs 386/387')).
+runner_local('arh-repo-runner', forgejo_runner_repo_service, capacity_1, labels([nix, host, 'ubuntu-latest:docker-catthehacker'])).
+runner_local('arh-host-runner', forgejo_runner_service, capacity_1, labels([nix, host])).
+runner_attribution_channel(jobs_page_html).
+instance_job_timeout_default(~3h, applies_to_all_runners).
