@@ -111,6 +111,21 @@ def test_ci_installs_and_launches_code_editor_on_emulator():
     assert 'pidof ai.zara.code.editor' in smoke
 
 
+def test_android_latest_reports_build_failures_to_issue_383():
+    # Forgejo has no job-log API and no artifact backend, so the only
+    # machine-readable failure evidence is an issue comment. The ci.yml
+    # test job already reports this way; the android-latest build job must
+    # report its failures through the same channel or its failures (the
+    # 24s fast-fails of 2026-11-30) stay invisible.
+    workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
+
+    build_job = workflow.split("\n  build-android-latest:", 1)[1].split("\n  publish-android-latest:", 1)[0]
+    assert "name: Report failure summary" in build_job
+    assert "if: failure()" in build_job
+    assert "continue-on-error: true" in build_job
+    assert "/api/v1/repos/${GITHUB_REPOSITORY}/issues/383/comments" in build_job
+
+
 def test_android_latest_verifies_code_editor_stable_signer_before_publish():
     workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
 
