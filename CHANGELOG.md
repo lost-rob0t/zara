@@ -10,6 +10,12 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- Android voice mode no longer crashes on entry: the shared UI library now runs the same Compose compiler as the app, so the voice orb's generated signature matches what the app compiled against instead of dying with NoSuchMethodError the moment the voice surface composes.
+- The Android chat mic no longer disables itself after one use: dictation ending on its own (final result, no-speech timeout, or recognizer error) now reaches the composer through a controller callback, so the button re-arms for the next press instead of staying stuck on "Stop dictation".
+- The Android chat composer stays put when the keyboard opens: the main activity now resizes for the IME instead of panning the whole window, so the prompt remains docked above the keyboard rather than drifting to mid-screen.
+- The Android chat screen shows one menu again: the Chat|Voice tab bar is gone (Workspace keeps its tabs, Settings keeps its grouped overview), and voice mode is entered through the composer's voice button.
+- The Android chat composer is a full-width bordered prompt box: the input owns the width (up to four lines) with the mic, symbolic toggle, voice, and send controls inside the container instead of squeezing the field between floating icons.
+
 - The Forgejo CI gate can now actually finish: the monolithic `test` job chained test-all, the flake check (which re-runs the whole pytest suite), formal verification, packaged builds, and screenshots into one job that the runner hard-kills at its 3-hour wall — so master was ungreenable no matter what landed. The job is now staged (`test`, `flake-gates`, `package-gates`, each with its own budget under the wall), the deep-regression job's 90-minute timeout was raised to match the cold-store suite it runs, and the Android release workflow reports build failures to the CI evidence issue instead of failing invisibly.
 - Back-to-back voice tasks no longer race a zombie turn: when a daemon turn times out, the wake listener now cancels it (and stops its playback) before listening again, so the next spoken task starts clean instead of interleaving with the abandoned turn's late output or clobbered bookkeeping.
 - The desktop chat viewport no longer drifts upward while typing: the conversation stays pinned to the bottom as the composer grows or replies stream in, streaming no longer yanks the view away when you scroll up to read history, and returning to the bottom re-pins it.
