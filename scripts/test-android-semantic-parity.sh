@@ -51,7 +51,39 @@ cp "$repo_root/modules/normalizer.pl" "$stage/shared/modules/normalizer.pl"
 cp "$repo_root/kb/intents.pl" "$stage/shared/kb/intents.pl"
 cp "$semantic_corpus" "$stage/shared/kb/semantic_corpus.pl"
 
+# Workspace extension source: the Android workspace consults user sources
+# after the shared core boots. kb_intents:python_skill_intent/3 is dynamic
+# and multifile, so a brand-new skill verb must resolve identically on
+# SWI-Prolog and Trealla without changing the shipped core.
+cat >"$stage/user_workspace.pl" <<'PL'
+kb_intents:declared_python_skill_intent(brew, espresso_dial_in, rest).
+PL
+
 cat >"$stage/parity_driver.pl" <<'PL'
+user_skill_case(Utterance, Expected) :-
+    zara_portable_semantic_core:resolve_frames(Utterance, passive, [], [Frame]),
+    zara_portable_semantic_core:normalize_frames([Frame], [Normalized]),
+    zara_portable_semantic_core:normalize_frames([Expected], [ExpectedNormalized]),
+    ( Normalized == ExpectedNormalized ->
+        format(atom(Id), "user_skill_~s", [Utterance]),
+        write_canonical(case(Id, verified)),
+        nl
+    ;
+        write_canonical(mismatch(user_skill(Utterance), ExpectedNormalized, Normalized)),
+        nl,
+        halt(3)
+    ).
+
+user_skill_cases :-
+    user_skill_case("brew ristretto",
+        frame(intent(ns(skill), name(espresso_dial_in)),
+              [slot(name(query), value(text(ristretto)), origin(utterance))],
+              complete)),
+    user_skill_case("brew",
+        frame(intent(ns(skill), name(espresso_dial_in)),
+              [],
+              missing([query]))).
+
 parity_main :-
     findall(Id, corpus_case(Id, _, _, _, _, _), Ids),
     sort(Ids, UniqueIds),
@@ -59,6 +91,7 @@ parity_main :-
     length(UniqueIds, Count),
     Count > 0,
     parity_cases(Ids),
+    user_skill_cases,
     halt(0).
 parity_main :-
     halt(2).
@@ -91,6 +124,7 @@ trealla_err="$report_dir/trealla.stderr"
 if ! swipl -q -f none \
     -s "$stage/portable/semantic_core.pl" \
     -s "$stage/shared/kb/semantic_corpus.pl" \
+    -s "$stage/user_workspace.pl" \
     -s "$stage/parity_driver.pl" \
     -g parity_main >"$swi_out" 2>"$swi_err"; then
   echo "semantic parity FAILED: SWI-Prolog corpus execution failed" >&2
@@ -102,6 +136,7 @@ fi
 if ! "$trealla/tpl" -q -f \
     "$stage/portable/semantic_core.pl" \
     "$stage/shared/kb/semantic_corpus.pl" \
+    "$stage/user_workspace.pl" \
     "$stage/parity_driver.pl" \
     -g parity_main >"$trealla_out" 2>"$trealla_err"; then
   echo "semantic parity FAILED: Trealla corpus execution failed" >&2

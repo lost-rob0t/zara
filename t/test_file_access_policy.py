@@ -131,3 +131,27 @@ def test_default_mode_can_be_changed_and_validated():
     assert policy.effective_mode("any-chat") is FileAccessMode.READONLY
     with pytest.raises(ValueError):
         policy.set_default("danger")
+
+
+def test_registry_requires_approval_is_conversation_scoped_and_policy_escalates():
+    """Merge regression (ffaeea65): graph.py calls requires_approval with a
+    conversation_id kwarg; the registry must keep the conversation-scoped
+    signature, the attach/property surface, and ASK-mode escalation for file
+    write tools — otherwise every production approval turn dies with a
+    TypeError before ToolWaitingForUser is published."""
+    from zara.agent.tools.registry import ToolRegistry
+
+    registry = ToolRegistry(prolog_engine=None, config=None)
+    registry.attach_file_access_policy(
+        FileAccessPolicy(default_mode="ask", guest_ceiling="full")
+    )
+    assert registry.file_access_policy is not None
+    assert registry.requires_approval("read_file", conversation_id="conv-1") is False
+    assert registry.requires_approval("write_file", conversation_id="conv-1") is True
+    assert registry.requires_approval("write_file") is True
+
+    plain = ToolRegistry(prolog_engine=None, config=None)
+    plain.attach_file_access_policy(
+        FileAccessPolicy(default_mode="sandbox", guest_ceiling="full")
+    )
+    assert plain.requires_approval("write_file", conversation_id="conv-1") is False

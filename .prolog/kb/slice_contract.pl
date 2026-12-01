@@ -241,42 +241,20 @@ task_missing_slice(Id) :-
     task(Id, Slice, _, _),
     \+ (milestone(_, Slices), member(slice(Slice), Slices)).
 
-% Milestone 2026-12-01: operator-reported mobile refresh gaps (post-landing).
-% Evidence: api-36 google_apis emulator (nix devShells.emulator), screenshots
-% under /tmp/opencode/mobile-gaps/, prolog-verify run 3fd91f6fc26f4a509cbd185453e9bc2b.
-milestone(mobile_refresh_gap_fixes_2026_12, [slice(1),slice(2),slice(3),slice(4),slice(5)]).
-slice(1, "Voice mode crash: shared-ui compose compiler alignment").
-slice(2, "Mic one-shot: dictation active-state callback").
-slice(3, "Chat dual menu removal; voice entered via composer voice button").
-slice(4, "Composer prompt container: full-width input, buttons inside").
-slice(5, "IME resize so the composer docks above the keyboard").
+% --- Lane: android-docs-modernization merge (2026-11-29) -----------------------
+% Registry regression repair: merge ffaeea65 resolved registry.py to the
+% pre-#372 signature while graph.py kept the conversation-scoped call, so
+% every production ZARA/1 turn with a tool call died on TypeError before
+% ToolWaitingForUser was published. Master itself was red (test#270/#334).
+milestone(android_docs_websearch_2026_11, [slice(1)]).
 
-task(voice_crash_compose_compiler, 1,
-    'shared-ui applies libs.plugins.kotlin.compose so VoiceOrb signatures match :app',
-    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.ComposeCompilerContractTest').
-task(dictation_active_callback, 2,
-    'DictationController broadcasts onActiveChanged and MainActivity tracks it',
-    'gradle :app:testDebugUnitTest --tests ai.zara.app.voice.DictationControllerTest').
-task(chat_single_menu, 3,
-    'tabRoutesFor hides the Voice tab; chat screen renders one menu',
-    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.AppNavigationTest').
-task(composer_prompt_container, 4,
-    'CompactComposer is one bordered container with the buttons inside it',
-    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.ComposerSlotsTest').
-task(ime_adjust_resize, 5,
-    'MainActivity declares adjustResize; composer stays above the IME',
-    'gradle :app:testDebugUnitTest --tests ai.zara.app.ui.ComposerSlotsTest').
-% done(Id, Commit, Evidence) — machine/falsifier-backed per prolog-verification.
-done(voice_crash_compose_compiler, '5e5082c3', 'ComposeCompilerContractTest green; emulator evidence: pre-fix apk crashed (NoSuchMethodError logcat), post-fix voice surface renders orb with zero FATAL entries').
-done(dictation_active_callback, '5e5082c3', 'DictationControllerTest green (observer transitions); emulator: repeated mic sessions leave composer.dictate enabled=true across recognizer LANGUAGE_PACK_ERROR cycles').
-done(chat_single_menu, '5e5082c3', 'AppNavigationTest green incl. chatShowsASingleMenuAndVoiceEntersThroughTheComposerButton; emulator ui dump: 0 zara.route tags on chat screen, voice reachable via composer voice-mode button').
-done(composer_prompt_container, '5e5082c3', 'ComposerSlotsTest green; emulator: EditText 970px wide inside bordered container, mic/symbolic/voice/send inside').
-done(ime_adjust_resize, '5e5082c3', 'ComposerSlotsTest manifest contract green; emulator screenshot with IME raised: window resizes, composer docks above keyboard (no pan)').
-done(full_android_gate, '5e5082c3', 'scripts/test-android.sh ALL GATES ok under nix develop ./android (16 APKs: app, code-editor, termux-bridge, llm-serve+adversary, org-fleet, wear-app, wear-voice)').
-milestone_done(mobile_refresh_gap_fixes_2026_12).
+slice(1, "Restore per-chat file access registry pieces + land docs/web_search/ADB-tier lane").
 
-% task(full_android_gate) appended 2026-12-01 after its done/3 was recorded
-% first — the repository gate covers all slices above.
-task(full_android_gate, 5,
-    'Repository android gate: scripts/test-android.sh green under nix dev shell',
-    'bash scripts/test-android.sh').
+task(registry_requires_approval_conversation_scoped, 1,
+    'ToolRegistry keeps requires_approval(name, conversation_id) with ASK-mode escalation, attach_file_access_policy/file_access_policy surface, and get_builtin_tools policy wiring',
+    'nix develop -c python -m pytest t/test_file_access_policy.py t/test_zara1_tool_approvals.py -q').
+
+done(registry_requires_approval_conversation_scoped, '3b24cbf8',
+    'pytest t/test_file_tool_permissions.py t/test_file_access_policy.py t/test_zara1_tool_approvals.py green (28 passed) at the repair tree; full ZARA-021 test-all re-run at the merge-prep head; prolog-verify observations in .prolog/runs/24b7b3124eee4c51b4b69d118983fd04').
+
+milestone_done(android_docs_websearch_2026_11).

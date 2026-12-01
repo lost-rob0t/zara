@@ -251,6 +251,22 @@ frame_from_args(text, Rest, _Correction, Frame) :-
     ; Frame = frame(intent(ns(message), name(send)), Slots, missing(Missing))
     ).
 
+% Generic rest-skill projection. python_skill_intent/3 is dynamic and
+% multifile: workspace sources (including the Android Prolog workspace)
+% may register brand-new skill verbs without changing this module. A
+% rest-skill word with no dedicated projection projects a typed
+% {skill, Skill} frame whose single text slot is named query. Bare
+% invocations stay open with missing([query]) so the runtime can ask.
+frame_from_args(Skill, Rest, _Correction, Frame) :-
+    kb_intents:python_skill_intent(_Word, Skill, rest),
+    ( Rest = [] ->
+        Frame = frame(intent(ns(skill), name(Skill)), [], missing([query]))
+    ; bounded_atom(Rest, ValueAtom),
+      Frame = frame(intent(ns(skill), name(Skill)),
+                    [slot(name(query), value(text(ValueAtom)), origin(utterance))],
+                    complete)
+    ).
+
 %% ============================================================
 %% Timer duration/label helpers
 %% ============================================================
@@ -428,6 +444,16 @@ frame_slot_spec(alarm, time, text, required).
 frame_slot_spec(navigate, destination, text, required).
 frame_slot_spec(play, target, ref(media_alias), required).
 frame_slot_spec(ask, query, text, required).
+
+% Workspace skills (declared_python_skill_intent facts, projected by the
+% generic skill clause below) resolve like other rest-arg intents: their
+% single required text slot is named query. Skills with a dedicated
+% projection keep their own slot shape.
+frame_slot_spec(Skill, query, text, required) :-
+    kb_intents:python_skill_intent(_Word, Skill, rest),
+    \+ dedicated_slot_skill(Skill).
+
+dedicated_slot_skill(schedule_todo).
 
 slot_value_type(duration, duration).
 slot_value_type(label, text).

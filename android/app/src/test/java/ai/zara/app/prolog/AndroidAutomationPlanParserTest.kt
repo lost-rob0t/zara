@@ -3,6 +3,9 @@ package ai.zara.app.prolog
 import ai.zara.app.accessibility.AccessibilityGlobalAction
 import ai.zara.app.accessibility.AccessibilitySelector
 import ai.zara.app.automation.AdbAutomationKey
+import ai.zara.app.automation.AdbAutomationService
+import ai.zara.app.automation.AdbAutomationServiceState
+import ai.zara.app.automation.AdbSettingsNamespace
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -94,6 +97,40 @@ class AndroidAutomationPlanParserTest {
     }
 
     @Test
+    fun `ADB system grammar parses into typed actions`() {
+        val plan = AndroidAutomationPlanParser.parse(
+            "system_demo",
+            "actions([adb_settings_put(global, stay_on_while_plugged_in, \"1\"), " +
+                "adb_svc(wifi, disable)])",
+        )
+
+        assertEquals(
+            listOf(
+                AndroidAutomationAction.AdbSettingsPut(
+                    AdbSettingsNamespace.Global,
+                    "stay_on_while_plugged_in",
+                    "1",
+                ),
+                AndroidAutomationAction.AdbSvc(
+                    AdbAutomationService.Wifi,
+                    AdbAutomationServiceState.Disable,
+                ),
+            ),
+            plan.actions,
+        )
+    }
+
+    @Test
+    fun `ADB system grammar rejects unknown namespaces services states and unsafe keys`() {
+        assertRejected("actions([adb_settings_put(foo, key, '1')])")
+        assertRejected("actions([adb_settings_put(global, 'Bad-Key', '1')])")
+        assertRejected("actions([adb_settings_put(global, 'a b', '1')])")
+        assertRejected("actions([adb_settings_put(global, key, 1)])")
+        assertRejected("actions([adb_svc(bluetooth, disable)])")
+        assertRejected("actions([adb_svc(wifi, toggle)])")
+    }
+
+    @Test
     fun `ADB grammar parses into typed actions`() {
         val plan = AndroidAutomationPlanParser.parse(
             "adb_demo",
@@ -135,6 +172,34 @@ class AndroidAutomationPlanParserTest {
     fun `plan action count is bounded`() {
         val actions = List(33) { "open_app(youtube)" }.joinToString(",")
         assertRejected("actions([$actions])")
+    }
+
+    @Test
+    fun `web search parses into typed browser action`() {
+        val plan = AndroidAutomationPlanParser.parse(
+            "chrome_search_zara",
+            "actions([web_search(chrome, \"zara project\")])",
+        )
+
+        assertEquals(
+            listOf(AndroidAutomationAction.WebSearch("chrome", "zara project")),
+            plan.actions,
+        )
+        assertRejected("actions([web_search(com.android.chrome, 'zara project')])")
+        assertRejected("actions([web_search(chrome, zara)])")
+    }
+
+    @Test
+    fun `chrome is a reviewed semantic alias`() {
+        val plan = AndroidAutomationPlanParser.parse(
+            "open_chrome",
+            "actions([open_app(chrome)])",
+        )
+
+        assertEquals(
+            listOf(AndroidAutomationAction.OpenApp("chrome")),
+            plan.actions,
+        )
     }
 
     private fun assertRejected(term: String) {

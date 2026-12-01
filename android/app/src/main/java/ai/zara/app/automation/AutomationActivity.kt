@@ -10,6 +10,8 @@ import ai.zara.app.device.AndroidUriLauncher
 import ai.zara.app.device.AppSearchAdapter
 import ai.zara.app.device.OpenAppAdapter
 import ai.zara.app.device.OpenUriAdapter
+import ai.zara.app.device.WebSearchAdapter
+import ai.zara.app.device.AndroidWebSearchLauncher
 import ai.zara.app.prolog.AndroidAutomationCatalog
 import ai.zara.app.prolog.AndroidAutomationResult
 import ai.zara.app.prolog.AndroidAutomationRunner
@@ -68,6 +70,7 @@ class AutomationActivity : ComponentActivity() {
             openApp = OpenAppAdapter(AndroidAppLauncher(this)),
             openUri = OpenUriAdapter(AndroidUriLauncher(this)),
             appSearch = AppSearchAdapter(AndroidAppSearchLauncher(this)),
+            webSearch = WebSearchAdapter(AndroidWebSearchLauncher(this)),
             accessibility = AccessibilityAutomationAdapter(),
             adb = AndroidAdbAutomationAdapter(this),
             accessGranted = accessBroker::isGranted,
@@ -272,6 +275,30 @@ private fun AutomationScreen(
         }
         Button(enabled = !busy, onClick = { onRun("psytrance_both") }) {
             Text("Run both")
+        }
+        Button(enabled = !busy, onClick = { onRun("chrome_search_zara") }) {
+            Text("Chrome · zara project")
+        }
+
+        Text("System (Wireless debugging)", style = MaterialTheme.typography.titleMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Button(
+                modifier = Modifier.weight(1f),
+                enabled = !busy,
+                onClick = { onRun("stay_awake") },
+            ) {
+                Text("Stay awake")
+            }
+            Button(
+                modifier = Modifier.weight(1f),
+                enabled = !busy,
+                onClick = { onRun("wifi_off") },
+            ) {
+                Text("Wi-Fi off")
+            }
         }
 
         Text("Android control access", style = MaterialTheme.typography.titleMedium)

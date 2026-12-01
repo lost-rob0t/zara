@@ -47,7 +47,7 @@ CODE_SESSION_TOOL_NAMES = frozenset(
 
 _APPROVAL_REQUIRED_METADATA_KEY = "zara_requires_approval"
 
-
+logger = logging.getLogger(__name__)
 def _tool_requires_approval(tool: LangChainTool) -> bool:
     metadata = getattr(tool, "metadata", None)
     if metadata is None:
@@ -171,6 +171,10 @@ class ToolRegistry:
         if self.config is None:
             return
         if self._mcp_manager is None:
+            # MCP configuration lives under the config directory; a minimal
+            # config without one has nothing to start.
+            if getattr(self.config, "config_dir", None) is None:
+                return
             from ...mcp import MCPManager
 
             self._mcp_manager = MCPManager(self.config, self)
@@ -243,8 +247,12 @@ class ToolRegistry:
 
         expert_config = None
         if self.config:
-            experts_config = self.config.get_experts_config()
-            if experts_config["enabled"]:
+            experts_config_getter = getattr(self.config, "get_experts_config", None)
+            if not callable(experts_config_getter):
+                experts_config = {}
+            else:
+                experts_config = experts_config_getter()
+            if experts_config.get("enabled"):
                 try:
                     expert_config = {
                         "registry": build_expert_registry(handlers=DEFAULT_HANDLERS),

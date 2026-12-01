@@ -46,6 +46,7 @@ The local Android action grammar is closed to:
 open_app(AppAlias).
 open_uri("https://example.com").
 app_search(AppAlias, "query").
+web_search(BrowserAlias, "query").
 ui_click(text("Label")).
 ui_click(view_id("package:id/view")).
 ui_click(description("Description")).
@@ -59,6 +60,24 @@ global_action(notifications).
 
 Plans are bounded to 32 actions.  Atoms and strings are bounded and parsed as
 data.  Unknown actions fail closed.
+
+=web_search(BrowserAlias, "query")= opens a deterministic search URL in a
+reviewed browser: alias =chrome= targets Chrome's reviewed package directly,
+alias =browser= resolves Samsung Internet -> Chrome -> Brave -> Firefox
+(first installed wins).  The v1 engine URL is Google Search; =open_uri= is
+the general http(s) escape hatch for any other engine.  =web_search= needs
+no special access.  User-facing walkthrough:
+=android/docs/tutorial-automation.md=.
+
+The user-extensible intent vocabulary: =kb_intents:declared_python_skill_intent/3=
+is dynamic and multifile, so Android workspace sources may register
+brand-new skill verbs as plain facts; =resolve_frames/4= projects them as
+typed ={skill, Name}= frames with a =query= slot (bare verbs stay open
+with =missing([query])=).  Trealla only accepts multifile foreign clause
+additions for facts-only predicates, so the gated todo skills remain a
+separate rule view (=python_skill_intent/3=) instead of sharing the fact
+base.  Parity is enforced by =scripts/test-android-semantic-parity.sh=
+(user-workspace case included) and =t/test_user_skill_intents.py=.
 
 * YouTube demo
 
@@ -76,6 +95,11 @@ automation(psytrance_both,
     actions([
         app_search(youtube, "psytrance"),
         app_search(youtube_revanced, "psytrance")
+    ])).
+
+automation(chrome_search_zara,
+    actions([
+        web_search(chrome, "zara project")
     ])).
 #+end_src
 
@@ -129,7 +153,8 @@ silently inheriting local power.
 * Wireless ADB automation
 
 Android can reuse the same authenticated Wireless debugging connection already
-used by the Wear installer.  Prolog plans gain a second closed action family:
+used by the Wear installer.  Prolog plans gain two closed action families:
+typed input and typed system commands.
 
 #+begin_src prolog
 adb_tap(540, 1700).
@@ -137,6 +162,8 @@ adb_swipe(540, 1700, 540, 400, 300).
 adb_text("hello world").
 adb_key(home).
 adb_wait(250).
+adb_settings_put(global, stay_on_while_plugged_in, "1").
+adb_svc(wifi, disable).
 #+end_src
 
 The native adapter accepts only bounded coordinates, durations, an allowlisted
@@ -144,6 +171,13 @@ key set, and a restricted text alphabet.  It builds fixed =input= commands from
 those typed values; the Prolog surface never receives =adb shell= or an
 arbitrary command string.  =screenshotPng()= uses bounded binary ADB =exec:=
 with =screencap -p= and validates the PNG signature before returning bytes.
+
+The system families build fixed =settings put= and =svc= commands the same
+way: =adb_settings_put/3= namespaces are =system|secure|global=, keys are
+bounded lowercase dotted atoms, values are bounded shell-safe strings
+(no spaces, quotes, =$=, =;=, backticks, pipes); =adb_svc/2= services are
+=wifi|data= and states are =enable|disable=.  Both are runnable from the
+Automation screen's System demo buttons (=stay_awake=, =wifi_off=).
 
 ADB actions are available only while Zara already owns an authorized ADB
 connection.  Pairing/debug authorization remains an explicit Android-controlled
@@ -201,6 +235,36 @@ android_adb_screenshot (verify)
 =confirm_each_action= policy allows a single typed mutation only through the
 normal approval controller.  No vision result can name a raw command, package
 manager operation, Intent, or executable.
+
+* ADB system tier
+
+The system tier rides the wireless debugging connection Zara already owns —
+no third-party app, nothing new to install.  Shipped families:
+=adb_settings_put/3= and =adb_svc/2= (see Wireless ADB automation above).
+Remaining families land as typed, allowlisted, bounded actions, never a
+shell string:
+
+- =pm grant/revoke= — under design review; self-granting Zara persistent
+  privileges would amplify authority beyond the ADB session.
+- =am start= — overlaps =open_app= unless it grows a reviewed component
+  registry.
+- =wm= density/size and bounded =logcat -d=.
+
+This replaces the earlier Termux plan: Termux required every user to
+sideload a second terminal app, grant a bridge special access, and
+hand-edit =allow-external-apps= — a hostile setup chain for capability the
+existing ADB connection already reaches.  =android/termux-bridge/= stays
+in the tree as an optional experimental integration, not the product path.
+
+* Tiered control model
+
+User-facing summary: device intents (no grant) + accessibility (user
+enabled service) + wireless ADB (user paired) + the ADB system tier
+(same pairing, typed command families) compose into full device control
+without ever widening the Prolog surface into a shell.  Every tier is
+fail-closed; plans stop at the first unavailable action with a typed
+error; access screens are opened for the user, never self-granted.  See
+=android/docs/tutorial-automation.md=.
 
 * Git config template import
 

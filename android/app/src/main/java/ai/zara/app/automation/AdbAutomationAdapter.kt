@@ -40,6 +40,17 @@ enum class AdbAutomationKey(val keyCode: Int) {
 interface AdbAutomationPort {
     fun isAvailable(): Boolean
     fun tap(x: Int, y: Int): DeviceActionResult
+    fun settingsPut(
+        namespace: AdbSettingsNamespace,
+        key: String,
+        value: String,
+    ): DeviceActionResult
+
+    fun svc(
+        service: AdbAutomationService,
+        state: AdbAutomationServiceState,
+    ): DeviceActionResult
+
     fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int): DeviceActionResult
     fun typeText(text: String): DeviceActionResult
     fun key(key: AdbAutomationKey): DeviceActionResult
@@ -60,6 +71,21 @@ class AndroidAdbAutomationAdapter(
         return shell("input tap $x $y")
     }
 
+    override fun settingsPut(
+        namespace: AdbSettingsNamespace,
+        key: String,
+        value: String,
+    ): DeviceActionResult {
+        val safeKey = AdbAutomationEncoding.settingsKey(key)
+        val safeValue = AdbAutomationEncoding.settingsValue(value)
+        return shell("settings put ${namespace.wire} $safeKey $safeValue")
+    }
+
+    override fun svc(
+        service: AdbAutomationService,
+        state: AdbAutomationServiceState,
+    ): DeviceActionResult = shell("svc ${service.wire} ${state.wire}")
+
     override fun swipe(
         x1: Int,
         y1: Int,
@@ -76,7 +102,7 @@ class AndroidAdbAutomationAdapter(
     }
 
     override fun typeText(text: String): DeviceActionResult {
-        val encoded = encodeInputText(text)
+        val encoded = AdbAutomationEncoding.encodeInputText(text)
         return shell("input text $encoded")
     }
 
@@ -136,22 +162,9 @@ class AndroidAdbAutomationAdapter(
         require(value in 0..MAX_COORDINATE) { "ADB coordinate is out of range" }
     }
 
-    private fun encodeInputText(value: String): String {
-        require(value.encodeToByteArray().size in 1..MAX_TEXT_BYTES) {
-            "ADB text must contain 1 to $MAX_TEXT_BYTES bytes"
-        }
-        require(SAFE_TEXT.matches(value)) {
-            "ADB text contains unsupported shell-sensitive characters"
-        }
-        return value.replace(" ", "%s")
-    }
-
-    private companion object {
-        const val MAX_COORDINATE = 16_384
+    private companion object {        const val MAX_COORDINATE = 16_384
         const val MAX_DURATION_MS = 5_000
-        const val MAX_TEXT_BYTES = 512
         const val MAX_SCREENSHOT_BYTES = 16 * 1024 * 1024
-        val SAFE_TEXT = Regex("[A-Za-z0-9 _.,:@/+\\-]{1,512}")
         val PNG_SIGNATURE = byteArrayOf(
             0x89.toByte(),
             0x50,

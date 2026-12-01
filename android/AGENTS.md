@@ -37,11 +37,37 @@ For missing reusable symbolic/runtime capabilities:
 
 A Prolog-RLM issue must not become a blocker for Zara UI/product progress unless Zara literally cannot implement the behavior safely without the missing runtime primitive.
 
+## Docs truth gate
+
+`android/docs/` is the user-facing documentation set (hub + tutorials:
+using the app, designing intents/experts, automation). Tutorial claims
+must map to shipped, tested behavior — no invented screens, no aspirational
+grammar, no stale flows.
+
+When a change touches any of these surfaces:
+
+- the automation grammar or aliases (`AndroidAutomation.kt`,
+  `AndroidAppAliases.kt`, `WebSearchAdapter`),
+- resolver/intent behavior (`modules/intent_frames.pl`, `kb/intents.pl`),
+- shipped UI flows, modes, settings, or diagnostics,
+
+update, in the same change: the relevant `android/docs/` tutorial,
+`wiki/android-automation.org` (and sibling wiki pages), and the
+`AndroidAutomationCatalog` grammar comment and examples.
+
+`DocsConformanceTest` enforces this mechanically as part of the app unit
+gate: every action inside a fenced ```prolog block in `android/docs/*.md`
+must be in `AndroidAutomationPlanParser.actionNames`; every alias must be
+in the reviewed alias tables; every plan name referenced by docs must be
+defined by the docs themselves or the in-app catalog; the catalog grammar
+comment must stay complete. Prose may demonstrate fail-closed invalid
+examples (invalid actions, raw package ids) — fenced teaching blocks
+cannot. Never weaken the gate to make stale docs pass; fix the docs or
+the code, in the same commit.
+
 ## Screenshot gate
 
-Every Zara change must retain deterministic screenshot evidence from **both Android and desktop** at the exact reviewed source SHA. This is a repo-wide regression gate, not a visual-issue-only requirement. Non-UI changes still capture canonical smoke states so incidental layout, startup, theme, navigation, or integration regressions remain visible.
-
-Android CI must boot the candidate APK, exercise real native surfaces, emit a manifest plus PNGs, and pass the dual-surface evidence validator together with the desktop fixture manifest. A synthetic pull-request merge SHA must never be substituted for the reviewed head SHA.
+Every Zara change must retain deterministic screenshot evidence from **both Android and desktop** at the exact reviewed source SHA. This is a repo-wide regression gate, not a visual-issue-only requirement. Non-UI changes still capture canonical smoke states so incidental layout, startup, theme, navigation, or integration regressions remain visible.Android CI must boot the candidate APK, exercise real native surfaces, emit a manifest plus PNGs, and pass the dual-surface evidence validator together with the desktop fixture manifest. A synthetic pull-request merge SHA must never be substituted for the reviewed head SHA.
 
 For visual Android work, include every state required by `android/DESIGN.md` that the issue touches in addition to the canonical smoke matrix.
 

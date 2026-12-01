@@ -6,6 +6,9 @@ import ai.zara.app.accessibility.AccessibilityGlobalAction
 import ai.zara.app.accessibility.AccessibilitySelector
 import ai.zara.app.automation.AdbAutomationKey
 import ai.zara.app.automation.AdbAutomationPort
+import ai.zara.app.automation.AdbAutomationService
+import ai.zara.app.automation.AdbAutomationServiceState
+import ai.zara.app.automation.AdbSettingsNamespace
 import ai.zara.app.control.AndroidControlAccess
 import ai.zara.app.device.AppSearchAdapter
 import ai.zara.app.device.DeviceActionArguments
@@ -13,6 +16,7 @@ import ai.zara.app.device.DeviceActionErrorCode
 import ai.zara.app.device.DeviceActionResult
 import ai.zara.app.device.OpenAppAdapter
 import ai.zara.app.device.OpenUriAdapter
+import ai.zara.app.device.WebSearchAdapter
 import ai.zara.app.runtime.LocalQueryResult
 import java.util.concurrent.CompletableFuture
 
@@ -20,11 +24,22 @@ sealed interface AndroidAutomationAction {
     data class OpenApp(val alias: String) : AndroidAutomationAction
     data class OpenUri(val uri: String) : AndroidAutomationAction
     data class SearchApp(val alias: String, val query: String) : AndroidAutomationAction
+    data class WebSearch(val alias: String, val query: String) : AndroidAutomationAction
     data class UiClick(val selector: AccessibilitySelector) : AndroidAutomationAction
     data class UiSetText(val selector: AccessibilitySelector, val text: String) : AndroidAutomationAction
     data class UiScrollForward(val selector: AccessibilitySelector) : AndroidAutomationAction
     data class GlobalAction(val action: AccessibilityGlobalAction) : AndroidAutomationAction
     data class AdbTap(val x: Int, val y: Int) : AndroidAutomationAction
+    data class AdbSettingsPut(
+        val namespace: AdbSettingsNamespace,
+        val key: String,
+        val value: String,
+    ) : AndroidAutomationAction
+
+    data class AdbSvc(
+        val service: AdbAutomationService,
+        val state: AdbAutomationServiceState,
+    ) : AndroidAutomationAction
     data class AdbSwipe(
         val x1: Int,
         val y1: Int,
@@ -59,6 +74,25 @@ sealed interface AndroidAutomationResult {
 object AndroidAutomationPlanParser {
     private val atom = Regex("[a-z][a-z0-9_]{0,63}")
 
+    /** The closed v1 action grammar. Single source of truth for docs gates. */
+    val actionNames: Set<String> = setOf(
+        "open_app",
+        "open_uri",
+        "app_search",
+        "web_search",
+        "ui_click",
+        "ui_set_text",
+        "ui_scroll_forward",
+        "global_action",
+        "adb_tap",
+        "adb_settings_put",
+        "adb_svc",
+        "adb_swipe",
+        "adb_text",
+        "adb_key",
+        "adb_wait",
+    )
+
     fun parse(name: String, term: String): AndroidAutomationPlan {
         require(atom.matches(name)) { "automation name must be a bounded Prolog atom" }
         val source = term.trim()
@@ -85,10 +119,29 @@ object AndroidAutomationPlanParser {
                 query = parseText(args[1]),
             )
         }
+        parseCall(term, "web_search", 2)?.let { args ->
+            return AndroidAutomationAction.WebSearch(
+                alias = parseAtom(args[0], "web search alias"),
+                query = parseText(args[1]),
+            )
+        }
         parseCall(term, "adb_tap", 2)?.let { args ->
             return AndroidAutomationAction.AdbTap(
                 x = parseInt(args[0], "ADB x", 0, 16_384),
                 y = parseInt(args[1], "ADB y", 0, 16_384),
+            )
+        }
+        parseCall(term, "adb_settings_put", 3)?.let { args ->
+            return AndroidAutomationAction.AdbSettingsPut(
+                namespace = AdbSettingsNamespace.fromAtom(parseAtom(args[0], "ADB settings namespace")),
+                key = parseSettingsKey(args[1]),
+                value = parseText(args[2]),
+            )
+        }
+        parseCall(term, "adb_svc", 2)?.let { args ->
+            return AndroidAutomationAction.AdbSvc(
+                service = AdbAutomationService.fromAtom(parseAtom(args[0], "ADB service")),
+                state = AdbAutomationServiceState.fromAtom(parseAtom(args[1], "ADB service state")),
             )
         }
         parseCall(term, "adb_swipe", 5)?.let { args ->
@@ -162,6 +215,14 @@ object AndroidAutomationPlanParser {
     private fun parseAtom(raw: String, label: String): String {
         val value = raw.trim()
         require(atom.matches(value)) { "$label must be a bounded atom" }
+        return value
+    }
+
+    private fun parseSettingsKey(raw: String): String {
+        val value = raw.trim()
+        require(Regex("[a-z0-9_.]{1,128}").matches(value)) {
+            "ADB settings key must be a bounded lowercase dotted atom"
+        }
         return value
     }
 
@@ -281,6 +342,7 @@ class AndroidAutomationRunner(
     private val openApp: OpenAppAdapter,
     private val openUri: OpenUriAdapter,
     private val appSearch: AppSearchAdapter,
+    private val webSearch: WebSearchAdapter,
     private val accessibility: AccessibilityAutomationAdapter,
     private val adb: AdbAutomationPort,
     private val accessGranted: (AndroidControlAccess) -> Boolean,
@@ -310,6 +372,9 @@ class AndroidAutomationRunner(
                 is AndroidAutomationAction.SearchApp -> appSearch.execute(
                     DeviceActionArguments.AppSearch(action.alias, action.query),
                 )
+                is AndroidAutomationAction.WebSearch -> webSearch.execute(
+                    DeviceActionArguments.WebSearch(action.alias, action.query),
+                )
                 is AndroidAutomationAction.UiClick -> accessibility.execute(
                     AccessibilityAutomationAction.Click(action.selector),
                 )
@@ -323,6 +388,12 @@ class AndroidAutomationRunner(
                     AccessibilityAutomationAction.Global(action.action),
                 )
                 is AndroidAutomationAction.AdbTap -> adb.tap(action.x, action.y)
+                is AndroidAutomationAction.AdbSettingsPut -> adb.settingsPut(
+                    action.namespace,
+                    action.key,
+                    action.value,
+                )
+                is AndroidAutomationAction.AdbSvc -> adb.svc(action.service, action.state)
                 is AndroidAutomationAction.AdbSwipe -> adb.swipe(
                     action.x1,
                     action.y1,
@@ -349,7 +420,10 @@ class AndroidAutomationRunner(
         is AndroidAutomationAction.OpenApp,
         is AndroidAutomationAction.OpenUri,
         is AndroidAutomationAction.SearchApp,
+        is AndroidAutomationAction.WebSearch,
         is AndroidAutomationAction.AdbTap,
+        is AndroidAutomationAction.AdbSettingsPut,
+        is AndroidAutomationAction.AdbSvc,
         is AndroidAutomationAction.AdbSwipe,
         is AndroidAutomationAction.AdbText,
         is AndroidAutomationAction.AdbKey,
