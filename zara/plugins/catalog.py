@@ -40,6 +40,8 @@ _HEALTH_BY_STATE = {
     PluginState.INCOMPATIBLE: PluginCatalogHealth.ERROR,
 }
 
+HEALTH_BY_STATE = dict(_HEALTH_BY_STATE)
+
 
 @dataclass(frozen=True)
 class PluginCatalogEntry:
