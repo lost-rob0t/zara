@@ -6,6 +6,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- The Forgejo CI gate can now actually finish: the monolithic `test` job chained test-all, the flake check (which re-runs the whole pytest suite), formal verification, packaged builds, and screenshots into one job that the runner hard-kills at its 3-hour wall — so master was ungreenable no matter what landed. The job is now staged (`test`, `flake-gates`, `package-gates`, each with its own budget under the wall), the deep-regression job's 90-minute timeout was raised to match the cold-store suite it runs, and the Android release workflow reports build failures to the CI evidence issue instead of failing invisibly.
 - Back-to-back voice tasks no longer race a zombie turn: when a daemon turn times out, the wake listener now cancels it (and stops its playback) before listening again, so the next spoken task starts clean instead of interleaving with the abandoned turn's late output or clobbered bookkeeping.
 - The desktop chat viewport no longer drifts upward while typing: the conversation stays pinned to the bottom as the composer grows or replies stream in, streaming no longer yanks the view away when you scroll up to read history, and returning to the bottom re-pins it.
 - The desktop composer now grows with soft-wrapped long lines (not just explicit newlines), expands up to roughly eleven lines before capping, and shrinks back after clearing.

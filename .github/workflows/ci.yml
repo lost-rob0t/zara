@@ -18,10 +18,14 @@ jobs:
     name: test
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
-    # The serial single-slot runner pays test-all (phases 1-11) plus the
-    # flake check's own derivations (checks.pytest re-runs the suite in the
-    # nix sandbox) and packaged builds: measured 2h35m+ on a cold store.
-    timeout-minutes: 240
+    # The runner daemon and the Forgejo instance both hard-kill any job at
+    # 3h regardless of this field, and a killed job cannot run its report
+    # step. test-all alone measures 2h35m+ on a cold store, so this job
+    # runs test-all only: the flake check (which re-runs the whole pytest
+    # suite sandboxed), the formal verification, and the packaged builds
+    # live in the flake-gates and package-gates jobs below, each with its
+    # own budget.
+    timeout-minutes: 170
     env:
       ARTIFACT_DIR: ${{ github.workspace }}/artifacts
 
@@ -99,6 +103,27 @@ jobs:
             "${GITHUB_SERVER_URL%/}/api/v1/repos/${GITHUB_REPOSITORY}/issues/383/comments" \
             || echo "failure report upload failed; continuing"
 
+  flake-gates:
+    name: flake + formal gates
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
+    # nix flake check re-runs the entire pytest suite inside the sandbox
+    # (checks.pytest), which costs cold-store time comparable to test-all
+    # itself; giving it a dedicated job keeps both sides of the duplication
+    # inside the runner's 3h hard kill.
+    timeout-minutes: 175
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Install Nix
+        uses: https://github.com/cachix/install-nix-action@v31
+
       - name: Run formal AGENTIC-15 verification
         run: |
           nix develop -c swipl -q \
@@ -112,6 +137,25 @@ jobs:
 
       - name: Run flake checks
         run: nix flake check
+
+  package-gates:
+    name: packaged build + screenshots
+    needs: test
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
+    timeout-minutes: 90
+    env:
+      ARTIFACT_DIR: ${{ github.workspace }}/artifacts
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+
+      - name: Install Nix
+        uses: https://github.com/cachix/install-nix-action@v31
 
       - name: Build packaged Zara
         run: nix build
@@ -147,7 +191,10 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'
-    timeout-minutes: 90
+    # The full pytest suite alone costs ~2h30m+ on a cold store; the old
+    # 90-minute timeout killed this job before the suite could finish even
+    # though the runner's own wall is 3h.
+    timeout-minutes: 175
     strategy:
       fail-fast: false
       matrix:
