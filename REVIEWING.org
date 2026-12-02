@@ -1,0 +1,197 @@
+#+title: Zara review re-entry guide
+#+options: toc:2
+
+Re-entry map for the original author returning to review the codebase for
+horrid code. Every link is an Org file link with a line anchor: hit =RET= (or
+=C-c C-o=) on it to open the code at that exact line in Emacs.
+
+Anchors are valid for commit =af34ad49= (this worktree's HEAD). When master
+moves, lines drift — each link is labeled with the symbol it targets, so
+re-locate with =counsel-imenu=, =projectile-find-symbol=, or =rg <symbol>=.
+
+* Provenance map — whose code is this
+
+Archaeology from =git log --reverse=: what you wrote first, and the layers
+that came after. Review effort concentrates on the later layers; the early
+core you know by heart.
+
+| Layer | Born in | Where it lives now | Review stance |
+|-------+---------+--------------------+---------------|
+| Prolog brain: intents, resolver, commands, voice, dictate, normalizer | 4d1e29ed (first commit) | =main.pl=, =modules/=, =kb/= | You wrote it; skim for drift only |
+| Wake + dictate Python apps | ba08bff7 (scripts dir) | folded into =zara/wake.py=, =zara/dictate.py= | Check the migration didn't rot |
+| =zara/= package reorg | 811b7c96 "reorganize" | =zara/= | Boundary seams between old and new |
+| LangChain agent + tools | f64112d5 "add agent conversation system with tool calling" | =zara/agent/= | Full review: first big machine-written layer |
+| Runtime host / tasks / server / security / desktop / android | later growth | =zara/runtime/=, =zara/tasks/=, =zara/server*=, =zara/desktop/=, =android/= | Full review: mostly machine-written |
+
+Commands for per-file authorship archaeology:
+
+#+begin_src sh
+git shortlog -sn --no-merges -- zara/          # who/what wrote each area
+git log --diff-filter=A --format="%h %s" -- zara/graph.py   # birth commit
+git log --follow -p -- zara/wake.py            # full history incl. renames
+#+end_src
+
+* Subsystem jump map
+
+Ordered by the voice → answer → act pipeline. Each entry: entry points, the
+flow, and what to scrutinize.
+
+** 1. Voice front door (wake loop)
+
+Flow: mic capture → wake word → STT → transcript handed to routing.
+
+- [[file:zara/wake.py::98][=WakeWordListener=]] — wake detection core (=zara/wake.py=, 1170 lines — oversized)
+- [[file:zara/wake.py::1101][=run_wake_listener=]] — the loop itself
+- [[file:zara/audio.py::713][=AudioCapture=]] / [[file:zara/audio.py::755][=AudioOutput=]] — PulseAudio + portaudio layering
+- [[file:zara/audio.py::690][=resample_audio=]] — sample-rate surgery (numerics, off-by-ones)
+- [[file:zara/stt_backends.py::411][=model_class_for_provider=]] — STT provider zoo (whisper/openai/groq/moonshine/zipformer/sense-voice)
+- [[file:zara/streaming_stt.py::40][=STTEvent=]] — streaming STT event seam
+- Parallel universe: [[file:zara/wake_daemon.py::292][=WakeDaemonClient=]] — daemonized wake path; check it agrees with =wake.py=
+
+Scrutinize: wake.py vs wake_daemon.py vs dictate.py each carry their own
+audio/utterance handling — three near-copies to diff mentally.
+
+** 2. Prolog brain (your original core)
+
+Flow: input string → tokenized resolve → command execution.
+
+- [[file:main.pl::45][=handle_input/1=]] — top-level dispatcher
+- [[file:modules/intent_resolver.pl::18][=resolve/3=]] — token → intent+args
+- [[file:modules/commands.pl::5][=execute/2=]] — the app-mapping scheme
+- [[file:kb/intents.pl][kb/intents.pl]] — every intent as facts (238 lines, read whole file)
+- Supporting: =modules/normalizer.pl=, =modules/llm_client.pl=, =modules/voice.pl=, =modules/intent_frames.pl=
+
+Scrutinize: resolver drift vs =kb/intents.pl=, and the Python↔Prolog intent
+contract staying in sync (see AGENTS.md intent-sync rule).
+
+** 3. Python ⇄ Prolog bridge
+
+- [[file:zara/prolog_engine.py::327][=PrologEngine=]] — the only sanctioned door into Prolog
+- [[file:zara/prolog_engine.py::295][=_prolog_term=]] — term encoding built by string assembly; prime horrid-code territory (injection, quoting)
+- [[file:zara/prolog_engine.py::72][=IntentResult=]] — decode side
+- [[file:zara/prolog_engine.py::738][=test_engine=]] — ad-hoc self-test inside prod code
+
+Scrutinize: any raw =pyswip= import outside this file is a violation; string
+encoding of user text into Prolog terms.
+
+** 4. Prolog-first routing + clarification
+
+Flow: transcript → Prolog attempt → =ask= / fallback to agent.
+
+- [[file:zara/runtime/intent_router.py::65][=PrologFirstRouter=]] — the AGENTS.md wake-order rule lives here
+- [[file:zara/runtime/intent_router.py::58][=RouteDecision=]]
+- [[file:zara/runtime/clarification.py::588][=ClarificationCoordinator=]] / [[file:zara/runtime/clarification.py::378][=ClarificationSession=]] — multi-turn slot filling
+- [[file:zara/runtime/frames.py::130][=IntentFrame=]] — typed slot frames (=docs/intentframe-contract.md=)
+
+Scrutinize: does anything route to the LLM before Prolog was tried? Do frame
+values round-trip through the bridge without mutation?
+
+** 5. Conversation agent (LangGraph)
+
+Flow: routed agent turns → node graph: agent → approval → tools → end.
+
+- [[file:zara/agent/graph.py::333][=create_agent_node=]] — LLM call + streaming
+- [[file:zara/agent/graph.py::649][=should_continue=]] — the conditional edge
+- [[file:zara/agent/graph.py::498][=create_tools_node=]] — tool execution
+- [[file:zara/agent/graph.py::671][=create_agent_graph=]] / [[file:zara/agent/graph.py::707][=run_conversation_loop=]]
+- [[file:zara/agent/graph.py::112][=validate_and_clean_messages=]] — message hygiene (tool-call id repair)
+- [[file:zara/agent/approval.py::50][=ToolApprovalController=]] — the one approval channel
+- [[file:zara/agent/loops.py::34][=AgentLoopRegistry=]]
+
+Scrutinize: second approval channels (forbidden), tool-call id handling after
+cancellation, blocking calls inside async nodes.
+
+** 6. Tools
+
+- [[file:zara/agent/tools/registry.py::69][=ToolRegistry=]] — lookup + approval policy
+- [[file:zara/agent/tools/builtin_tools.py::153][=build_remember_tool=]] … [[file:zara/agent/tools/builtin_tools.py::281][=build_prolog_tool=]] — built-ins as LangChain =StructuredTool=
+- [[file:zara/agent/tools/builtin_tools.py::333][=TaskCreateArgs=]] — task tools gated by =[tasks].enabled=
+- [[file:zara/plugins/loader.py::34][=load_plugins=]] — plugin discovery (must yield =BaseTool=)
+- Suspect trio: [[file:zara/experts.py][=zara/experts.py=]], [[file:zara/_experts_v1.py][=zara/_experts_v1.py=]], [[file:zara/expert_port.py][=zara/expert_port.py=]] — three expert modules; is one a dead compatibility path?
+
+** 7. Long-horizon tasks + runtime host
+
+- [[file:zara/runtime/host.py::90][=RuntimeHost=]] — owns task execution (1221 lines — biggest file in the repo)
+- [[file:zara/tasks/store.py::144][=TaskStore=]] + [[file:zara/tasks/store.py::27][=TaskStatus=]] — the only task-state machine
+- [[file:zara/tasks/runner.py::76][=TaskRunner=]]
+
+Scrutinize: task state leaking onto =TodoStore=, budget/cancellation paths,
+restart recovery.
+
+** 8. Memory
+
+- [[file:zara/memory.py::95][=MemoryManager=]] — sessions + summaries; ChromaDB optional with in-memory fallback
+- [[file:zara/memory.py::672][=build_memory_manager=]] — provider wiring
+
+** 9. Server, transport, security
+
+- [[file:zara/server_core.py::542][=ZaraServer=]] + [[file:zara/server_core.py::129][=RuntimeSupervisor=]] — supervision, leases, IPC endpoints
+- [[file:zara/server.py::129][=ZaraServer= subclass]] — CURVE/auth layer over core
+- [[file:zara/security.py::70][=SecurityRegistry=]] / [[file:zara/security.py::265][=QuotaManager=]]
+- [[file:zara/protocol.py::205][=ProtocolMessage=]] + [[file:zara/protocol.py::171][=ProtocolLimits=]] — ZARA/1 wire contract
+- [[file:zara/zmq_transport.py::113][=DeviceActionHandle=]] — device action futures
+
+Scrutinize: secrets in logs, IPC endpoint validation ([[file:zara/server_core.py::44][=_validate_ipc_endpoint=]]),
+principal checks on every entry point.
+
+** 10. Backends, config, desktop
+
+- [[file:zara/runtime/backend.py::182][=LangGraphRuntimeBackend=]] / [[file:zara/runtime/backend.py::715][=AgentRuntimeBackend=]] / [[file:zara/runtime/backend.py::683][=create_runtime_backend=]]
+- [[file:zara/config.py::342][=ZaraConfig=]] — config loading (1154 lines)
+- [[file:zara/desktop/app.py::185][=start_desktop=]] + [[file:zara/desktop/controller.py::29][=DesktopController=]] — PySide6 shell
+- Entry points: =zara/__main__.py= (unified CLI), =zara/console.py=, =zara/dictate.py=, =zara/server.py::590= [[file:zara/server.py::590][=main=]]
+
+* Structural risk map (suspects, not findings)
+
+Honest size/duplication observations from this commit — start review here:
+
+1. [[file:zara/runtime/host.py][=zara/runtime/host.py=]] (1221 ln) — biggest file; god-class candidate
+2. [[file:zara/wake.py][=zara/wake.py=]] (1170 ln) — config load + wake + STT + TTS + overlay launch in one module
+3. [[file:zara/config.py][=zara/config.py=]] (1154 ln) — every subsystem's config in one class
+4. [[file:zara/runtime/backend.py][=zara/runtime/backend.py=]] (865 ln) — two backends + factory in one file
+5. [[file:zara/server_core.py][=zara/server_core.py=]] (~870 ln) — supervisor + lease + server in one file
+6. Expert trio [[file:zara/experts.py][experts.py]] / [[file:zara/_experts_v1.py][_experts_v1.py]] / [[file:zara/expert_port.py][expert_port.py]] — legacy shim smell
+7. Wake audio handling duplicated across [[file:zara/wake.py][wake.py]] / [[file:zara/wake_daemon.py][wake_daemon.py]] / [[file:zara/dictate.py][dictate.py]]
+8. [[file:zara/prolog_engine.py::295][=_prolog_term=]] — Prolog terms built by string concatenation
+
+* Horrid-code hunt checklist
+
+Violations of the repo's own AGENTS.md, greppable per file under review:
+
+- [ ] =pyswip= imported anywhere except =zara/prolog_engine.py=
+- [ ] Task state mutated outside =TaskStore= transitions; state on =TodoStore=
+- [ ] Second approval channel besides =ToolApprovalController=
+- [ ] Hardcoded product versions competing with =version.properties=
+- [ ] =except: pass= / silent failure with no logged error
+- [ ] Blocking calls (file IO, requests, =time.sleep=) inside =async def=
+- [ ] Secrets or transcripts in structured latency logs (transcripts are forbidden there)
+- [ ] Inline comments (style violation here), dead compatibility paths, unreachable branches
+- [ ] Non-Nix dependency added without flake update
+- [ ] =time.sleep= / polling where an event or future belongs
+
+#+begin_src sh
+# quick greps that map to the checklist
+rg -n "pyswip" --type py '!zara/prolog_engine.py'
+rg -n "except\s*(Exception)?\s*:\s*pass" zara/
+rg -n "time\.sleep" zara/ --type py
+rg -n "TODO|FIXME|XXX|HACK" zara/
+#+end_src
+
+* Review loop mechanics
+
+#+begin_src sh
+nix develop                                    # dev shell (flake is the contract)
+nix develop -c pytest t/test_agent_graph.py    # focused test while reviewing
+nix develop -c bash scripts/test-all.sh        # full gate (ZARA-021)
+nix develop -c bash scripts/test-coverage.sh   # coverage ratchet report
+nix flake check                                # flake-level gate
+#+end_src
+
+Review-to-fix protocol: every horrid spot becomes either a GitHub issue (with
+the =file:link= pasted as evidence) or a RAGE iteration under =rage/= starting
+from a reproducing test. Findings, not vibes: a refactor candidate needs a
+behavior the current code fails or a contract it violates.
+
+Worktree note: this guide lives in the =dev-review= worktree, so every link
+opens code inside the worktree, not the main checkout. Findings land as
+commits/issues from here; merge what survives review.
