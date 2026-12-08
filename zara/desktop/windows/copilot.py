@@ -174,9 +174,10 @@ class CopilotWindow(QuickCopilotWindow):
             Qt.ShortcutContext.WidgetWithChildrenShortcut
         )
         self.history_escape_shortcut.activated.connect(self._dismiss_history_palette)
-        application = QApplication.instance()
-        if application is not None:
-            application.installEventFilter(self)
+        # No application-wide event filter: an app-level filter dereferences
+        # widgets from the dispatching thread and segfaults when a concurrent
+        # thread tears those widgets down (monolithic-suite crash). Palette
+        # dismissal stays on the Escape shortcut and the header/toggle paths.
 
         self.search_edit.textChanged.connect(self.refresh_history)
         self.history_list.itemActivated.connect(self._activate_history_item)
