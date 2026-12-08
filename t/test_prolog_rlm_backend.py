@@ -18,12 +18,13 @@ class Handler(BaseHTTPRequestHandler):
     requests = []
     authorizations = []
     configured = False
+    supports_documents = True
 
     def log_message(self, *_args):
         pass
 
     def do_GET(self):
-        body = {"runtimes": [{"id": "prolog-rlm", "protocol": "ZARA-RUNTIME/1", "available": True, "installed": True, "health": "ready", "supports_cancel": True, "supports_host_tools": self.configured}]}
+        body = {"runtimes": [{"id": "prolog-rlm", "protocol": "ZARA-RUNTIME/1", "available": True, "installed": True, "health": "ready", "supports_cancel": True, "supports_host_tools": self.configured, "supports_context_documents": self.supports_documents}]}
         self.reply(body)
 
     def do_POST(self):
@@ -52,6 +53,7 @@ def sidecar():
     Handler.requests = []
     Handler.authorizations = []
     Handler.configured = False
+    Handler.supports_documents = True
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -418,4 +420,167 @@ def test_conversation_history_has_global_bound(sidecar):
             )
         await backend.submit_turn("again", turn_id="turn-new", conversation_id="chat-0")
         assert Handler.requests[-1][1]["inline_context"] == ""
+    asyncio.run(run())
+
+
+def _document_store(principal_id: str = "user:alice"):
+    from zara.context import ContextAttachmentStore
+    from zara.principals import PrincipalContext
+
+    return ContextAttachmentStore(
+        principal=PrincipalContext(principal_id=principal_id, kind="runtime-backend")
+    )
+
+
+def test_uploaded_context_becomes_sidecar_documents(sidecar):
+    from zara.context import ContextAttachmentScope, ContextSensitivity
+
+    async def run():
+        store = _document_store()
+        item = store.acquire_text(
+            "uploaded file body",
+            conversation_id="conv-docs",
+            display_name="notes.txt",
+            sensitivity=ContextSensitivity.PRIVATE,
+            scope=ContextAttachmentScope.CONVERSATION,
+        )
+        backend = PrologRLMRuntimeBackend(
+            sidecar, principal_id=store.principal.principal_id, attachment_store=store
+        )
+        await backend.start()
+        try:
+            await backend.submit_turn(
+                "summarize", turn_id="turn-docs", conversation_id="conv-docs",
+                context_ids=(item.id,),
+            )
+        finally:
+            await backend.stop()
+
+    asyncio.run(run())
+    request = Handler.requests[0][1]
+    assert request["context_documents"] == [{"name": "notes.txt", "content": "uploaded file body"}]
+    assert request["inline_context"] == ""
+    assert request["mode"] == "rlm"
+
+
+def test_secret_context_is_withheld_from_sidecar_documents(sidecar):
+    from zara.context import ContextAttachmentScope, ContextSensitivity
+
+    async def run():
+        store = _document_store()
+        item = store.acquire_text(
+            "token hunter2",
+            conversation_id="conv-secret",
+            display_name="creds.txt",
+            sensitivity=ContextSensitivity.SECRET,
+            scope=ContextAttachmentScope.CONVERSATION,
+        )
+        backend = PrologRLMRuntimeBackend(
+            sidecar, principal_id=store.principal.principal_id, attachment_store=store
+        )
+        await backend.start()
+        try:
+            await backend.submit_turn(
+                "use it", turn_id="turn-secret", conversation_id="conv-secret",
+                context_ids=(item.id,),
+            )
+        finally:
+            await backend.stop()
+
+    asyncio.run(run())
+    documents = Handler.requests[0][1]["context_documents"]
+    assert documents == [{"name": "creds.txt", "content": "<secret context withheld from model>"}]
+
+
+def test_rlm_backend_acquires_and_revokes_text_context(sidecar):
+    from zara.context import ContextSensitivity
+
+    backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+    context_id = backend.acquire_text_context(
+        "hello", conversation_id="conv-1", display_name="x.txt",
+        sensitivity=ContextSensitivity.PRIVATE,
+    )
+    assert context_id.startswith("ctx-")
+    assert backend.revoke_text_context(context_id, conversation_id="conv-1") is True
+    assert backend.revoke_text_context(context_id, conversation_id="conv-1") is False
+
+
+def test_context_store_principal_mismatch_is_rejected(sidecar):
+    store = _document_store(principal_id="user:alice")
+    with pytest.raises(ValueError, match="principal"):
+        PrologRLMRuntimeBackend(sidecar, principal_id="user:other", attachment_store=store)
+
+
+def test_context_ids_without_store_fail_closed(sidecar):
+    async def run():
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+        await backend.start()
+        try:
+            with pytest.raises(RuntimeError, match="context"):
+                await backend.submit_turn(
+                    "go", turn_id="turn-nostore", conversation_id="conv-1",
+                    context_ids=("ctx-missing",),
+                )
+        finally:
+            await backend.stop()
+
+    asyncio.run(run())
+
+
+def test_sidecar_without_document_support_fails_closed(sidecar):
+    from zara.context import ContextAttachmentScope, ContextSensitivity
+
+    Handler.supports_documents = False
+
+    async def run():
+        store = _document_store()
+        item = store.acquire_text(
+            "body", conversation_id="conv-old", display_name="n.txt",
+            sensitivity=ContextSensitivity.PRIVATE,
+            scope=ContextAttachmentScope.CONVERSATION,
+        )
+        backend = PrologRLMRuntimeBackend(
+            sidecar, principal_id=store.principal.principal_id, attachment_store=store
+        )
+        await backend.start()
+        try:
+            with pytest.raises(RuntimeError, match="context documents"):
+                await backend.submit_turn(
+                    "go", turn_id="turn-old", conversation_id="conv-old",
+                    context_ids=(item.id,),
+                )
+        finally:
+            await backend.stop()
+
+    asyncio.run(run())
+    generate = [payload for path, payload in Handler.requests if path.endswith("generate")]
+    assert all("context_documents" not in payload for payload in generate)
+
+
+def test_document_batch_bounds_fail_closed_client_side(sidecar):
+    from zara.context import ContextAttachmentScope, ContextSensitivity
+
+    async def run():
+        store = _document_store()
+        ids = []
+        for index in range(17):
+            item = store.acquire_text(
+                "x", conversation_id="conv-bounds", display_name=f"f{index}.txt",
+                sensitivity=ContextSensitivity.PRIVATE,
+                scope=ContextAttachmentScope.CONVERSATION,
+            )
+            ids.append(item.id)
+        backend = PrologRLMRuntimeBackend(
+            sidecar, principal_id=store.principal.principal_id, attachment_store=store
+        )
+        await backend.start()
+        try:
+            with pytest.raises(ValueError, match="document"):
+                await backend.submit_turn(
+                    "go", turn_id="turn-bounds", conversation_id="conv-bounds",
+                    context_ids=tuple(ids),
+                )
+        finally:
+            await backend.stop()
+
     asyncio.run(run())
