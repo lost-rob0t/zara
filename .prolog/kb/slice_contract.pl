@@ -233,6 +233,11 @@ done(skill_protocol_tools, '60915e08',
 done(skill_registry_wiring, '60915e08',
     'pytest t/test_skill_wiring.py green (7/7) at that commit; prolog-verify observed; [skills] enabled+prolog_enabled+prolog_search_paths fail-closed validation, broken skills disable tools with a logged warning').
 
+done(native_skill_loader, '385af6b1',
+    'pytest t/test_prolog_skills.py green (17/17) at that commit; prolog-verify observed; roots, precedence, name rules, deterministic compiled-skill consult').
+done(skill_invoke_protocol, '385af6b1',
+    'pytest t/test_prolog_skills.py green (17/17) at that commit; prolog-verify observed; typed arg marshalling, error-code mapping, result cap surfacing, reload').
+
 % Query surface ----------------------------------------------------------------
 
 active_milestone(M) :-
