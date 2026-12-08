@@ -142,6 +142,7 @@ class CopilotWindow(QuickCopilotWindow):
         for widget in (
             self.command_error_label,
             self.message_scroll,
+            self.steering_bar,
             self.composer_shell,
         ):
             root_layout.removeWidget(widget)

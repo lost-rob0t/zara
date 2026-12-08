@@ -1,0 +1,142 @@
+#+title: RAGE 1549 research - Avesta project ledger substrate
+
+* Identity
+- Issue :: #1549
+- Branch :: =rage/1549-avesta-project-kb=
+- Immutable start :: =7a56aee25a9a20a457e691e56e4889458fa45580=
+- Mode :: Auto-RAGE selected by =.rage.toml=.
+
+* Problem
+
+Zara's agents keep durable project knowledge and a work ledger in per-repo
+=.prolog/= files (=.prolog/kb/*.pl=, =slice_contract.pl=) enforced by CI
+(=t/test_prolog_todo_contract.py=). Zara itself cannot see or drive this
+system: it lives outside the product. The user directive (2026-12-08):
+bring the system into Zara natively and evolve it toward a neurosymbolic
+substrate. This issue delivers the symbolic substrate only.
+
+* Verified facts
+
+** PrologEngine integration surface (=zara/prolog_engine.py=)
+- =PrologEngine(main_file=None)=; =consult(path)= installs a load-error
+  hook and raises typed =PrologStartupError= on load failures (lines
+  346-380).
+- =query_once/1= returns =Optional[Dict]=; =None= means failure. The
+  durable KB warns: assert =is not None=, never truthiness
+  (=.prolog/kb/coding_agents.pl=, =query_once_falsy_empty_dict=).
+- =query_all(goal, max_solutions=100)=; =query_iter= owns the
+  process-wide runtime lock; PySWIP exposes one SWI runtime per process
+  (class docstring, lines 327-336).
+- Calling convention is module-qualified goals, e.g.
+  =kb_config:wake_word(W)= (line 457).
+- Serialization helpers exist: =_prolog_atom/1=, =_prolog_term/1=,
+  =_prolog_string/1= (lines 280-312).
+- Nested compounds stringify under pyswip marshalling
+  (=frames_from_goal= docstring, line 517-520): query surfaces must
+  return flat rows and let Prolog decompose terms into components.
+
+** main.pl REPL quirk
+=main.pl= carries =initialization(main, main)=; =swipl -s main.pl= starts
+a REPL after =-g= goals (durable KB =main_pl_script_quirk=). Isolated
+consults of =kb/= and =modules/= files avoid this entirely; tests follow
+this pattern.
+
+** Test conventions
+- =t/test_semantic_corpus.py= builds one module-scoped engine and
+  consults =kb/intents.pl=, =kb/semantic_corpus.pl=,
+  =modules/intent_frames.pl= directly (lines 22-31). This is the
+  house pattern for Prolog-touching Python tests.
+- =t/test_prolog_todo_contract.py= drives =swipl -q -s FILE -g GOAL -t
+  halt= with distinct halt codes per structural violation (lines 81-89).
+  This is the generalizable CI-contract pattern.
+
+** Ledger conventions to generalize (=.prolog/kb/slice_contract.pl=)
+- Append-only: =task/4= and =done/3= are never deleted or edited;
+  =superseded_task/2= records revisions; history stays auditable.
+- =:- discontiguous= declarations for milestone/slice/task; =:- dynamic=
+  for done/milestone_done/superseded_task.
+- Structural checks: =duplicate_task_ids/1=, =done_without_task/1=,
+  =task_missing_gate/1=, =task_missing_slice/1=, =contract_violations/1=.
+- Current ledger state: all three milestones closed; CI gate green at the
+  start commit.
+
+** Existing scoring precedent (=modules/todo_expert.pl=)
+=todo_score/7= composes state, priority, and deadline weights into one
+score; =todo_state/6= classifies lifecycle state. The ledger selection
+rule follows the same shape: symbolic priors first, explicit weights.
+
+** Full gate composition (=scripts/test-all.sh=)
+Phases: python compile, fixtures, prolog module load, resolver corpus,
+capability plans, api service, ZARA/1 protocol, tool approvals, S1
+normalizer, pytest, security scripts, latency, packaging. A new Prolog
+module must survive =phase_prolog_load=; new Python must survive compile
+checks and pytest.
+
+** Repository constraints (AGENTS.md, skills/rage/SKILL.md)
+- All Prolog access through =zara/prolog_engine.py=; no raw pyswip.
+- Prolog logic stays in Prolog; Python is a boundary, not a brain.
+- Ordinary SWI-Prolog stays part of Zara; no Prolog-RLM revival.
+- Nix owns dependencies; no new deps for phase 1 (pyswip + swipl exist).
+
+* Design-relevant inferences
+
+1. **Scope-argument namespaces.** The PySWIP runtime is process-global;
+   dynamic facts live in one flat space. Multi-project isolation without
+   fact bleed is achieved by carrying a project-scope atom as the first
+   argument of every ledger/canon predicate, not by dynamic modules.
+   Queries may omit scope for global search (user requirement: namespaced
+   topics, globally queryable).
+2. **Durability = append-only term files.** In-engine asserts are
+   volatile. The durable truth is the project's =.pl= files; every
+   mutating verb must also produce the canonical term text to append.
+   Term serialization itself stays in Prolog (a write predicate that
+   renders the validated fact as text) so Prolog owns the syntax; Python
+   only appends the returned line.
+3. **Reconsult semantics.** SWI reconsult replaces the clauses of the
+   dynamic predicates a file defines. A project's canon dir + ledger file
+   consult cleanly; a corrupted single file must degrade that file only
+   (facade consults files one by one and records per-file load status).
+4. **Flat rows at the boundary.** Every facade query projects a compound
+   into flat column atoms/ints via Prolog-side wrapper predicates to
+   avoid pyswip nested-term stringification.
+5. **Time as ISO 8601 atoms.** =get_time/1= + =stamp_date_time/4= render
+   human-diffable timestamps in fact files; epoch floats stay internal.
+
+* Alternatives considered
+
+** Central SQLite ledger store
+Rejected. Violates the "entirely within Prolog" directive, loses
+git-diffable canon and the existing agent conventions, and duplicates the
+TodoStore's ownership. The ledger's semantic truth belongs in term files.
+
+** Reuse TodoStore rows as ledger tasks
+Rejected for phase 1. TodoStore owns time (schedules, recurrence,
+reminders); the ledger owns semantics (lifecycle, issues, branches,
+provenance). Linking is a later issue; premature coupling would fork both
+schemas.
+
+** One SWI module per project
+Deferred. Module-per-project consult paths complicate loading and error
+degradation; a scope atom keeps one flat fact space and preserves global
+query. Revisit only if scope-prefixed predicates measurably leak between
+projects in tests.
+
+** JSON mirror of the ledger
+Rejected for phase 1. The programmatic interface is the facade; a JSON
+mirror invites drift. The Prolog files are the machine interface.
+
+** Ledger inside kb/intents.pl
+Rejected. Intent knowledge and work state are different subjects with
+different lifecycles; mixing them repeats the namespace mistakes the
+unification effort is trying to remove.
+
+* Risks / unknowns
+
+- pyswip marshalling of large solution sets: facade caps =max_solutions=
+  and pages in Python where needed.
+- Reconsult during an active engine session: phase 1 loads per project on
+  first touch and bumps a generation counter on reload; mid-session
+  reload invalidation for desktop conversations is a later-surface
+  concern (symbolic_runtime already tracks a project generation).
+- Clock: SWI =get_time/1= is wall time; ordering within a second relies
+  on monotonic event sequence numbers added per assert (event id).

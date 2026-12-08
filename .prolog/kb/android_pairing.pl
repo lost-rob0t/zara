@@ -26,6 +26,25 @@ pairing_recipe([
     step(6, 'phone stores endpoint + pinned server key; enrollment ready')
 ]).
 pairing_uri_hidden_by_qr(qrencode_present_prints_qr_only).
+% Resolved 2026-12-07 (worktree zarathushtra-pairing-cli-unfuck): the qrencode
+% subprocess renderer was removed; QR comes from the python qrcode package and
+% the plain zara://pair/v1 URI is ALWAYS printed alongside the QR art.
+qr_uri_footgun_resolved(qrcode_package_renderer_keeps_uri_printed).
+
+% zara pair CLI modes (2026-12-07): qr (default, QR + URI), desktop (URI + OTP
+% code for desktops/services), code (OTP pairing bound to endpoint port + 1 by
+% default, --pairing-port override, busy port fails fast).
+pair_cli_modes([qr(default), desktop, code]).
+otp_claim_code_contract('PairingBroker.issue_claim_code/0 mints one 16-letter code per session; broker requests may authenticate with {code} instead of {token} (never both); zara pair-client --code CODE --server HOST:PORT pairs without a URI').
+
+% Local out-of-band pairing (2026-12-07, operator directive): same-host
+% desktop/services never run a ceremony. daemon_client.curve_client_config
+% calls zara.pairing.ensure_local_pairing, which self-enrolls via the live
+% owner-local admin control socket when the endpoint is private IPC or
+% loopback TCP. Manual pairing is remote-host only.
+local_oob_pairing_contract(ensure_local_pairing_owner_socket_loopback_or_ipc).
+issue_resolved(1539, a1fa47a3, admin_socket_gateway_fallback).
+
 pairing_enroll_transient_failure_observed(retry_identical_call_succeeded).
 
 % adb deep-link injection: `adb shell am start -d <uri>` mangles the URI at

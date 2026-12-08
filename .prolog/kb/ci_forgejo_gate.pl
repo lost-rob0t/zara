@@ -42,6 +42,70 @@ timing_window(zara1_tool_approvals_outer_wall, '120s -> 900s', commit('2369b998'
 timing_window(production_host_lifecycle, 'start/shutdown/join 5s -> 60s', commit('7c7c732d'), verified_run(232, phase_8_pass)).
 timing_window(mcp_test_fixture_connect, '5s -> 30s, request 2s -> 10s', commit('42362e72'), verification_pending).
 
+% Second slow-runner widening wave (2026-12-08). Remote evidence: runs
+% 415/416 (master 7a56aee2) and 423/424 (PR 398) failed the same
+% spawn-heavy families on the git-server runners while every failing test
+% passed on a dev host and inside a faithful catthehacker container repro:
+%   - security_process_chaos fork-storm join 8s -> 60s
+%   - security_admin client socket timeout 1s -> 10s (production surface)
+%   - packaged entrypoint shutdown 60s -> 300s
+%   - context_summary drain wait 1s -> 30s, subprocess wall 60s -> 300s
+%   - installed-restart wheel build 120s -> 300s, phase wall 45s -> 120s
+%   - cli context runtime fixture start 5s -> 60s, client start 5s -> 60s
+% Also: ci.yml failure reports now dump runner ceilings (nproc, free,
+% cgroup memory/pids max+peak) into issue 383 so the next red carries
+% the runner's actual limits. Reproduction evidence: full shard-0 file
+% list passed in a cold catthehacker/ubuntu:act-latest container with
+% nix single-user (766 passed, 1:49) - the container image and code are
+% not the variable; the shared runner's budgets are.
+timing_window(security_process_chaos_fork_join, '8s -> 60s', run_evidence([415, 416, 423]), reproduced_container_pass).
+timing_window(security_admin_socket_timeout, '1s -> 10s', run_evidence([423, 424]), reproduced_container_pass).
+timing_window(packaged_entrypoint_shutdown, '60s -> 300s', run_evidence([423]), reproduced_container_pass).
+timing_window(context_summary_drain, '1s -> 30s, subprocess 60s -> 300s', run_evidence([423]), reproduced_container_pass).
+timing_window(installed_restart_walls, '120s -> 300s, 45s -> 120s', run_evidence([424]), reproduced_container_pass).
+% 2026-12-08 CONFIRMED with numbers (run 425 failure report, first
+% ceiling-instrumented report): the git-server runner caps each job
+% container at memory.max = 2147483648 (2 GiB); the shard reported
+% memory.peak = 2179121152 (2.03 GiB) - pinned AT the ceiling while
+% t/test_context_summary_work drained. Host itself: 20 cores, 48 GiB,
+% 43 available - the ceiling is the runner's per-container memory cap,
+% not load. This explains the whole red-shard saga: cgroup OOM kills
+% SIGKILL the fattest spawn-heavy processes (fork-storm children
+% exitcode=-SIGKILL, admin threads mid-request, sqlite locks left held,
+% packaged servers rc=-9) with victims rotating by which tests co-peak
+% per shard. The widening slice (8f896efa) already turned shards 0/2/3
+% green; the remaining red needs the runner container memory raised
+% (server-side runner config, >= 6g recommended) - no test change can
+% fix a hard 2 GiB ceiling.
+timing_window(cli_context_runtime_start, '5s -> 60s', run_evidence([423]), reproduced_container_pass).
+
+% 2026-12-08 CONFIRMED with numbers (run 425 failure report, first
+% ceiling-instrumented report): the git-server runner caps each job
+% container at memory.max = 2147483648 (2 GiB); the shard reported
+% memory.peak = 2179121152 (2.03 GiB) - pinned AT the ceiling while
+% t/test_context_summary_work drained. Host itself: 20 cores, 48 GiB,
+% 43 available - the ceiling is the runner's per-container memory cap,
+% not load. This explains the whole red-shard saga: cgroup OOM kills
+% SIGKILL the fattest spawn-heavy processes (fork-storm children
+% exitcode=-SIGKILL, admin threads mid-request, sqlite locks left held,
+% packaged servers rc=-9) with victims rotating by which tests co-peak
+% per shard. The widening slice (8f896efa) already turned shards 0/2/3
+% green; the remaining red needs the runner container memory raised
+% (server-side runner config, >= 6g recommended) - no test change can
+% fix a hard 2 GiB ceiling.
+% 2026-12-08 CORRECTION (operator called it): run 425 shard 4's real failure
+% was NOT a host-start cascade. The assert list proves the test progressed:
+% first.done() ok, work.state "draining" ok, restart ok, transfer ok,
+% calls == [1] ok - the summarizer callback STARTED but never completed
+% (finished.wait(30) expired with release already set). Measured fact:
+% identical shard-4 file list runs 15x slower on the runner (pytest wall
+% 528s) vs a faithful 2 GiB-capped container repro (34s) - the same files,
+% image, order. The restart-path waits now carry slow-runner margins
+% (finished.wait 120s, host.join 60s) and ci.yml dumps cpu.max +
+% cpu.stat throttle counters + loadavg so CPU-quota throttling is proven
+% or refuted with numbers on the next run.
+runner_budget_diagnosis_corrected(callback_started_never_completed, measured_15x_pytest_wall_delta).
+
 % Failure self-reporting: the test job tees the gate log to ARTIFACT_DIR and,
 % on failure, posts phase markers + log tail to issue #383 via the Actions
 % token (commit 950f8303, enriched d58a6581). Forgejo v17 has NO job-log API
@@ -58,6 +122,11 @@ failure_evidence_pattern('tee log + grep markers/error lines + tail, POST /issue
 % the relative '/api/v1', crashing node actions with ERR_INVALID_URL; and
 % exec cannot run while the daemon service holds ~/.cache/actcache/bolt.db
 % (single-writer lock, Open timeout) - stop forgejo-runner-repo.service first.
+% Postscript 2026-12-07: that desktop runner service was registered on the
+% live instance with a job-matching label and stole zara CI jobs (see
+% forgejo_ci_platform.pl rogue_local_runner/2); the operator ordered it
+% removed - service stopped and disabled. Do not re-enable it for exec
+% experiments without unregistering the label first.
 exec_mode_not_faithful(mock_event_skips_steps).
 exec_mode_not_faithful(default_image_node20_bullseye).
 exec_mode_not_faithful(relative_api_url_breaks_node_actions).

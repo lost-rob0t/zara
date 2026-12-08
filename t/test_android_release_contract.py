@@ -106,7 +106,7 @@ def test_ci_installs_and_launches_code_editor_on_emulator():
     workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
     smoke = (ROOT / "scripts/test-android-emulator-install.sh").read_text()
 
-    assert 'bash scripts/test-android-emulator-install.sh "$serial" "$SOURCE_SHA"' in workflow
+    assert 'bash scripts/test-android-emulator-install.sh "emulator-5554" "$SOURCE_SHA"' in workflow
     assert 'adb -s "$serial" install -r "$code_apk"' in smoke
     assert 'cmd package path ai.zara.code.editor' in smoke
     assert 'am start -W -n ai.zara.code.editor/.MainActivity' in smoke

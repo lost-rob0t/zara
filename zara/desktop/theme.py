@@ -829,6 +829,38 @@ QFrame#zaraComposerShell QPlainTextEdit {{
     padding: 7px 8px;
 }}
 
+QFrame#zaraSteeringQueue {{
+    background: {colors["panel_lift"]};
+    border: 1px solid {colors["line"]};
+    border-radius: 12px;
+}}
+
+QLabel#zaraSteeringQueueLabel {{
+    color: {colors["text_muted"]};
+    font-family: "Adwaita Sans";
+    font-size: 11px;
+    font-weight: 600;
+}}
+
+QLabel#zaraSteeringQueueText {{ color: {colors["text"]}; }}
+
+QPushButton#zaraSteeringRemove {{
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    color: {colors["text_muted"]};
+    font-size: 13px;
+    min-width: 20px;
+    max-width: 20px;
+    min-height: 20px;
+    max-height: 20px;
+}}
+
+QPushButton#zaraSteeringRemove:hover {{
+    background: {colors["panel_deep"]};
+    color: {colors["danger"]};
+}}
+
 QFrame#zaraConversationEmptyState {{
     background: transparent;
     border: none;

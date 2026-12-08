@@ -1,0 +1,127 @@
+#+title: Project Ledger (Avesta Phase 1)
+
+Zara ships a Prolog-native project ledger: durable namespaced knowledge
+plus an IDEA/BUG/TODO/NEXT/STRT work lifecycle, entirely stored as
+Prolog fact files and reasoned about by the same SWI runtime that powers
+intent resolution. It is the in-product generalization of the
+=.prolog/= conventions agents already use in this repository.
+
+* Where things live
+
+- =kb/project_kb.pl= — the fact store: dynamic event predicates, one
+  project-scope atom first, nothing else.
+- =modules/project_kb.pl= — all logic: validation, lifecycle, selection,
+  conflict detection, loading. Loaded from =main.pl=.
+- =zara/project_kb.py= — the only Python boundary (=ProjectKB= facade).
+  Verbs validate input, call =PrologEngine=, and append rendered term
+  lines to =<project>/ledger.pl=. No raw pyswip anywhere else.
+
+A project directory looks like:
+
+#+begin_src text
+<project>/
+  kb/           # canon: bare ground facts, human or agent authored
+  ledger.pl     # append-only event log, written by the facade
+#+end_src
+
+* The event store
+
+State is never edited; state changes are new events. Facts carry a
+project-scope atom first, so one engine hosts many projects and global
+search is just an unbound scope.
+
+#+begin_src prolog
+idea(Scope, Id, Text, At).
+task_created(Scope, Id, Kind, Text, At).   % Kind = bug | feature
+bug_weight(Scope, Id, Weight).             % 1..10
+promote_next(Scope, Id, At).               % todo -> next
+claim(Scope, Id, Worktree, AgentId, Commit, At).   % next -> strt
+claim_released(Scope, Id, Worktree, At).
+completion(Scope, Id, Commit, Evidence, At).
+task_canceled(Scope, Id, At).
+issue(Scope, Id, TaskId, Text, At).
+branch(Scope, Id, IssueIds, At).
+kb_fact(Scope, Id, Topic, Subject, Pred, Args, Author, Confidence, At).
+conflict(Scope, Subject, FactA, FactB, At).
+fact_retracted(Scope, Id, At).
+#+end_src
+
+Derived state (=task_state/3=): =strt= exists iff an active =claim/6=
+exists — the claim row *is* the start record, carrying worktree, agent,
+and commit provenance. =done= and =canceled= come from their events;
+otherwise =next= (promoted) or =todo=.
+
+* Lifecycle rules
+
+- =record_task/5= creates a =todo=; =report_bug/6= creates a weighted
+  bug (=todo=). Bugs outrank feature todos in every selection order.
+- =promote_next/3= moves =todo -> next= only.
+- =start_task/6= requires state =next=, a non-empty worktree proof (the
+  host passes it in programmatically; Prolog never runs git), no active
+  claim for the task, and no active claim for the requesting worktree —
+  one task per worktree.
+- =release_claim/4= hands the task back to =next=; only the owning
+  worktree may release.
+- =complete_task/5= records completion provenance (commit + evidence);
+  =cancel_task/3= closes it. Terminal states accept no further
+  transitions.
+
+* Queue ordering (=ledger_queue=)
+
+Own worktree's active claims first (your strt), then =next= tasks (bugs
+by descending weight, then features oldest first), then =todo= tasks
+(same rule). Foreign-worktree claims never appear.
+
+* Knowledge and conflicts (=note_fact=)
+
+Canon facts carry topic, subject, predicate, args, author, and
+confidence. Writing a fact with the same scope+subject+predicate but
+different args creates a =conflict/5= row — both facts stay active and
+adjudication is explicit. Re-writing identical content is idempotent
+(nothing appended). =retract_fact/3= appends a =fact_retracted/3= row;
+history is never deleted.
+
+* Loading
+
+=project_kb_load/2= reads =kb/*.pl= (sorted) then =ledger.pl= as bare
+ground facts (the limited syntax: no rules, no directives). A corrupt
+file degrades that file only and is reported; identical facts are
+skipped on reload, so re-consulting a project never duplicates events.
+Missing directories load as valid empty state.
+
+* Using it from Python
+
+#+begin_src python
+from zara.prolog_engine import PrologEngine
+from zara.project_kb import ProjectKB
+
+engine = PrologEngine()
+kb = ProjectKB(engine, "/path/to/project")
+kb.report_bug("stt_cold_start", "Wake worker cold-start drops frames", 8)
+kb.promote_next("stt_cold_start")
+kb.start_task("stt_cold_start", worktree, agent_id, commit)
+for entry in kb.queue(worktree):
+    print(entry.state, entry.kind, entry.weight, entry.id)
+kb.note_fact("f1", "stt", "pipeline", "latency_class",
+             ["cold-start"], "agent-a", 0.8)
+#+end_src
+
+Verbs raise =ProjectKBError= for boundary violations (bad ids, weights,
+lengths) and for ledger rejections (=must_be_next=, =already_claimed=,
+=unknown_task=, ...). Reason atoms are the API.
+
+* Scope caveat
+
+The scope defaults to the project directory basename because ledger
+files carry the scope inside the project. Two projects with the same
+basename loaded into one engine share a scope; pass an explicit =scope=
+for that case.
+
+* Gates
+
+=t/test_project_kb_ledger.py= (Prolog behaviors) and
+=t/test_project_kb_facade.py= (boundary, persistence, degraded load)
+run in the repository suite. Design evidence: =rage/1549-*.
+Later phases (agent tools, neural rank/recall, voice capture, personal
+TodoStore linkage, migration of this repository's own ledger) are queued
+as separate issues.
