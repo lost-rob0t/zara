@@ -286,6 +286,55 @@ task(broker_otp_code_claim, 2,
 task(pair_client_code_flow, 2,
     "'zara pair-client --code CODE --server HOST:PORT' completes desktop/service pairing against a remote broker without any URI",
     'nix develop -c python -m pytest -q t/test_pairing.py').
+
+done(broker_otp_code_claim, 'b164e349',
+    'nix develop -c python -m pytest -q t/test_pairing.py exited 0 (22 passed) at b164e349; code claims normalize, single-issue, wrong/ambiguous/incomplete rejected without consuming the session').
+done(pair_client_code_flow, 'b164e349',
+    'nix develop -c python -m pytest -q t/test_pairing.py exited 0 (22 passed) at b164e349; pair_client_with_code completes enrollment against a live broker+admin, wrong code and unreachable broker fail without a profile; pair-client CLI wiring rejects ambiguous credential shapes').
 task(pair_cli_modes_qr_uri_always, 3,
     "'zara pair' dispatches qr|code|desktop (default qr); QR never hides the zara://pair/v1 URI; code mode binds a deterministic pairing port and prints contact+code; desktop mode prints URI+code without QR art",
     'nix develop -c python -m pytest -q t/test_pairing.py t/test_pairing_code.py').
+
+done(pair_cli_modes_qr_uri_always, 'ca962705',
+    'nix develop -c python -m pytest -q t/test_pairing.py t/test_pairing_code.py exited 0 (40 passed) at the ca962705 tree; dispatch table, per-mode announcements, QR-always-with-URI regression, deterministic code-mode port, and busy-port fail-fast all covered; full ZARA-021 battery run at this head').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(pairing_unfuck_2026_12).
+
+% --- Milestone: OTP hardening (2026-12-07) -------------------------------------
+% Operator directives: use secure crypto; make the claim code a 6-digit int
+% with brute-force protection; give each pair attempt a time limit.
+% Crypto contract: secrets-backed CSPRNG generation, hmac.compare_digest on
+% the full canonical code, lockout bounds guesses to <= 3e-6 odds, per-attempt
+% request and decision windows bound every claim's lifetime, verify code
+% (HMAC-SHA256 truncation) untouched.
+milestone(pairing_otp_hardening_2026_12, [
+    slice(1)
+]).
+
+slice(1, "6-digit OTP claim code with brute-force lockout and per-attempt time limits").
+
+task(otp_six_digit_code, 1,
+    'claim code is 6 digits generated via secrets CSPRNG; typed 123-456 groups normalize; letters rejected; constant-time comparison kept',
+    'nix develop -c python -m pytest -q t/test_pairing.py t/test_pairing_code.py').
+task(otp_bruteforce_lockout, 1,
+    'broker locks the session after 3 wrong claim codes (locked session refuses even the correct code) and the host surfaces the lockout instead of waiting out the TTL',
+    'nix develop -c python -m pytest -q t/test_pairing.py').
+task(otp_attempt_time_limits, 1,
+    'every claim attempt is time-bounded: named request window (<=5s) to deliver a complete request, and a decision window (default 60s, broker-injectable) after which a pending claim is rejected instead of hanging until session expiry',
+    'nix develop -c python -m pytest -q t/test_pairing.py t/test_desktop_pair_remote.py').
+
+done(otp_six_digit_code, '7083455c',
+    'nix develop -c python -m pytest -q t/test_pairing.py t/test_pairing_code.py exited 0 (46 passed) at the 7083455c tree; 6-digit secrets-backed generation, 123-456 normalization, letters rejected, hmac.compare_digest kept').
+done(otp_bruteforce_lockout, '7083455c',
+    'nix develop -c python -m pytest -q t/test_pairing.py exited 0 at the 7083455c tree; three wrong codes lock the session, locked broker rejects fast even with the correct code, host surfaces lockout via wait_for_claim').
+done(otp_attempt_time_limits, '7083455c',
+    'nix develop -c python -m pytest -q t/test_pairing.py t/test_desktop_pair_remote.py exited 0 (83 across the five pairing suites) at the 7083455c tree; request window rejects idle connections with invalid_payload, decision window rejects a pending claim with expired inside the injected 0.3s budget').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(pairing_otp_hardening_2026_12).
+
+done(admin_socket_resolution_fallback, 'a1fa47a3',
+    'nix develop -c python -m pytest -q t/test_pairing.py exited 0 (11 passed) at a1fa47a3; regression test reaches a live runtime-lease gateway socket and plan.control_socket_path reports it').
+done(local_oob_self_pairing, 'a1fa47a3',
+    'nix develop -c python -m pytest -q t/test_daemon_client_config.py t/test_pairing.py exited 0 (22 passed) at a1fa47a3; unpaired local client self-enrolls via owner control socket (ipc + loopback tcp), remote endpoint and dead-socket cases stay manual').
