@@ -11,13 +11,12 @@ from __future__ import annotations
 import argparse
 import hashlib
 import hmac
+import io
 import json
 import os
 import queue
 import secrets
-import shutil
 import socket
-import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
@@ -822,16 +821,57 @@ def _local_route_address() -> str:
     return address
 
 
-def _render_qr(uri: str) -> bool:
-    executable = shutil.which("qrencode")
-    if executable is None:
-        return False
-    subprocess.run(
-        [executable, "-t", "ANSIUTF8", "-m", "1"],
-        input=uri.encode("utf-8"),
-        check=True,
-    )
-    return True
+_PAIR_MODES = ("qr", "code", "desktop")
+
+
+def _split_pair_mode(argv: Optional[list[str]]) -> tuple[str, list[str]]:
+    arguments = list(argv or [])
+    if arguments and arguments[0] in _PAIR_MODES:
+        return arguments[0], arguments[1:]
+    return "qr", arguments
+
+
+def _render_pairing_qr(uri: str) -> str | None:
+    """Render the bootstrap URI as terminal QR art via the shared qrcode package."""
+    try:
+        import qrcode
+    except ImportError:
+        return None
+    buffer = io.StringIO()
+    code = qrcode.QRCode(border=2)
+    code.add_data(uri)
+    code.make(fit=True)
+    code.print_ascii(out=buffer, invert=False)
+    return buffer.getvalue()
+
+
+def _pairing_announcement(
+    mode: str,
+    uri: str,
+    code: str,
+    contact: str,
+    qr_text: str | None,
+) -> list[str]:
+    if mode == "code":
+        return [
+            "Pair a remote device without a URI - run this on the device:",
+            f"  zara pair-client --server {contact} --code {code}",
+            "Or enter these in Zara Android > Settings > Connection:",
+            f"  Server: {contact}",
+            f"  Code:   {code}",
+        ]
+    if mode == "desktop":
+        return [
+            "Paste this URI into Zara Desktop or any Zara service:",
+            uri,
+            "Or pair by code instead of pasting the URI:",
+            f"  zara pair-client --server {contact} --code {code}",
+        ]
+    lines = ["Scan this with Zara Android, or paste the URI into Zara Desktop:"]
+    if qr_text:
+        lines.append(qr_text)
+    lines.append(uri)
+    return lines
 
 
 def _fingerprint(public_key: str) -> str:
@@ -839,19 +879,28 @@ def _fingerprint(public_key: str) -> str:
 
 
 def main(argv: Optional[list[str]] = None, *, config=None) -> int:
+    mode, rest = _split_pair_mode(argv)
     parser = argparse.ArgumentParser(
         prog="zara pair",
         description="Pair one Zara client with the running secure Zara daemon.",
     )
-    parser.add_argument("--endpoint", help="Reachable tcp:// Zara endpoint to store on Android")
+    parser.add_argument("--endpoint", help="Reachable tcp:// Zara endpoint to store on clients")
     parser.add_argument("--security-dir", help="Override Zara's owner-private security directory")
-    parser.add_argument("--advertise-host", help="Host/IP the Android device can reach")
+    parser.add_argument("--advertise-host", help="Host/IP the pairing device can reach")
     parser.add_argument("--bind-host", default="0.0.0.0", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--pairing-port",
+        type=int,
+        default=None,
+        help="Broker port for 'code' mode (default: endpoint port + 1)",
+    )
     parser.add_argument("--timeout", type=int, default=_DEFAULT_TIMEOUT_SECONDS)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(rest)
 
     if args.timeout < 15 or args.timeout > 600:
         parser.error("--timeout must be between 15 and 600 seconds")
+    if args.pairing_port is not None and not 1 <= args.pairing_port <= 65535:
+        parser.error("--pairing-port must be between 1 and 65535")
 
     from zara.security_admin import SecurityAdminClient, SecurityAdminError
     from zara.security_state import SecurityStateError
@@ -874,6 +923,9 @@ def main(argv: Optional[list[str]] = None, *, config=None) -> int:
     def enroll(public_key: str, device_id: str) -> object:
         return admin.request("enroll", public_key=public_key, device_id=device_id)
 
+    bind_port = 0
+    if mode == "code":
+        bind_port = args.pairing_port or urlparse(plan.endpoint).port + 1
     try:
         broker = PairingBroker(
             endpoint=plan.endpoint,
@@ -881,6 +933,7 @@ def main(argv: Optional[list[str]] = None, *, config=None) -> int:
             token=token,
             expires_at=expires_at,
             bind_host=args.bind_host,
+            bind_port=bind_port,
             enroll=enroll,
         )
     except (OSError, TypeError, ValueError) as error:
@@ -889,11 +942,11 @@ def main(argv: Optional[list[str]] = None, *, config=None) -> int:
 
     try:
         uri = broker.pairing_uri(advertise_host=plan.advertise_host)
-        print("Scan this with Zara Android, or paste the URI into Zara Desktop:")
-        print()
-        if not _render_qr(uri):
-            print("qrencode is unavailable; use this bootstrap URI instead:")
-            print(uri)
+        code = broker.issue_claim_code()
+        contact = f"{plan.advertise_host}:{broker.address[1]}"
+        qr_text = _render_pairing_qr(uri) if mode == "qr" else None
+        for line in _pairing_announcement(mode, uri, code, contact, qr_text):
+            print(line)
         print()
         print(f"Pairing expires in {args.timeout} seconds.")
         print("Waiting for Zara client...")
@@ -903,7 +956,7 @@ def main(argv: Optional[list[str]] = None, *, config=None) -> int:
         print(f"Client device: {claim.device_id}")
         print(f"Client fingerprint: {_fingerprint(claim.public_key)}")
         print(f"Verification code: {claim.verification_code}")
-        print("Confirm that Zara Android shows the same six-digit code.")
+        print("Confirm that the client shows the same six-digit code.")
         try:
             approved = input("Approve this device? [y/N] ").strip().lower() in {"y", "yes"}
         except EOFError:
@@ -917,9 +970,9 @@ def main(argv: Optional[list[str]] = None, *, config=None) -> int:
         if not result.approved:
             print(f"Pairing rejected: {result.code}", file=os.sys.stderr)
             return 1
-        print(f"Paired {claim.device_id}. Android can now authenticate to {plan.endpoint}.")
+        print(f"Paired {claim.device_id}. The client can now authenticate to {plan.endpoint}.")
         return 0
-    except (OSError, PairingError, PairingExpired, subprocess.SubprocessError) as error:
+    except (OSError, PairingError, PairingExpired) as error:
         print(f"Pairing failed: {error}", file=os.sys.stderr)
         return 2
     finally:

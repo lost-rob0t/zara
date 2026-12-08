@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import threading
 import time
@@ -16,6 +17,7 @@ from zara.pairing import (
     PairingError,
     PairingExpired,
     derive_device_id,
+    main as pairing_main,
     pair_client,
     pair_client_main,
     pair_client_with_code,
@@ -588,3 +590,272 @@ def test_pair_client_main_requires_one_credential_shape() -> None:
         pair_client_main(["--server", "127.0.0.1:6060"])
     with pytest.raises(SystemExit):
         pair_client_main(["zara://pair/v1?x=1", "--code", "ABCDEFGHIJKLMNOP"])
+
+
+def _consecutive_free_ports() -> tuple[int, int]:
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    base = int(probe.getsockname()[1])
+    probe.close()
+    for offset in range(200):
+        first = socket.socket()
+        try:
+            first.bind(("127.0.0.1", base + offset))
+        except OSError:
+            first.close()
+            continue
+        second = socket.socket()
+        try:
+            second.bind(("127.0.0.1", base + offset + 1))
+            return base + offset, base + offset + 1
+        except OSError:
+            continue
+        finally:
+            second.close()
+            first.close()
+    raise AssertionError("no consecutive free port pair available")
+
+
+def _wait_for_pairing_output(capsys, needle: str, timeout: float = 5.0) -> str:
+    collected: list[str] = []
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        captured = capsys.readouterr()
+        collected.append(captured.out)
+        joined = "".join(collected)
+        if needle in joined:
+            return joined
+        time.sleep(0.05)
+    raise AssertionError(f"pairing output never showed {needle!r}: {''.join(collected)!r}")
+
+
+def _run_pair_main(argv: list[str], results: list[int]) -> threading.Thread:
+    def run() -> None:
+        results.append(pairing_main(argv))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_pair_mode_dispatch() -> None:
+    from zara.pairing import _split_pair_mode
+
+    assert _split_pair_mode(["qr", "--timeout", "20"]) == ("qr", ["--timeout", "20"])
+    assert _split_pair_mode(["code", "--endpoint", "tcp://127.0.0.1:1"]) == (
+        "code",
+        ["--endpoint", "tcp://127.0.0.1:1"],
+    )
+    assert _split_pair_mode(["desktop"]) == ("desktop", [])
+    assert _split_pair_mode(["--endpoint", "tcp://127.0.0.1:1"]) == (
+        "qr",
+        ["--endpoint", "tcp://127.0.0.1:1"],
+    )
+    assert _split_pair_mode([]) == ("qr", [])
+
+
+def test_pairing_announcement_offers_uri_or_contact_per_mode() -> None:
+    from zara.pairing import _pairing_announcement
+
+    uri = "zara://pair/v1?broker_host=10.0.0.5&broker_port=1"
+    qr_lines = _pairing_announcement("qr", uri, "ABCDEFGHIJKLMNOP", "10.0.0.5:6061", "block art")
+    assert uri in qr_lines
+    assert "block art" in qr_lines
+
+    degraded = _pairing_announcement("qr", uri, "ABCDEFGHIJKLMNOP", "10.0.0.5:6061", None)
+    assert uri in degraded
+
+    desktop_lines = _pairing_announcement("desktop", uri, "ABCDEFGHIJKLMNOP", "10.0.0.5:6061", None)
+    assert uri in desktop_lines
+    assert any("ABCDEFGHIJKLMNOP" in line for line in desktop_lines)
+    assert not any("█" in line for line in desktop_lines)
+
+    code_lines = _pairing_announcement("code", uri, "ABCDEFGHIJKLMNOP", "10.0.0.5:6061", None)
+    assert not any("zara://" in line for line in code_lines)
+    assert any("10.0.0.5:6061" in line for line in code_lines)
+    assert any("ABCDEFGHIJKLMNOP" in line for line in code_lines)
+
+
+def test_render_pairing_qr_produces_block_text() -> None:
+    pytest.importorskip("qrcode")
+    from zara.pairing import _render_pairing_qr
+
+    text = _render_pairing_qr("zara://pair/v1?broker_host=10.0.0.5&broker_port=1")
+    assert text is not None
+    assert "█" in text
+    assert "\n" in text
+
+
+def test_main_default_mode_prints_uri_alongside_the_qr(tmp_path, monkeypatch, capsys) -> None:
+    state, admin = _live_admin(tmp_path, name="qr-main-security")
+    monkeypatch.setattr("builtins.input", lambda *args: "y")
+    store = ClientEnrollmentStore(tmp_path / "client-curve.json")
+    results: list[int] = []
+    argv = [
+        "--endpoint",
+        "tcp://127.0.0.1:7731",
+        "--security-dir",
+        str(tmp_path / "qr-main-security"),
+        "--advertise-host",
+        "127.0.0.1",
+        "--timeout",
+        "20",
+    ]
+    thread = _run_pair_main(argv, results)
+    try:
+        output = _wait_for_pairing_output(capsys, "zara://pair/v1")
+        assert "█" in output
+        uri_line = next(line for line in output.splitlines() if line.startswith("zara://pair/v1"))
+
+        client_result: list[object] = []
+
+        def run_client() -> None:
+            try:
+                client_result.append(pair_client(uri_line, store=store))
+            except BaseException as error:
+                client_result.append(error)
+
+        client_thread = threading.Thread(target=run_client, daemon=True)
+        client_thread.start()
+        client_thread.join(timeout=5.0)
+        thread.join(timeout=5.0)
+    finally:
+        admin.close(timeout=1.0)
+
+    assert results == [0]
+    profile = store.ready_profile()
+    assert profile is not None
+    assert profile.endpoint == "tcp://127.0.0.1:7731"
+    assert profile.server_public_key == state.server_public_key()
+
+
+def test_main_desktop_mode_prints_uri_and_code_without_qr_art(tmp_path, monkeypatch, capsys) -> None:
+    import re
+
+    state, admin = _live_admin(tmp_path, name="desktop-main-security")
+    monkeypatch.setattr("builtins.input", lambda *args: "y")
+    store = ClientEnrollmentStore(tmp_path / "client-curve.json")
+    results: list[int] = []
+    argv = [
+        "desktop",
+        "--endpoint",
+        "tcp://127.0.0.1:7731",
+        "--security-dir",
+        str(tmp_path / "desktop-main-security"),
+        "--advertise-host",
+        "127.0.0.1",
+        "--timeout",
+        "20",
+    ]
+    thread = _run_pair_main(argv, results)
+    try:
+        output = _wait_for_pairing_output(capsys, "zara://pair/v1")
+        assert "█" not in output
+        match = re.search(r"--code ([A-Z]{16})", output)
+        assert match is not None
+
+        client_result: list[object] = []
+
+        def run_client() -> None:
+            try:
+                contact = next(
+                    line.strip().split("--server ", 1)[1].split(" --code", 1)[0]
+                    for line in output.splitlines()
+                    if "--server " in line
+                )
+                client_result.append(pair_client_with_code(contact, match.group(1), store=store))
+            except BaseException as error:
+                client_result.append(error)
+
+        client_thread = threading.Thread(target=run_client, daemon=True)
+        client_thread.start()
+        client_thread.join(timeout=5.0)
+        thread.join(timeout=5.0)
+    finally:
+        admin.close(timeout=1.0)
+
+    assert results == [0]
+    assert isinstance(client_result[0], PairingClientOutcome)
+
+
+def test_main_code_mode_pairs_by_code_on_endpoint_port_plus_one(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    endpoint_port, pairing_port = _consecutive_free_ports()
+    state, admin = _live_admin(tmp_path, name="code-main-security")
+    monkeypatch.setattr("builtins.input", lambda *args: "y")
+    store = ClientEnrollmentStore(tmp_path / "client-curve.json")
+    results: list[int] = []
+    argv = [
+        "code",
+        "--endpoint",
+        f"tcp://127.0.0.1:{endpoint_port}",
+        "--security-dir",
+        str(tmp_path / "code-main-security"),
+        "--advertise-host",
+        "127.0.0.1",
+        "--timeout",
+        "20",
+    ]
+    thread = _run_pair_main(argv, results)
+    try:
+        output = _wait_for_pairing_output(capsys, "--code ")
+        assert "zara://" not in output
+        match = re.search(r"--code ([A-Z]{16})", output)
+        assert match is not None
+
+        client_result: list[object] = []
+
+        def run_client() -> None:
+            try:
+                client_result.append(
+                    pair_client_with_code(
+                        f"127.0.0.1:{pairing_port}", match.group(1), store=store
+                    )
+                )
+            except BaseException as error:
+                client_result.append(error)
+
+        client_thread = threading.Thread(target=run_client, daemon=True)
+        client_thread.start()
+        client_thread.join(timeout=5.0)
+        thread.join(timeout=5.0)
+    finally:
+        admin.close(timeout=1.0)
+
+    assert results == [0]
+    assert isinstance(client_result[0], PairingClientOutcome)
+    assert client_result[0].endpoint == f"tcp://127.0.0.1:{endpoint_port}"
+    profile = store.ready_profile()
+    assert profile is not None
+    assert profile.endpoint == f"tcp://127.0.0.1:{endpoint_port}"
+
+
+def test_main_code_mode_fails_fast_when_pairing_port_is_busy(tmp_path, monkeypatch, capsys) -> None:
+    _endpoint_port, pairing_port = _consecutive_free_ports()
+    _state, admin = _live_admin(tmp_path, name="busy-main-security")
+    blocker = socket.socket()
+    blocker.bind(("0.0.0.0", pairing_port))
+    blocker.listen(1)
+    results: list[int] = []
+    argv = [
+        "code",
+        "--endpoint",
+        f"tcp://127.0.0.1:{pairing_port - 1}",
+        "--security-dir",
+        str(tmp_path / "busy-main-security"),
+        "--advertise-host",
+        "127.0.0.1",
+        "--timeout",
+        "20",
+    ]
+    try:
+        thread = _run_pair_main(argv, results)
+        thread.join(timeout=5.0)
+        captured = capsys.readouterr()
+    finally:
+        blocker.close()
+        admin.close(timeout=1.0)
+
+    assert results == [2]
+    assert "Pairing unavailable" in captured.err
