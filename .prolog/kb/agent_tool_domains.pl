@@ -1,0 +1,58 @@
+% Agent tool-domain surface map: how builtin tools are composed, gated,
+% and seamed. Verified 2026-12-08 in the agent-chat-tools lane; commits
+% 87ada978 (domain scaffold + dots-model chat tools), caf73ca0 (web_fetch
+% batching), 5f9ca7b9 (ledger close). Evidence: focused tool suites 106
+% passed; full battery exit 0 (4051 passed) at the caf73ca0 tree.
+
+% builtin_tools.py is the composition root only; domain modules own the
+% builders. Re-exports keep the historical import surface for plugins,
+% runtime/host.py, and tests.
+tool_composition_root('zara/agent/tools/builtin_tools.py', get_builtin_tools).
+tool_domain_module(core, 'zara/agent/tools/core_tools.py',
+    [calculator, get_current_time, query_prolog]).
+tool_domain_module(memory, 'zara/agent/tools/memory_tools.py',
+    [remember, recall, memory_list, forget]).
+tool_domain_module(task, 'zara/agent/tools/task_tools.py',
+    [task_create, task_list, task_status, task_cancel, task_resume]).
+tool_domain_module(code_session, 'zara/agent/tools/code_session_tools.py',
+    [code_session_start, code_session_send, code_session_read,
+     code_session_list, code_session_stop]).
+tool_domain_module(chat, 'zara/agent/tools/chat_tools.py',
+    [chat_spawn, chat_send, chat_act, chat_read, chat_status, chat_list]).
+tool_domain_module(web, 'zara/agent/tools/web_tools.py', [web_fetch]).
+tool_domain_module(search, 'zara/agent/tools/search_tools.py', [web_search]).
+
+% Gating: tools register only when their dependency is bound or config
+% gate is on. There is no always-on external-network tool.
+tool_gate(web_fetch, config_section('web'), requires('web.enabled'=true)).
+tool_gate(chat_tools, dependency(chat_hub), absent_means_unregistered).
+tool_gate(web_search, dependency(search_backend), absent_means_unregistered).
+tool_gate(task_tools, dependency(task_service), absent_means_unregistered).
+tool_gate(code_session_tools, dependency(code_session_manager),
+    absent_means_unregistered).
+
+% web_fetch contract: batch known URLs in ONE call to save tool round
+% trips (the tool description instructs this); up to 8 deduped URLs,
+% per-URL labeled blocks, failures stay inline. Fail-closed SSRF guards.
+web_fetch_guard(schemes_http_https_only).
+web_fetch_guard(no_embedded_credentials).
+web_fetch_guard(resolved_addresses_must_be_public).
+web_fetch_batch_limit(8).
+web_fetch_batch_shape(per_url_labeled_blocks_with_inline_failures).
+
+% Chat hub seam (dots model): duck-typed async surface; the hub owns
+% durable threads. Unknown chats and hub failures surface as readable
+% tool results (ChatHubError), never crashes.
+chat_hub_seam_methods([spawn, send, act, read, status, list_chats]).
+chat_act_vocabulary([steer, context, interrupt, pause, resume, stop]).
+chat_act_requires_value([steer, context]).
+
+% Visibility contract for hub implementations: subagent chats are
+% first-class conversations, not terminal panes. No tmux in chat tools.
+chat_hub_visibility(requirement,
+    'chat ids openable as normal conversations (conversation.open); turns published on daemon pub/sub; parent thread renders compact sub-chat view; tools share the existing tool-approval policy').
+
+% Concrete hub, sub-chat UI, and Zara's primary persistent chat are
+% planned milestones marked in agent_chats.pl; promote into
+% slice_contract.pl when work starts.
+planned_work_pointer(agent_chats_pl).
