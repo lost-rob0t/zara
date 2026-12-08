@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Added
+
+- Zara now ships a Prolog-native project ledger: projects get durable namespaced knowledge plus an IDEA/BUG/TODO/NEXT/STRT work lifecycle stored entirely as Prolog fact files. Bugs are weighted and outrank feature todos, starting a task requires a worktree claim (so an agent fleet can't double-claim), queue order is symbolic, and contradictory knowledge facts create explicit conflicts instead of silently overwriting. See `wiki/project-ledger.org`.
+
 ### Changed
 
 - CI now tiers its testing instead of running the whole battery four to five times per change. Every push runs a fast tier (deterministic phases, the pytest suite sharded six ways across parallel jobs, and the daemon-lifecycle security scripts) that reports in roughly half an hour; the heavy battery (hash-seed matrices, sandboxed suite re-run, packaged builds, microphone stacks, emulator device acceptance, formal gates) moved to a scheduled nightly workflow with the same failure reporting as the push tier; and releases keep gating on the full battery via the unchanged single `scripts/test-all.sh` command. See `wiki/ci-test-tiering.org`.
