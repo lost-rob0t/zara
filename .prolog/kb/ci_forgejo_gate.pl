@@ -127,3 +127,13 @@ forgejo_ci_known_flake('t/test_server.py::test_supervisor_shutdown_cancels_activ
 forgejo_ci_preexisting_red(master_18e90575, [daemon_lifecycle_security_scripts, pytest_shard_4, android_latest_build]).
 forgejo_ci_merge_rule(operator_authorized_merge_allowed, when_single_failure_is_pre_existing_master_red_and_passes_locally_at_head).
 forgejo_ci_shard_load_effect(seven_concurrent_jobs_on_source_build_ubuntu_latest, job_duration_60m_vs_53m_baseline).
+
+% Verified 2026-12-08: android-latest run 444 (b5416def) and twelve
+% predecessors (388/394/397/400/402/406/408/410/413/415/435/439) died at
+% the same site: the combined gradle invocation compiled and assembled
+% all fifteen APKs while both interop fixtures stayed resident beside
+% the gradle daemon and a second Kotlin compile daemon JVM.
+android_latest_oom_kill_site(gradle_combined_phase, org_core_compile_kotlin).
+android_latest_oom_fix(fixture_teardown_before_assembly, scripts_test_android).
+android_latest_oom_fix(kotlin_in_process_ci, android_latest_gradle_opts).
+regression_test(android_gate_memory_contract, 't/test_android_gate_memory_contract.py').

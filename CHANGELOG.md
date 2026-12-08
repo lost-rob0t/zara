@@ -14,6 +14,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- The rolling `android-latest` channel builds again: thirteen consecutive channel builds (runs 388-444) were OOM-killed mid-gradle ("daemon disappeared unexpectedly") because one combined invocation compiled and assembled all fifteen APKs while both Zara server fixtures stayed resident on the memory-limited runner. The Android gate now runs unit tests with the fixtures up, stops both servers before the APK assembly phase, and CI compiles Kotlin inside the capped gradle daemon instead of spawning a second JVM, so the build stays inside the runner's memory ceiling.
 - Android voice mode no longer crashes on entry: the shared UI library now runs the same Compose compiler as the app, so the voice orb's generated signature matches what the app compiled against instead of dying with NoSuchMethodError the moment the voice surface composes.
 - The Android chat mic no longer disables itself after one use: dictation ending on its own (final result, no-speech timeout, or recognizer error) now reaches the composer through a controller callback, so the button re-arms for the next press instead of staying stuck on "Stop dictation".
 - The Android chat composer stays put when the keyboard opens: the main activity now resizes for the IME instead of panning the whole window, so the prompt remains docked above the keyboard rather than drifting to mid-screen.
