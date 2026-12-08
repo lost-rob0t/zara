@@ -52,11 +52,17 @@ same persistent =FileAccessPolicy= as the LangGraph path: per-chat overrides
 and the guest ceiling gate sidecar file reads, because the host read callback
 binds the acting conversation while dispatching.
 
-Two deliberate boundaries remain. Replies stream as one complete message
-because the sidecar's =supports_streaming= is still false (ordered generation
-events are the next protocol slice), and Zara's composed-tool and agent-loop
-advice surfaces keep their typed refusals — host tools do not bridge into the
-sidecar turn flow except through the authenticated read/effect callbacks.
+Two deliberate boundaries remain. Replies stream over the sidecar's
+cursor-polled events feed (the descriptor reports
+=supports_streaming=true=): the turn starts with a streaming handshake
+while the RLM runs on a scheduler worker, depth-0 model text deltas
+become =AssistantStarted= /=AssistantDelta= events, and the final
+validated reply projects =AssistantComplete=. Effect-tool turns keep
+the buffered transport because their synchronous approval flow cannot
+interleave with streaming. Zara's composed-tool and agent-loop advice
+surfaces keep their typed refusals — host tools do not bridge into the
+sidecar turn flow except through the authenticated read/effect
+callbacks.
 
 #+begin_src toml
 [agent]

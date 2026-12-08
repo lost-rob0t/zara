@@ -26,7 +26,7 @@ prolog_rlm_parity(query_prolog, present, daemon_engine_binding).
 prolog_rlm_parity(memory_provider, present, 'bind_memory_provider + non-task turn persistence + stop summarise').
 prolog_rlm_parity(customization_diagnostics, present, canonical_dataclass).
 prolog_rlm_parity(file_access_policy, present, 'FileAccessPolicy + scoped_mode into FileTooling; callback binds conversation scope').
-prolog_rlm_parity(streaming_deltas, absent, 'sidecar supports_streaming:false; rlm_completion has model-layer streams only - needs rlm_completion_stream/5 public API').
+prolog_rlm_parity(streaming_deltas, present, 'sidecar cursor-polled events (supports_streaming:true, generation.stream); client AssistantStarted/Delta/Complete; effect-tool turns stay buffered').
 prolog_rlm_parity(composed_tools_advice, typed_refusal, 'deliberate sidecar boundary; only authenticated read/effect callbacks bridge').
 repository_code_task_authority(status_transitions, 'zara/tasks/store.py').
 repository_code_task_state(sqlite, '.zara/task-state.sqlite3').

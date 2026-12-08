@@ -19,12 +19,14 @@ class Handler(BaseHTTPRequestHandler):
     authorizations = []
     configured = False
     supports_documents = True
+    supports_streaming = True
+    streaming_script = []
 
     def log_message(self, *_args):
         pass
 
     def do_GET(self):
-        body = {"runtimes": [{"id": "prolog-rlm", "protocol": "ZARA-RUNTIME/1", "available": True, "installed": True, "health": "ready", "supports_cancel": True, "supports_host_tools": self.configured, "supports_context_documents": self.supports_documents}]}
+        body = {"runtimes": [{"id": "prolog-rlm", "protocol": "ZARA-RUNTIME/1", "available": True, "installed": True, "health": "ready", "supports_cancel": True, "supports_host_tools": self.configured, "supports_context_documents": self.supports_documents, "supports_streaming": self.supports_streaming}]}
         self.reply(body)
 
     def do_POST(self):
@@ -36,8 +38,15 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"protocol": "ZARA-RUNTIME/1", "status": "configured", "generation": payload["generation"]})
         elif self.path.endswith("cancel"):
             self.reply({"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": payload["request_id"], "status": "cancel_requested"})
+        elif self.path.endswith("events"):
+            script = type(self).streaming_script
+            response = script.pop(0) if script else {"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": payload.get("request_id"), "status": "failed", "error": {"kind": "runtime_error", "message": "script exhausted"}}
+            self.reply(response)
         else:
-            self.reply({"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": payload["request_id"], "status": "completed", "text": "from prolog"})
+            if payload.get("stream"):
+                self.reply({"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": payload["request_id"], "status": "streaming"})
+            else:
+                self.reply({"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": payload["request_id"], "status": "completed", "text": "from prolog"})
 
     def reply(self, value):
         body = json.dumps(value).encode()
@@ -54,6 +63,8 @@ def sidecar():
     Handler.authorizations = []
     Handler.configured = False
     Handler.supports_documents = True
+    Handler.supports_streaming = False
+    Handler.streaming_script = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -857,3 +868,118 @@ def test_daemon_factory_builds_file_access_policy(sidecar, tmp_path, monkeypatch
     assert policy.effective_mode("any-chat").value == "sandbox"
     assert backend._read_tooling is not None
     assert backend._read_tooling._mode_provider == policy.scoped_mode
+
+
+class RecordingPublisher:
+    def __init__(self):
+        self.events = []
+
+    def __call__(self, event):
+        self.events.append(event)
+
+
+def _completed_events_script(request_id):
+    return [
+        {"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": request_id, "status": "pending", "events": [
+            {"seq": 1, "type": "started"},
+            {"seq": 2, "type": "delta", "text": "hel"},
+            {"seq": 3, "type": "delta", "text": "lo"},
+        ]},
+        {"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": request_id, "status": "completed", "events": [], "reply": {
+            "protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": request_id,
+            "status": "completed", "text": "hello",
+        }},
+    ]
+
+
+def test_streaming_turn_publishes_deltas(sidecar):
+    Handler.supports_streaming = True
+    Handler.streaming_script = _completed_events_script("turn-stream-1")
+
+    async def run():
+        publisher = RecordingPublisher()
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+        backend.bind_event_publisher(publisher)
+        await backend.start()
+        try:
+            return await backend.submit_turn("say hi", turn_id="turn-stream-1"), publisher
+        finally:
+            await backend.stop()
+
+    result, publisher = asyncio.run(run())
+    assert result.response == "hello"
+    generate_requests = [payload for path, payload in Handler.requests if path.endswith("generate")]
+    assert generate_requests[-1]["stream"] is True
+    events_poll = [payload for path, payload in Handler.requests if path.endswith("events")]
+    assert events_poll[0] == {"protocol": "ZARA-RUNTIME/1", "request_id": "turn-stream-1", "after": 0}
+    assert events_poll[1]["after"] == 3
+    kinds = [(type(event).__name__, getattr(event, "text", None)) for event in publisher.events]
+    assert kinds == [
+        ("AssistantStarted", None),
+        ("AssistantDelta", "hel"),
+        ("AssistantDelta", "lo"),
+        ("AssistantComplete", "hello"),
+    ]
+
+
+def test_streaming_failure_raises_without_completion(sidecar):
+    Handler.supports_streaming = True
+    Handler.streaming_script = [
+        {"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": "turn-stream-2", "status": "failed", "events": [], "reply": {
+            "protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": "turn-stream-2",
+            "status": "failed", "error": {"kind": "runtime_error", "message": "Prolog-RLM did not complete the request"},
+        }},
+    ]
+
+    publisher = RecordingPublisher()
+
+    async def run():
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+        backend.bind_event_publisher(publisher)
+        await backend.start()
+        try:
+            await backend.submit_turn("say hi", turn_id="turn-stream-2")
+        finally:
+            await backend.stop()
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(run())
+    assert publisher.events == []
+
+
+def test_buffered_fallback_when_streaming_unsupported(sidecar):
+    Handler.supports_streaming = False
+
+    async def run():
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+        await backend.start()
+        try:
+            return await backend.submit_turn("plain", turn_id="turn-buf-1")
+        finally:
+            await backend.stop()
+
+    result = asyncio.run(run())
+    assert result.response == "from prolog"
+    generate_requests = [payload for path, payload in Handler.requests if path.endswith("generate")]
+    assert "stream" not in generate_requests[-1]
+
+
+def test_streaming_identity_mismatch_is_rejected(sidecar):
+    Handler.supports_streaming = True
+    Handler.streaming_script = [
+        {"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": "other-id", "status": "completed", "events": [], "reply": {
+            "protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": "other-id",
+            "status": "completed", "text": "hi",
+        }},
+    ]
+
+    async def run():
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+        await backend.start()
+        try:
+            await backend.submit_turn("say hi", turn_id="turn-stream-3")
+        finally:
+            await backend.stop()
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(run())

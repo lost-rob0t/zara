@@ -8,6 +8,7 @@ import json
 import re
 import secrets
 import threading
+import time
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
@@ -21,7 +22,7 @@ from ..context import (
 )
 from ..principals import PrincipalContext
 from .backend import RuntimeBackend, RuntimeTurnResult, UnsupportedRuntimeCommand
-from .events import ToolWaitingForUser
+from .events import AssistantComplete, AssistantDelta, AssistantStarted, ToolWaitingForUser
 from .host_read_callback import HostReadCallbackServer
 from .host_effect_callback import HostEffectCallbackServer
 from .turn_context import current_turn_capability_lease
@@ -63,6 +64,7 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         self._attachment_store = attachment_store
         self._owns_attachment_store = False
         self._supports_context_documents = False
+        self._supports_streaming = False
         self._prolog_engine = prolog_engine
         if file_access_policy is not None:
             from ..agent.tools.file_access import FileAccessPolicy
@@ -322,6 +324,7 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             if self._callback is not None and descriptor.get("supports_host_tools") is not True:
                 raise RuntimeError("Prolog-RLM host tools are unavailable")
             self._supports_context_documents = descriptor.get("supports_context_documents") is True
+            self._supports_streaming = descriptor.get("supports_streaming") is True
         except BaseException:
             if self._callback is not None:
                 self._callback.stop()
@@ -435,14 +438,23 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
                 raise RuntimeError("Prolog-RLM sidecar does not support context documents")
             _validate_context_documents(documents, len(context))
             request["context_documents"] = documents
+        # Streaming turns cannot interleave the synchronous approval flow:
+        # effect tools keep the buffered transport.
+        use_streaming = self._supports_streaming and self._effect is None
+        if use_streaming:
+            request["stream"] = True
         if self._callback is not None:
             self._callback.register_turn(turn_id, current_turn_capability_lease(), conversation_id)
         if self._available_tools:
             request["host_tools"] = list(self._available_tools)
         try:
-            response = await asyncio.to_thread(self._request, "generate", request)
-            while response.get("status") == "approval_required":
-                response = await self._await_approval(response, turn_id, conversation_id)
+            if use_streaming:
+                answer = await self._submit_turn_streaming(request, turn_id, conversation_id)
+                response = {"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": turn_id, "status": "completed", "text": answer}
+            else:
+                response = await asyncio.to_thread(self._request, "generate", request)
+                while response.get("status") == "approval_required":
+                    response = await self._await_approval(response, turn_id, conversation_id)
         finally:
             if self._callback is not None:
                 self._callback.unregister_turn(turn_id)
@@ -461,6 +473,93 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         if conversation_history is None:
             metadata.update({"history_turn_id": turn_id, "history_key": key, "history_input": text})
         return RuntimeTurnResult(response=answer, metadata=metadata)
+
+    async def _submit_turn_streaming(
+        self, request: dict, turn_id: str, conversation_id: Optional[str],
+    ) -> str:
+        handshake = await asyncio.to_thread(self._request, "generate", request)
+        if (handshake.get("protocol") != "ZARA-RUNTIME/1"
+                or handshake.get("runtime_id") != "prolog-rlm"
+                or handshake.get("request_id") != turn_id
+                or handshake.get("status") != "streaming"):
+            raise RuntimeError("Prolog-RLM streaming handshake mismatch")
+        cursor = 0
+        started = False
+        deadline = time.monotonic() + self._timeout
+        while True:
+            if time.monotonic() > deadline:
+                raise RuntimeError("Prolog-RLM streaming turn timed out")
+            poll = await asyncio.to_thread(self._request, "events", {
+                "protocol": "ZARA-RUNTIME/1", "request_id": turn_id, "after": cursor,
+            })
+            if (poll.get("protocol") != "ZARA-RUNTIME/1"
+                    or poll.get("runtime_id") != "prolog-rlm"
+                    or poll.get("request_id") != turn_id):
+                raise RuntimeError("Prolog-RLM events response identity mismatch")
+            for event in poll.get("events", []):
+                if not isinstance(event, dict):
+                    raise RuntimeError("Prolog-RLM events response is invalid")
+                seq = event.get("seq")
+                if isinstance(seq, int) and seq > cursor:
+                    cursor = seq
+                kind = event.get("type")
+                if kind == "started":
+                    if not started:
+                        started = True
+                        self._publish_stream_event(AssistantStarted(
+                            turn_id=turn_id, conversation_id=conversation_id,
+                            label="agent",
+                        ))
+                elif kind == "delta":
+                    delta = event.get("text")
+                    if not isinstance(delta, str):
+                        raise RuntimeError("Prolog-RLM stream delta is invalid")
+                    if not started:
+                        started = True
+                        self._publish_stream_event(AssistantStarted(
+                            turn_id=turn_id, conversation_id=conversation_id,
+                            label="agent",
+                        ))
+                    self._publish_stream_event(AssistantDelta(
+                        turn_id=turn_id, conversation_id=conversation_id,
+                        label="agent", text=delta,
+                    ))
+            status = poll.get("status")
+            if status == "completed":
+                reply = poll.get("reply")
+                if (not isinstance(reply, dict)
+                        or reply.get("request_id") != turn_id
+                        or reply.get("status") != "completed"):
+                    raise RuntimeError("Prolog-RLM streaming reply identity mismatch")
+                answer = reply.get("text")
+                if not isinstance(answer, str):
+                    raise RuntimeError("Prolog-RLM returned invalid text")
+                self._publish_stream_event(AssistantComplete(
+                    turn_id=turn_id, conversation_id=conversation_id,
+                    label="agent", text=answer,
+                ))
+                return answer
+            if status == "failed":
+                reply = poll.get("reply")
+                error = reply.get("error") if isinstance(reply, dict) else None
+                reason = (error.get("message", "runtime failed")
+                          if isinstance(error, dict) else "runtime failed")
+                raise RuntimeError(f"Prolog-RLM {reason}")
+            if status == "not_found":
+                raise RuntimeError("Prolog-RLM streaming state is gone")
+            await asyncio.sleep(0.05)
+
+    def _publish_stream_event(self, event) -> None:
+        if self._publisher is None:
+            return
+        try:
+            self._publisher(event)
+        except Exception:
+            logger.debug(
+                "Prolog-RLM stream event publication failed for turn %s",
+                event.turn_id,
+                exc_info=True,
+            )
 
     async def _await_approval(self, response: dict, turn_id: str, conversation_id: Optional[str]) -> dict:
         if response.get("protocol") != "ZARA-RUNTIME/1" or response.get("runtime_id") != "prolog-rlm" or response.get("request_id") != turn_id or response.get("generation") != self._generation:
