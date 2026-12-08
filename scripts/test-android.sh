@@ -119,6 +119,9 @@ chmod 600 "$adversary_keystore"
 export ZARA_ANDROID_ADVERSARY_KEYSTORE="$adversary_keystore"
 
 gradle_log="$(mktemp)"
+# Phase 1 runs every module's unit tests while both fixtures are up: the
+# org-sync/llm-serve tests exercise the stock server and recovery
+# transport through ZARA_STOCK_FIXTURE/ZARA_RECOVERY_FIXTURE.
 if ! gradle --no-daemon \
   :app:testDebugUnitTest \
   :shared-ui:testDebugUnitTest \
@@ -139,22 +142,7 @@ if ! gradle --no-daemon \
   :org-graph:testDebugUnitTest \
   :org-home:testDebugUnitTest \
   :wear-app:testDebugUnitTest \
-  :wear-voice:testDebugUnitTest \
-  :app:assembleDebug \
-  :code-editor:assembleDebug \
-  :termux-bridge:assembleDebug \
-  :llm-serve:assembleDebug \
-  :llm-serve:assembleAdversary \
-  :org-app:assembleDebug \
-  :org-editor:assembleDebug \
-  :org-todo:assembleDebug \
-  :org-reminder:assembleDebug \
-  :org-timer:assembleDebug \
-  :org-roam:assembleDebug \
-  :org-graph:assembleDebug \
-  :org-home:assembleDebug \
-  :wear-app:assembleDebug \
-  :wear-voice:assembleDebug 2>&1 | tee "$gradle_log"; then
+  :wear-voice:testDebugUnitTest 2>&1 | tee "$gradle_log"; then
   diagnostics_dir="app/build/reports/semantic-parity"
   mkdir -p "$diagnostics_dir"
   tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
@@ -175,6 +163,35 @@ kill "$recovery_pid" 2>/dev/null || true
 wait "$recovery_pid" 2>/dev/null || true
 recovery_pid=""
 unset ZARA_RECOVERY_FIXTURE
+
+# Phase 2 assembles every APK with both fixtures down. Compile, dex and
+# R8 are the shared runner's heaviest phase (the runs 388-444 daemon
+# kills all landed here with both Zara server stacks resident beside
+# gradle); the fixtures must not be in memory while it runs.
+gradle_log="$(mktemp)"
+if ! gradle --no-daemon \
+  :app:assembleDebug \
+  :code-editor:assembleDebug \
+  :termux-bridge:assembleDebug \
+  :llm-serve:assembleDebug \
+  :llm-serve:assembleAdversary \
+  :org-app:assembleDebug \
+  :org-editor:assembleDebug \
+  :org-todo:assembleDebug \
+  :org-reminder:assembleDebug \
+  :org-timer:assembleDebug \
+  :org-roam:assembleDebug \
+  :org-graph:assembleDebug \
+  :org-home:assembleDebug \
+  :wear-app:assembleDebug \
+  :wear-voice:assembleDebug 2>&1 | tee "$gradle_log"; then
+  diagnostics_dir="app/build/reports/semantic-parity"
+  mkdir -p "$diagnostics_dir"
+  tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
+  echo "android/wear/code/termux/llm-serve/org-fleet APK assembly gate failed" >&2
+  exit 1
+fi
+rm -f "$gradle_log"
 
 phone_apk="app/build/outputs/apk/debug/app-debug.apk"
 code_apk="code-editor/build/outputs/apk/debug/code-editor-debug.apk"

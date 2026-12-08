@@ -439,6 +439,49 @@ done(avesta_p1_gate, ca2ed143a43250e35865187b1bde60e5b86530f7,
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(avesta_p1_2026_12).
 
+% ---- Milestone: android-latest rolling channel OOM fix (2026-12-08) ----
+% Provenance: run 444 attempt 1 at b5416def, the 13th "Gradle build
+% daemon disappeared unexpectedly" kill of the rolling channel (runs
+% 388/394/397/400/402/406/408/410/413/415/435/439/444). The combined
+% gradle invocation compiled and assembled 15 APKs while both Zara
+% server fixtures stayed resident; the documented runner capacity
+% reality (host_memory_insufficient_for_concurrent_heavy_jobs)
+% OOM-killed the daemon at :org-core:compileDebugKotlin
+% /:app:mergeDebugResources.
+milestone(android_latest_oom_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Split scripts/test-android.sh: unit tests with fixtures up, APK assembly after both fixtures are stopped").
+slice(2, "android-latest compiles Kotlin in-process inside the capped gradle daemon (no second JVM)").
+slice(3, "Memory contract tests + full repository gate green at the fix head").
+
+task(android_gate_phase_split, 1,
+    'scripts/test-android.sh runs unit tests and APK assembly as separate gradle phases with fixture teardown between them',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py').
+task(kotlin_inprocess_ci, 2,
+    'android-latest GRADLE_OPTS pins kotlin.compiler.execution.strategy=in-process beside the proven 1536m heap cap',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
+task(android_oom_full_gate, 3,
+    'Full repository gate green at the android-latest OOM fix head (sole expected failure: the then-open contract)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1+2 gates: 66 contract/diagnostics/release/fleet/llm-serve
+% contract tests green at d5c045b0 (prolog-verify observed).
+done(android_gate_phase_split, d5c045b0,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py').
+done(kotlin_inprocess_ci, d5c045b0,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
+
+% Slice 3 stage-1 full gate at d5c045b0: 4040 passed, sole failure the
+% then-deliberately-open contract itself (phases 1-9 PASS; fail-fast
+% stops before phase 11). Stage-2 exact-head full gate runs at the
+% merge candidate (PR CI) plus a local fully-green run at the close head.
+done(android_oom_full_gate, d5c045b0,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(android_latest_oom_2026_12).
+
+
 % --- Milestone: pairing unfuck (2026-12-07) ------------------------------------
 % Operator verdict: pairing UX is terrible and the desktop "always starts up
 % unpaired and not working". Design directive from the operator: local

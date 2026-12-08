@@ -22,11 +22,13 @@ jobs:
     env:
       ARTIFACT_DIR: ${{ github.workspace }}/artifacts
       # The shared runner kills unbounded gradle daemons mid-build
-      # ("daemon disappeared unexpectedly", runs 388/394/397/400). The
-      # proven cap is org-android-ui's: a 1536m heap keeps every module
-      # build inside the container's memory even while nix cold-copies
-      # store paths in the same job.
-      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx1536m -Dorg.gradle.workers.max=2
+      # ("daemon disappeared unexpectedly", runs 388-444). The proven
+      # cap is org-android-ui's: a 1536m heap keeps every module build
+      # inside the container's memory even while nix cold-copies store
+      # paths in the same job. Kotlin compilation runs in-process so the
+      # compile daemon (a second ~1536m JVM, resident at exactly the
+      # kill site) never exists on this runner.
+      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx1536m -Dorg.gradle.workers.max=2 -Dkotlin.compiler.execution.strategy=in-process
 
     steps:
       - name: Check out exact master SHA

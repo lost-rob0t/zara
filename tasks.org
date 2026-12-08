@@ -1,0 +1,39 @@
+#+title: Tasks
+
+* Zara dev (checkout)
+Run Zara from this working checkout while the Nix-installed services are off
+(=zara-dev off=). The long-running blocks stay running until interrupted
+(C-c C-c); =zara-dev on= restores the installed services. Blocks execute in
+the repo root, which is what the =nix develop= wrappers expect.
+
+#+Name: Zara dev status
+#+begin_src sh :results output
+zara-dev status
+#+end_src
+
+#+Name: Zara dev server
+#+begin_src sh :async :results output file :file /tmp/zara-dev-server.log
+set -a; source ~/.config/zarathushtra/secrets.env; set +a
+nix develop -c python -m zara.server --shutdown-timeout 240
+#+end_src
+
+#+Name: Zara dev desktop
+#+begin_src sh :async :results output file :file /tmp/zara-dev-desktop.log
+set -a; source ~/.config/zarathushtra/secrets-daemon-clients.env; set +a
+nix develop -c zara-desktop
+#+end_src
+
+#+Name: Zara dev wake
+#+begin_src sh :async :results output file :file /tmp/zara-dev-wake.log
+nix develop -c zara --wake
+#+end_src
+
+#+Name: Zara dev off (installed services)
+#+begin_src sh :results output
+zara-dev off
+#+end_src
+
+#+Name: Zara installed back on
+#+begin_src sh :results output
+zara-dev on
+#+end_src
