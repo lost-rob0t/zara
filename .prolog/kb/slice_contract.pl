@@ -282,3 +282,7 @@ task(kb_facade, 2,
 task(avesta_p1_gate, 3,
     'wiki/project-ledger.org + CHANGELOG.md landed and the full repository gate is green at the final head',
     'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1 gate: 14/14 ledger acceptance tests green at faee3c89.
+done(kb_ledger_core, faee3c8925d98e28aa01fec46964ee5834049ffc,
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').

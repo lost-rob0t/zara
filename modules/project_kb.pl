@@ -321,8 +321,10 @@ load_facts_term(Term) :-
     ground(Term),
     Term \= (_:_),
     Term \= (_:-_),
-    \+ kb_project_kb:Term,
-    assertz(kb_project_kb:Term).
+    (   kb_project_kb:Term
+    ->  true
+    ;   assertz(kb_project_kb:Term)
+    ).
 
 % ----------------------------------------------------------------------
 % Verbs — ideas
