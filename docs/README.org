@@ -41,6 +41,7 @@ Important entry points:
 - [[file:../wiki/agent-mode.org][agent-mode.org]] — long-running agent mode.
 - [[file:../wiki/tool-approvals.org][tool-approvals.org]] — explicit tool approval behavior.
 - [[file:../wiki/capability-plans.org][capability-plans.org]] — capability planning and symbolic control.
+- [[file:../wiki/prolog-skills.org][prolog-skills.org]] — prolog-native runtime skills (ZARA-SKILL/1).
 
 * Source-of-truth order
 
