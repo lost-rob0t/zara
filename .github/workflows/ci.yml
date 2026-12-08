@@ -62,7 +62,7 @@ jobs:
           fi
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Run fast regression phases
         run: |
@@ -151,7 +151,7 @@ jobs:
           }
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Run pytest shard
         run: |
@@ -214,7 +214,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Run security script battery
         run: |

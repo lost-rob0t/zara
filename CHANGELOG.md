@@ -10,6 +10,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- CI is green on both gate hosts again: every workflow pinned unmirrored CI actions by their full GitHub URLs (a Forgejo runner requirement), but GitHub's runner cannot resolve URL-form `uses:` refs at all, so every job — all six pytest shards, the flake and package gates, the nightly heavy battery — died at "Set up job" in seconds (`Unable to resolve action`). The Nix installer and the Android emulator runner are now plain repository scripts (`scripts/install-nix-portable.sh`, `scripts/android-emulator-boot.sh`) that run identically on both runners, and a contract test keeps any future URL-form action pin out of the workflows.
 - Android voice mode no longer crashes on entry: the shared UI library now runs the same Compose compiler as the app, so the voice orb's generated signature matches what the app compiled against instead of dying with NoSuchMethodError the moment the voice surface composes.
 - The Android chat mic no longer disables itself after one use: dictation ending on its own (final result, no-speech timeout, or recognizer error) now reaches the composer through a controller callback, so the button re-arms for the next press instead of staying stuck on "Stop dictation".
 - The Android chat composer stays put when the keyboard opens: the main activity now resizes for the IME instead of panning the whole window, so the prompt remains docked above the keyboard rather than drifting to mid-screen.

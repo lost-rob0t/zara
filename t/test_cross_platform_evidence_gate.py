@@ -201,9 +201,10 @@ def test_ci_generates_android_screenshots_and_validates_both_surfaces() -> None:
     workflow = NIGHTLY.read_text(encoding="utf-8")
     emulator_smoke = (ROOT / "scripts/test-android-emulator-install.sh").read_text(encoding="utf-8")
 
-    assert "reactivecircus/android-emulator-runner@v2" in workflow
+    assert "reactivecircus/android-emulator-runner" not in workflow
+    assert "bash scripts/android-emulator-boot.sh" in workflow
     assert "Capture Android screenshot evidence" in workflow
-    assert 'bash scripts/test-android-emulator-install.sh "$serial" "$SOURCE_SHA"' in workflow
+    assert 'bash scripts/test-android-emulator-install.sh "emulator-5554" "$SOURCE_SHA"' in workflow
     assert "android/integration/device_acceptance.py" in emulator_smoke
     assert '--source-sha "$source_sha"' in emulator_smoke
     assert "--output android/app/build/reports/device" in emulator_smoke
@@ -314,16 +315,19 @@ def test_ci_refreshes_android_command_line_tools_before_emulator_provisioning() 
     assert 'sdkmanager_bin" --sdk_root="$sdk_root" --install emulator --channel=0' in workflow
 
 
-def test_ci_targets_the_action_managed_emulator_explicitly() -> None:
+def test_ci_targets_the_emulator_by_explicit_serial() -> None:
     workflow = NIGHTLY.read_text(encoding="utf-8")
     emulator_smoke = (ROOT / "scripts/test-android-emulator-install.sh").read_text(encoding="utf-8")
 
-    assert 'serial="emulator-5554"' in workflow
+    # The emulator is booted by the runner-neutral boot script and its
+    # payload addresses the device by the fixed serial; no discovery.
+    assert "bash scripts/android-emulator-boot.sh" in workflow
+    assert 'bash scripts/test-android-emulator-install.sh "emulator-5554" "$SOURCE_SHA"' in workflow
     assert 'adb -s "$serial" wait-for-device' in emulator_smoke
     assert 'adb -s "$serial" get-state' in emulator_smoke
     assert 'adb -s "$serial" install -r' in emulator_smoke
-    assert 'adb devices | awk' not in workflow
-    assert 'adb devices | awk' not in emulator_smoke
+    assert "adb devices | awk" not in workflow
+    assert "adb devices | awk" not in emulator_smoke
 
 
 def test_ci_adds_independent_deep_regression_matrix() -> None:
