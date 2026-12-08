@@ -417,6 +417,10 @@
               {
                 nativeBuildInputs = [ pythonLibs pkgs.swi-prolog pkgs.makeWrapper pkgs.cacert pkgs.bash pkgs.git ];
                 src = ./.;
+                # Skill bridge: the vendored prolog-rlm tree is a check
+                # dependency (tests assert the bridge is active here and
+                # dormant outside the flake).
+                PROLOG_RLM_HOME = prologRlmHome;
               }
               ''
                 export HOME=$(mktemp -d)
