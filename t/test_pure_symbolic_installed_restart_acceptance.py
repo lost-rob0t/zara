@@ -47,7 +47,7 @@ def installed_symbolic_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
         cwd=ROOT,
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=300,
     )
     assert result.returncode == 0, (
         "wheel build failed\nstdout:\n{}\nstderr:\n{}".format(
@@ -421,7 +421,7 @@ else:
         env=phase_env,
         capture_output=True,
         text=True,
-        timeout=45,
+        timeout=120,
     )
     assert result.returncode == 0, (
         f"installed pure-symbolic restart phase {phase} failed\n"

@@ -16,6 +16,7 @@ from .models import (
     MessageRecord,
     MessageRole,
     MessageStatus,
+    SteeringEntry,
 )
 from .store import ConversationStore
 
@@ -113,6 +114,37 @@ class ConversationService:
     def owns_request(self, request_id: str) -> bool:
         with self._lock:
             return request_id in self._pending_requests
+
+    def enqueue_steering(self, conversation_id: str, text: str) -> SteeringEntry:
+        """Queue one mid-generation message to start its own turn later."""
+        clean_text = text.strip()
+        if not clean_text:
+            raise ValueError("steering text must not be empty")
+        with self._lock:
+            state = self.get_state(conversation_id)
+            entry = SteeringEntry(id=uuid.uuid4().hex, text=clean_text)
+            state.steering_queue.append(entry)
+            return entry
+
+    def steering_entries(self, conversation_id: str) -> tuple[SteeringEntry, ...]:
+        with self._lock:
+            return tuple(self.get_state(conversation_id).steering_queue)
+
+    def remove_steering(self, conversation_id: str, entry_id: str) -> Optional[ConversationUpdate]:
+        with self._lock:
+            state = self.get_state(conversation_id)
+            remaining = [entry for entry in state.steering_queue if entry.id != entry_id]
+            if len(remaining) == len(state.steering_queue):
+                return None
+            state.steering_queue = remaining
+            return ConversationUpdate(conversation_id=conversation_id)
+
+    def pop_steering(self, conversation_id: str) -> Optional[SteeringEntry]:
+        with self._lock:
+            queue = self.get_state(conversation_id).steering_queue
+            if not queue:
+                return None
+            return queue.pop(0)
 
     def has_pending_request(self, conversation_id: str) -> bool:
         with self._lock:

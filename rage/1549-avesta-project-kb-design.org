@@ -1,0 +1,198 @@
+#+title: RAGE 1549 design - Avesta project ledger substrate
+
+* Identity
+- Issue :: #1549
+- Branch :: =rage/1549-avesta-project-kb=
+- Mode :: Auto-RAGE (=.rage.toml=); research =rage/1549-avesta-project-kb-research.org=.
+
+* Boundary and non-goals
+
+In scope: the symbolic substrate — Prolog ledger core (schema, state
+machine, selection, conflict detection, project loading), Python facade
+through =PrologEngine= with file persistence, tests, wiki, changelog.
+
+Non-goals (later issues): LangChain agent tools, neural rank/recall
+bridge, voice intents, TodoStore linkage, migration of Zara's own
+=.prolog/kb/= content, desktop provenance wiring, CI contract
+generalization beyond what the ledger milestone needs.
+
+* Architecture
+
+** Ownership
+- =kb/project_kb.pl= (module =kb_project_kb=): the fact store — dynamic
+  declarations, scope helpers, nothing else. Facts are data.
+- =modules/project_kb.pl= (module =project_kb=): all logic — validation,
+  transitions, selection, conflict detection, term rendering, loading.
+  Follows the house =use_module('../kb/...')= wiring; included from
+  =main.pl= so the =phase_prolog_load= gate covers whole-brain
+  compatibility.
+- =zara/project_kb.py=: the only Python boundary. Verbs + queries through
+  =PrologEngine= only (no raw pyswip), input validation mirrored
+  client-side, and durable persistence by appending Prolog-rendered term
+  lines to =<project>/ledger.pl=. Prolog owns term syntax (render
+  predicates return canonical text); Python owns file appends.
+
+** Fact schema (every predicate carries a project-scope atom first)
+#+begin_src prolog
+idea(Scope, Id, Text, Born).                 % Born: ISO 8601 atom
+task(Scope, Id, Kind, State, Text, Born).    % Kind: bug|feature
+                                             % State: todo|next|done|canceled
+bug_weight(Scope, TaskId, Weight).           % Weight: 1..10, bug tasks only
+promoted_from(Scope, TaskId, IdeaId).
+issue(Scope, Id, TaskId, Text).
+branch(Scope, Id, IssueIds).
+claim(Scope, TaskId, Worktree, AgentId, Commit, At).
+completion(Scope, TaskId, Commit, Evidence, At).
+kb_fact(Scope, Id, Topic, Subject, Pred, Args, Src, Status).
+                                             % Src: src(Origin, Author, At)
+                                             % Status: active|retracted|superseded(Other)
+conflict(Scope, Subject, FactA, FactB).
+fact_retracted(Scope, Id, At).
+#+end_src
+
+** STRT is derived, not stored
+A task is =strt= iff an active =claim/6= exists for it. Stored =strt=
+state would create a second truth; the claim row *is* the state, and it
+carries the worktree/agent/commit provenance. =release_claim/3= removes
+the active claim (task returns to =next=); =complete_task/5= sets state
+=done= and leaves the claim row as history.
+
+** State machine
+- =record_task/5= creates =todo=; =report_bug/6= creates =bug,todo= with
+  weight.
+- =promote_next/3=: =todo -> next= only.
+- =start_task/6=: requires state =next=, no active claim for the task,
+  and no active claim for the requesting worktree (one task per
+  worktree), and a non-empty worktree proof. Worktree proof is passed in
+  programmatically by the host; Prolog never inspects git itself.
+- =complete_task/5=: from =todo=, =next=, or =strt=; records
+  =completion/5= provenance.
+- =cancel_task/3=: from any non-terminal state.
+- Illegal transitions return =error(Reason)= — verbs never throw across
+  the boundary; they report.
+
+** Selection (=ledger_queue/3+)
+Ordered candidate list per scope+worktree, projected as flat
+=queue_row(Scope, Seq, Id, Kind, State, Weight)=:
+1. active claims of the requesting worktree (your strt),
+2. =next= tasks: bugs first (weight desc), then features (oldest first),
+3. =todo= tasks: bugs first (weight desc), then features (oldest first).
+Foreign-worktree claims never appear. Ideas never appear (they are not
+committed work until promoted).
+
+** Conflict detection (=note_fact/10)
+Assert a canon fact: if an =active= fact with same =Scope+Subject+Pred=
+and different =Args= exists, both stay active and =conflict/4= records
+the pair (adjudication is explicit, never silent overwrite or automatic
+supersession). Identical re-assert is idempotent: returns the existing
+fact, appends nothing. Provenance (=Src=) and =Confidence= are mandatory
+on write.
+
+** Loading (=project_kb_load/2)
+- Consult =<project>/kb/*.pl= (sorted) then =<project>/ledger.pl= into
+  module =kb_project_kb= via =load_files(_, [module(kb_project_kb),
+  silent(true)])= — bare agent-written facts land in the schema module.
+- Per-file =catch= → the report marks the failing file =error(Ex)= and
+  continues: one corrupt file degrades that file only.
+- After consult, apply =fact_retracted/3= rows to =kb_fact= statuses.
+- Missing/empty directory → valid empty state (report with no files).
+
+** Persistence
+Mutating verbs return =ok(Term)= where =Term= is the canonical rendered
+line (id-prefixed compounds, ~q formatting, scope included). The facade
+appends the line to =<project>/ledger.pl= when non-empty. Files are
+append-only; supersession/retraction are new lines. Reload replays the
+file.
+
+* Invariants
+1. No deletion: ledger history is append-only in files; in-engine
+   retracts only remove volatile claim rows (release) — claims stay as
+   rows but =complete/cancel= terminalize the task.
+2. Scope isolation: cross-scope bleed is impossible through any exported
+   predicate; global search = querying with an unbound scope.
+3. Errors as data: verbs return =error(Reason)= atoms; the facade raises
+   typed =ProjectKBError= only for boundary rejections (bad Python input)
+   and surfaces =error/1= results as exceptions with the reason.
+4. Flat boundary: every facade-facing query returns flat rows; nested
+   decomposition happens in Prolog (pyswip stringifies nested compounds).
+5. The facade consults the ledger file before first use and on reload;
+   generation counter bumps per load (desktop consumers compare it).
+
+* Failure / threat analysis
+- Corrupt project file: per-file degrade, report carries the exception;
+  schema module stays healthy.
+- Host skips the worktree proof (bug or bypass): =start_task= requires a
+  non-empty worktree atom; empty/unbound fails closed. Phase 1 trusts the
+  host's proof *content* (correctness of git detection is the host's
+  duty and tested in the later tools issue).
+- Non-monotonic clocks: =Born=/=At= are wall-time ISO 8601; intra-second
+  ordering uses ids/facade call order and is not load-bearing.
+- Prompt-injected text into facts: text/args are length-capped atoms;
+  ~q rendering makes them inert quoted terms on read-back; no code
+  execution surface (no =call/= on user text anywhere in the module).
+- Double-claim race: PySWIP runtime is serialized by the engine lock;
+  claim checks and assert are one goal → atomic under that lock.
+
+* Compatibility / migration
+- No existing behavior changes: =main.pl= gains two =use_module= lines;
+  the brain otherwise untouched. =TodoStore= untouched.
+- Zara's own =.prolog/= is untouched by phase 1 (migration is a later
+  issue). The schema generalizes =slice_contract.pl= conventions
+  (append-only, supersede-not-delete, provenance records).
+- No new dependencies; pyswip/swipl already in the flake.
+
+* Adversarial review
+- Truth-duplication attack :: stored =strt= state + claim row could
+  disagree → STRT derived from claim; a state=done task with a leftover
+  claim row is ordered nowhere (queue filters non-terminal states).
+- Cross-project bleed attack :: every predicate's first argument is
+  scope; tests assert two scopes coexist without bleed, including
+  identical ids in both.
+- Silent-overwrite attack :: same-subject canon writes cannot clobber:
+  different args → conflict row; identical → idempotent no-op; both
+  paths tested.
+- Gate-bypass attack :: =start_task= with empty worktree/agent/commit
+  fails; claiming from a worktree with an active claim fails; both fail
+  closed with reasons.
+- Reload-drift attack :: appended file lines are produced by Prolog's own
+  renderer and reloaded through the same consult path tests exercise;
+  persistence tests round-trip record → reload → query.
+- Flat-boundary attack :: facade queries only exported row predicates;
+  a nested-compound regression fails the facade tests loudly.
+- History-loss attack :: retract = fact_retracted row + status flip;
+  the original kb_fact row stays; test asserts the row survives.
+
+* Acceptance criteria mapped to tests
+1. Legal/illegal transitions → =t/test_project_kb_ledger.py::
+   test_transition_rules= family.
+2. Bug-before-feature, weight ordering, worktree-scoped queue →
+   =test_queue_ordering=, =test_queue_hides_foreign_claims=.
+3. STRT worktree gate, claim uniqueness, worktree exclusivity, release →
+   =test_start_requires_proof=, =test_claim_uniqueness=,
+   =test_one_claim_per_worktree=, =test_release_claim=.
+4. Conflict detection + idempotent identical write → =test_conflict=,
+   =test_note_fact_idempotent=.
+5. Provenance present; retraction preserves history →
+   =test_fact_provenance=, =test_retraction_preserves_history=.
+6. Facade validation + typed errors + persistence round-trip →
+   =t/test_project_kb_facade.py=.
+7. Degraded load (missing dir, corrupt file) → =test_load_missing_dir=,
+   =test_degraded_load= (ledger), facade equivalents.
+8. Multi-scope isolation → =test_scope_isolation=.
+9. Issue/branch referential validation → =test_issue_branch_references=.
+
+* Exact gate
+- Focused: =nix develop -c python -m pytest -q
+  t/test_project_kb_ledger.py t/test_project_kb_facade.py=
+- Full: =nix develop -c bash scripts/test-all.sh=, =nix flake check=,
+  =nix build=
+- Note: =t/test_prolog_todo_contract.py= stays deliberately red while
+  milestone =avesta_p1_2026_12= has open tasks; it goes green when
+  =done/3= records close the milestone at the final head.
+- Exact-head GitHub Actions =test= job before merge.
+
+* Decision gate (Auto-RAGE)
+- Adversarial review :: recorded above; no unresolved counterexample.
+- Decision :: =ACCEPT REALIZATION= for the recorded boundary.
+- Excluded :: neural bridge, voice, agent tools, TodoStore linkage,
+  migration, CI contract rewrite.
