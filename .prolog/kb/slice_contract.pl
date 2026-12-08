@@ -290,3 +290,11 @@ done(kb_ledger_core, faee3c8925d98e28aa01fec46964ee5834049ffc,
 % Slice 2 gate: 22/22 ledger+facade tests green at d3bbac25.
 done(kb_facade, d3bbac25d17da5b0c078bd22b58d3a52d3e25643,
     'nix develop -c python -m pytest -q t/test_project_kb_facade.py t/test_project_kb_ledger.py').
+
+% Slice 3 + milestone close (2026-12-08). Stage-1 full gate at ca2ed143:
+% 4025 passed, sole failure the deliberately-open contract itself.
+% Stage-2 exact-head full gate runs at the merge candidate after this
+% close; evidence recorded in rage/1549-avesta-project-kb.org.
+done(avesta_p1_gate, ca2ed143a43250e35865187b1bde60e5b86530f7,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(avesta_p1_2026_12).
