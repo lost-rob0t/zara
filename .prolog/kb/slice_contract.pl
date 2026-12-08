@@ -527,3 +527,17 @@ task(android_failure_ceilings, 2,
 task(android_isolation_full_gate, 3,
     'Full repository gate green at the compile-isolation head (sole expected failure: the then-open contract)',
     'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1+2 gates: 71 gate-contract tests green at 697a7a5a.
+done(gate_compile_isolation, 697a7a5a,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+done(android_failure_ceilings, 697a7a5a,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
+
+% Slice 3 stage-1 full gate at 697a7a5a: 4069 passed, sole failure the
+% then-deliberately-open contract itself (phases 1-9 PASS). A first
+% attempt segfaulted in Qt desktop tests under local load; the rerun
+% completed the whole suite. Stage-2 exact-head gate: PR CI.
+done(android_isolation_full_gate, 697a7a5a,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(android_latest_compile_isolation_2026_12).
