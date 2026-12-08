@@ -272,6 +272,18 @@ task(rlm_bridge_docs, 2,
     'wiki/prolog-skills.org migration section updated from planned seam to consumed dependency with the dormant-mode contract, CHANGELOG entry, durable KB facts, and the aggregate gate extended',
     'nix develop -c bash scripts/test-prolog-skills.sh').
 
+done(rlm_dependency_wiring, 'ab57b396',
+    'pytest t/test_skill_rlm_bridge.py green (5/5) at that commit; PROLOG_RLM_HOME exported by the flake dev shell from the pinned input; bridge active in-env, dormant without it').
+done(skill_catalog_manifest, 'ab57b396',
+    'plunit t/skill_rlm_bridge.pl green (10/10) at that commit; live catalog projects into tool_pack + tool_pack_manifest with the pinned effect mapping and name-matched capabilities').
+done(rlm_pack_invocation, 'ab57b396',
+    'plunit load/register/discover/invoke/capability-gate/handler-exception tests green at that commit; tool_invoke/7 round-trips a zara skill end-to-end through the vendored rlm ABI').
+done(rlm_bridge_docs, 'ab57b396',
+    'scripts/test-prolog-skills.sh green (both plunit suites, dormant probe, example end-to-end) at that commit; wiki bridge section + CHANGELOG entry + durable KB facts landed in the same slice').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(prolog_rlm_bridge_2026_12).
+
 % Query surface ----------------------------------------------------------------
 
 active_milestone(M) :-
