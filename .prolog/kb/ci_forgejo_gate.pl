@@ -93,7 +93,18 @@ timing_window(cli_context_runtime_start, '5s -> 60s', run_evidence([423]), repro
 % green; the remaining red needs the runner container memory raised
 % (server-side runner config, >= 6g recommended) - no test change can
 % fix a hard 2 GiB ceiling.
-runner_container_memory_ceiling("2 GiB confirmed", run_425_report_memory_peak_over_max).
+% 2026-12-08 CORRECTION (operator called it): run 425 shard 4's real failure
+% was NOT a host-start cascade. The assert list proves the test progressed:
+% first.done() ok, work.state "draining" ok, restart ok, transfer ok,
+% calls == [1] ok - the summarizer callback STARTED but never completed
+% (finished.wait(30) expired with release already set). Measured fact:
+% identical shard-4 file list runs 15x slower on the runner (pytest wall
+% 528s) vs a faithful 2 GiB-capped container repro (34s) - the same files,
+% image, order. The restart-path waits now carry slow-runner margins
+% (finished.wait 120s, host.join 60s) and ci.yml dumps cpu.max +
+% cpu.stat throttle counters + loadavg so CPU-quota throttling is proven
+% or refuted with numbers on the next run.
+runner_budget_diagnosis_corrected(callback_started_never_completed, measured_15x_pytest_wall_delta).
 
 % Failure self-reporting: the test job tees the gate log to ARTIFACT_DIR and,
 % on failure, posts phase markers + log tail to issue #383 via the Actions
