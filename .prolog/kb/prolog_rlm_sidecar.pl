@@ -20,6 +20,14 @@ prolog_rlm_zara_backend(default, langgraph).
 prolog_rlm_zara_backend(context_documents, 'zara/runtime/prolog_rlm.py submit_turn').
 prolog_rlm_zara_backend(store_documents_view, 'zara/context.py ContextAttachmentStore.documents/2').
 prolog_rlm_zara_backend(daemon_wiring, 'zara/server_core.py _build_default_host').
+% Feature parity (milestone prolog_rlm_parity_2026_12, branch prolog-rlm-parity):
+% the prolog_rlm backend keeps Zara's per-chat capabilities when active.
+prolog_rlm_parity(query_prolog, present, daemon_engine_binding).
+prolog_rlm_parity(memory_provider, present, 'bind_memory_provider + non-task turn persistence + stop summarise').
+prolog_rlm_parity(customization_diagnostics, present, canonical_dataclass).
+prolog_rlm_parity(file_access_policy, present, 'FileAccessPolicy + scoped_mode into FileTooling; callback binds conversation scope').
+prolog_rlm_parity(streaming_deltas, absent, 'sidecar supports_streaming:false; rlm_completion has model-layer streams only - needs rlm_completion_stream/5 public API').
+prolog_rlm_parity(composed_tools_advice, typed_refusal, 'deliberate sidecar boundary; only authenticated read/effect callbacks bridge').
 repository_code_task_authority(status_transitions, 'zara/tasks/store.py').
 repository_code_task_state(sqlite, '.zara/task-state.sqlite3').
 repository_code_task_state(json_projection, '.zara/tasks/<sha256-principal>.json').
