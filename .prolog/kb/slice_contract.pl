@@ -347,9 +347,18 @@ milestone(runner_budget_2026_12, [
 
 slice(1, "Widen spawn-heavy timing budgets on remote failure evidence; dump runner ceilings into CI failure reports").
 
+task(runner_timing_budgets, 1, ...)
+
 task(runner_timing_budgets, 1,
     'security_process_chaos join 8->60s, security_admin socket timeout 1->10s, packaged shutdown 60->300s, context_summary drain 1->30s + subprocess 60->300s, installed_restart 120->300s + 45->120s, cli_context fixture 5->60s; ci.yml failure report dumps nproc/free/cgroup ceilings',
     'nix develop -c python -m pytest -q t/test_ci_tiering_contract.py t/test_security_chaos.py t/test_security_process_chaos.py t/test_cli_context_acquisition.py t/test_context_summary_work.py t/test_server.py t/test_pure_symbolic_installed_restart_acceptance.py').
+
+task(runtime_loop_dispatchability, 1,
+    'RuntimeHost._start_task_runner builds the TaskStore off-loop (asyncio.to_thread) so the loop never blocks on synchronous sqlite schema init and shutdown dispatch is processed during startup; regression test pins loop dispatchability while the store init blocks',
+    'nix develop -c python -m pytest -q t/test_runtime_host.py t/test_context_summary_work.py t/test_cli_context_acquisition.py').
+
+done(runtime_loop_dispatchability, 'cef18e9b',
+    'nix develop -c python -m pytest -q t/test_runtime_host.py t/test_context_summary_work.py t/test_cli_context_acquisition.py t/test_wake_daemon_client.py exited 0 (97 passed) at cef18e9b; RED proof: with the fix stashed the probe times out while the loop is blocked inside the inline TaskStore init (13s run), GREEN with the fix (3.5s); tiering contract 12 passed').
 
 done(runner_timing_budgets, 'WIDEN-COMMIT',
     'nix develop -c python -m pytest -q t/test_ci_tiering_contract.py t/test_security_chaos.py t/test_security_process_chaos.py t/test_cli_context_acquisition.py t/test_context_summary_work.py t/test_server.py t/test_pure_symbolic_installed_restart_acceptance.py exited 0 (126 passed) at the widening tree; the push pre-push hook runs the full ZARA-021 battery as integration proof').
