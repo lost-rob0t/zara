@@ -123,6 +123,15 @@ def test_wheel_ships_discoverable_builtin_skill_tree(wheel_path, tmp_path):
     assert len(registry.browser_entries()) == len(names)
 
 
+def test_wheel_ships_bundled_org_skill_example(wheel_path):
+    with zipfile.ZipFile(wheel_path) as archive:
+        names = archive.namelist()
+    assert any(
+        name.endswith("share/zarathushtra/skills/runtime/word_count/skill.org")
+        for name in names
+    )
+
+
 def test_wheel_declares_all_console_scripts(wheel_entry_points):
     expected = {
         "zara = zara.__main__:main",

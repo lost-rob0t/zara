@@ -433,3 +433,18 @@ def test_relative_system_prompt_file_still_resolves(tmp_path):
     config = ZaraConfig(str(config_path))
 
     assert config.get_agent_system_prompt() == "You are Zara."
+
+
+def test_agent_system_prompt_that_is_not_a_usable_path_returns_literally(tmp_path):
+    """A system_prompt value that is not a usable file path returns as literal text.
+
+    The operator's live config can carry a persona JSON blob as system_prompt;
+    get_agent_system_prompt used to stat() it as a relative path under
+    config_dir and crash with OSError (name too long) on any caller.
+    """
+    config_path = tmp_path / "config.toml"
+    persona = '{"name":"Mara","presentation":"feminine adult","voice":"affectionate"}'
+    config_path.write_text("[agent]\nsystem_prompt = '" + persona + "'\n")
+    config = ZaraConfig(str(config_path))
+
+    assert config.get_agent_system_prompt() == persona

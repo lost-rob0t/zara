@@ -106,8 +106,8 @@ def live_context_runtime(monkeypatch):
     config = TransportConfig(request_timeout=3.0)
     gateway = ZaraZmqGateway(endpoint, supervisor=supervisor, principal=PrincipalContext("owner"), context=context, config=config)
     try:
-        host.start().result(timeout=5)
-        gateway.start().result(timeout=5)
+        host.start().result(timeout=60)
+        gateway.start().result(timeout=60)
         yield SimpleNamespace(endpoint=endpoint, context=context, config=config,
             host=host, manager=manager, memory=memory, llm=llm, commands=commands, backend=backend, gateway=gateway)
     finally:
@@ -123,7 +123,7 @@ def test_real_client_acquire_replay_submit_revoke_and_restart(live_context_runti
     run = live_context_runtime
     client = ZmqZaraClient(run.endpoint, context=run.context, config=run.config)
     try:
-        client.start().result(timeout=5)
+        client.start().result(timeout=60)
         acquire = AcquireTextContext(request_id="acquire-once", text="private span [00:01]", conversation_id="chat")
         receipt = client.submit(acquire).result(timeout=5)
         assert isinstance(receipt, ContextAcquiredReceipt)

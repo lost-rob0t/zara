@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -138,3 +139,129 @@ def test_create_daemon_client_omits_curve_kwarg_when_unconfigured(monkeypatch):
 
     assert isinstance(client, LegacyStyleClient)
     assert seen == ["ipc:///tmp/zara.sock"]
+
+
+class PairedConfig:
+    def __init__(self, config_dir, daemon=None) -> None:
+        self.config_dir = str(config_dir)
+        self.daemon = daemon or {}
+
+    def get_section(self, name):
+        if name == "daemon":
+            return dict(self.daemon)
+        return {}
+
+
+def _live_gateway_admin(tmp_path, monkeypatch):
+    from zara.security import Capability
+    from zara.security_admin import SecurityAdminServer
+    from zara.security_state import PersistentSecurityState
+    from zara.server import default_control_socket_path
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
+    (tmp_path / "runtime" / "zarathushtra").mkdir(parents=True)
+    state = PersistentSecurityState(tmp_path / "security")
+    state.initialize()
+    admin = SecurityAdminServer(
+        state,
+        capabilities={Capability.SESSION_BASIC},
+        control_socket_path=default_control_socket_path(),
+    )
+    admin.bind_registry(state.load_registry())
+    admin.start()
+    return state, admin
+
+
+def _gateway_device_ids():
+    from zara.security_admin import SecurityAdminClient
+    from zara.server import default_control_socket_path
+
+    devices = SecurityAdminClient(default_control_socket_path()).request("list")
+    return [entry["device_id"] for entry in devices]
+
+
+def test_unpaired_local_client_self_pairs_out_of_band(tmp_path, monkeypatch):
+    from zara.client_enrollment import ClientEnrollmentStore
+    from zara.pairing import derive_device_id
+
+    clear_daemon_env(monkeypatch)
+    monkeypatch.delenv("ZARA_SECURITY_DIR", raising=False)
+    _state, admin = _live_gateway_admin(tmp_path, monkeypatch)
+    config = PairedConfig(
+        tmp_path / "config",
+        daemon={"security_dir": str(tmp_path / "security")},
+    )
+    try:
+        curve = daemon_client.curve_client_config(config)
+
+        assert curve is not None
+        store = ClientEnrollmentStore(Path(config.config_dir) / "client-curve.json")
+        profile = store.ready_profile()
+        assert profile is not None
+        assert curve.public_key == profile.public_key
+        assert curve.secret_key == profile.secret_key
+        assert curve.server_public_key == profile.server_public_key
+        assert _gateway_device_ids() == [derive_device_id(profile.public_key, "desktop")]
+
+        again = daemon_client.curve_client_config(config)
+        assert again is not None
+        assert again.public_key == profile.public_key
+        assert _gateway_device_ids() == [derive_device_id(profile.public_key, "desktop")]
+    finally:
+        admin.close(timeout=1.0)
+
+
+def test_loopback_tcp_daemon_endpoint_self_pairs_out_of_band(tmp_path, monkeypatch):
+    from zara.client_enrollment import ClientEnrollmentStore
+
+    clear_daemon_env(monkeypatch)
+    monkeypatch.delenv("ZARA_SECURITY_DIR", raising=False)
+    _state, admin = _live_gateway_admin(tmp_path, monkeypatch)
+    config = PairedConfig(
+        tmp_path / "config",
+        daemon={
+            "endpoint": "tcp://127.0.0.1:17731",
+            "security_dir": str(tmp_path / "security"),
+        },
+    )
+    try:
+        curve = daemon_client.curve_client_config(config)
+
+        assert curve is not None
+        profile = ClientEnrollmentStore(
+            Path(config.config_dir) / "client-curve.json"
+        ).ready_profile()
+        assert profile is not None
+        assert profile.endpoint == "tcp://127.0.0.1:17731"
+    finally:
+        admin.close(timeout=1.0)
+
+
+def test_remote_daemon_endpoint_keeps_manual_pairing(tmp_path, monkeypatch):
+    clear_daemon_env(monkeypatch)
+    monkeypatch.delenv("ZARA_SECURITY_DIR", raising=False)
+    _state, admin = _live_gateway_admin(tmp_path, monkeypatch)
+    config = PairedConfig(
+        tmp_path / "config",
+        daemon={
+            "endpoint": "tcp://10.0.0.5:7731",
+            "security_dir": str(tmp_path / "security"),
+        },
+    )
+    try:
+        assert daemon_client.curve_client_config(config) is None
+        assert _gateway_device_ids() == []
+    finally:
+        admin.close(timeout=1.0)
+
+
+def test_self_pairing_without_live_owner_socket_stays_manual(tmp_path, monkeypatch):
+    clear_daemon_env(monkeypatch)
+    monkeypatch.delenv("ZARA_SECURITY_DIR", raising=False)
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
+    config = PairedConfig(
+        tmp_path / "config",
+        daemon={"security_dir": str(tmp_path / "security")},
+    )
+
+    assert daemon_client.curve_client_config(config) is None

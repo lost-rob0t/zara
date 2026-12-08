@@ -24,6 +24,7 @@ from zara.desktop.chat_widgets import (
     ChatComposer,
     ComposerActionButton,
     MessageWidget,
+    SteeringQueueBar,
 )
 from zara.desktop.conversation import ConversationService, ConversationUpdate, MessageRole
 from zara.desktop.chat_widgets import ChatComposer, ComposerActionButton, MessageWidget
@@ -252,6 +253,8 @@ class QuickCopilotWindow(QWidget):
         self.action_button.setEnabled(False)
         self.attach_bar = AttachmentBar()
         self.attach_bar.error_reported.connect(self._show_command_error)
+        self.steering_bar = SteeringQueueBar()
+        self.steering_bar.removal_requested.connect(self._remove_steering_entry)
 
         buttons = QVBoxLayout()
         buttons.addWidget(self.action_button)
@@ -279,6 +282,7 @@ class QuickCopilotWindow(QWidget):
         layout.addWidget(self.header_frame)
         layout.addWidget(self.command_error_label)
         layout.addWidget(self.message_scroll, 1)
+        layout.addWidget(self.steering_bar)
         layout.addWidget(self.composer_shell)
 
         self.composer.submit_requested.connect(self.submit_current_text)
@@ -390,6 +394,7 @@ class QuickCopilotWindow(QWidget):
     def _submit_turn_text(self, text: str) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
         if state.active_turn_id or self.conversations.has_pending_request(self.current_conversation_id):
+            self._enqueue_steering(text)
             return
 
         try:
@@ -412,6 +417,44 @@ class QuickCopilotWindow(QWidget):
         self._scroll_to_bottom()
         self.conversation_changed.emit(update)
         self.bridge.submit(command)
+
+    def _enqueue_steering(self, text: str) -> None:
+        """Park one mid-generation message above the prompt for the next turn."""
+        clean_text = text.strip()
+        if not clean_text:
+            return
+        try:
+            self.conversations.enqueue_steering(self.current_conversation_id, clean_text)
+        except ValueError:
+            return
+        self.composer.clear()
+        self.command_error_label.hide()
+        self._refresh_steering_bar()
+
+    def _remove_steering_entry(self, entry_id: str) -> None:
+        self.conversations.remove_steering(self.current_conversation_id, entry_id)
+        self._refresh_steering_bar()
+
+    def _refresh_steering_bar(self) -> None:
+        self.steering_bar.set_entries(
+            self.conversations.steering_entries(self.current_conversation_id)
+        )
+
+    def _flush_steering_when_idle(self) -> None:
+        """Deliver the next queued steering message once no turn is in flight."""
+        if getattr(self, "_steering_flushing", False):
+            return
+        state = self.conversations.get_state(self.current_conversation_id)
+        if state.active_turn_id or self.conversations.has_pending_request(self.current_conversation_id):
+            return
+        entry = self.conversations.pop_steering(self.current_conversation_id)
+        if entry is None:
+            return
+        self._steering_flushing = True
+        try:
+            self._submit_turn_text(entry.text)
+        finally:
+            self._steering_flushing = False
 
     def cancel_active_turn(self) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
@@ -453,7 +496,9 @@ class QuickCopilotWindow(QWidget):
                 if widget is not None:
                     widget.set_message(message)
         self._update_provider_label()
+        self._refresh_steering_bar()
         self._sync_controls()
+        self._flush_steering_when_idle()
 
     def handle_command_completed(self, receipt: object) -> None:
         request_id = getattr(receipt, "request_id", None)

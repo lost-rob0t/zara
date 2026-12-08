@@ -692,9 +692,12 @@ def create_runtime_backend(config=None, *, semantic_first: bool = False) -> Runt
     if backend_name in {"prolog_rlm", "prolog-rlm"}:
         from .prolog_rlm import PrologRLMRuntimeBackend
 
+        principal = PrincipalContext.local_owner()
         return PrologRLMRuntimeBackend(
             str(config.get("agent", "prolog_rlm_endpoint", "http://127.0.0.1:18765/zara-runtime/v1")),
-            principal_id="user:local",
+            principal_id=principal.principal_id,
+            principal=principal,
+            attachment_store=ContextAttachmentStore(principal=principal),
         )
     if backend_name != "langgraph":
         raise ValueError(
