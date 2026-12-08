@@ -286,3 +286,7 @@ task(avesta_p1_gate, 3,
 % Slice 1 gate: 14/14 ledger acceptance tests green at faee3c89.
 done(kb_ledger_core, faee3c8925d98e28aa01fec46964ee5834049ffc,
     'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+
+% Slice 2 gate: 22/22 ledger+facade tests green at d3bbac25.
+done(kb_facade, d3bbac25d17da5b0c078bd22b58d3a52d3e25643,
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py t/test_project_kb_ledger.py').
