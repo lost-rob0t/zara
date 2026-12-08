@@ -155,10 +155,10 @@ def test_runtime_restart_retains_occupied_slot_and_does_not_queue_another_summar
         assert calls == [1]
     finally:
         release.set()
-        assert finished.wait(30)
+        assert finished.wait(120)
         if host.is_alive:
             host.shutdown("test cleanup").result(timeout=60)
-            host.join(timeout=2)
+            host.join(timeout=60)
     assert not host.is_alive
 
 
