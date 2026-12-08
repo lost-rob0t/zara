@@ -258,3 +258,27 @@ done(registry_requires_approval_conversation_scoped, '3b24cbf8',
     'pytest t/test_file_tool_permissions.py t/test_file_access_policy.py t/test_zara1_tool_approvals.py green (28 passed) at the repair tree; full ZARA-021 test-all re-run at the merge-prep head; prolog-verify observations in .prolog/runs/24b7b3124eee4c51b4b69d118983fd04').
 
 milestone_done(android_docs_websearch_2026_11).
+
+% ---- Milestone: avesta_p1_2026_12 (2026-12-08 ..) ----
+% Provenance: RAGE #1549. Avesta phase 1 — the Prolog-native project
+% ledger substrate: kb/project_kb.pl (fact store), modules/project_kb.pl
+% (state machine, selection, conflicts, loading), zara/project_kb.py
+% (facade through PrologEngine with append-only file persistence).
+% Design: rage/1549-avesta-project-kb-design.org
+milestone(avesta_p1_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Prolog ledger core: fact store, state machine, selection, conflict detection, project loading").
+slice(2, "Python facade: verbs, queries, boundary validation, persistence through PrologEngine").
+slice(3, "Documentation and full gates: wiki page, changelog, test-all, flake check, build").
+
+task(kb_ledger_core, 1,
+    'kb/project_kb.pl + modules/project_kb.pl pass all ledger acceptance tests',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+task(kb_facade, 2,
+    'zara/project_kb.py facade passes boundary validation, persistence, and degraded-load tests',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py').
+task(avesta_p1_gate, 3,
+    'wiki/project-ledger.org + CHANGELOG.md landed and the full repository gate is green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
