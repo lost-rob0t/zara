@@ -149,3 +149,53 @@ def test_fast_gates_capture_the_install_log() -> None:
     assert "install-nix.log" in ci.split("Report failure summary")[1], (
         "the failure report must include the install log when present"
     )
+
+
+def _fast_gates_steps() -> list[tuple[str, str]]:
+    doc = yaml.safe_load((WORKFLOW_DIR / "ci.yml").read_text(encoding="utf-8"))
+    job = doc["jobs"]["fast-gates"]
+    return [
+        (str(step.get("name")), str(step.get("run") or ""))
+        for step in job.get("steps") or []
+    ]
+
+
+def test_fast_gates_install_step_creates_the_artifact_dir() -> None:
+    """The tee target must exist before Install Nix runs (run 473).
+
+    Teeing into $ARTIFACT_DIR/install-nix.log failed instantly on a fresh
+    workspace because only the later test step ran `mkdir -p`; with
+    pipefail the job died before the installer ever started.
+    """
+
+    steps = dict(_fast_gates_steps())
+    install_run = steps["Install Nix"]
+    tee_at = install_run.index("tee")
+    assert "mkdir -p \"$ARTIFACT_DIR\"" in install_run[:tee_at], (
+        "Install Nix must create the artifact dir before teeing into it"
+    )
+
+
+def test_fast_gates_preinstall_steps_leave_progress_markers() -> None:
+    """Completed pre-install steps leave markers the report can print.
+
+    With no step-level API on Forgejo v17, markers are the only way a
+    pre-install death names its step: the first missing marker is the
+    failing one (runs 449/451/453 are still unidentified).
+    """
+
+    steps = dict(_fast_gates_steps())
+    for step_name, marker in (
+        ("Verify exact source checkout", "step=exact_source ok"),
+        ("Check whitespace errors", "step=whitespace ok"),
+        ("Install Nix", "step=install_nix ok"),
+    ):
+        assert marker in steps[step_name], (
+            f"{step_name} must append {marker!r} to the steps log"
+        )
+
+    ci = (WORKFLOW_DIR / "ci.yml").read_text(encoding="utf-8")
+    report = ci.split("Report failure summary")[1]
+    assert "steps.log" in report, (
+        "the failure report must include the completed-step markers"
+    )

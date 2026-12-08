@@ -656,3 +656,19 @@ done(ledger_query_truncation, 'eb2e7baf',
 done(nix_installer_checksum, 'fc4796d2',
     'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 and bash -n scripts/install-nix-portable.sh exited 0; live releases.nixos.org nix-2.35.6 install + install.sha256 verified with sha256sum -c (install: OK, exit 0)').
 milestone_done(review_findings_2026_12).
+
+% ---- Milestone: fast-gates artifact-dir regression (2026-12-08 evening) ----
+% Provenance: 3397d672 teed the fast-gates Install Nix step into
+% $ARTIFACT_DIR/install-nix.log, but only the later test step created the
+% directory - tee failed instantly on a fresh workspace and pipefail
+% killed the job before the installer ran (Forgejo run 473; shards green
+% because only the fast-gates job was touched). Diagnostic value of the
+% change is retained: the report correctly said no install log existed.
+milestone(fastgates_artifact_dir_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Create the artifact dir before teeing; pre-install step markers").
+task(fastgates_mkdir_before_tee, 1,
+    'Install Nix creates $ARTIFACT_DIR before tee (run-473 regression); exact-source and whitespace steps append progress markers and the report prints them so a pre-install death names its step on Forgejo v17 (no step API)',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py').
