@@ -618,3 +618,147 @@ def test_daemon_rlm_backend_owns_uploaded_context(sidecar, tmp_path):
     assert backend.principal_id == "user:alice"
     assert backend._attachment_store.principal == principal
     assert backend.revoke_text_context(context_id, conversation_id="conv-daemon") is True
+
+
+def _fake_engine(rows=None):
+    class FakeEngine:
+        def __init__(self):
+            self.queries = []
+
+        def query_all(self, goal, max_solutions=1):
+            self.queries.append((goal, max_solutions))
+            return rows or []
+
+    return FakeEngine()
+
+
+class _FakeMemory:
+    def __init__(self):
+        self.bound = []
+        self.sessions = []
+        self.messages = []
+        self.summarised = []
+        self._counter = 0
+
+    def bind_principal(self, principal):
+        self.bound.append(principal)
+        self.principal = principal
+        self.principal_id = principal.principal_id
+
+    def start_session(self):
+        self._counter += 1
+        session = f"session-{self._counter}"
+        self.sessions.append(session)
+        return session
+
+    def add_message(self, session, role, text):
+        self.messages.append((session, role, text))
+
+    def summarise_session(self, session):
+        self.summarised.append(session)
+
+
+def test_query_prolog_delegates_to_bound_engine(sidecar):
+    from zara.runtime.backend import UnsupportedRuntimeCommand
+
+    async def run():
+        engine = _fake_engine([{"Goal": "ok"}])
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice", prolog_engine=engine)
+        await backend.start()
+        try:
+            solutions = await backend.query_prolog("kb_config:x(Y)", 3)
+        finally:
+            await backend.stop()
+        return engine, solutions
+
+    engine, solutions = asyncio.run(run())
+    assert solutions == ({"Goal": "ok"},)
+    assert engine.queries == [("kb_config:x(Y)", 3)]
+
+
+def test_query_prolog_without_engine_is_typed_refusal(sidecar):
+    from zara.runtime.backend import UnsupportedRuntimeCommand
+
+    backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+    with pytest.raises(UnsupportedRuntimeCommand):
+        asyncio.run(backend.query_prolog("x(Y)", 1))
+
+
+def test_memory_provider_binds_and_persists_non_task_turns(sidecar):
+    async def run():
+        memory = _FakeMemory()
+        from zara.principals import PrincipalContext
+
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice", principal=PrincipalContext(principal_id="user:alice", kind="runtime-backend"))
+        await backend.start()
+        try:
+            await backend.bind_memory_provider(memory)
+            await backend.submit_turn("remember this", turn_id="turn-mem-1")
+            await backend.submit_turn(
+                "task turn", turn_id="turn-mem-2", conversation_history=[],
+                system_context="task",
+            )
+            await backend.stop()
+        except BaseException:
+            await backend.stop()
+            raise
+        return memory
+
+    memory = asyncio.run(run())
+    assert len(memory.bound) == 1
+    assert memory.sessions == ["session-1"]
+    persisted = [(role, text) for _, role, text in memory.messages]
+    assert persisted == [("user", "remember this"), ("assistant", "from prolog")]
+    assert memory.summarised == ["session-1"]
+
+
+def test_memory_provider_principal_mismatch_rejected(sidecar):
+    from zara.principals import PrincipalContext
+
+    backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+    other = PrincipalContext(principal_id="user:other", kind="runtime-backend")
+    memory = _FakeMemory()
+    memory.bind_principal(other)
+    with pytest.raises(ValueError, match="principal"):
+        asyncio.run(backend.bind_memory_provider(memory))
+
+
+def test_customization_diagnostics_reports_prolog_backend(sidecar):
+    backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+    diagnostics = backend.customization_diagnostics()
+    assert diagnostics.hooks_enabled is False
+    assert diagnostics.configured_backend == "prolog_rlm"
+    assert diagnostics.backend_known is True
+    assert diagnostics.override_conflict is False
+    assert any(item.name == "prolog_rlm" for item in diagnostics.backends)
+
+
+def test_daemon_factory_passes_prolog_engine(sidecar, tmp_path):
+    from zara.config import ZaraConfig
+    from zara.principals import PrincipalContext
+    from zara.runtime.bridge import RuntimeEventBus
+    from zara.server_core import RuntimeSupervisor
+
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        '[agent]\nbackend = "prolog_rlm"\n'
+        f'prolog_rlm_endpoint = "{sidecar}"\n'
+    )
+
+    class Prolog:
+        def get_wake_words(self):
+            return []
+
+        def query_all(self, query, *args, **kwargs):
+            if query == "wake_words:enabled(Word)":
+                return []
+            return [{"Result": "ok"}]
+
+        def query_once(self, query):
+            return None
+
+    supervisor = RuntimeSupervisor(config=ZaraConfig(str(config_file)), prolog_factory=lambda _: Prolog())
+    host = supervisor._build_default_host(PrincipalContext("user:alice"), RuntimeEventBus())
+    backend = host._backend_factory()
+    solutions = asyncio.run(backend.query_prolog("kb_config:file_repository(A, P)", 5))
+    assert solutions == ({"Result": "ok"},)

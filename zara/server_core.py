@@ -225,6 +225,7 @@ class RuntimeSupervisor:
                     principal_id=principal.principal_id,
                     principal=principal,
                     attachment_store=ContextAttachmentStore(principal=principal),
+                    prolog_engine=prolog_engine,
                     read_tooling=read_tooling,
                     host_token=os.environ.get("ZARA_RUNTIME_HOST_TOKEN") if read_tooling or effect_journal else None,
                     effect_journal=effect_journal,
