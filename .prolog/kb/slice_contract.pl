@@ -182,6 +182,49 @@ done(voice_renderer_registry, 'a9691663', 'VoiceRendererRegistryTest green: orb 
 done(prolog_renderer_config, 'a9691663', 'VoiceRendererConfigTest green: compound/atom parsing, unknown atoms fall back to orb, effective/2 query contract; VoiceSurface renders via registry (prolog-verify observed)').
 done(vrm_seam_documented, 'a9691663', 'VoiceRendererSeamTest green: registry-driven render wiring, config selection, VRM seam documented in wiki/android-voice-renderer-seam.org without fake code (prolog-verify observed)').
 
+% --- Milestone: prolog runtime skills (ZARA-SKILL/1) ---------------------------
+% Prolog-native skills for the zara runtimes with a thin Python LangChain
+% wrapper: single protocol tool pair (skill_list, skill_run), three authoring
+% formats (native .pl, markdown SKILL.md, org mode with tangled prolog src
+% blocks as the default zara format), project .zara/skills + XDG global roots.
+% One step of many toward prolog-rlm: skills register via multifile facts the
+% same way rlm_tool_loader:tool_pack/2 does, so skill files move to the
+% ZARA-RUNTIME/1 sidecar unchanged in a later step.
+milestone(prolog_skills_2026_12, [slice(1), slice(2), slice(3)]).
+
+slice(1, "ZARA-SKILL/1 prolog contract + native skill discovery, consult and invoke").
+
+task(skill_contract_codec, 1,
+    'modules/skill_registry.pl portable ZARA-SKILL/1 codec (multifile skill/2 + skill_run/3 registration, closed descriptor validation, flat catalog/arg row projections, skill_invoke/3 with the closed error vocabulary) pinned by t/skill_registry.pl plunit and scripts/test-prolog-skills.sh',
+    'swipl -q -g run_tests -t halt t/skill_registry.pl').
+task(native_skill_loader, 1,
+    'zara/prolog_skills.py resolves expert-pattern roots (project .zara/skills > extras > XDG global), discovers native skill.pl/<name>.pl, consults through PrologEngine with load-error failures, projects the flat catalog rows, and reloads by retracting dynamic multifile state',
+    'nix develop -c python -m pytest -q t/test_prolog_skills.py').
+task(skill_invoke_protocol, 1,
+    'Python skill invocation marshals json args into the dict term with exact type mapping, enforces result size bounds, maps the closed prolog error codes to typed errors, and skill_run results round-trip',
+    'nix develop -c python -m pytest -q t/test_prolog_skills.py t/test_skill_invoke.py').
+
+slice(2, "LangChain protocol projection and runtime wiring").
+
+task(skill_protocol_tools, 2,
+    'zara/agent/tools/skill_tools.py builds skill_list and skill_run StructuredTools over the PrologSkillRegistry with the expert-tool error-string convention and no skill logic in Python',
+    'nix develop -c python -m pytest -q t/test_skill_tools.py').
+task(skill_registry_wiring, 2,
+    'ToolRegistry.load_builtin_tools wires the registry behind [skills] enabled + prolog_enabled (default on) with prolog_search_paths validation; scripts/test-prolog-skills.sh registered as a deterministic phase',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py t/test_skill_tools.py').
+
+slice(3, "Markdown + org authoring formats, bundled example, docs").
+
+task(markdown_skill_format, 3,
+    'SKILL.md runtime skills: prolog fences module-wrapped and consulted, sibling skill.pl honored, fences+pl ambiguous -> error, implementation-free markdown ignored by the runtime registry',
+    'nix develop -c python -m pytest -q t/test_skill_formats.py').
+task(org_skill_format, 3,
+    'Org skill format (default zara format): TITLE/DESCRIPTION/SIDE_EFFECT keywords plus #+begin_src prolog tangling honoring :tangle with the skill.pl-beside-source default and tangled-artifact-wins precedence',
+    'nix develop -c python -m pytest -q t/test_skill_formats.py').
+task(example_and_docs, 3,
+    'Bundled example org skill under skills/runtime/, wiki/prolog-skills.org documenting all formats + roots + prolog-rlm seam, CHANGELOG Unreleased entry, durable KB promotion',
+    'nix develop -c bash scripts/test-prolog-skills.sh').
+
 % Query surface ----------------------------------------------------------------
 
 active_milestone(M) :-
