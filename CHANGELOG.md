@@ -15,6 +15,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- Zara no longer crashes when the configured system prompt is an inline document instead of a file path: prompt resolution probed the config value as a filesystem name and could die with "File name too long" on startup paths; oversized or unreadable candidate names now fall back to using the value as the literal prompt.
 - Android voice mode no longer crashes on entry: the shared UI library now runs the same Compose compiler as the app, so the voice orb's generated signature matches what the app compiled against instead of dying with NoSuchMethodError the moment the voice surface composes.
 - The Android chat mic no longer disables itself after one use: dictation ending on its own (final result, no-speech timeout, or recognizer error) now reaches the composer through a controller callback, so the button re-arms for the next press instead of staying stuck on "Stop dictation".
 - The Android chat composer stays put when the keyboard opens: the main activity now resizes for the IME instead of panning the whole window, so the prompt remains docked above the keyboard rather than drifting to mid-screen.

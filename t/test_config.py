@@ -402,3 +402,34 @@ def test_set_value_rejects_invalid_provider_and_leaves_file_untouched(tmp_path):
 
     assert config_path.read_text() == original
     assert config.get("tts", "provider") == "llamacpp"
+
+
+def test_inline_json_system_prompt_returns_literal(tmp_path):
+    config_path = tmp_path / "config.toml"
+    evidence = ",".join('"mem-%08d"' % index for index in range(40))
+    blob = (
+        '{"name":"Mara","presentation":"feminine adult",'
+        '"voice":"affectionate, confident","principles":["adult-to-adult"]}\n'
+        '{"organicRelationshipState":{"affinityScore":0.5,'
+        '"evidence":[%s]}}' % evidence
+    )
+    assert len(blob) > 255
+    config_path.write_text(
+        '[agent]\nsystem_prompt = """%s"""\n' % blob, encoding="utf-8"
+    )
+    config = ZaraConfig(str(config_path))
+
+    assert config.get_agent_system_prompt() == blob
+
+
+def test_relative_system_prompt_file_still_resolves(tmp_path):
+    config_path = tmp_path / "config.toml"
+    prompt_file = tmp_path / "zara" / "prompt.md"
+    prompt_file.parent.mkdir()
+    prompt_file.write_text("You are Zara.", encoding="utf-8")
+    config_path.write_text(
+        '[agent]\nsystem_prompt = "zara/prompt.md"\n', encoding="utf-8"
+    )
+    config = ZaraConfig(str(config_path))
+
+    assert config.get_agent_system_prompt() == "You are Zara."
