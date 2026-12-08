@@ -58,15 +58,30 @@ fi
 
 curl_retries=5
 nix_version=2.35.6
-while ! curl -sS --fail -L "https://releases.nixos.org/nix/nix-${nix_version}/install" \
-  --output "$workdir/install"; do
-  sleep 1
-  curl_retries=$((curl_retries - 1))
-  if [[ $curl_retries -le 0 ]]; then
-    echo "nix installer download failed after retries" >&2
-    exit 1
-  fi
-done
+base_url="https://releases.nixos.org/nix/nix-${nix_version}"
+
+fetch_with_retries() {
+  local url="$1" output="$2" retries=$curl_retries
+  while ! curl -sS --fail -L "$url" --output "$output"; do
+    sleep 1
+    retries=$((retries - 1))
+    if [[ $retries -le 0 ]]; then
+      echo "download failed after retries: $url" >&2
+      exit 1
+    fi
+  done
+}
+
+fetch_with_retries "${base_url}/install" "$workdir/install"
+fetch_with_retries "${base_url}/install.sha256" "$workdir/install.sha256"
+
+# releases.nixos.org publishes a bare digest; rebuild the standard
+# checksum line and verify before the first execution.
+expected_digest="$(cut -d' ' -f1 < "$workdir/install.sha256")"
+if ! (cd "$workdir" && printf '%s  install\n' "$expected_digest" | sha256sum -c -); then
+  echo "nix installer checksum verification failed for ${nix_version}" >&2
+  exit 1
+fi
 
 sh "$workdir/install" "${installer_options[@]}"
 

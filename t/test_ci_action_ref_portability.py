@@ -79,3 +79,28 @@ def test_nix_jobs_install_nix_without_an_action() -> None:
             f"{workflow_name}:{job_name} invokes the nix CLI without the "
             "portable install step"
         )
+
+
+def test_nix_installer_is_checksum_verified_before_execution() -> None:
+    """The pinned installer is verified, never run blind (review r4847554742).
+
+    The script downloads the Nix installer and executes it with root
+    privileges in every CI job; it must also download the published
+    ``install.sha256`` for the pinned version and verify the installer
+    with ``sha256sum -c`` before the first execution.
+    """
+
+    script = (ROOT / "scripts" / "install-nix-portable.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "install.sha256" in script, (
+        "install-nix-portable.sh must download the published install.sha256"
+    )
+    assert "sha256sum -c" in script, (
+        "install-nix-portable.sh must verify the installer with sha256sum -c"
+    )
+    verify_at = script.index("sha256sum -c")
+    execute_at = script.rindex('sh "$workdir/install"')
+    assert verify_at < execute_at, (
+        "checksum verification must run before the installer executes"
+    )
