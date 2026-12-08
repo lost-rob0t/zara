@@ -258,3 +258,36 @@ done(registry_requires_approval_conversation_scoped, '3b24cbf8',
     'pytest t/test_file_tool_permissions.py t/test_file_access_policy.py t/test_zara1_tool_approvals.py green (28 passed) at the repair tree; full ZARA-021 test-all re-run at the merge-prep head; prolog-verify observations in .prolog/runs/24b7b3124eee4c51b4b69d118983fd04').
 
 milestone_done(android_docs_websearch_2026_11).
+
+% ---- Milestone: Forgejo #400 / ZARA-028 phrase-sized streaming TTS (2026-12-08) ----
+% Provenance: rage/400-zara-028-phrase-tts.org iteration 1 (research/design/
+% adversarial review/decision gate) at RAGE start commit ad181fcb.
+% Residual contract after #132/#244 landed the phrase-cutting foundation:
+% bounded backlog, pipelined ordered synthesis, session reuse, speaker
+% bounds/underrun accounting, deterministic first-phrase-to-first-audio gate.
+milestone(zara028_phrase_tts_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Bridge: bounded phrase backlog, pipelined ordered synthesis, Qwen session reuse").
+slice(2, "Speaker: bounded chunk queue, underrun accounting, bounded prebuffer knob").
+slice(3, "First-phrase-to-first-audio metrics plus deterministic p95 gate wired into test-streaming-tts.sh").
+
+task(phrase_backlog_bounded, 1,
+    'bridge per-turn phrase queue bounded by [tts].phrase_backlog (default 32) with merge-on-full preserving order and content',
+    'nix develop -c pytest -q t/test_daemon_tts_output.py').
+task(pipelined_ordered_synthesis, 1,
+    '[tts].pipeline_depth (default 2) workers overlap synthesis while publish stays strictly in phrase order; provider failure skips without deadlock; cancellation stops all workers',
+    'nix develop -c pytest -q t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py').
+task(qwen_stream_client_reuse, 1,
+    'TTSEngine reuses one Qwen3TTSClient across streaming phrases and close() closes every cached client',
+    'nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_qwen_openai_client.py').
+task(speaker_bounded_queue, 2,
+    'PcmStreamSpeaker chunk queue bounded (default 256 blocks) with counted drop-newest, underruns counter for active turns, and bounded prebuffer knob',
+    'nix develop -c pytest -q t/test_wake_speaker.py').
+task(tts_phrase_latency_gate, 3,
+    'bridge records first-phrase-to-first-audio durations (durations only, no transcript) and scripts/benchmark-tts-phrase.py enforces p95 <= 500ms in scripts/test-streaming-tts.sh',
+    'nix develop -c bash scripts/test-streaming-tts.sh').
+task(phrase_tts_full_gate, 3,
+    'full battery green at the candidate head with the coverage ratchet satisfied for changed reachable Python',
+    'nix develop -c bash scripts/test-all.sh').

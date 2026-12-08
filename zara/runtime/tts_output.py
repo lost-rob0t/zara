@@ -5,8 +5,13 @@ output into phrase-sized synthesis units, decodes provider audio to raw
 s16le mono PCM at the negotiated output rate, and publishes
 ``AudioOutputStarted/Chunk/Finished`` runtime events for the gateway to
 carry to voice-capable clients. Clients own playback; the daemon owns
-synthesis (issue #132 design). Phrase-level streaming upgrades, jitter
-buffering, and provider pipeline hardening remain issue #29's scope.
+synthesis (issue #132 design).
+
+ZARA-028 (Forgejo #400) pipeline contracts: bounded per-phrase backlog
+with merge-on-full, pipelined synthesis ([tts].pipeline_depth) with
+strictly ordered publication, first-phrase-to-first-audio durations in
+``first_audio_samples``, and the deterministic p95 gate in
+``scripts/benchmark-tts-phrase.py`` wired into ``scripts/test-streaming-tts.sh``.
 """
 
 from __future__ import annotations
@@ -16,8 +21,10 @@ import io
 import logging
 import re
 import threading
+import time
 import wave
 from dataclasses import dataclass, field
+from collections import deque
 from typing import Callable, Optional
 
 from zara.runtime import events
@@ -26,6 +33,7 @@ logger = logging.getLogger(__name__)
 
 _PHRASE_END = re.compile(r"([^.\n!?…]*[.\n!?…]+)\s+")
 _SENTINEL = object()
+_END = object()
 
 
 @dataclass
@@ -36,10 +44,16 @@ class _TurnAudio:
     buffer: str = ""
     queue: asyncio.Queue = field(default_factory=asyncio.Queue)
     task: Optional[asyncio.Task] = None
+    workers: set = field(default_factory=set)
+    chunk_queues: dict = field(default_factory=dict)
+    next_sequence: int = 0
+    input_closed: bool = False
+    last_sequence: int = -1
     cancelled: bool = False
     started: bool = False
-    synthesizing: bool = False
+    inflight: int = 0
     engine_failed: bool = False
+    first_phrase_at: Optional[float] = None
 
 
 class TtsOutputBridge:
@@ -53,6 +67,8 @@ class TtsOutputBridge:
         engine_factory: Callable[[], object],
         sample_rate: int = 24000,
         poll_interval: float = 0.05,
+        phrase_backlog: int = 32,
+        pipeline_depth: int = 2,
     ) -> None:
         self._subscription = subscription
         self._publish = publish
@@ -60,6 +76,9 @@ class TtsOutputBridge:
         self._engine: Optional[object] = None
         self._sample_rate = int(sample_rate)
         self._poll_interval = poll_interval
+        self._phrase_backlog = max(1, int(phrase_backlog))
+        self._pipeline_depth = max(1, int(pipeline_depth))
+        self.first_audio_samples: deque[float] = deque(maxlen=512)
         self._turns: dict[str, _TurnAudio] = {}
         self._tasks: set[asyncio.Task] = set()
         self._stop_event = threading.Event()
@@ -153,14 +172,7 @@ class TtsOutputBridge:
                     state
                     for state in list(self._turns.values())
                     if not state.cancelled
-                    and (
-                        not state.queue.empty()
-                        or (
-                            state.task is not None
-                            and not state.task.done()
-                            and state.synthesizing
-                        )
-                    )
+                    and (not state.queue.empty() or state.inflight > 0)
                 ]
                 if not busy:
                     return
@@ -178,14 +190,14 @@ class TtsOutputBridge:
             state = self._state_for(event)
             state.buffer += event.text
             for phrase in self._cut_phrases(state):
-                await state.queue.put(phrase)
+                self._enqueue_phrase(state, phrase)
             self._ensure_task(state)
         elif type(event) is events.AssistantComplete:
             state = self._state_for(event)
             remainder = state.buffer.strip()
             state.buffer = ""
             if remainder:
-                await state.queue.put(remainder)
+                self._enqueue_phrase(state, remainder)
             await state.queue.put(_SENTINEL)
             self._ensure_task(state)
         elif type(event) is events.TurnCancelled:
@@ -204,6 +216,7 @@ class TtsOutputBridge:
                 turn_id=event.turn_id,
                 conversation_id=event.conversation_id,
                 stream_id=f"tts-{event.turn_id}",
+                queue=asyncio.Queue(maxsize=self._phrase_backlog),
             )
             self._turns[event.turn_id] = state
         return state
@@ -228,33 +241,121 @@ class TtsOutputBridge:
                 phrases.append(phrase)
         return phrases
 
+    def _enqueue_phrase(self, state: _TurnAudio, phrase: str) -> None:
+        if state.first_phrase_at is None:
+            state.first_phrase_at = time.monotonic()
+        while True:
+            try:
+                state.queue.put_nowait(phrase)
+                return
+            except asyncio.QueueFull:
+                pass
+            try:
+                tail = state.queue.get_nowait()
+            except asyncio.QueueEmpty:
+                continue
+            phrase = f"{tail} {phrase}"
+
     async def _synthesize_turn(self, state: _TurnAudio) -> None:
+        workers = []
+        try:
+            for _ in range(self._pipeline_depth):
+                worker = asyncio.create_task(self._synthesis_worker(state))
+                workers.append(worker)
+                state.workers.add(worker)
+            completed = await self._publish_in_order(state)
+            if completed:
+                self._publish(
+                    events.AudioOutputFinished(
+                        turn_id=state.turn_id,
+                        conversation_id=state.conversation_id,
+                        stream_id=state.stream_id,
+                    )
+                )
+        except asyncio.CancelledError:
+            raise
+        finally:
+            for worker in workers:
+                worker.cancel()
+            await asyncio.gather(*workers, return_exceptions=True)
+            state.workers.clear()
+            state.chunk_queues.clear()
+            if self._turns.get(state.turn_id) is state:
+                self._turns.pop(state.turn_id, None)
+
+    async def _synthesis_worker(self, state: _TurnAudio) -> None:
         try:
             while True:
                 phrase = await state.queue.get()
                 if phrase is _SENTINEL:
-                    break
+                    if not state.input_closed:
+                        state.input_closed = True
+                        state.last_sequence = state.next_sequence - 1
+                        for _ in range(self._pipeline_depth - 1):
+                            state.queue.put_nowait(_SENTINEL)
+                    return
                 if state.cancelled:
                     return
-                state.synthesizing = True
-                try:
-                    await self._synthesize_phrase(state, phrase)
-                finally:
-                    state.synthesizing = False
+                await self._synthesize_one(state, phrase)
+        except asyncio.CancelledError:
+            raise
+
+    async def _synthesize_one(self, state: _TurnAudio, phrase: str) -> None:
+        sequence = state.next_sequence
+        state.next_sequence += 1
+        chunks: asyncio.Queue = asyncio.Queue()
+        state.chunk_queues[sequence] = chunks
+        state.inflight += 1
+        try:
+            await self._synthesize_phrase(state, phrase, chunks)
+        finally:
+            state.inflight -= 1
+
+    async def _publish_in_order(self, state: _TurnAudio) -> bool:
+        sequence = 0
+        while True:
+            if state.cancelled:
+                return False
+            if state.input_closed and sequence > state.last_sequence:
+                return True
+            chunks = state.chunk_queues.get(sequence)
+            if chunks is None:
+                await asyncio.sleep(0.001)
+                continue
+            item = await chunks.get()
+            if item is _END:
+                state.chunk_queues.pop(sequence, None)
+                sequence += 1
+                continue
+            if state.cancelled:
+                return False
+            if not state.started:
+                state.started = True
+                if state.first_phrase_at is not None:
+                    self.first_audio_samples.append(
+                        time.monotonic() - state.first_phrase_at
+                    )
+                self._publish(
+                    events.AudioOutputStarted(
+                        turn_id=state.turn_id,
+                        conversation_id=state.conversation_id,
+                        stream_id=state.stream_id,
+                        sample_rate=self._sample_rate,
+                        channels=1,
+                    )
+                )
             self._publish(
-                events.AudioOutputFinished(
+                events.AudioOutputChunk(
                     turn_id=state.turn_id,
                     conversation_id=state.conversation_id,
                     stream_id=state.stream_id,
+                    pcm=item,
                 )
             )
-        except asyncio.CancelledError:
-            raise
-        finally:
-            if self._turns.get(state.turn_id) is state:
-                self._turns.pop(state.turn_id, None)
 
-    async def _synthesize_phrase(self, state: _TurnAudio, phrase: str) -> None:
+    async def _synthesize_phrase(
+        self, state: _TurnAudio, phrase: str, chunks: asyncio.Queue
+    ) -> None:
         engine = self._get_engine(state)
         if engine is None:
             return
@@ -276,31 +377,15 @@ class TtsOutputBridge:
                 )
                 if not pcm or state.cancelled:
                     continue
-                if not state.started:
-                    state.started = True
-                    self._publish(
-                        events.AudioOutputStarted(
-                            turn_id=state.turn_id,
-                            conversation_id=state.conversation_id,
-                            stream_id=state.stream_id,
-                            sample_rate=self._sample_rate,
-                            channels=1,
-                        )
-                    )
-                self._publish(
-                    events.AudioOutputChunk(
-                        turn_id=state.turn_id,
-                        conversation_id=state.conversation_id,
-                        stream_id=state.stream_id,
-                        pcm=pcm,
-                    )
-                )
+                chunks.put_nowait(pcm)
         except asyncio.CancelledError:
             raise
         except Exception as error:
             logger.warning(
                 "TTS synthesis failed for turn %s: %s", state.turn_id, error
             )
+        finally:
+            chunks.put_nowait(_END)
 
     async def _cancel_turn_state(self, state: _TurnAudio) -> None:
         state.cancelled = True
@@ -311,6 +396,11 @@ class TtsOutputBridge:
             except asyncio.CancelledError:
                 pass
             self._tasks.discard(state.task)
+        for worker in list(state.workers):
+            worker.cancel()
+        if state.workers:
+            await asyncio.gather(*state.workers, return_exceptions=True)
+            state.workers.clear()
 
     def _decode_to_pcm(self, audio: bytes, audio_format: str) -> bytes:
         audio_format = (audio_format or "").lower()
