@@ -5,6 +5,7 @@ Uses LangChain tools directly. The old custom registry is deprecated.
 """
 
 import logging
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Dict, List, Optional, Any, TYPE_CHECKING
@@ -289,8 +290,13 @@ class ToolRegistry:
 
             try:
                 roots = resolve_skill_roots(repo_root, search_paths)
-                bundled = repo_root / "skills" / "runtime"
-                if bundled.is_dir():
+                bundled_candidates = [
+                    repo_root / "skills" / "runtime",
+                    Path(sys.prefix) / "share/zarathushtra/skills/runtime",
+                ]
+                for bundled in bundled_candidates:
+                    if not bundled.is_dir():
+                        continue
                     resolved = bundled.resolve()
                     if resolved not in roots:
                         roots.append(resolved)
