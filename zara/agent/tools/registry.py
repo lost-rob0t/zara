@@ -67,6 +67,35 @@ def ensure_roots_within_repository(file_tool_config: Dict[str, Any], repo_root: 
         if not root.resolve().is_relative_to(repo_root.resolve()):
             raise ValueError("file tool root must remain within the selected repository")
 
+def drop_untrusted_project_skill_roots(roots: List[Path], repo_root: Path) -> List[Path]:
+    """Keep only skill roots outside the repository (review r4847644968).
+
+    Consulting a repo skill executes its Prolog directives, so repo
+    content (<repo>/.zara/skills and <repo>/skills/runtime) is skipped
+    until skills.trust_project_skills is true. Operator-owned roots —
+    the XDG global directory, the installed prefix, and configured
+    prolog_search_paths — live outside the repository and survive.
+    """
+
+    repo_resolved = repo_root.resolve()
+    trusted = []
+    skipped = []
+    for root in roots:
+        try:
+            inside_repo = root.resolve().is_relative_to(repo_resolved)
+        except OSError:
+            inside_repo = False
+        if inside_repo:
+            skipped.append(root)
+        else:
+            trusted.append(root)
+    if skipped:
+        logger.warning(
+            "Project skill roots skipped (skills.trust_project_skills=false): %s",
+            [str(root) for root in skipped],
+        )
+    return trusted
+
 class ToolRegistry:
     """Central registry for all agent tools."""
 
@@ -277,6 +306,9 @@ class ToolRegistry:
         prolog_skills_enabled = skills_config.get("prolog_enabled", True)
         if not isinstance(prolog_skills_enabled, bool):
             raise ValueError("skills.prolog_enabled must be boolean")
+        trust_project_skills = skills_config.get("trust_project_skills", False)
+        if not isinstance(trust_project_skills, bool):
+            raise ValueError("skills.trust_project_skills must be boolean")
         if self.prolog_engine is not None and skills_enabled and prolog_skills_enabled:
             search_paths = skills_config.get("prolog_search_paths", [])
             if not isinstance(search_paths, list) or any(
@@ -300,6 +332,8 @@ class ToolRegistry:
                     resolved = bundled.resolve()
                     if resolved not in roots:
                         roots.append(resolved)
+                if not trust_project_skills:
+                    roots = drop_untrusted_project_skill_roots(roots, repo_root)
                 skill_registry = PrologSkillRegistry(
                     self.prolog_engine,
                     roots,

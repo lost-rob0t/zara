@@ -137,6 +137,72 @@ def test_invalid_prolog_enabled_fail_closed(tmp_path, monkeypatch):
         registry.load_builtin_tools()
 
 
+def test_untrusted_repo_skill_roots_are_dropped_by_path(tmp_path):
+    """Only roots inside the repository are untrusted (review r4847644968).
+
+    Pure path selection: repo-content roots go, operator-owned roots
+    (XDG global, installed prefix, configured search paths) survive. No
+    directories are created - the gate works on the paths the wiring
+    resolves.
+    """
+
+    from zara.agent.tools.registry import drop_untrusted_project_skill_roots
+
+    repo = tmp_path / "repository"
+    project_root = repo / ".zara" / "skills"
+    bundled_root = repo / "skills" / "runtime"
+    xdg_root = tmp_path / "xdg" / "zarathushtra" / "skills"
+    prefix_root = tmp_path / "prefix" / "share" / "zarathushtra" / "skills"
+    assert drop_untrusted_project_skill_roots(
+        [project_root, bundled_root, xdg_root, prefix_root], repo
+    ) == [xdg_root, prefix_root]
+
+
+def test_untrusted_bundled_runtime_skills_do_not_load(tmp_path, monkeypatch):
+    """The repo-bundled runtime skills are repo content, so with the
+    default config the real repository's skills/runtime never consults:
+    no directives from repo content execute and nothing from it is
+    listed."""
+
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(DEFAULT_CONFIG_TOML)
+    config = ZaraConfig(str(config_path))
+
+    registry = make_registry(tmp_path, monkeypatch, config)
+    registry.load_builtin_tools()
+
+    result = registry.invoke_composed_tool(
+        "skill_list", {"offset": 0, "limit": 100}
+    )
+    assert "word_count" not in result
+
+
+def test_trusted_bundled_runtime_skills_load(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(DEFAULT_CONFIG_TOML)
+    config = ZaraConfig(str(config_path))
+    config._config["skills"]["trust_project_skills"] = True
+
+    registry = make_registry(tmp_path, monkeypatch, config)
+    registry.load_builtin_tools()
+
+    result = registry.invoke_composed_tool(
+        "skill_list", {"offset": 0, "limit": 100}
+    )
+    assert "word_count" in result
+
+
+def test_invalid_trust_project_skills_fail_closed(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(DEFAULT_CONFIG_TOML)
+    config = ZaraConfig(str(config_path))
+    config._config["skills"]["trust_project_skills"] = "yes"
+
+    registry = make_registry(tmp_path, monkeypatch, config)
+    with pytest.raises(ValueError, match="trust_project_skills"):
+        registry.load_builtin_tools()
+
+
 def test_skill_tools_are_absent_without_an_engine(tmp_path, monkeypatch):
     config_path = tmp_path / "config.toml"
     config_path.write_text(DEFAULT_CONFIG_TOML)
