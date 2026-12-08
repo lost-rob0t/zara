@@ -71,3 +71,21 @@
 - done(kb_facade, d3bbac25, focused facade+ledger gate) appended.
 - Slice 3 :: =wiki/project-ledger.org= + CHANGELOG =Added= entry landed
   at =cff5be8a=.
+
+** Evaluate (stage 1)
+
+- Full repository gate :: =nix develop -c bash scripts/test-all.sh= run
+  at head =ca2ed143=. Result: 4025 passed, 1 failed — the single failure
+  is =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=,
+  which is the deliberately-open milestone =avesta_p1_2026_12= (slice 3
+  task =avesta_p1_gate= still lacks =done/3=). This is the
+  MACHINE-SPIRIT/2 enforcement working, documented in the design. The
+  suite fail-fasts at the pytest phase; remaining phases
+  (security scripts, latency, packaging) are covered by the final
+  exact-head run after the ledger close.
+- User-directed addition (in-flight) :: during the gate run the user
+  directed dogfooding the ledger as this repository's OpenCode devel
+  loop now ("use this ourselves in opencode for now"). Two subagents
+  seed =.prolog/ledger.pl= (phase-two backlog as ledger events) and
+  draft =skills/project-ledger/SKILL.md= (the agent procedure). These
+  land on this branch ahead of the final exact-head gate.
