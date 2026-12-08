@@ -6,6 +6,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Changed
 
+- Voice responses now start speaking sooner and stay continuous: the daemon cuts streamed replies into phrases and synthesizes the next phrase while the current one is still playing (instead of waiting for each phrase to finish), so long spoken answers no longer have dead air between sentences. Playback memory is now bounded — a pathologically stalled audio sink drops tail audio instead of growing without limit — and the wake listener's playback counts underruns for the voice soak gate.
 - CI now tiers its testing instead of running the whole battery four to five times per change. Every push runs a fast tier (deterministic phases, the pytest suite sharded six ways across parallel jobs, and the daemon-lifecycle security scripts) that reports in roughly half an hour; the heavy battery (hash-seed matrices, sandboxed suite re-run, packaged builds, microphone stacks, emulator device acceptance, formal gates) moved to a scheduled nightly workflow with the same failure reporting as the push tier; and releases keep gating on the full battery via the unchanged single `scripts/test-all.sh` command. See `wiki/ci-test-tiering.org`.
 
 ### Fixed

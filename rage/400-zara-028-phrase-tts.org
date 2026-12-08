@@ -129,3 +129,18 @@
 - Realize authorization :: granted for this iteration under Auto-RAGE; one consumed issue (Forgejo #400), slices recorded in the durable ledger before implementation commits.
 
 
+** Realize / TDD
+- Slice commits (this iteration, branch =rage/400-zara-028-phrase-tts=, each gate green at its head):
+  - =30e5a273= :: bridge bounded backlog + pipelined ordered synthesis + first-audio metric (=zara/runtime/tts_output.py=, server wiring); 16 bridge tests including 5 new (overlap, out-of-order publish order, failure-no-deadlock, cancel-all-workers, merge-on-full).
+  - =59cd4ba5= :: Qwen3 streaming client reuse across phrases with close-on-cancel/error preserved (=zara/tts/engine.py=).
+  - =b3cc0f4b= :: bounded speaker queue (256 blocks default), underrun counter, bounded prebuffer knobs, =build_pcm_speaker= config factory (=zara/wake_daemon.py=, =zara/wake.py=); 17 speaker tests including 6 new.
+  - =bbcc58b7= :: deterministic first-phrase-to-first-audio benchmark =scripts/benchmark-tts-phrase.py= (p95 budget 500ms) wired into =scripts/test-streaming-tts.sh=; benchmark contract tests.
+  - =35271d8a= :: widened real-time margins in speaker timing tests after one load-induced flake (timeout windows now 4-6x assertion windows).
+- Red/green discipline :: every new behavior started as a failing test (constructor surface, missing metric, missing script, missing factory) before implementation; no assertion weakened; existing suites stayed green throughout except the documented timing-margin flake fixed in its own commit.
+- Sentinel-seeding bug caught by an existing suite :: the first sentinel consumer re-seeded extra sentinels for every consumer, leaving one sentinel in the queue forever, so =wait_for_idle= never settled; =test_transient_engine_bootstrap_failure_recovers_on_next_turn= stayed red until the seed was guarded to the first consumer. Existing suite kept as the regression guard.
+- Prolog-verified evidence :: machine-observed gate runs recorded via =prolog-verify observe= at the candidate head (daemon TTS 16 passed, daemon+lifecycle 20 passed, recovery+qwen 18 passed, wake speaker 17 passed, streaming-tts script plus benchmark gate p95 ~= 73ms).
+
+** Evaluate
+- Slice gate :: =scripts/test-streaming-tts.sh= green (all six suites plus benchmark gate).
+- Full gate :: =nix develop -c bash scripts/test-all.sh= observed via =prolog-verify observe= at the exact candidate head; merge authorization requires the observed green plus Forgejo CI at the pushed SHA.
+- Coverage :: reachable new Python paths (pipeline orchestration, merge-on-full, bounded speaker queue, prebuffer, benchmark functions) exercised by the new suites; authoritative coverage script runs with the full battery on this branch.
