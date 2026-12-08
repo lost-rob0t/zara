@@ -352,3 +352,57 @@ done(zara_backend_context_ids, '281f6aae',
     'pytest t/test_prolog_rlm_backend.py t/test_runtime_backend_selection.py green 27/27 at Zara head 281f6aae (machine-observed exit 0, run journal); daemon path covered by test_daemon_rlm_backend_owns_uploaded_context; deliverable commits dde0b2b2 (backend+store documents view) and 281f6aae (daemon wiring)').
 
 milestone_done(prolog_rlm_context_2026_12).
+
+% --- Milestone: prolog-rlm backend feature parity (2026-12) ------------------
+% Match the PrologRLMRuntimeBackend to Zara's current feature set so
+% backend = "prolog_rlm" users keep the capabilities the LangGraph backend
+% provides. Parity matrix at start (LangGraph vs PrologRLM):
+%   query_prolog            MISSING (RunPrologQuery command + plugin consumers)
+%   bind_memory_provider    MISSING (plugin memory providers never bind)
+%   memory turn persistence MISSING (LangGraph persists non-task turns)
+%   customization_diagnostics MISSING (host diagnostics command fails)
+%   file_access_policy      MISSING (desktop per-chat file selector hidden)
+%   streaming deltas        MISSING (sidecar supports_streaming:false)
+%   composed tools / advice typed refusals (deliberate sidecar boundary)
+% Parity work stacks on branch prolog-rlm (context documents milestone
+% closed at c608eab4); branch prolog-rlm-parity.
+milestone(prolog_rlm_parity_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Backend service parity: prolog engine queries, plugin memory binding + turn persistence, customization diagnostics").
+slice(2, "Per-chat file access policy surface when file tooling is configured").
+slice(3, "Streaming replies: ordered sidecar events flip supports_streaming and the client publishes AssistantDelta").
+
+task(parity_query_prolog, 1,
+    'query_prolog delegates to the daemon prolog engine passed by server_core; create_runtime_backend and direct construction without an engine keep the typed UnsupportedRuntimeCommand refusal',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py').
+task(parity_memory_provider, 1,
+    'bind_memory_provider accepts canonical-principal-checked plugin providers and non-task turns persist user/assistant messages; stop summarises the open session',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py').
+task(parity_diagnostics, 1,
+    'customization_diagnostics returns the canonical CustomizationDiagnostic describing the prolog_rlm backend instead of raising',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py').
+task(parity_file_access_policy, 2,
+    'file_access_policy surfaces the FileTooling policy when read tooling is configured',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py t/test_runtime_command_context_ids.py').
+task(parity_streaming, 3,
+    'rlm_zara_runtime emits ordered generation events; PrologRLMRuntimeBackend consumes them and publishes AssistantStarted/AssistantDelta/AssistantComplete; descriptor reports supports_streaming:true',
+    'swipl run_tests.pl (prolog-rlm repo) + pytest t/test_prolog_rlm_backend.py').
+
+done(parity_query_prolog, 'ce548644',
+    'query_prolog delegates to the daemon canonical PrologEngine (server_core binding + typed refusal without an engine); machine-observed focused pytest exit 0 at parity head 7e68fcaf covering the deliverable tests').
+
+done(parity_memory_provider, 'ce548644',
+    'bind_memory_provider with canonical-principal check, non-task turn persistence, stop summarise; machine-observed focused pytest exit 0 at parity head 7e68fcaf').
+
+done(parity_diagnostics, 'ce548644',
+    'customization_diagnostics returns the canonical CustomizationDiagnostic for the prolog_rlm backend; machine-observed focused pytest exit 0 at parity head 7e68fcaf').
+
+done(parity_file_access_policy, '4b227724',
+    'FileAccessPolicy exposed to the desktop selector, scoped_mode feeds sidecar FileTooling, read callback binds the acting conversation; machine-observed focused pytest exit 0 at parity head 7e68fcaf').
+
+done(parity_streaming, '7e68fcaf (client) + sidecar commit on prolog-rlm branch',
+    'sidecar cursor-polled events: suite green 1493/1493 (machine-observed exit 0); client AssistantStarted/Delta/Complete publication: focused pytest exit 0 at 7e68fcaf; live HTTP e2e proved handshake + events polling against the real sidecar on port 18791; descriptor reports supports_streaming:true with generation.stream capability').
+
+milestone_done(prolog_rlm_parity_2026_12).
