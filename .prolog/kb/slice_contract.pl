@@ -672,3 +672,6 @@ slice(1, "Create the artifact dir before teeing; pre-install step markers").
 task(fastgates_mkdir_before_tee, 1,
     'Install Nix creates $ARTIFACT_DIR before tee (run-473 regression); exact-source and whitespace steps append progress markers and the report prints them so a pre-install death names its step on Forgejo v17 (no step API)',
     'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py').
+done(fastgates_mkdir_before_tee, 'bfae9d90',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 (9 passed, prolog-verify observed at bfae9d90); red proof: tee-target and marker pins failed against the 3397d672 workflow').
+milestone_done(fastgates_artifact_dir_2026_12).
