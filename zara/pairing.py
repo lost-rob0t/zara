@@ -25,6 +25,11 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import parse_qs, urlencode, urlparse
 
+from zara.pairing_code import (
+    PairingCodeError,
+    generate_pairing_code,
+    normalize_pairing_code,
+)
 from zara.security import SecurityRegistry
 
 _PROTOCOL_VERSION = 1
@@ -150,6 +155,7 @@ class PairingBroker:
         self._result: queue.Queue[PairingResult] = queue.Queue(maxsize=1)
         self._stop = threading.Event()
         self._claimed = threading.Event()
+        self._claim_code: str | None = None
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._listener.bind((bind_host, int(bind_port)))
@@ -166,6 +172,18 @@ class PairingBroker:
     def address(self) -> tuple[str, int]:
         host, port = self._listener.getsockname()[:2]
         return str(host), int(port)
+
+    def issue_claim_code(self) -> str:
+        """Issue the one-time OTP claim code for this pairing session.
+
+        The code lets a remote desktop or service pair by typing a short
+        secret instead of pasting the long ``zara://pair/v1`` URI. One code
+        per broker: the session itself is single-claim.
+        """
+        if self._claim_code is not None:
+            raise PairingError("pairing claim code was already issued")
+        self._claim_code = generate_pairing_code()
+        return self._claim_code
 
     def pairing_uri(self, *, advertise_host: str) -> str:
         host = str(advertise_host).strip()
@@ -245,17 +263,30 @@ class PairingBroker:
             request = _recv_message(connection)
             if not isinstance(request, dict):
                 raise PairingError("pairing request must be an object")
-            if set(request) != {"version", "token", "public_key", "client_kind"}:
+            fields = set(request)
+            base_fields = {"version", "public_key", "client_kind"}
+            if "token" in fields and "code" in fields:
+                raise PairingError("pairing request must use token or code, not both")
+            if not base_fields <= fields or not fields <= base_fields | {"token", "code"}:
                 raise PairingError("pairing request has invalid fields")
             if request.get("version") != _PROTOCOL_VERSION:
                 _safe_send(connection, {"status": "rejected", "code": "unsupported_version"})
                 connection.close()
                 return False
-            token = request.get("token")
-            if not isinstance(token, str) or not hmac.compare_digest(token, self.token):
-                _safe_send(connection, {"status": "rejected", "code": "invalid_token"})
-                connection.close()
-                return False
+            if "code" in fields:
+                supplied_code = _normalize_claim_code(request.get("code"))
+                if self._claim_code is None or not hmac.compare_digest(
+                    supplied_code, self._claim_code
+                ):
+                    _safe_send(connection, {"status": "rejected", "code": "invalid_code"})
+                    connection.close()
+                    return False
+            else:
+                token = request.get("token")
+                if not isinstance(token, str) or not hmac.compare_digest(token, self.token):
+                    _safe_send(connection, {"status": "rejected", "code": "invalid_token"})
+                    connection.close()
+                    return False
             public_key = request.get("public_key")
             if not isinstance(public_key, str):
                 raise PairingError("pairing public key is invalid")
@@ -434,42 +465,112 @@ def pair_client(
     payload = parse_pairing_uri(raw_uri)
     active_store = store or ClientEnrollmentStore.for_config(config or get_config())
     public_key, _secret_key = active_store.identity_or_create()
-    expected_device_id = derive_device_id(public_key, "desktop")
-    expected_code = verification_code(payload.token, public_key)
-    timeout = max(1.0, min(600.0, payload.expires_at - time.time()))
+    return _pair_with_broker(
+        broker_contact=(payload.broker_host, payload.broker_port),
+        request={
+            "version": _PROTOCOL_VERSION,
+            "token": payload.token,
+            "public_key": public_key,
+            "client_kind": "desktop",
+        },
+        expected=payload,
+        session_timeout=max(1.0, min(600.0, payload.expires_at - time.time())),
+        active_store=active_store,
+        on_progress=on_progress,
+    )
+
+
+def pair_client_with_code(
+    server_contact: str,
+    code: str,
+    *,
+    store=None,
+    config=None,
+    on_progress: Callable[[PairingClientProgress], None] | None = None,
+    timeout: float = _DEFAULT_TIMEOUT_SECONDS,
+) -> PairingClientOutcome:
+    """Pair against a remote broker using its one-time OTP claim code."""
+    from zara.client_enrollment import ClientEnrollmentStore
+    from zara.config import get_config
+
+    host, port = _parse_server_contact(server_contact)
+    canonical = normalize_pairing_code(code)
+    active_store = store or ClientEnrollmentStore.for_config(config or get_config())
+    public_key, _secret_key = active_store.identity_or_create()
+    return _pair_with_broker(
+        broker_contact=(host, port),
+        request={
+            "version": _PROTOCOL_VERSION,
+            "code": canonical,
+            "public_key": public_key,
+            "client_kind": "desktop",
+        },
+        expected=None,
+        session_timeout=timeout,
+        active_store=active_store,
+        on_progress=on_progress,
+    )
+
+
+def _parse_server_contact(raw: str) -> tuple[str, int]:
+    value = str(raw).strip()
+    if not value:
+        raise ValueError("pairing server contact must be HOST:PORT")
+    if value.startswith("["):
+        host, separator, rest = value[1:].partition("]")
+        if not separator or not rest.startswith(":"):
+            raise ValueError("pairing server contact must be HOST:PORT")
+        port_text = rest[1:]
+    else:
+        host, separator, port_text = value.rpartition(":")
+        if not separator:
+            raise ValueError("pairing server contact must be HOST:PORT")
     try:
-        connection = socket.create_connection(
-            (payload.broker_host, payload.broker_port),
-            timeout=min(5.0, timeout),
-        )
+        port = int(port_text)
+    except ValueError as error:
+        raise ValueError("pairing server contact must be HOST:PORT") from error
+    if not 1 <= port <= 65535 or not host or any(character.isspace() for character in host):
+        raise ValueError("pairing server contact must be HOST:PORT")
+    return host, port
+
+
+def _pair_with_broker(
+    broker_contact: tuple[str, int],
+    request: dict[str, object],
+    *,
+    expected: PairingPayload | None,
+    session_timeout: float,
+    active_store,
+    on_progress: Callable[[PairingClientProgress], None] | None,
+) -> PairingClientOutcome:
+    timeout = max(1.0, min(600.0, float(session_timeout)))
+    try:
+        connection = socket.create_connection(broker_contact, timeout=min(5.0, timeout))
     except OSError as error:
         raise PairingError("could not reach pairing broker") from error
-
     try:
         connection.settimeout(timeout)
         stream = connection.makefile("rwb", buffering=0)
         try:
-            request = {
-                "version": _PROTOCOL_VERSION,
-                "token": payload.token,
-                "public_key": public_key,
-                "client_kind": "desktop",
-            }
             stream.write(_encode_message(request))
             pending = _read_client_message(stream)
             if pending.get("status") != "pending":
                 raise PairingError(f"pairing rejected: {pending.get('code', 'protocol_failure')}")
             if set(pending) != {"status", "verification_code", "device_id"}:
                 raise PairingError("pairing pending response has invalid fields")
-            server_code = pending.get("verification_code")
-            server_device_id = pending.get("device_id")
-            if server_code != expected_code or server_device_id != expected_device_id:
-                raise PairingError("pairing verification response did not match this desktop")
+            server_code = str(pending["verification_code"])
+            server_device_id = str(pending["device_id"])
+            if expected is not None:
+                public_key = str(request["public_key"])
+                if server_code != verification_code(expected.token, public_key) or (
+                    server_device_id != derive_device_id(public_key, "desktop")
+                ):
+                    raise PairingError("pairing verification response did not match this desktop")
             if on_progress is not None:
                 on_progress(
                     PairingClientProgress(
-                        verification_code=expected_code,
-                        device_id=expected_device_id,
+                        verification_code=server_code,
+                        device_id=server_device_id,
                     )
                 )
             final = _read_client_message(stream)
@@ -477,17 +578,16 @@ def pair_client(
                 raise PairingError(f"pairing rejected: {final.get('code', 'protocol_failure')}")
             if set(final) != {"status", "endpoint", "server_key", "device_id"}:
                 raise PairingError("pairing approval response has invalid fields")
-            if (
-                final.get("endpoint") != payload.endpoint
-                or final.get("server_key") != payload.server_key
-                or final.get("device_id") != expected_device_id
+            endpoint = _validate_tcp_endpoint(str(final["endpoint"]))
+            server_key = SecurityRegistry._normalize_public_key(str(final["server_key"]))
+            if final.get("device_id") != server_device_id:
+                raise PairingError("pairing approval did not match the claimed device")
+            if expected is not None and (
+                endpoint != expected.endpoint or server_key != expected.server_key
             ):
                 raise PairingError("pairing approval did not match the selected server")
-            active_store.complete_pairing(
-                endpoint=payload.endpoint,
-                server_public_key=payload.server_key,
-            )
-            return PairingClientOutcome(payload.endpoint, expected_device_id)
+            active_store.complete_pairing(endpoint=endpoint, server_public_key=server_key)
+            return PairingClientOutcome(endpoint, str(final["device_id"]))
         finally:
             stream.close()
     except OSError as error:
@@ -499,26 +599,54 @@ def pair_client(
 def pair_client_main(argv: Optional[list[str]] = None, *, config=None) -> int:
     parser = argparse.ArgumentParser(
         prog="zara pair-client",
-        description="Enroll this desktop Zara client with a server pairing URI.",
+        description="Enroll this desktop Zara client with a server pairing URI or OTP code.",
     )
-    parser.add_argument("uri", help="zara://pair/v1 URI from the server")
+    parser.add_argument("uri", nargs="?", help="zara://pair/v1 URI from the server")
+    parser.add_argument("--code", help="16-letter pairing code shown by 'zara pair code'")
+    parser.add_argument("--server", help="pairing broker contact HOST:PORT used with --code")
     args = parser.parse_args(argv)
 
+    if (args.code or args.server) and args.uri:
+        parser.error("give either a URI or --code with --server, not both")
+    if bool(args.code) != bool(args.server):
+        parser.error("--code and --server must be used together")
+    if not args.uri and not args.code:
+        parser.error("provide a zara://pair/v1 URI or --code with --server")
+
     try:
-        outcome = pair_client(
-            args.uri,
-            config=config,
-            on_progress=lambda progress: print(
-                f"Verification code: {progress.verification_code}\n"
-                f"Device: {progress.device_id}\n"
-                "Confirm the same code on the server."
-            ),
-        )
+        if args.code:
+            outcome = pair_client_with_code(
+                args.server,
+                args.code,
+                config=config,
+                on_progress=lambda progress: print(
+                    f"Verification code: {progress.verification_code}\n"
+                    f"Device: {progress.device_id}\n"
+                    "Confirm the same code on the server."
+                ),
+            )
+        else:
+            outcome = pair_client(
+                args.uri,
+                config=config,
+                on_progress=lambda progress: print(
+                    f"Verification code: {progress.verification_code}\n"
+                    f"Device: {progress.device_id}\n"
+                    "Confirm the same code on the server."
+                ),
+            )
     except (OSError, PairingError, TypeError, ValueError) as error:
         print(f"Pairing failed: {error}", file=os.sys.stderr)
         return 2
     print(f"Paired {outcome.device_id}. Zara will now use {outcome.endpoint}.")
     return 0
+
+
+def _normalize_claim_code(value: object) -> str:
+    try:
+        return normalize_pairing_code(value if isinstance(value, str) else "")
+    except PairingCodeError as error:
+        raise PairingError("pairing claim code is invalid") from error
 
 
 def _validate_tcp_endpoint(endpoint: str) -> str:
@@ -814,6 +942,7 @@ __all__ = [
     "main",
     "pair_client",
     "pair_client_main",
+    "pair_client_with_code",
     "parse_pairing_uri",
     "plan_host_pairing",
     "security_directory",
