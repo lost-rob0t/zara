@@ -3,9 +3,13 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # Vendored prolog-rlm: the skill bridge (modules/skill_rlm_bridge.pl)
+    # loads its tool loader inside Zara's SWI engine so prolog-rlm agents
+    # discover and invoke zara skills through rlm's own tool ABI.
+    prolog-rlm.url = "github:lost-rob0t/prolog-rlm/eea5e15";
   };
 
-  outputs = { self, nixpkgs, ... }:
+  outputs = { self, nixpkgs, prolog-rlm, ... }:
     let
       supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
       eachSystem = nixpkgs.lib.genAttrs supportedSystems;
@@ -13,6 +17,9 @@
       mkSystem = system:
         let
           pkgs = import nixpkgs { inherit system; };
+
+          # Vendored prolog-rlm source tree (skill bridge dependency).
+          prologRlmHome = "${prolog-rlm}/prolog";
 
           # nixpkgs default Python moved to 3.14 in the 2026-08 revision. Zara's
           # tested runtime is 3.13; stay pinned until the full dependency set
@@ -410,6 +417,10 @@
               {
                 nativeBuildInputs = [ pythonLibs pkgs.swi-prolog pkgs.makeWrapper pkgs.cacert pkgs.bash pkgs.git ];
                 src = ./.;
+                # Skill bridge: the vendored prolog-rlm tree is a check
+                # dependency (tests assert the bridge is active here and
+                # dormant outside the flake).
+                PROLOG_RLM_HOME = prologRlmHome;
               }
               ''
                 export HOME=$(mktemp -d)
@@ -601,6 +612,9 @@
 
           devShells.default = pkgs.mkShell {
             name = "zarathushtra-dev-shell";
+
+            # Skill bridge: rlm tool loader home for modules/skill_rlm_bridge.pl.
+            PROLOG_RLM_HOME = prologRlmHome;
 
             buildInputs = [
               pythonLibs

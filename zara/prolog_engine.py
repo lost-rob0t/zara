@@ -339,6 +339,10 @@ class PrologEngine:
         self.prolog = Prolog()
         self.loaded_files: set[Path] = set()
         self.logger = logging.getLogger(__name__)
+        # A long-lived voice/agent runtime must never drop into the embedded
+        # SWI interactive toplevel on an error (that blocks the process on
+        # stdin). Errors print and fail instead.
+        self._run_internal_query("set_prolog_flag(debug_on_error, false)")
 
         if main_file is not None:
             self.consult(main_file)

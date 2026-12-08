@@ -17,6 +17,10 @@ class FakeConfig:
             return {}
         if name == "todo":
             return {"enabled": self.todos}
+        if name == "skills":
+            # These tests own the todo intent goal contracts; the skill
+            # surface has its own goal contract in t/test_skill_wiring.py.
+            return {"prolog_enabled": False}
         return {}
 
     def get_tool_config(self):
