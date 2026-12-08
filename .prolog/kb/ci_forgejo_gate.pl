@@ -36,7 +36,8 @@ single_instance_gate('pull_request || refs/heads/master').
 
 % Slow-runner timing-window family: three distinct, remotely-verified
 % constraints, each widened only on remote failure evidence, none weakening
-% an assertion (deadlocks stay bounded by faulthandler_timeout=15).
+% an assertion (deadlocks stay bounded by faulthandler_timeout, 180-300s on
+% CI pytest phases since 2026-12-08; per-test watchdogs still bound hangs).
 timing_window(zara1_protocol_outer_wall, '120s -> 900s', commit('2369b998'), verified_run(232, phase_7_pass)).
 timing_window(zara1_tool_approvals_outer_wall, '120s -> 900s', commit('2369b998'), verified_run(232, phase_8_pass)).
 timing_window(production_host_lifecycle, 'start/shutdown/join 5s -> 60s', commit('7c7c732d'), verified_run(232, phase_8_pass)).
