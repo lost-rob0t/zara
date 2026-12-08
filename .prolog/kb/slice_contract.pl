@@ -637,3 +637,22 @@ task(ledger_query_truncation, 3,
 task(nix_installer_checksum, 3,
     'scripts/install-nix-portable.sh downloads install.sha256 next to the pinned installer, verifies with sha256sum -c before executing, both downloads share the retry loop',
     'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py && bash -n scripts/install-nix-portable.sh').
+
+% 2026-12-08: review_findings_2026_12 delivered. Gates are focused test
+% commands run green at each delivery commit and re-observed green at
+% 3397d672 through prolog-verify observe (machine evidence in
+% .prolog/runs/). The full battery at 3397d672 was 1 failed / 4135 passed
+% with the single failure being this contract's own open-milestone gate.
+done(ledger_load_allowlist, '24aadb59',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py exited 0 at 24aadb59 (27 ledger+facade tests green at 3397d672 via prolog-verify observe); red proof: a ledger file containing halt. executed during load and killed the pytest process before the fix').
+done(claim_occurrence_tying, '24aadb59',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py exited 0 at 24aadb59 (release-reclaim-release round trip on one worktree green; red proof: reclaimed state stayed next and the new owner got not_claim_owner)').
+done(project_skill_trust_gate, '843944f4',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py t/test_prolog_skills.py t/test_skill_tools.py exited 0 (12 wiring tests at 843944f4, 93 skill-family tests green at 3397d672 via prolog-verify observe); red proof: the repo-bundled word_count skill consulted through default wiring before the gate').
+done(pair_code_android_instructions, '77c2ab91',
+    'nix develop -c python -m pytest -q t/test_pairing_code.py t/test_pairing.py exited 0 (42 passed at 3397d672 via prolog-verify observe); red proof: code mode announcement referenced Zara Android code entry; Android Pairing.parse verified URI-only in android/app/src/main/java/ai/zara/app/auth/Pairing.kt').
+done(ledger_query_truncation, 'eb2e7baf',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py t/test_project_kb_ledger.py exited 0 (27 passed; red proof: kb.tasks() returned a plain list with no truncated flag past the 256-row cap)').
+done(nix_installer_checksum, 'fc4796d2',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 and bash -n scripts/install-nix-portable.sh exited 0; live releases.nixos.org nix-2.35.6 install + install.sha256 verified with sha256sum -c (install: OK, exit 0)').
+milestone_done(review_findings_2026_12).
