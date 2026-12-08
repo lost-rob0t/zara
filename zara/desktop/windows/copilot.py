@@ -255,6 +255,9 @@ class CopilotWindow(QuickCopilotWindow):
             return
         self._save_geometry()
         self._presentation = presentation
+        # Move the width floor before recovering saved geometry, or a saved
+        # compact window is clamped to the expanded floor while restoring.
+        self.setMinimumWidth(1040 if presentation is CopilotPresentation.EXPANDED else 480)
         self._recover_geometry()
         self._apply_presentation()
 

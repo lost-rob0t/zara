@@ -125,7 +125,9 @@ def test_attach_button_lives_in_prompt_area_with_plus_icon(tmp_path):
 
     bar = AttachmentBar()
     try:
-        assert bar.attach_button.text() == "+"
+        assert bar.attach_button.text() == ""
+        assert not bar.attach_button.icon().isNull(), "attach is a real plus glyph"
+        assert bar.attach_button.property("iconButton") is True
         assert bar.attach_button.accessibleName() == "Attach files"
     finally:
         bar.deleteLater()
@@ -138,7 +140,8 @@ def test_attach_button_lives_in_prompt_area_with_plus_icon(tmp_path):
             assert window.composer_shell.isAncestorOf(button), (
                 f"{window_class.__name__} must embed the attach button in the prompt shell"
             )
-            assert button.text() == "+"
+            assert button.text() == ""
+            assert not button.icon().isNull()
         finally:
             dispose(window)
 
