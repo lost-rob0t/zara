@@ -5,6 +5,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import Optional
 
+import shiboken6
 from PySide6.QtCore import QEvent, QRect, QSettings, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -323,12 +324,20 @@ class CopilotWindow(QuickCopilotWindow):
             and self._presentation is CopilotPresentation.EXPANDED
             and event.type() == QEvent.Type.MouseButtonPress
         ):
-            target = watched if isinstance(watched, QWidget) else None
-            inside_palette = target is not None and self.history_panel.isAncestorOf(
-                target
-            )
-            if not inside_palette and target is not self.expand_button:
-                self._dismiss_history_palette()
+            try:
+                target = watched if isinstance(watched, QWidget) else None
+                if (
+                    target is not None
+                    and shiboken6.isValid(target)
+                    and shiboken6.isValid(self.history_panel)
+                ):
+                    inside_palette = self.history_panel.isAncestorOf(target)
+                    if not inside_palette and target is not self.expand_button:
+                        self._dismiss_history_palette()
+                    return super().eventFilter(watched, event)
+            except RuntimeError:
+                return False
+            return False
         return super().eventFilter(watched, event)
 
     def prepare_for_quit(self) -> None:

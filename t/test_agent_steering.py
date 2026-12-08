@@ -326,3 +326,52 @@ def test_stylesheet_styles_the_steering_queue_strip() -> None:
     stylesheet = desktop_stylesheet("outrun")
     assert "QFrame#zaraSteeringQueue" in stylesheet
     assert "QPushButton#zaraSteeringRemove" in stylesheet
+
+
+def test_steering_filter_survives_deleted_history_panel(tmp_path):
+    """Mouse presses must not crash when the history panel's C++ object is gone.
+
+    The application-wide steering filter dereferenced history_panel on every
+    mouse press even after the panel's C++ object had been deleted (fresh
+    process, monolithic suite order) - a hard segfault that killed the whole
+    pytest run. The filter now verifies the panel is still valid before
+    touching it and otherwise leaves the event untouched.
+    """
+    import shiboken6
+
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QPushButton
+
+    from zara.desktop.windows.copilot import CopilotPresentation
+
+    qt_app, _bridge, _service, window = make_copilot(tmp_path)
+    window.set_presentation(CopilotPresentation.EXPANDED)
+    window._open_history_palette()
+    qt_app.processEvents()
+
+    press_event = QMouseEvent(
+        QEvent.Type.MouseButtonPress,
+        QPointF(2.0, 2.0),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+
+    panel = window.history_panel
+    shiboken6.delete(panel)
+    assert not shiboken6.isValid(panel)
+
+    stale_target = QPushButton(window)
+    stale_target.deleteLater()
+    qt_app.processEvents()
+    qt_app.processEvents()
+
+    try:
+        window.eventFilter(panel, press_event)
+        window.eventFilter(stale_target, press_event)
+        window.eventFilter(window.expand_button, press_event)
+    except RuntimeError as error:
+        pytest.fail(f"steering filter dereferenced a deleted wrapper: {error}")
+
+    qt_app.processEvents()
