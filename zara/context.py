@@ -265,6 +265,37 @@ class ContextAttachmentStore:
                 raise ContextAttachmentError("context render limit exceeded")
             return rendered
 
+    def documents(
+        self, attachment_ids: Sequence[str], *, conversation_id: str, turn_id: str,
+    ) -> list[dict[str, str]]:
+        """Resolve attachments into structured documents, not prompt text.
+
+        Uses the same matching, dedupe, and secret-withholding rules as
+        :meth:`render`; each attachment keeps its display name so consumers
+        can preserve document boundaries.
+        """
+        _label(conversation_id, "conversation", 128)
+        _label(turn_id, "turn", 128)
+        if not isinstance(attachment_ids, (tuple, list)) or len(attachment_ids) > 32:
+            raise ContextAttachmentError("context reference count exceeded")
+        with self._lock:
+            self._expire()
+            documents = []
+            seen = set()
+            for key in attachment_ids:
+                if not isinstance(key, str) or len(key) > 128:
+                    raise ContextAttachmentNotFound("context reference unavailable")
+                if key in seen:
+                    continue
+                seen.add(key)
+                item = self._entries.get(key)
+                if item is None or not self._matches(item, conversation_id, turn_id):
+                    raise ContextAttachmentNotFound("context reference unavailable")
+                body = ("<secret context withheld from model>"
+                        if item.sensitivity is ContextSensitivity.SECRET else item.text)
+                documents.append({"name": item.display_name, "content": body})
+            return documents
+
     def begin_turn(self, *, conversation_id: str, turn_id: str) -> ContextAttachmentLease:
         _label(conversation_id, "conversation", 128)
         _label(turn_id, "turn", 128)

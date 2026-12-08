@@ -12,15 +12,26 @@ from urllib.parse import urlsplit
 
 from langchain_core.tools import BaseTool
 
-from .backend import RuntimeBackend, RuntimeTurnResult
+from ..context import (
+    ContextAttachmentScope,
+    ContextAttachmentStore,
+    ContextSensitivity,
+    validate_context_acquisition,
+)
+from ..principals import PrincipalContext
+from .backend import RuntimeBackend, RuntimeTurnResult, UnsupportedRuntimeCommand
 from .events import ToolWaitingForUser
 from .host_read_callback import HostReadCallbackServer
 from .host_effect_callback import HostEffectCallbackServer
 from .turn_context import current_turn_capability_lease
 
+MAX_CONTEXT_DOCUMENTS = 16
+MAX_DOCUMENT_CONTENT_CHARS = 131072
+TOTAL_CONTEXT_LIMIT_CHARS = 262144
+
 
 class PrologRLMRuntimeBackend(RuntimeBackend):
-    def __init__(self, endpoint: str, *, principal_id: str, timeout: float = 120.0, read_tooling=None, host_token: Optional[str] = None, effect_journal=None, provider: Optional[dict] = None) -> None:
+    def __init__(self, endpoint: str, *, principal_id: str, timeout: float = 120.0, read_tooling=None, host_token: Optional[str] = None, effect_journal=None, provider: Optional[dict] = None, principal=None, attachment_store: Optional[ContextAttachmentStore] = None) -> None:
         parsed = urlsplit(endpoint)
         if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path.rstrip("/") != "/zara-runtime/v1":
             raise ValueError("Prolog-RLM endpoint must use 127.0.0.1 and ZARA-RUNTIME/1 HTTP")
@@ -31,6 +42,24 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         self._host = parsed.hostname
         self._port = parsed.port or 80
         self._principal_id = principal_id
+        if principal is not None:
+            if not isinstance(principal, PrincipalContext):
+                raise TypeError("principal must be a PrincipalContext")
+            if principal.principal_id != principal_id:
+                raise ValueError("principal identity does not match principal_id")
+            self._principal = principal
+        else:
+            self._principal = PrincipalContext(
+                principal_id=principal_id, kind="runtime-backend"
+            )
+        if attachment_store is not None:
+            if not isinstance(attachment_store, ContextAttachmentStore):
+                raise TypeError("attachment_store must be a ContextAttachmentStore")
+            if attachment_store.principal != self._principal:
+                raise ValueError("context store principal does not match runtime principal")
+        self._attachment_store = attachment_store
+        self._owns_attachment_store = False
+        self._supports_context_documents = False
         self._timeout = timeout
         self._provider = _validated_provider(provider)
         self._started = False
@@ -81,6 +110,31 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
 
     def bind_event_publisher(self, publisher) -> None:
         self._publisher = publisher
+
+    def _context_acquisition_store(self) -> ContextAttachmentStore:
+        store = self._attachment_store
+        if store is None:
+            store = ContextAttachmentStore(principal=self._principal)
+            store.bind_runtime(self)
+            self._attachment_store = store
+            self._owns_attachment_store = True
+        return store
+
+    def acquire_text_context(
+        self, text: str, *, conversation_id: str, display_name: str,
+        sensitivity: ContextSensitivity,
+    ) -> str:
+        validate_context_acquisition(text, conversation_id, display_name, sensitivity)
+        store = self._context_acquisition_store()
+        return store.acquire_text(
+            text, conversation_id=conversation_id, display_name=display_name,
+            sensitivity=sensitivity, scope=ContextAttachmentScope.CONVERSATION,
+        ).id
+
+    def revoke_text_context(self, context_id: str, *, conversation_id: str) -> bool:
+        return self._context_acquisition_store().revoke_conversation(
+            context_id, conversation_id=conversation_id
+        )
 
     def unregister_tools(self, names) -> None:
         for name in names:
@@ -150,6 +204,7 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
                 raise RuntimeError("Prolog-RLM runtime is unavailable")
             if self._callback is not None and descriptor.get("supports_host_tools") is not True:
                 raise RuntimeError("Prolog-RLM host tools are unavailable")
+            self._supports_context_documents = descriptor.get("supports_context_documents") is True
         except BaseException:
             if self._callback is not None:
                 self._callback.stop()
@@ -225,8 +280,22 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
     ) -> RuntimeTurnResult:
         if not self._started:
             raise RuntimeError("Prolog-RLM runtime is not started")
+        documents: list[dict[str, str]] = []
         if context_ids:
-            raise RuntimeError("Prolog-RLM sidecar does not support context handles")
+            store = self._attachment_store
+            if store is None:
+                raise UnsupportedRuntimeCommand(
+                    "context attachments require an explicitly configured store"
+                )
+            if not conversation_id:
+                raise ValueError("context attachments require a conversation identity")
+            lease = store.begin_turn(conversation_id=conversation_id, turn_id=turn_id)
+            try:
+                documents = store.documents(
+                    context_ids, conversation_id=conversation_id, turn_id=turn_id
+                )
+            finally:
+                store.finish_turn(lease)
         key = conversation_id or "default"
         if conversation_history is None:
             entries = self._history.get(key, [])
@@ -243,6 +312,11 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         request = {"protocol": "ZARA-RUNTIME/1", "request_id": turn_id, "mode": "rlm", "prompt": text, "inline_context": context}
         if self._provider is not None:
             request["provider"] = self._provider
+        if documents:
+            if not self._supports_context_documents:
+                raise RuntimeError("Prolog-RLM sidecar does not support context documents")
+            _validate_context_documents(documents, len(context))
+            request["context_documents"] = documents
         if self._callback is not None:
             self._callback.register_turn(turn_id, current_turn_capability_lease())
         if self._available_tools:
@@ -389,10 +463,24 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         self._started = False
         self._history.clear()
         self._registered_tools.clear()
+        if self._owns_attachment_store:
+            self._attachment_store.unbind_runtime(self)
+            self._owns_attachment_store = False
         if self._callback is not None:
             await asyncio.to_thread(self._callback.stop)
         if self._effect is not None:
             await asyncio.to_thread(self._effect.stop)
+
+
+def _validate_context_documents(documents: list[dict[str, str]], inline_length: int) -> None:
+    if len(documents) > MAX_CONTEXT_DOCUMENTS:
+        raise ValueError("Prolog-RLM context document count exceeds limit")
+    total = inline_length + sum(len(document["content"]) for document in documents)
+    if total > TOTAL_CONTEXT_LIMIT_CHARS:
+        raise ValueError("Prolog-RLM combined context exceeds size limit")
+    for document in documents:
+        if len(document["content"]) > MAX_DOCUMENT_CONTENT_CHARS:
+            raise ValueError("Prolog-RLM context document exceeds size limit")
 
 
 def _reduced_schema(schema: dict, definitions: dict) -> dict:

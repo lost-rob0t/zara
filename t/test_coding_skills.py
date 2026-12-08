@@ -229,6 +229,10 @@ class FakeConfig:
             return {}
         if name == "coding_agents":
             return {"enabled": self.coding}
+        if name == "skills":
+            # These tests own the todo/coding goal contracts; the skill
+            # surface has its own goal contract in t/test_skill_wiring.py.
+            return {"prolog_enabled": False}
         return {}
 
     def get_tool_config(self):
