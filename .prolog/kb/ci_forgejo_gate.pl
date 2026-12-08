@@ -63,7 +63,37 @@ timing_window(security_admin_socket_timeout, '1s -> 10s', run_evidence([423, 424
 timing_window(packaged_entrypoint_shutdown, '60s -> 300s', run_evidence([423]), reproduced_container_pass).
 timing_window(context_summary_drain, '1s -> 30s, subprocess 60s -> 300s', run_evidence([423]), reproduced_container_pass).
 timing_window(installed_restart_walls, '120s -> 300s, 45s -> 120s', run_evidence([424]), reproduced_container_pass).
+% 2026-12-08 CONFIRMED with numbers (run 425 failure report, first
+% ceiling-instrumented report): the git-server runner caps each job
+% container at memory.max = 2147483648 (2 GiB); the shard reported
+% memory.peak = 2179121152 (2.03 GiB) - pinned AT the ceiling while
+% t/test_context_summary_work drained. Host itself: 20 cores, 48 GiB,
+% 43 available - the ceiling is the runner's per-container memory cap,
+% not load. This explains the whole red-shard saga: cgroup OOM kills
+% SIGKILL the fattest spawn-heavy processes (fork-storm children
+% exitcode=-SIGKILL, admin threads mid-request, sqlite locks left held,
+% packaged servers rc=-9) with victims rotating by which tests co-peak
+% per shard. The widening slice (8f896efa) already turned shards 0/2/3
+% green; the remaining red needs the runner container memory raised
+% (server-side runner config, >= 6g recommended) - no test change can
+% fix a hard 2 GiB ceiling.
 timing_window(cli_context_runtime_start, '5s -> 60s', run_evidence([423]), reproduced_container_pass).
+
+% 2026-12-08 CONFIRMED with numbers (run 425 failure report, first
+% ceiling-instrumented report): the git-server runner caps each job
+% container at memory.max = 2147483648 (2 GiB); the shard reported
+% memory.peak = 2179121152 (2.03 GiB) - pinned AT the ceiling while
+% t/test_context_summary_work drained. Host itself: 20 cores, 48 GiB,
+% 43 available - the ceiling is the runner's per-container memory cap,
+% not load. This explains the whole red-shard saga: cgroup OOM kills
+% SIGKILL the fattest spawn-heavy processes (fork-storm children
+% exitcode=-SIGKILL, admin threads mid-request, sqlite locks left held,
+% packaged servers rc=-9) with victims rotating by which tests co-peak
+% per shard. The widening slice (8f896efa) already turned shards 0/2/3
+% green; the remaining red needs the runner container memory raised
+% (server-side runner config, >= 6g recommended) - no test change can
+% fix a hard 2 GiB ceiling.
+runner_container_memory_ceiling("2 GiB confirmed", run_425_report_memory_peak_over_max).
 
 % Failure self-reporting: the test job tees the gate log to ARTIFACT_DIR and,
 % on failure, posts phase markers + log tail to issue #383 via the Actions
