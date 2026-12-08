@@ -338,6 +338,11 @@ Every iteration is ordered and evidence-driven:
 - Keep `wiki/` documentation up to date with code changes.
 - Update the relevant wiki pages when behaviors, tools, or flows change.
 
+## Desktop/Android UI Mirroring
+- Whenever UI work happens in desktop or android we mirror the behavior: a behavior shipped on one surface must land on the other before the work is considered complete, in the same branch.
+- Chat/conversation behavior is projected from the desktop renderer; the Android app mirrors it in Compose and is contract-tested by source assertions (see `t/test_desktop_mobile_parity.py` for the existing parity surface and per-feature tests such as `t/test_agent_steering.py` alongside `android/app/src/test/java/ai/zara/app/ui/AgentSteeringContractTest.kt`).
+- Theme parity is already enforced (desktop projects from the canonical Android `ZaraTheme.kt`); behavioral parity follows the same rule in both directions.
+
 ## Additional Notes
 - Keep code consistent with existing style.
 - Favor minimal, targeted changes outside an approved RAGE design.
