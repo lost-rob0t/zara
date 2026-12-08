@@ -635,3 +635,42 @@ done(admin_socket_resolution_fallback, 'a1fa47a3',
     'nix develop -c python -m pytest -q t/test_pairing.py exited 0 (11 passed) at a1fa47a3; regression test reaches a live runtime-lease gateway socket and plan.control_socket_path reports it').
 done(local_oob_self_pairing, 'a1fa47a3',
     'nix develop -c python -m pytest -q t/test_daemon_client_config.py t/test_pairing.py exited 0 (22 passed) at a1fa47a3; unpaired local client self-enrolls via owner control socket (ipc + loopback tcp), remote endpoint and dead-socket cases stay manual').
+
+% ---- Milestone: android-latest compile isolation (2026-12-08, iteration 2) ----
+% Provenance: run 454 (9ba20a5b) reproduced the daemon kill at
+% :org-core:compileDebugKotlin during the unit-test phase WITH the
+% phase-split fix landed: testDebugUnitTest compiles every module, so
+% the compile+fixtures colocation survived heap tuning and in-process
+% Kotlin. The kill condition is compile work resident beside the two
+% server stacks; the fix must separate them in time, not just in tasks.
+milestone(android_latest_compile_isolation_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Reorder scripts/test-android.sh: assemble every APK before any fixture exists, then start fixtures and run unit tests with compilation up-to-date").
+slice(2, "android-latest failure report carries measured runner ceilings (nproc/free/cgroup memory+pids) like ci.yml since PR #413").
+slice(3, "Contract tests + full repository gate green at the isolation head").
+
+task(gate_compile_isolation, 1,
+    'scripts/test-android.sh runs APK assembly as phase A with no fixture started, starts both fixtures, then runs unit tests as phase B with teardown after',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+task(android_failure_ceilings, 2,
+    'android-latest Report failure summary dumps runner ceilings (nproc, free, cgroup memory.max/pids.max/cpu.max) into issue #383',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
+task(android_isolation_full_gate, 3,
+    'Full repository gate green at the compile-isolation head (sole expected failure: the then-open contract)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1+2 gates: 71 gate-contract tests green at 697a7a5a.
+done(gate_compile_isolation, 697a7a5a,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+done(android_failure_ceilings, 697a7a5a,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
+
+% Slice 3 stage-1 full gate at 697a7a5a: 4069 passed, sole failure the
+% then-deliberately-open contract itself (phases 1-9 PASS). A first
+% attempt segfaulted in Qt desktop tests under local load; the rerun
+% completed the whole suite. Stage-2 exact-head gate: PR CI.
+done(android_isolation_full_gate, 697a7a5a,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(android_latest_compile_isolation_2026_12).

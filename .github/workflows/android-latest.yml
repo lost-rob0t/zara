@@ -22,12 +22,13 @@ jobs:
     env:
       ARTIFACT_DIR: ${{ github.workspace }}/artifacts
       # The shared runner kills unbounded gradle daemons mid-build
-      # ("daemon disappeared unexpectedly", runs 388-444). The proven
+      # ("daemon disappeared unexpectedly", runs 388-454). The proven
       # cap is org-android-ui's: a 1536m heap keeps every module build
       # inside the container's memory even while nix cold-copies store
       # paths in the same job. Kotlin compilation runs in-process so the
-      # compile daemon (a second ~1536m JVM, resident at exactly the
-      # kill site) never exists on this runner.
+      # compile daemon (a second ~1536m JVM) never exists on this
+      # runner; run 454 showed heap tuning alone is not enough, the
+      # gate also must never compile beside the resident fixtures.
       GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx1536m -Dorg.gradle.workers.max=2 -Dkotlin.compiler.execution.strategy=in-process
 
     steps:
@@ -115,6 +116,18 @@ jobs:
             echo "Gate/error lines:"
             echo '```'
             grep -nE "FAIL|FAILED|Error:|ERROR:|Traceback|failure|exit" "$ARTIFACT_DIR/test-android.log" 2>/dev/null | tail -20 || true
+            echo '```'
+            echo "Runner ceilings:"
+            echo '```'
+            nproc || true
+            free -m || true
+            df -h /tmp "$GITHUB_WORKSPACE" || true
+            cat /proc/loadavg || true
+            for ceiling in memory.max memory.peak pids.max pids.current cpu.max; do
+              value="$(cat "/sys/fs/cgroup/$ceiling" 2>/dev/null || true)"
+              echo "$ceiling: ${value:-unavailable}"
+            done
+            grep -E "nr_periods|nr_throttled|throttled_usec" /sys/fs/cgroup/cpu.stat 2>/dev/null || true
             echo '```'
             echo "Gradle what-went-wrong:"
             echo '```'
