@@ -56,7 +56,7 @@ def verb(engine: PrologEngine, goal: str) -> tuple[str, str]:
 
 
 def call(engine: PrologEngine, verb_name: str, args: list[str]) -> tuple[str, str]:
-    joined = ", ".join(args + ["Status", "Payload"])
+    joined = ", ".join(str(arg) for arg in args + ["Status", "Payload"])
     return verb(engine, f"project_kb:{verb_name}({joined})")
 
 
@@ -75,7 +75,6 @@ def test_transition_rules(engine: PrologEngine) -> None:
     scope = "'t1_transition'"
     status, _ = call(engine, "record_task", [scope, "'t1_task'", "feature", "'Write the spec'"])
     assert status == "ok"
-    expect_error(engine, "promote_next", [scope, "'t1_task'"], "ok") if False else None
     status, payload = call(engine, "promote_next", [scope, "'t1_task'"])
     assert status == "ok", payload
     status, payload = call(engine, "promote_next", [scope, "'t1_task'"])
@@ -122,7 +121,7 @@ def test_start_requires_proof(engine: PrologEngine) -> None:
     expect_error(
         engine, "start_task",
         [scope, "'t2_task'", "'wt-b'", "'agent-1'", "'deadbee1'"],
-        "must_be_todo",
+        "must_be_next",
     )
 
 
@@ -163,11 +162,6 @@ def test_release_claim(engine: PrologEngine) -> None:
     scope = "'t5_release'"
     call(engine, "record_task", [scope, "'t5_task'", "feature", "'Handoff'"])
     call(engine, "promote_next", [scope, "'t5_task'"])
-    expect_error(
-        engine, "start_task",
-        [scope, "'t5_task'", "'wt-x'", "'agent-1'", "'bb000001'"],
-        "must_be_todo",
-    ) if False else None
     status, payload = call(
         engine, "start_task",
         [scope, "'t5_task'", "'wt-x'", "'agent-1'", "'bb000001'"],
@@ -233,13 +227,13 @@ def test_conflict_detection(engine: PrologEngine) -> None:
     status, payload = call(
         engine, "note_fact",
         [scope, "'t7_f1'", "stt", "pipeline", "latency_class", "['cold-start']",
-         "agent-a", "0.8"],
+         "'agent-a'", "0.8"],
     )
     assert status == "ok", payload
     status, payload = call(
         engine, "note_fact",
         [scope, "'t7_f2'", "stt", "pipeline", "latency_class", "['warm']",
-         "agent-b", "0.6"],
+         "'agent-b'", "0.6"],
     )
     assert status == "ok", payload
     row = engine.query_once(
@@ -280,7 +274,7 @@ def test_fact_provenance(engine: PrologEngine) -> None:
     scope = "'t9_prov'"
     call(
         engine, "note_fact",
-        [scope, "'t9_f1'", "wake", "loop", "drops_frames", "['cold']", "agent-a", "0.9"],
+        [scope, "'t9_f1'", "wake", "loop", "drops_frames", "['cold']", "'agent-a'", "0.9"],
     )
     row = engine.query_once(
         f"project_kb:fact_row({scope}, 't9_f1', Topic, Subject, Pred, Args, "
@@ -380,6 +374,6 @@ def test_degraded_load(tmp_path: pathlib.Path) -> None:
     assert report["good.pl"] == "ok"
     assert report["bad.pl"].startswith("error")
     row = engine.query_once(
-        "project_kb:idea('t13_scope', 't13_i1', Text, _)"
+        "kb_project_kb:idea('t13_scope', 't13_i1', Text, _)"
     )
     assert row is not None and str(row["Text"]) == "Good fact"
