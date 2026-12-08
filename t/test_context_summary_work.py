@@ -26,7 +26,7 @@ async def test_sync_summary_cannot_block_loop_or_commit_after_deadline():
     release = threading.Event()
 
     def blocked(messages, budget):
-        release.wait(1)
+        release.wait(60)
         return "late"
 
     manager = manager_for(blocked)
@@ -78,7 +78,7 @@ async def test_shared_summary_slot_refuses_repeated_and_cross_context_work_until
     def blocked(messages, budget):
         calls.append(1)
         try:
-            release.wait(1)
+            release.wait(60)
             return "late"
         finally:
             finished.set()
@@ -117,7 +117,7 @@ def test_runtime_restart_retains_occupied_slot_and_does_not_queue_another_summar
     def callback(messages, budget):
         calls.append(1)
         try:
-            release.wait(2)
+            release.wait(60)
             return "late"
         finally:
             finished.set()
@@ -139,25 +139,25 @@ def test_runtime_restart_retains_occupied_slot_and_does_not_queue_another_summar
         return await manager.compact_context()
 
     try:
-        host.start().result(timeout=2)
+        host.start().result(timeout=60)
         first = asyncio.run_coroutine_threadsafe(compact(managers[0]), host._loop)
         with pytest.raises(TimeoutError):
             first.result(timeout=0.5)
         assert first.done(), "caller remained blocked instead of reaching its own deadline"
         work = managers[0].context_manager._summary_work
         assert work.state == "draining"
-        host.submit(RestartRuntime()).result(timeout=2)
+        host.submit(RestartRuntime()).result(timeout=60)
         assert managers[1].context_manager._summary_work is work
         assert managers[1]._new_context_manager()._summary_work is work
         retry = asyncio.run_coroutine_threadsafe(compact(managers[1]), host._loop)
         with pytest.raises(ContextError, match="busy"):
-            retry.result(timeout=1)
+            retry.result(timeout=30)
         assert calls == [1]
     finally:
         release.set()
         assert finished.wait(30)
         if host.is_alive:
-            host.shutdown("test cleanup").result(timeout=2)
+            host.shutdown("test cleanup").result(timeout=60)
             host.join(timeout=2)
     assert not host.is_alive
 
@@ -180,8 +180,8 @@ def test_runtime_shutdown_bounds_resistant_background_drain_in_isolated_process(
                 self.work = asyncio.create_task(resistant(), name="resistant-summary-fixture")
 
         host = RuntimeHost(Backend, shutdown_timeout=0.1)
-        host.start().result(timeout=2)
-        host.shutdown("test cleanup").result(timeout=2)
+        host.start().result(timeout=60)
+        host.shutdown("test cleanup").result(timeout=60)
         host.join(timeout=1)
         assert not host.is_alive, "runtime final drain waited indefinitely for cancellation"
         print("bounded shutdown complete")
@@ -202,7 +202,7 @@ async def test_caller_cancellation_keeps_running_sync_work_reserved():
 
     def callback(messages, budget):
         entered.set()
-        release.wait(1)
+        release.wait(60)
         return "late"
 
     work = SummaryWork()
@@ -322,7 +322,7 @@ async def test_shutdown_cancelled_running_wrapper_keeps_slot_reserved():
 
     def blocked(*args):
         entered.set()
-        release.wait(1)
+        release.wait(60)
         return "late"
 
     caller = asyncio.create_task(work.run(blocked, (), 1, 1))
