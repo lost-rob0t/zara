@@ -133,3 +133,27 @@
 - Diff hygiene :: =git diff --check= clean; branch +12 files / +2536
   lines across ledger core, facade, tests, wiki, changelog, RAGE
   evidence, dogfood ledger, and agent skill.
+
+** Outcome
+
+- Candidate CI :: Forgejo Actions on PR #405 at exact head =76fd297b=:
+  all 8 contexts =success= (pytest shards 0-5, fast regression phases,
+  daemon-lifecycle security scripts). GitHub Actions is broken
+  repo-wide and pre-existing (action URL resolution fails at setup;
+  master's own runs fail identically); Forgejo is the primary control
+  plane per repository policy, GitHub the documented fallback.
+- Merged :: PR #405 merged into Forgejo master with merge commit
+  =a81a637e= (=tea pulls merge 405 -s merge=). Master advanced
+  =7a56aee2..a81a637e=.
+- Anomaly noted :: immediately before the merge, Forgejo master was
+  force-rewound =ad181fcb..7a56aee2= by an external operation (likely
+  the GitHub sync worker); this run was unaffected (branch root
+  =7a56aee2=) but the six commits beyond =7a56aee2= left Forgejo master
+  and need platform-owner attention.
+- Consumed issue :: GitHub lost-rob0t/zara#1549 closed with the merge
+  evidence; GitHub mirror PR #1550 closed as superseded.
+- Post-merge ledger fact :: =fact_avesta_merged= recorded in
+  =.prolog/ledger.pl= via =note_fact= (the ledger logging its own
+  landing).
+- Worktree :: =zarathushtra-rage-1549-avesta-project-kb= remains for
+  closeout; remove and prune once the closeout PR merges.
