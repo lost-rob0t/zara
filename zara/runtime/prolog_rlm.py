@@ -34,7 +34,7 @@ TOTAL_CONTEXT_LIMIT_CHARS = 262144
 class PrologRLMRuntimeBackend(RuntimeBackend):
     _memory_binding_lock = threading.Lock()
 
-    def __init__(self, endpoint: str, *, principal_id: str, timeout: float = 120.0, read_tooling=None, host_token: Optional[str] = None, effect_journal=None, provider: Optional[dict] = None, principal=None, attachment_store: Optional[ContextAttachmentStore] = None, prolog_engine=None) -> None:
+    def __init__(self, endpoint: str, *, principal_id: str, timeout: float = 120.0, read_tooling=None, host_token: Optional[str] = None, effect_journal=None, provider: Optional[dict] = None, principal=None, attachment_store: Optional[ContextAttachmentStore] = None, prolog_engine=None, file_access_policy=None) -> None:
         parsed = urlsplit(endpoint)
         if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path.rstrip("/") != "/zara-runtime/v1":
             raise ValueError("Prolog-RLM endpoint must use 127.0.0.1 and ZARA-RUNTIME/1 HTTP")
@@ -64,6 +64,12 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         self._owns_attachment_store = False
         self._supports_context_documents = False
         self._prolog_engine = prolog_engine
+        if file_access_policy is not None:
+            from ..agent.tools.file_access import FileAccessPolicy
+
+            if not isinstance(file_access_policy, FileAccessPolicy):
+                raise TypeError("file_access_policy must be a FileAccessPolicy")
+        self._file_access_policy = file_access_policy
         self._memory = None
         self._memory_session = None
         self._timeout = timeout
@@ -98,6 +104,11 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
     @property
     def principal_id(self) -> str:
         return self._principal_id
+
+    @property
+    def file_access_policy(self):
+        """Per-chat file access policy when this backend owns one; else None."""
+        return self._file_access_policy
 
     def register_tools(self, tools) -> None:
         staged = tuple(tools)
@@ -425,7 +436,7 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             _validate_context_documents(documents, len(context))
             request["context_documents"] = documents
         if self._callback is not None:
-            self._callback.register_turn(turn_id, current_turn_capability_lease())
+            self._callback.register_turn(turn_id, current_turn_capability_lease(), conversation_id)
         if self._available_tools:
             request["host_tools"] = list(self._available_tools)
         try:

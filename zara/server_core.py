@@ -203,6 +203,7 @@ class RuntimeSupervisor:
                 read_tooling = None
                 effect_journal = None
                 if config.get_tool_config().get("file_tools", False):
+                    from zara.agent.tools.file_access import FileAccessPolicy
                     from zara.agent.tools.file_tools import FileTooling, FileToolingConfig, resolve_writable_repo
 
                     alias = config.get_section("file_tools").get("repository", "default")
@@ -211,6 +212,17 @@ class RuntimeSupervisor:
                     if not any(row.get("Tool") == "read_file" for row in skills):
                         raise RuntimeError("Prolog file read skill is unavailable")
                     file_config = config.get_file_tool_config(repo_root)
+                    access = config.get_file_access_config()
+                    file_access = FileAccessPolicy(
+                        default_mode=access["default_mode"],
+                        guest_ceiling=access["guest_ceiling"],
+                        store_path=(
+                            Path(config.config_dir) / "file_access_modes.json"
+                            if getattr(config, "config_dir", None)
+                            else None
+                        ),
+                    )
+                    file_config["mode_provider"] = file_access.scoped_mode
                     read_tooling = FileTooling(FileToolingConfig(**file_config))
                 code_config = config.get_plugin_config("code")
                 if code_config.get("enabled") is True:
@@ -226,6 +238,7 @@ class RuntimeSupervisor:
                     principal=principal,
                     attachment_store=ContextAttachmentStore(principal=principal),
                     prolog_engine=prolog_engine,
+                    file_access_policy=file_access if read_tooling is not None else None,
                     read_tooling=read_tooling,
                     host_token=os.environ.get("ZARA_RUNTIME_HOST_TOKEN") if read_tooling or effect_journal else None,
                     effect_journal=effect_journal,

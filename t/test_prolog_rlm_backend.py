@@ -762,3 +762,98 @@ def test_daemon_factory_passes_prolog_engine(sidecar, tmp_path):
     backend = host._backend_factory()
     solutions = asyncio.run(backend.query_prolog("kb_config:file_repository(A, P)", 5))
     assert solutions == ({"Result": "ok"},)
+
+
+def test_file_access_policy_surface(sidecar):
+    from zara.agent.tools.file_access import FileAccessMode, FileAccessPolicy
+
+    policy = FileAccessPolicy(default_mode="sandbox", guest_ceiling="readonly")
+    backend = PrologRLMRuntimeBackend(
+        sidecar, principal_id="user:alice", file_access_policy=policy
+    )
+    assert backend.file_access_policy is policy
+    assert policy.effective_mode("conv-fap").value == "sandbox"
+    assert isinstance(policy.set_mode("conv-fap", "readonly", expected_revision=policy.revision("conv-fap"), actor="test"), FileAccessMode)
+    assert policy.effective_mode("conv-fap").value == "readonly"
+
+
+def test_file_access_policy_type_checked(sidecar):
+    with pytest.raises(TypeError, match="FileAccessPolicy"):
+        PrologRLMRuntimeBackend(
+            sidecar, principal_id="user:alice", file_access_policy={"mode": "full"}
+        )
+
+
+def test_read_callback_binds_conversation_scope(tmp_path):
+    from zara.agent.tools.file_access import current_file_access_conversation
+    from zara.agent.tools.file_tools import FileTooling, FileToolingConfig
+    from zara.runtime.host_read_callback import HostReadCallbackServer
+
+    (tmp_path / "note.txt").write_text("hello")
+    seen = []
+    tooling = FileTooling(FileToolingConfig(
+        base_dir=tmp_path,
+        mode_provider=lambda: (seen.append(current_file_access_conversation()) or "sandbox"),
+    ))
+    callback = HostReadCallbackServer(tooling, token="tok", generation=7)
+    lease = TurnCapabilityLease("req-scope")
+    callback.register_turn("req-scope", lease, conversation_id="conv-scope")
+    reply = callback._handle({
+        "protocol": "ZARA-HOST-TOOL/1",
+        "request_id": "req-scope",
+        "tool_call_id": "tc-1",
+        "generation": 7,
+        "name": "file_read",
+        "args": {"path": "note.txt"},
+    }, "Bearer tok")
+    assert reply["status"] == "ok", reply
+    assert seen == ["conv-scope"]
+    callback.unregister_turn("req-scope")
+    assert callback._handle({
+        "protocol": "ZARA-HOST-TOOL/1",
+        "request_id": "req-scope",
+        "tool_call_id": "tc-2",
+        "generation": 7,
+        "name": "file_read",
+        "args": {"path": "note.txt"},
+    }, "Bearer tok")["status"] == "denied"
+
+
+def test_daemon_factory_builds_file_access_policy(sidecar, tmp_path, monkeypatch):
+    from zara.agent.tools.file_access import FileAccessPolicy
+    from zara.config import ZaraConfig
+    from zara.principals import PrincipalContext
+    from zara.runtime.bridge import RuntimeEventBus
+    from zara.server_core import RuntimeSupervisor
+
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    subprocess.run(["git", "init", "-q", str(repository)], check=True)
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        '[agent]\nbackend = "prolog_rlm"\n'
+        f'prolog_rlm_endpoint = "{sidecar}"\n'
+        '[tools]\nfile_tools = true\n'
+        '[file_tools]\nrepository = "work"\nmode = "sandbox"\n'
+    )
+
+    class Prolog:
+        def get_wake_words(self):
+            return []
+
+        def query_all(self, query, *args, **kwargs):
+            if query == "kb_config:file_repository(Alias, Path)":
+                return [{"Alias": "work", "Path": str(repository)}]
+            if query == "file_skill_resolver:resolved_tool(Skill, Tool)":
+                return [{"Skill": "read", "Tool": "read_file"}]
+            return []
+
+    supervisor = RuntimeSupervisor(config=ZaraConfig(str(config_file)), prolog_factory=lambda _: Prolog())
+    monkeypatch.setenv("ZARA_RUNTIME_HOST_TOKEN", "test-secret")
+    host = supervisor._build_default_host(PrincipalContext("user:alice"), RuntimeEventBus())
+    backend = host._backend_factory()
+    policy = backend.file_access_policy
+    assert isinstance(policy, FileAccessPolicy)
+    assert policy.effective_mode("any-chat").value == "sandbox"
+    assert backend._read_tooling is not None
+    assert backend._read_tooling._mode_provider == policy.scoped_mode
