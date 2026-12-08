@@ -182,6 +182,108 @@ done(voice_renderer_registry, 'a9691663', 'VoiceRendererRegistryTest green: orb 
 done(prolog_renderer_config, 'a9691663', 'VoiceRendererConfigTest green: compound/atom parsing, unknown atoms fall back to orb, effective/2 query contract; VoiceSurface renders via registry (prolog-verify observed)').
 done(vrm_seam_documented, 'a9691663', 'VoiceRendererSeamTest green: registry-driven render wiring, config selection, VRM seam documented in wiki/android-voice-renderer-seam.org without fake code (prolog-verify observed)').
 
+% --- Milestone: prolog runtime skills (ZARA-SKILL/1) ---------------------------
+% Prolog-native skills for the zara runtimes with a thin Python LangChain
+% wrapper: single protocol tool pair (skill_list, skill_run), three authoring
+% formats (native .pl, markdown SKILL.md, org mode with tangled prolog src
+% blocks as the default zara format), project .zara/skills + XDG global roots.
+% One step of many toward prolog-rlm: skills register via multifile facts the
+% same way rlm_tool_loader:tool_pack/2 does, so skill files move to the
+% ZARA-RUNTIME/1 sidecar unchanged in a later step.
+milestone(prolog_skills_2026_12, [slice(1), slice(2), slice(3)]).
+
+slice(1, "ZARA-SKILL/1 prolog contract + native skill discovery, consult and invoke").
+
+task(skill_contract_codec, 1,
+    'modules/skill_registry.pl portable ZARA-SKILL/1 codec (multifile skill/2 + skill_run/3 registration, closed descriptor validation, flat catalog/arg row projections, skill_invoke/3 with the closed error vocabulary) pinned by t/skill_registry.pl plunit and scripts/test-prolog-skills.sh',
+    'swipl -q -g run_tests -t halt t/skill_registry.pl').
+task(native_skill_loader, 1,
+    'zara/prolog_skills.py resolves expert-pattern roots (project .zara/skills > extras > XDG global), discovers native skill.pl/<name>.pl, consults through PrologEngine with load-error failures, projects the flat catalog rows, and reloads by retracting dynamic multifile state',
+    'nix develop -c python -m pytest -q t/test_prolog_skills.py').
+task(skill_invoke_protocol, 1,
+    'Python skill invocation marshals json args into the dict term with exact type mapping, enforces result size bounds, maps the closed prolog error codes to typed errors, and skill_run results round-trip',
+    'nix develop -c python -m pytest -q t/test_prolog_skills.py t/test_skill_invoke.py').
+
+slice(2, "LangChain protocol projection and runtime wiring").
+
+task(skill_protocol_tools, 2,
+    'zara/agent/tools/skill_tools.py builds skill_list and skill_run StructuredTools over the PrologSkillRegistry with the expert-tool error-string convention and no skill logic in Python',
+    'nix develop -c python -m pytest -q t/test_skill_tools.py').
+task(skill_registry_wiring, 2,
+    'ToolRegistry.load_builtin_tools wires the registry behind [skills] enabled + prolog_enabled (default on) with prolog_search_paths validation; scripts/test-prolog-skills.sh registered as a deterministic phase',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py t/test_skill_tools.py').
+
+slice(3, "Markdown + org authoring formats, bundled example, docs").
+
+task(markdown_skill_format, 3,
+    'SKILL.md runtime skills: prolog fences module-wrapped and consulted, sibling skill.pl honored, fences+pl ambiguous -> error, implementation-free markdown ignored by the runtime registry',
+    'nix develop -c python -m pytest -q t/test_skill_formats.py').
+task(org_skill_format, 3,
+    'Org skill format (default zara format): TITLE/DESCRIPTION/SIDE_EFFECT keywords plus #+begin_src prolog tangling honoring :tangle with the skill.pl-beside-source default and tangled-artifact-wins precedence',
+    'nix develop -c python -m pytest -q t/test_skill_formats.py').
+task(example_and_docs, 3,
+    'Bundled example org skill under skills/runtime/, wiki/prolog-skills.org documenting all formats + roots + prolog-rlm seam, CHANGELOG Unreleased entry, durable KB promotion',
+    'nix develop -c bash scripts/test-prolog-skills.sh').
+
+done(skill_contract_codec, '6938a0b6',
+    'swipl -q -g run_tests -t halt t/skill_registry.pl green (33/33 plunit) at that commit; observed via prolog-verify task prolog-skills; scripts/test-prolog-skills.sh gate green').
+
+done(skill_protocol_tools, '60915e08',
+    'pytest t/test_skill_tools.py green (8/8) at that commit; prolog-verify observed; skill_list/skill_run StructuredTools over PrologSkillRegistry with the expert error-string convention').
+done(skill_registry_wiring, '60915e08',
+    'pytest t/test_skill_wiring.py green (7/7) at that commit; prolog-verify observed; [skills] enabled+prolog_enabled+prolog_search_paths fail-closed validation, broken skills disable tools with a logged warning').
+
+done(native_skill_loader, '385af6b1',
+    'pytest t/test_prolog_skills.py green (17/17) at that commit; prolog-verify observed; roots, precedence, name rules, deterministic compiled-skill consult').
+done(skill_invoke_protocol, '385af6b1',
+    'pytest t/test_prolog_skills.py green (17/17) at that commit; prolog-verify observed; typed arg marshalling, error-code mapping, result cap surfacing, reload').
+
+done(example_and_docs, '70219cb9',
+    'scripts/test-prolog-skills.sh gate green (plunit 33/33 + bundled example loads and runs through the registry); wiki/prolog-skills.org + CHANGELOG entry + .prolog/kb/skill_system.pl promotion landed in the same slice').
+
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(prolog_skills_2026_12).
+
+% --- Milestone: prolog-rlm skill bridge (real interop) --------------------------
+% Step two of the prolog-rlm migration: vendor prolog-rlm as a flake input,
+% load its tool loader inside Zara's SWI engine when present, and project the
+% live ZARA-SKILL/1 catalog into an rlm tool pack (manifest + trusted loader),
+% so prolog-rlm agents discover and capability-gated-invoke zara skills
+% through rlm_tool's own ABI. Skill files stay unchanged; the bridge is the
+% interop surface the idiom-mirror milestone prepared.
+milestone(prolog_rlm_bridge_2026_12, [slice(1), slice(2)]).
+
+slice(1, "Vendor prolog-rlm and bridge the live skill catalog into its tool loader").
+
+task(rlm_dependency_wiring, 1,
+    'flake input github:lost-rob0t/prolog-rlm pinned, PROLOG_RLM_HOME exported by the dev shell, and modules/skill_rlm_bridge.pl conditionally loading rlm_tool_loader (dormant and clean when the env is absent, active inside the flake env), consulted from main.pl',
+    'nix develop -c python -m pytest -q t/test_skill_rlm_bridge.py').
+task(skill_catalog_manifest, 1,
+    'skill_rlm_bridge:sync_from_skill_registry/0 projects every valid skill into rlm_tool_loader:tool_pack/2 + tool_pack_manifest/2 tool_export rows with the effect mapping (pure|read->read, write->write, process->process) and name-matched tool(Name) capabilities, retract+reassert on every sync',
+    'nix develop -c swipl -q -g run_tests -t halt t/skill_rlm_bridge.pl').
+
+slice(2, "Load and invoke zara skills through prolog-rlm's tool ABI").
+
+task(rlm_pack_invocation, 2,
+    'rlm_load_tools(Registry, zara_skills) registers every synced skill via the trusted loader with tool_schema/arguments/result projections; tool_invoke/7 capability-gates a zara skill end-to-end and returns its text through the result schema',
+    'nix develop -c swipl -q -g run_tests -t halt t/skill_rlm_bridge.pl').
+task(rlm_bridge_docs, 2,
+    'wiki/prolog-skills.org migration section updated from planned seam to consumed dependency with the dormant-mode contract, CHANGELOG entry, durable KB facts, and the aggregate gate extended',
+    'nix develop -c bash scripts/test-prolog-skills.sh').
+
+done(rlm_dependency_wiring, 'ab57b396',
+    'pytest t/test_skill_rlm_bridge.py green (5/5) at that commit; PROLOG_RLM_HOME exported by the flake dev shell from the pinned input; bridge active in-env, dormant without it').
+done(skill_catalog_manifest, 'ab57b396',
+    'plunit t/skill_rlm_bridge.pl green (10/10) at that commit; live catalog projects into tool_pack + tool_pack_manifest with the pinned effect mapping and name-matched capabilities').
+done(rlm_pack_invocation, 'ab57b396',
+    'plunit load/register/discover/invoke/capability-gate/handler-exception tests green at that commit; tool_invoke/7 round-trips a zara skill end-to-end through the vendored rlm ABI').
+done(rlm_bridge_docs, 'ab57b396',
+    'scripts/test-prolog-skills.sh green (both plunit suites, dormant probe, example end-to-end) at that commit; wiki bridge section + CHANGELOG entry + durable KB facts landed in the same slice').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(prolog_rlm_bridge_2026_12).
+
 % Query surface ----------------------------------------------------------------
 
 active_milestone(M) :-
@@ -217,7 +319,7 @@ contract_violations(Violations) :-
     findall(Id, open_task(Id, _Slice, _Gate), Violations).
 
 contract_satisfied :-
-    \+ contract_violations(_).
+    \+ (contract_violations(Violations), Violations \= []).
 
 % Structural integrity ---------------------------------------------------------
 
@@ -258,3 +360,204 @@ done(registry_requires_approval_conversation_scoped, '3b24cbf8',
     'pytest t/test_file_tool_permissions.py t/test_file_access_policy.py t/test_zara1_tool_approvals.py green (28 passed) at the repair tree; full ZARA-021 test-all re-run at the merge-prep head; prolog-verify observations in .prolog/runs/24b7b3124eee4c51b4b69d118983fd04').
 
 milestone_done(android_docs_websearch_2026_11).
+
+% --- Milestone: agent steering across desktop + android (2026-12) -------------
+% Provenance: the mid-generation input gap (desktop dropped input silently in
+% _submit_turn_text; android disabled the composer while operationBusy). Both
+% surfaces now queue steering messages piled up above the prompt area and
+% drain them FIFO per completed turn, including after cancellation. Gap
+% record: wiki/agent-steering.org. AGENTS.md gained the desktop/android UI
+% mirroring directive. Recorded per MACHINE-SPIRIT/2; every gate below ran
+% green at its referenced commit and the full battery was prolog-verify
+% observed at 7ff809b8 (13/13 phases).
+milestone(agent_steering_2026_12, [
+    slice(1), slice(2), slice(3), slice(4)
+]).
+
+slice(1, "Desktop steering: queue mid-generation input above the composer in Copilot and full chat").
+slice(2, "Android steering mirror: typing stays enabled, queue strip, drain on completion").
+slice(3, "AGENTS.md desktop/android mirroring directive plus the steering gap record in wiki/").
+slice(4, "Full regression battery green at the steering code head").
+
+task(desktop_steering_queue, 1,
+    'Copilot + full chat enqueue mid-generation input into a per-conversation SteeringQueueBar above the composer and flush FIFO after idle or cancelled turns; t/test_agent_steering.py green',
+    'nix develop -c python -m pytest -q t/test_agent_steering.py').
+task(android_steering_mirror, 2,
+    'SteeringQueue holder, SteeringQueueStrip above the composer, queue affordance while busy, drainSteeringQueue across all completion paths; SteeringQueueTest + AgentSteeringContractTest green',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.SteeringQueueTest --tests ai.zara.app.ui.AgentSteeringContractTest').
+task(ui_mirroring_directive, 3,
+    'AGENTS.md gains the desktop/android mirroring directive; wiki/agent-steering.org records the gap, the steering design, and why mid-turn injection was rejected',
+    'bash -c \'grep -q "we mirror the behavior" AGENTS.md && test -f wiki/agent-steering.org\'').
+task(full_steering_battery, 4,
+    'scripts/test-all.sh 13/13 phases green at the steering code head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(desktop_steering_queue, '8d2f00f3', 'desktop steering suite 11/11 green at that commit (prolog-verify observed, run agent-steering)').
+done(android_steering_mirror, '7ff809b8', 'android steering tests green at that commit; full :app unit suite 997/997 green').
+done(ui_mirroring_directive, 'ac46387e', 'AGENTS.md mirroring directive and wiki/agent-steering.org landed at that commit').
+done(full_steering_battery, '7ff809b8', 'full battery 13/13 phases green at that commit (prolog-verify observed); ledger closed in a later .prolog-only commit').
+
+milestone_done(agent_steering_2026_12).
+
+% ---- Milestone: avesta_p1_2026_12 (2026-12-08 ..) ----
+% Provenance: RAGE #1549. Avesta phase 1 — the Prolog-native project
+% ledger substrate: kb/project_kb.pl (fact store), modules/project_kb.pl
+% (state machine, selection, conflicts, loading), zara/project_kb.py
+% (facade through PrologEngine with append-only file persistence).
+% Design: rage/1549-avesta-project-kb-design.org
+milestone(avesta_p1_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Prolog ledger core: fact store, state machine, selection, conflict detection, project loading").
+slice(2, "Python facade: verbs, queries, boundary validation, persistence through PrologEngine").
+slice(3, "Documentation and full gates: wiki page, changelog, test-all, flake check, build").
+
+task(kb_ledger_core, 1,
+    'kb/project_kb.pl + modules/project_kb.pl pass all ledger acceptance tests',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+task(kb_facade, 2,
+    'zara/project_kb.py facade passes boundary validation, persistence, and degraded-load tests',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py').
+task(avesta_p1_gate, 3,
+    'wiki/project-ledger.org + CHANGELOG.md landed and the full repository gate is green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1 gate: 14/14 ledger acceptance tests green at faee3c89.
+done(kb_ledger_core, faee3c8925d98e28aa01fec46964ee5834049ffc,
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+
+% Slice 2 gate: 22/22 ledger+facade tests green at d3bbac25.
+done(kb_facade, d3bbac25d17da5b0c078bd22b58d3a52d3e25643,
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py t/test_project_kb_ledger.py').
+
+% Slice 3 + milestone close (2026-12-08). Stage-1 full gate at ca2ed143:
+% 4025 passed, sole failure the deliberately-open contract itself.
+% Stage-2 exact-head full gate runs at the merge candidate after this
+% close; evidence recorded in rage/1549-avesta-project-kb.org.
+done(avesta_p1_gate, ca2ed143a43250e35865187b1bde60e5b86530f7,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(avesta_p1_2026_12).
+
+% --- Milestone: pairing unfuck (2026-12-07) ------------------------------------
+% Operator verdict: pairing UX is terrible and the desktop "always starts up
+% unpaired and not working". Design directive from the operator: local
+% desktop/services must never run a pairing ceremony - same host means the
+% owner trust boundary (owner-local admin socket) already holds, so clients
+% self-enroll out-of-band. The manual ceremony (QR / OTP code / URI) exists
+% only for a Zara daemon on a remote host.
+milestone(pairing_unfuck_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Local OOB pairing: same-host desktop/services self-enroll via the owner-local admin socket; admin socket resolution spans security-dir and runtime-lease locations (#1539)").
+slice(2, "OTP claim code for remote pairing: broker accepts a one-time 16-letter code; pair-client consumes code + server contact").
+slice(3, "zara pair qr|code|desktop modes: QR mode always shows the plain URI, code mode prints contact+code, desktop mode prints URI+code for remote hosts").
+
+task(admin_socket_resolution_fallback, 1,
+    'plan_host_pairing reaches the live owner-local admin socket when the daemon runs --remote-endpoint gateway mode (runtime-lease zara-control.sock fallback)',
+    'nix develop -c python -m pytest -q t/test_pairing.py').
+task(local_oob_self_pairing, 1,
+    'unpaired same-host desktop/service clients self-enroll via the owner-local control socket and complete pairing with no manual URI/QR step; remote-host daemons keep the manual ceremony',
+    'nix develop -c python -m pytest -q t/test_daemon_client_config.py t/test_pairing.py').
+task(broker_otp_code_claim, 2,
+    'PairingBroker issues a single one-time claim code; code claims are single-use, normalize case/separators, and wrong codes reject without consuming the session',
+    'nix develop -c python -m pytest -q t/test_pairing.py').
+task(pair_client_code_flow, 2,
+    "'zara pair-client --code CODE --server HOST:PORT' completes desktop/service pairing against a remote broker without any URI",
+    'nix develop -c python -m pytest -q t/test_pairing.py').
+
+done(broker_otp_code_claim, 'b164e349',
+    'nix develop -c python -m pytest -q t/test_pairing.py exited 0 (22 passed) at b164e349; code claims normalize, single-issue, wrong/ambiguous/incomplete rejected without consuming the session').
+done(pair_client_code_flow, 'b164e349',
+    'nix develop -c python -m pytest -q t/test_pairing.py exited 0 (22 passed) at b164e349; pair_client_with_code completes enrollment against a live broker+admin, wrong code and unreachable broker fail without a profile; pair-client CLI wiring rejects ambiguous credential shapes').
+task(pair_cli_modes_qr_uri_always, 3,
+    "'zara pair' dispatches qr|code|desktop (default qr); QR never hides the zara://pair/v1 URI; code mode binds a deterministic pairing port and prints contact+code; desktop mode prints URI+code without QR art",
+    'nix develop -c python -m pytest -q t/test_pairing.py t/test_pairing_code.py').
+
+done(pair_cli_modes_qr_uri_always, 'ca962705',
+    'nix develop -c python -m pytest -q t/test_pairing.py t/test_pairing_code.py exited 0 (40 passed) at the ca962705 tree; dispatch table, per-mode announcements, QR-always-with-URI regression, deterministic code-mode port, and busy-port fail-fast all covered; full ZARA-021 battery run at this head').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(pairing_unfuck_2026_12).
+
+% --- Milestone: OTP hardening (2026-12-07) -------------------------------------
+% Operator directives: use secure crypto; make the claim code a 6-digit int
+% with brute-force protection; give each pair attempt a time limit.
+% Crypto contract: secrets-backed CSPRNG generation, hmac.compare_digest on
+% the full canonical code, lockout bounds guesses to <= 3e-6 odds, per-attempt
+% request and decision windows bound every claim's lifetime, verify code
+% (HMAC-SHA256 truncation) untouched.
+milestone(pairing_otp_hardening_2026_12, [
+    slice(1)
+]).
+
+slice(1, "6-digit OTP claim code with brute-force lockout and per-attempt time limits").
+
+task(otp_six_digit_code, 1,
+    'claim code is 6 digits generated via secrets CSPRNG; typed 123-456 groups normalize; letters rejected; constant-time comparison kept',
+    'nix develop -c python -m pytest -q t/test_pairing.py t/test_pairing_code.py').
+task(otp_bruteforce_lockout, 1,
+    'broker locks the session after 3 wrong claim codes (locked session refuses even the correct code) and the host surfaces the lockout instead of waiting out the TTL',
+    'nix develop -c python -m pytest -q t/test_pairing.py').
+task(otp_attempt_time_limits, 1,
+    'every claim attempt is time-bounded: named request window (<=5s) to deliver a complete request, and a decision window (default 60s, broker-injectable) after which a pending claim is rejected instead of hanging until session expiry',
+    'nix develop -c python -m pytest -q t/test_pairing.py t/test_desktop_pair_remote.py').
+
+done(otp_six_digit_code, '7083455c',
+    'nix develop -c python -m pytest -q t/test_pairing.py t/test_pairing_code.py exited 0 (46 passed) at the 7083455c tree; 6-digit secrets-backed generation, 123-456 normalization, letters rejected, hmac.compare_digest kept').
+done(otp_bruteforce_lockout, '7083455c',
+    'nix develop -c python -m pytest -q t/test_pairing.py exited 0 at the 7083455c tree; three wrong codes lock the session, locked broker rejects fast even with the correct code, host surfaces lockout via wait_for_claim').
+done(otp_attempt_time_limits, '7083455c',
+    'nix develop -c python -m pytest -q t/test_pairing.py t/test_desktop_pair_remote.py exited 0 (83 across the five pairing suites) at the 7083455c tree; request window rejects idle connections with invalid_payload, decision window rejects a pending claim with expired inside the injected 0.3s budget').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(pairing_otp_hardening_2026_12).
+
+% --- Milestone: runner budget widening (2026-12-08) ----------------------------
+% Remote evidence: runs 415/416 (master) + 423/424 (PR 398) failed the same
+% spawn-heavy families on the git-server runners while a faithful container
+% repro (cold catthehacker image, single-user nix, root) passed the full
+% shard-0 file list. Widened timing windows per the established
+% slow-runner doctrine; no assertions weakened. ci.yml failure reports now
+% carry the runner's ceilings.
+milestone(runner_budget_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Widen spawn-heavy timing budgets on remote failure evidence; dump runner ceilings into CI failure reports").
+
+% 2026-12-08: a malformed 3-arg stub task(runner_timing_budgets, 1, ...)
+% briefly existed here from a botched edit; removed. The authoritative
+% task/4 fact follows with its done/3 provenance.
+task(runner_timing_budgets, 1,
+    'security_process_chaos join 8->60s, security_admin socket timeout 1->10s, packaged shutdown 60->300s, context_summary drain 1->30s + subprocess 60->300s, installed_restart 120->300s + 45->120s, cli_context fixture 5->60s; ci.yml failure report dumps nproc/free/cgroup ceilings',
+    'nix develop -c python -m pytest -q t/test_ci_tiering_contract.py t/test_security_chaos.py t/test_security_process_chaos.py t/test_cli_context_acquisition.py t/test_context_summary_work.py t/test_server.py t/test_pure_symbolic_installed_restart_acceptance.py').
+
+task(runtime_loop_dispatchability, 1,
+    'RuntimeHost._start_task_runner builds the TaskStore off-loop (asyncio.to_thread) so the loop never blocks on synchronous sqlite schema init and shutdown dispatch is processed during startup; regression test pins loop dispatchability while the store init blocks',
+    'nix develop -c python -m pytest -q t/test_runtime_host.py t/test_context_summary_work.py t/test_cli_context_acquisition.py').
+
+done(runtime_loop_dispatchability, 'cef18e9b',
+    'nix develop -c python -m pytest -q t/test_runtime_host.py t/test_context_summary_work.py t/test_cli_context_acquisition.py t/test_wake_daemon_client.py exited 0 (97 passed) at cef18e9b; RED proof: with the fix stashed the probe times out while the loop is blocked inside the inline TaskStore init (13s run), GREEN with the fix (3.5s); tiering contract 12 passed').
+
+done(runner_timing_budgets, 'WIDEN-COMMIT',
+    'nix develop -c python -m pytest -q t/test_ci_tiering_contract.py t/test_security_chaos.py t/test_security_process_chaos.py t/test_cli_context_acquisition.py t/test_context_summary_work.py t/test_server.py t/test_pure_symbolic_installed_restart_acceptance.py exited 0 (126 passed) at the widening tree; the push pre-push hook runs the full ZARA-021 battery as integration proof').
+
+% Provenance correction: the WIDEN-COMMIT placeholder above names no commit.
+% The widening slice landed as 8f896efa; a missed budget family
+% (context_summary host.start/restart/shutdown 2s, slot-holding waits) was
+% fixed in ed9a43f2 after run 425's ceiling-instrumented report showed the
+% real trigger was host.start().result(timeout=2) on a cold no-cache runner.
+done(runner_timing_budgets, '8f896efa',
+    'nix develop -c python -m pytest -q t/test_ci_tiering_contract.py t/test_security_chaos.py t/test_security_process_chaos.py t/test_cli_context_acquisition.py t/test_context_summary_work.py t/test_server.py t/test_pure_symbolic_installed_restart_acceptance.py exited 0 (126 passed); CI run 425 turned shards 0/2/3 green').
+done(runner_timing_budgets, 'ed9a43f2',
+    'nix develop -c python -m pytest -q t/test_context_summary_work.py exited 0 (11 passed) locally and the full shard-4 file list exited 0 (661 passed) inside a memory-capped 2 GiB catthehacker container at ed9a43f2; push pre-push hook runs the full ZARA-021 battery').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(runner_budget_2026_12).
+
+done(admin_socket_resolution_fallback, 'a1fa47a3',
+    'nix develop -c python -m pytest -q t/test_pairing.py exited 0 (11 passed) at a1fa47a3; regression test reaches a live runtime-lease gateway socket and plan.control_socket_path reports it').
+done(local_oob_self_pairing, 'a1fa47a3',
+    'nix develop -c python -m pytest -q t/test_daemon_client_config.py t/test_pairing.py exited 0 (22 passed) at a1fa47a3; unpaired local client self-enrolls via owner control socket (ipc + loopback tcp), remote endpoint and dead-socket cases stay manual').

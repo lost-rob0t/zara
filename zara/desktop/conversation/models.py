@@ -23,6 +23,14 @@ class MessageStatus(str, Enum):
 
 
 @dataclass
+class SteeringEntry:
+    """One mid-generation user message waiting to start its own turn."""
+
+    id: str
+    text: str
+
+
+@dataclass
 class ConversationRecord:
     id: str
     title: str
@@ -53,6 +61,8 @@ class ConversationState:
     messages: list[MessageRecord] = field(default_factory=list)
     active_turn_id: Optional[str] = None
     cancel_request_id: Optional[str] = None
+    # Process-local steering queue; entries are pending input, not history.
+    steering_queue: list[SteeringEntry] = field(default_factory=list)
 
     @property
     def provider(self) -> str:
@@ -89,4 +99,5 @@ __all__ = [
     "MessageRecord",
     "MessageRole",
     "MessageStatus",
+    "SteeringEntry",
 ]

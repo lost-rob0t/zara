@@ -160,6 +160,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -330,6 +331,9 @@ fun ZaraApp(
     localCompanionTrusted: Boolean = false,
     onOpenLocalCompanion: () -> Unit = {},
     onCancelTextReply: () -> Unit = {},
+    steeringQueueEntries: List<SteeringQueue.Entry> = emptyList(),
+    onSteerText: (String, ConversationRecord, ProjectContext?) -> Unit = { _, _, _ -> },
+    onRemoveSteering: (String) -> Unit = {},
     onCheckCloudConnection: () -> Unit = {},
     onCopyChatErrorDetails: (String) -> Boolean = { false },
     localSpeechState: LocalTtsState = LocalTtsState(LocalTtsPhase.STOPPED),
@@ -468,6 +472,9 @@ fun ZaraApp(
                                                     turnFailure = turnFailure,
                                                     operationBusy = operationBusy,
                                                     onSendText = onSendText,
+                                                    steeringEntries = steeringQueueEntries,
+                                                    onSteer = onSteerText,
+                                                    onRemoveSteering = onRemoveSteering,
                                                     onRetryTurn = onRetryTurn,
                                                     onReconnectRemote = onReconnectRemote,
                                                     onOpenDiagnostics = onOpenDiagnostics,
@@ -1248,6 +1255,9 @@ private fun ChatSurface(
     turnFailure: TurnFailure?,
     operationBusy: Boolean,
     onSendText: (String, ConversationRecord, ProjectContext?) -> Unit,
+    steeringEntries: List<SteeringQueue.Entry> = emptyList(),
+    onSteer: (String, ConversationRecord, ProjectContext?) -> Unit = { _, _, _ -> },
+    onRemoveSteering: (String) -> Unit = {},
     onRetryTurn: (String) -> Unit,
     onReconnectRemote: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -1368,6 +1378,10 @@ private fun ChatSurface(
             }
         }
 
+        SteeringQueueStrip(
+            entries = steeringEntries,
+            onRemove = onRemoveSteering,
+        )
         CompactComposer(
             value = input,
             onValueChange = { input = it },
@@ -1380,7 +1394,15 @@ private fun ChatSurface(
                 val message = input.trim()
                 if (message.isNotEmpty() && conversation != null) {
                     input = ""
-                    onSendText(message, conversation, project)
+                    if (operationBusy) onSteer(message, conversation, project)
+                    else onSendText(message, conversation, project)
+                }
+            },
+            onQueue = {
+                val message = input.trim()
+                if (message.isNotEmpty() && conversation != null) {
+                    input = ""
+                    onSteer(message, conversation, project)
                 }
             },
             onCancelReply = onCancelTextReply,
@@ -1452,6 +1474,68 @@ private fun AssistantPendingMessage() {
 }
 
 @Composable
+private fun SteeringQueueStrip(
+    entries: List<SteeringQueue.Entry>,
+    onRemove: (String) -> Unit,
+) {
+    if (entries.isEmpty()) return
+    val tokens = LocalZaraTokens.current
+    Surface(
+        color = tokens.surfaceElevated,
+        border = BorderStroke(1.dp, tokens.border),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp)
+            .testTag("zara.steering.queue"),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                "Queued for after this reply (${entries.size})",
+                color = tokens.textMuted,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                letterSpacing = 1.sp,
+            )
+            entries.forEach { entry ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("zara.steering.chip"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        entry.text,
+                        modifier = Modifier.weight(1f),
+                        color = tokens.text,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.sp,
+                    )
+                    IconButton(
+                        onClick = { onRemove(entry.id) },
+                        modifier = Modifier.semantics {
+                            contentDescription = "Remove queued message"
+                        },
+                    ) {
+                        Icon(
+                            CloseIcon,
+                            contentDescription = null,
+                            tint = tokens.textMuted,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CompactComposer(
     value: String,
     onValueChange: (String) -> Unit,
@@ -1462,6 +1546,7 @@ private fun CompactComposer(
     onVoiceMode: () -> Unit,
     onCancelReply: () -> Unit,
     onSend: () -> Unit,
+    onQueue: () -> Unit = {},
     dictating: Boolean = false,
     onMicToggle: (() -> Unit)? = null,
 ) {
@@ -1479,7 +1564,7 @@ private fun CompactComposer(
                 value = value,
                 onValueChange = onValueChange,
                 modifier = Modifier.fillMaxWidth(),
-                enabled = ready && !operationBusy,
+                enabled = ready,
                 minLines = 1,
                 maxLines = 4,
                 placeholder = {
@@ -1552,6 +1637,20 @@ private fun CompactComposer(
                     )
                 }
                 Spacer(Modifier.weight(1f))
+                if (operationBusy && value.isNotBlank()) {
+                    IconButton(
+                        onClick = onQueue,
+                        modifier = Modifier.semantics {
+                            contentDescription = "Queue message for after this reply"
+                        }.testTag("zara.steering.enqueue"),
+                    ) {
+                        Icon(
+                            SendIcon,
+                            contentDescription = null,
+                            tint = tokens.primary,
+                        )
+                    }
+                }
                 IconButton(
                     onClick = if (operationBusy) onCancelReply else onSend,
                     enabled = if (operationBusy) true else ready && value.isNotBlank(),

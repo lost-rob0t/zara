@@ -41,7 +41,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Run formal AGENTIC-15 verification
         run: |
@@ -103,7 +103,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Build packaged Zara
         run: nix build
@@ -162,7 +162,7 @@ jobs:
 
       - name: Install Nix
         id: nix_install
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Run full Python suite under adversarial runtime settings
         id: suite
@@ -329,7 +329,7 @@ jobs:
           }
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Load update-compatible Android signing key for rolling master builds
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -465,18 +465,14 @@ jobs:
 
       - name: Capture Android screenshot evidence and verify Zara Code install
         id: android_acceptance
-        uses: https://github.com/reactivecircus/android-emulator-runner@v2
+        shell: bash
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          script: |
-            serial="emulator-5554"
-            bash scripts/test-android-emulator-install.sh "$serial" "$SOURCE_SHA"
+        run: |
+          set -euo pipefail
+          bash scripts/android-emulator-boot.sh
+          trap 'adb -s emulator-5554 emu kill >/dev/null 2>&1 || true' EXIT
+          bash scripts/test-android-emulator-install.sh "emulator-5554" "$SOURCE_SHA"
 
       - name: Validate dual-surface screenshot evidence
         env:
@@ -620,7 +616,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Re-run formal proof after live-app gates
         run: |

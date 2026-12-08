@@ -82,7 +82,7 @@ jobs:
           }
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Build and unit-test flagship Org APK
         shell: bash
@@ -118,21 +118,16 @@ jobs:
           sudo apt-get install -y --no-install-recommends libpulse0
 
       - name: Capture real SAF-backed Org surfaces
-        uses: https://github.com/reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          script: |
-            set -eu
-            # android-emulator-runner executes each script line as a separate POSIX `sh -c` after its own boot-complete wait. Keep every line stateless and avoid nested guest-shell quoting.
-            adb -s emulator-5554 wait-for-device
-            test "$(adb -s emulator-5554 get-state)" = "device"
-            # Do not probe scoped external storage with raw shell writes here. The acceptance harness owns fixture setup and validates the real SAF grant/read/write path.
-            adb -s emulator-5554 install -r android/org-app/build/outputs/apk/debug/org-app-debug.apk
-            python android/integration/org_device_acceptance_runner.py --serial emulator-5554 --source-sha "$SOURCE_SHA" --output android/org-app/build/reports/device
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/android-emulator-boot.sh
+          trap 'adb -s emulator-5554 emu kill >/dev/null 2>&1 || true' EXIT
+          adb -s emulator-5554 wait-for-device
+          test "$(adb -s emulator-5554 get-state)" = "device"
+          # Do not probe scoped external storage with raw shell writes here. The acceptance harness owns fixture setup and validates the real SAF grant/read/write path.
+          adb -s emulator-5554 install -r android/org-app/build/outputs/apk/debug/org-app-debug.apk
+          python android/integration/org_device_acceptance_runner.py --serial emulator-5554 --source-sha "$SOURCE_SHA" --output android/org-app/build/reports/device
 
       - name: Validate exact-head Org evidence
         if: success()

@@ -48,7 +48,7 @@ jobs:
           }
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Resolve strict version context
         id: version

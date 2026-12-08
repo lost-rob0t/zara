@@ -152,25 +152,22 @@ def test_org_evidence_workflow_checks_out_and_names_artifact_by_exact_pr_head():
     assert "org-android-ui-evidence-${{ github.event.pull_request.head.sha }}" in text
 
 
-def test_org_emulator_runner_script_is_posix_sh_compatible_and_line_independent():
+def test_org_emulator_capture_runs_as_one_fail_closed_bash_block():
     text = WORKFLOW.read_text(encoding="utf-8")
     emulator_block = text.split(
-        "android-emulator-runner@v2", 1
+        "- name: Capture real SAF-backed Org surfaces", 1
     )[1].split("- name: Validate exact-head Org evidence", 1)[0]
-    assert "set -eu\n" in emulator_block
-    assert "set -euo pipefail" not in emulator_block
-    # android-emulator-runner invokes each script line as a separate `sh -c`;
-    # shell control structures split across lines can never be valid here.
-    assert "while [" not in emulator_block
-    assert "done\n" not in emulator_block
-    assert "ready=" not in emulator_block
-    assert "attempt=" not in emulator_block
+    # The payload executes as a single bash block on both runners, so it
+    # fails closed instead of inheriting the old per-line `sh -c` model.
+    assert "shell: bash" in emulator_block
+    assert "set -euo pipefail" in emulator_block
+    assert "bash scripts/android-emulator-boot.sh" in emulator_block
 
 
-def test_org_emulator_runner_does_not_probe_scoped_storage_with_raw_shell_writes():
+def test_org_emulator_capture_does_not_probe_scoped_storage_with_raw_shell_writes():
     text = WORKFLOW.read_text(encoding="utf-8")
     emulator_block = text.split(
-        "android-emulator-runner@v2", 1
+        "- name: Capture real SAF-backed Org surfaces", 1
     )[1].split("- name: Validate exact-head Org evidence", 1)[0]
     # API-35 scoped external storage can reject raw shell writes to Documents.
     # The evidence gate must exercise the real acceptance/SAF path rather than

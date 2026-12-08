@@ -1,0 +1,99 @@
+#+title: Agent steering and the mid-generation UI gap
+
+* The gap
+
+Agent steering is the ability to keep talking to Zara while it is still
+answering. Before this work both UIs made that impossible, each in its
+own way:
+
+- Desktop (Copilot and full chat): the submit path gated on
+  =state.active_turn_id= / =has_pending_request= and returned silently.
+  The message the user typed was dropped on the floor with no error, no
+  queue, and no trace. The guard lived in
+  =zara/desktop/windows/quick.py= (=_submit_turn_text=, before the fix)
+  and was duplicated verbatim in =zara/desktop/windows/chat.py=.
+- Android: the chat composer was disabled while =operationBusy= was
+  true (=enabled = ready && !operationBusy= in =CompactComposer=,
+  =android/app/src/main/java/ai/zara/app/ui/ZaraApp.kt=). The user
+  could not even type mid-reply; the send button was repurposed as
+  Stop. The one-turn-at-a-time rule is enforced by
+  =ConversationStore.beginTurn= (check on
+  =ConversationStatus.Running=), so a queued message cannot enter the
+  store while a turn runs — the queue must live beside the store, not
+  inside it.
+
+The deeper asymmetry this exposed: neither surface had any
+representation of *user intent that arrives during generation*. The
+runtime already serialized turns (one running turn per conversation,
+UI-side guard on desktop, store check on Android), so the correct shape
+was never "inject into the running turn" — it was "make the waiting
+intent visible and deliver it next".
+
+* The steering design
+
+Steering is a *UI-owned queue of pending user messages*, per
+conversation, projected directly above the prompt area.
+
+1. A message submitted while the conversation has an active turn or a
+   pending request is *enqueued*, not dropped. The composer clears, so
+   the text visibly moved somewhere.
+2. The queue renders as a strip piled up directly above the composer:
+   desktop =SteeringQueueBar= (=zara/desktop/chat_widgets.py=, styled by
+   =QFrame#zaraSteeringQueue= in =zara/desktop/theme.py=); Android
+   =SteeringQueueStrip= composable with test tags =zara.steering.*=.
+3. Each entry is removable before it is sent (desktop "×" button;
+   Android chip remove).
+4. When the conversation goes idle (no active turn, no pending
+   request), the next queued entry starts its own turn through the
+   normal submit path — one entry per completed turn, in FIFO order.
+   This includes after a cancelled turn: stopping a reply does not
+   discard what the user queued behind it.
+5. Queues are per conversation: switching chats shows that chat's
+   queue; a queue is never flushed into a different conversation.
+6. The queue is process-local input state, not durable history: it is
+   not persisted to the conversation store, and it dies with the
+   process rather than resurrecting stale intent after a restart.
+
+Desktop wiring: the queue lives in =ConversationService=
+(=enqueue_steering=, =steering_entries=, =remove_steering=,
+=pop_steering= over =ConversationState.steering_queue=) so every
+surface sees the same queue; each window refreshes its bar at its
+central sync point (=sync_from_shared_state= for the Copilot,
+=apply_conversation_update= / =load_conversation= for full chat) and
+flushes one entry when idle. Android wiring: =SteeringQueue= holder
+keyed by conversation id, owned by =MainActivity= next to
+=operationBusy= / =activeTextConversation=; the drain point is the
+completion of =submitChatText= (after =completeTurn= / =failTurn=),
+which submits the next queued entry while the store accepts a new
+turn. Typing stays enabled mid-reply and the composer's send action
+enqueues while =operationBusy=; the trailing button remains Stop.
+
+* Why not true mid-turn injection
+
+Injecting text into the *running* generation would need a new runtime
+command/event pair (=SteerTurn= style), an agent-loop hook to splice
+the message into the in-flight LangGraph state, and per-provider
+semantics for what "steering mid-turn" even means. The queue shape
+delivers the user-visible behavior with zero protocol change and keeps
+the desktop rule that UI surfaces drive the runtime only through
+existing RuntimeHost commands. If true injection is ever wanted, the
+LangGraph interrupt + =Command(resume=...)= loop already used for tool
+approvals (=zara/agent/graph.py=) is the precedent to extend.
+
+* Mirroring contract
+
+Desktop and Android ship steering together (AGENTS.md now requires
+this for all UI work). Test map:
+
+| Surface | Test |
+|---------+------|
+| Desktop Copilot + full chat | =t/test_agent_steering.py= |
+| Android steering queue + composer contract | =android/app/src/test/java/ai/zara/app/ui/AgentSteeringContractTest.kt= |
+| Theme projection | =t/test_desktop_mobile_parity.py= |
+
+* Status
+
+Implemented on both surfaces on =feat/agent-steering=. The gap this
+page originally documented is closed; the page remains as the record
+of what the gap was and the design contract for keeping both surfaces
+in lockstep.

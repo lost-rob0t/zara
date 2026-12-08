@@ -12,6 +12,7 @@ from .models import (
     MessageRecord,
     MessageRole,
     MessageStatus,
+    SteeringEntry,
 )
 from .store import ConversationStore as _ConversationStore
 from .symbolic_projection import SymbolicConversationProjection
@@ -41,5 +42,6 @@ __all__ = [
     "MessageRecord",
     "MessageRole",
     "MessageStatus",
+    "SteeringEntry",
     "SymbolicConversationProjection",
 ]

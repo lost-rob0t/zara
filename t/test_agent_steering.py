@@ -1,0 +1,328 @@
+"""Agent steering: messages sent mid-generation queue above the prompt area.
+
+The desktop conversation guard used to drop such input silently. Steering
+keeps it visible in a queue strip directly above the composer and feeds the
+queued messages to the agent in order once the conversation goes idle.
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import pytest
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QApplication, QPushButton
+
+from zara.database import DatabaseManager
+from zara.desktop.chat_widgets import SteeringQueueBar
+from zara.desktop.conversation import ConversationService, ConversationStore
+from zara.desktop.theme import desktop_stylesheet
+from zara.desktop.windows import CopilotWindow
+from zara.desktop.windows.chat import FullChatWindow
+from zara.runtime import events
+from zara.runtime.commands import CommandReceipt, SubmitTurn
+
+
+def app() -> QApplication:
+    instance = QApplication.instance()
+    assert instance is None or isinstance(instance, QApplication)
+    result = instance or QApplication([])
+    result.setQuitOnLastWindowClosed(False)
+    return result
+
+
+class FakeBridge(QObject):
+    runtime_event = Signal(object)
+    command_completed = Signal(object)
+    command_failed = Signal(str, str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.commands = []
+
+    def submit(self, command):
+        self.commands.append(command)
+
+
+def make_copilot(tmp_path):
+    qt_app = app()
+    bridge = FakeBridge()
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "steering-copilot.db"))
+    )
+    window = CopilotWindow(bridge, service)  # type: ignore[arg-type]
+    qt_app.processEvents()
+    return qt_app, bridge, service, window
+
+
+def make_full_chat(tmp_path):
+    qt_app = app()
+    bridge = FakeBridge()
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "steering-fullchat.db"))
+    )
+    window = FullChatWindow(bridge, service)
+    qt_app.processEvents()
+    return qt_app, bridge, service, window
+
+
+def dispose(window) -> None:
+    window.prepare_for_quit()
+    window.close()
+    window.deleteLater()
+    app().processEvents()
+
+
+def begin_turn(service, conversation_id: str, text: str, request_id: str, turn_id: str) -> None:
+    """Drive one user message through the durable service into an active turn."""
+    service.add_user_message(conversation_id, text, request_id=request_id)
+    receipt = CommandReceipt(request_id=request_id, turn_id=turn_id, detail="turn accepted")
+    service.bind_receipt(receipt)
+    service.apply_event(events.TurnStarted(turn_id=turn_id, conversation_id=conversation_id))
+
+
+def complete_turn(service, conversation_id: str, turn_id: str, text: str = "reply") -> None:
+    service.apply_event(
+        events.AssistantComplete(turn_id=turn_id, conversation_id=conversation_id, text=text)
+    )
+
+
+def submitted_texts(bridge) -> list[str]:
+    return [
+        command.text
+        for command in bridge.commands
+        if isinstance(command, SubmitTurn)
+    ]
+
+
+# -- ConversationService queue contract --------------------------------------
+
+
+def test_service_rejects_blank_steering_text(tmp_path) -> None:
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "steering-blank.db"))
+    )
+    conversation_id = service.create_conversation().conversation.id
+    with pytest.raises(ValueError):
+        service.enqueue_steering(conversation_id, "   ")
+    assert service.steering_entries(conversation_id) == ()
+
+
+def test_service_queue_is_fifo_and_per_conversation(tmp_path) -> None:
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "steering-fifo.db"))
+    )
+    first = service.create_conversation().conversation.id
+    second = service.create_conversation().conversation.id
+    service.enqueue_steering(first, "one")
+    service.enqueue_steering(first, "two")
+    service.enqueue_steering(second, "other chat")
+
+    assert [entry.text for entry in service.steering_entries(first)] == ["one", "two"]
+    assert [entry.text for entry in service.steering_entries(second)] == ["other chat"]
+
+    drained = service.pop_steering(first)
+    assert drained is not None and drained.text == "one"
+    assert [entry.text for entry in service.steering_entries(first)] == ["two"]
+
+
+def test_service_remove_steering_drops_only_matching_entry(tmp_path) -> None:
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "steering-remove.db"))
+    )
+    conversation_id = service.create_conversation().conversation.id
+    kept = service.enqueue_steering(conversation_id, "keep")
+    dropped = service.enqueue_steering(conversation_id, "drop")
+
+    assert service.remove_steering(conversation_id, dropped.id) is not None
+    assert [entry.text for entry in service.steering_entries(conversation_id)] == ["keep"]
+    assert service.remove_steering(conversation_id, "missing") is None
+
+
+# -- Copilot window steering --------------------------------------------------
+
+
+def test_copilot_queues_mid_generation_message_above_prompt(tmp_path) -> None:
+    qt_app, bridge, service, window = make_copilot(tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        begin_turn(service, conversation_id, "first question", "req-1", "turn-1")
+        window.sync_from_shared_state()
+
+        window.composer.setPlainText("actually also run the tests")
+        window.submit_current_text()
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == []
+        entries = service.steering_entries(conversation_id)
+        assert [entry.text for entry in entries] == ["actually also run the tests"]
+        assert not window.steering_bar.isHidden()
+        assert window.composer.toPlainText() == ""
+
+        layout = window.steering_bar.parentWidget().layout()
+        assert layout.indexOf(window.steering_bar) == layout.indexOf(window.composer_shell) - 1
+    finally:
+        dispose(window)
+
+
+def test_copilot_flushes_queue_in_order_after_turn_completes(tmp_path) -> None:
+    qt_app, bridge, service, window = make_copilot(tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        begin_turn(service, conversation_id, "first question", "req-1", "turn-1")
+        window.sync_from_shared_state()
+        window.composer.setPlainText("steer one")
+        window.submit_current_text()
+        window.composer.setPlainText("steer two")
+        window.submit_current_text()
+        qt_app.processEvents()
+        assert submitted_texts(bridge) == []
+
+        complete_turn(service, conversation_id, "turn-1")
+        window.sync_from_shared_state()
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == ["steer one"]
+        assert [entry.text for entry in service.steering_entries(conversation_id)] == [
+            "steer two"
+        ]
+        assert not window.steering_bar.isHidden()
+    finally:
+        dispose(window)
+
+
+def test_copilot_flushes_queue_after_cancelled_turn(tmp_path) -> None:
+    qt_app, bridge, service, window = make_copilot(tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        begin_turn(service, conversation_id, "first question", "req-1", "turn-1")
+        window.sync_from_shared_state()
+        window.composer.setPlainText("still want this")
+        window.submit_current_text()
+        assert submitted_texts(bridge) == []
+
+        service.apply_event(
+            events.TurnCancelled(
+                turn_id="turn-1", conversation_id=conversation_id, reason="user stop"
+            )
+        )
+        window.sync_from_shared_state()
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == ["still want this"]
+        assert service.steering_entries(conversation_id) == ()
+    finally:
+        dispose(window)
+
+
+def test_copilot_steering_chip_can_be_removed_before_flush(tmp_path) -> None:
+    qt_app, bridge, service, window = make_copilot(tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        begin_turn(service, conversation_id, "first question", "req-1", "turn-1")
+        window.sync_from_shared_state()
+        window.composer.setPlainText("keep me")
+        window.submit_current_text()
+        window.composer.setPlainText("drop me")
+        window.submit_current_text()
+        qt_app.processEvents()
+
+        dropped = service.steering_entries(conversation_id)[1]
+        button = window.steering_bar.remove_button(dropped.id)
+        assert isinstance(button, QPushButton)
+        button.click()
+        qt_app.processEvents()
+
+        assert [entry.text for entry in service.steering_entries(conversation_id)] == [
+            "keep me"
+        ]
+
+        complete_turn(service, conversation_id, "turn-1")
+        window.sync_from_shared_state()
+        assert submitted_texts(bridge) == ["keep me"]
+    finally:
+        dispose(window)
+
+
+def test_copilot_queue_follows_conversation_binding(tmp_path) -> None:
+    qt_app, bridge, service, window = make_copilot(tmp_path)
+    try:
+        first = window.current_conversation_id
+        begin_turn(service, first, "first question", "req-1", "turn-1")
+        window.sync_from_shared_state()
+        window.composer.setPlainText("queued in first")
+        window.submit_current_text()
+        assert not window.steering_bar.isHidden()
+
+        window.new_chat()
+        qt_app.processEvents()
+        second = window.current_conversation_id
+        assert second != first
+        assert service.steering_entries(second) == ()
+        assert window.steering_bar.isHidden()
+
+        window.bind_conversation(first)
+        qt_app.processEvents()
+        assert not window.steering_bar.isHidden()
+        assert [entry.text for entry in service.steering_entries(first)] == [
+            "queued in first"
+        ]
+        assert submitted_texts(bridge) == []
+    finally:
+        dispose(window)
+
+
+def test_copilot_idle_submit_keeps_normal_path(tmp_path) -> None:
+    qt_app, bridge, service, window = make_copilot(tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        window.composer.setPlainText("normal turn")
+        window.submit_current_text()
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == ["normal turn"]
+        assert service.steering_entries(conversation_id) == ()
+        assert window.steering_bar.isHidden()
+    finally:
+        dispose(window)
+
+
+# -- Full chat window mirrors the copilot behavior ----------------------------
+
+
+def test_full_chat_queues_mid_generation_message(tmp_path) -> None:
+    qt_app, bridge, service, window = make_full_chat(tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        begin_turn(service, conversation_id, "first question", "req-1", "turn-1")
+        window.apply_conversation_update(None)
+
+        window.composer.setPlainText("steer the full chat too")
+        window.submit_current_text()
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == []
+        assert [entry.text for entry in service.steering_entries(conversation_id)] == [
+            "steer the full chat too"
+        ]
+        assert not window.steering_bar.isHidden()
+        layout = window.steering_bar.parentWidget().layout()
+        assert layout.indexOf(window.steering_bar) == layout.indexOf(window.composer_shell) - 1
+
+        complete_turn(service, conversation_id, "turn-1")
+        window.apply_conversation_update(None)
+        qt_app.processEvents()
+        assert submitted_texts(bridge) == ["steer the full chat too"]
+    finally:
+        dispose(window)
+
+
+# -- Theme surface ------------------------------------------------------------
+
+
+def test_stylesheet_styles_the_steering_queue_strip() -> None:
+    stylesheet = desktop_stylesheet("outrun")
+    assert "QFrame#zaraSteeringQueue" in stylesheet
+    assert "QPushButton#zaraSteeringRemove" in stylesheet

@@ -1,0 +1,44 @@
+#+TITLE: word_count
+#+DESCRIPTION: Count words and lines in supplied text.
+
+Bundled example of the default zara skill format: a literate org file whose
+=#+begin_src prolog= blocks are tangled to =skill.pl= and consulted into the
+SWI runtime (the loader does this at load time; emacs org-babel produces the
+same artifact first). Registered through =skill_registry= multifile facts —
+the same authoring idiom as prolog-rlm's =rlm_tool_loader:tool_pack/2= — so
+this file consults unchanged into the prolog-rlm sidecar when the runner
+binding migrates.
+
+Call it through the agent with =skill_run(name="word_count",
+args_json='{"text": "..."}')=.
+
+* Implementation
+
+#+begin_src prolog :tangle skill.pl
+:- multifile skill_registry:skill/2.
+:- multifile skill_registry:skill_run/3.
+
+skill_registry:skill(word_count, skill([
+    description("Count words and lines in supplied text."),
+    side_effect(pure),
+    arg(text, string, [required(true), description("Text to measure.")])
+])).
+
+skill_registry:skill_run(word_count, Args, Report) :-
+    get_dict(text, Args, Text),
+    split_string(Text, "\n", "", Lines0),
+    include(\=([]), Lines0, Lines),
+    length(Lines, LineCount),
+    atomic_list_concat(Lines, " ", Joined),
+    split_string(Joined, " \t", "", Words0),
+    include(\=([]), Words0, Words),
+    length(Words, WordCount),
+    format(string(Report), "words: ~w lines: ~w", [WordCount, LineCount]).
+#+end_src
+
+* Notes
+
+- The skill fact is the single declaration surface: description, side
+  effect and argument schema live in the prolog, never in Python.
+- =#+TITLE= and =#+DESCRIPTION= are validated against the registered
+  descriptor at load; drift fails discovery with the file named.
