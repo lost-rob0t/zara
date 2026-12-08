@@ -121,3 +121,15 @@
   after close.
 - Stage-2 exact-head gate :: full =test-all.sh= + =nix flake check= +
   =nix build= at the final head; result recorded below.
+
+** Evaluate (stage 2 - exact head)
+
+- Full repository gate :: =nix develop -c bash scripts/test-all.sh= at
+  head =2bf6521d=: 13/13 phases passed, pytest 4027 passed + 8 subtests
+  (contract test now green after milestone close; includes the new
+  =test_complete_frees_worktree=).
+- Flake gate :: =nix flake check=: all 11 checks passed.
+- Build gate :: =nix build=: =zarathushtra-full= built.
+- Diff hygiene :: =git diff --check= clean; branch +12 files / +2536
+  lines across ledger core, facade, tests, wiki, changelog, RAGE
+  evidence, dogfood ledger, and agent skill.
