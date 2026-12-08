@@ -14,6 +14,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- Queued mid-generation chat messages now actually send: the composer used to park a message as "steering" whenever the previous submit's receipt was still unprocessed, and under load that window (or a stalled event stream right after queueing) could leave the queued message stranded above the prompt forever. Steering now triggers only for a genuinely active turn, and the queue flushes as soon as the runtime goes idle regardless of stale receipt bookkeeping — on the desktop Copilot and the full chat surface.
 - Restoring a saved compact Copilot window size actually restores it again: the expanded presentation's 1040px minimum width was applied after the saved geometry recovery, so switching back to compact clamped the window to 1040px wide no matter what was saved. The width floor now moves before the geometry recovery.
 - Android voice mode no longer crashes on entry: the shared UI library now runs the same Compose compiler as the app, so the voice orb's generated signature matches what the app compiled against instead of dying with NoSuchMethodError the moment the voice surface composes.
 - The Android chat mic no longer disables itself after one use: dictation ending on its own (final result, no-speech timeout, or recognizer error) now reaches the composer through a controller callback, so the button re-arms for the next press instead of staying stuck on "Stop dictation".

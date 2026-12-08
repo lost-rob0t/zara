@@ -406,7 +406,11 @@ class QuickCopilotWindow(QWidget):
 
     def _submit_turn_text(self, text: str) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
-        if state.active_turn_id or self.conversations.has_pending_request(self.current_conversation_id):
+        if state.active_turn_id:
+            # Steer only for a genuinely active turn. A stale submit receipt
+            # (has_pending_request) with no active turn means the runtime
+            # already finished the work and the host serializes the next
+            # turn; queueing here would strand the text mid-event lag.
             self._enqueue_steering(text)
             return
 
@@ -458,7 +462,7 @@ class QuickCopilotWindow(QWidget):
         if getattr(self, "_steering_flushing", False):
             return
         state = self.conversations.get_state(self.current_conversation_id)
-        if state.active_turn_id or self.conversations.has_pending_request(self.current_conversation_id):
+        if state.active_turn_id:
             return
         entry = self.conversations.pop_steering(self.current_conversation_id)
         if entry is None:
