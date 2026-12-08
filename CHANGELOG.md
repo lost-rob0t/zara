@@ -6,7 +6,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
-- The agent gains a web tool behind `[web] enabled = true`: `web_fetch` retrieves one public http(s) URL and returns bounded plain text (HTML stripped to text), with fail-closed guards — http/https only, no embedded credentials, and non-public resolved addresses (loopback, private, link-local, reserved) are refused.
+- The agent gains a web tool behind `[web] enabled = true`: `web_fetch` retrieves one public http(s) URL — or batches up to 8 known URLs in one call with per-URL labeled results and inline failures, so known pages are fetched together instead of one round trip each — and returns bounded plain text (HTML stripped to text), with fail-closed guards: http/https only, no embedded credentials, and non-public resolved addresses (loopback, private, link-local, reserved) are refused.
 - The builtin toolset is organized into domain modules (`core`, `memory`, `task`, `code_session`, `chat`, `web`, `search`) assembled by one composition root, and the agent-chat domain is scaffolded for the dots-style system: `chat_spawn`/`chat_send`/`chat_act`/`chat_read`/`chat_status`/`chat_list` behind a chat-hub seam (activates when the hub lands; see `wiki/agent-chat-tools.org`), with `web_search` scaffolded behind a search-backend seam.
 
 ### Changed

@@ -1,8 +1,10 @@
 """Web fetch tool with SSRF guards.
 
-``web_fetch`` retrieves one http(s) URL and returns bounded plain text.
-Fail-closed guards: http/https only, no embedded credentials, and every
-resolved host address must be public (loopback, private, link-local,
+``web_fetch`` retrieves one http(s) URL or a batch of URLs in a single call
+and returns bounded plain text. Batching known URLs saves tool round trips:
+results are labeled per URL, failures stay inline, and duplicates are
+deduped. Fail-closed guards: http/https only, no embedded credentials, and
+every resolved host address must be public (loopback, private, link-local,
 reserved, multicast, and unspecified ranges are refused).
 
 Configuration lives under ``[web]`` in config.toml; the tool is registered
@@ -15,7 +17,7 @@ from __future__ import annotations
 import ipaddress
 import socket
 from html.parser import HTMLParser
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, Union
 from urllib.parse import urlsplit
 
 from langchain_core.tools import StructuredTool, tool
@@ -26,6 +28,8 @@ WEB_TOOL_NAMES = frozenset({"web_fetch"})
 DEFAULT_MAX_CHARS = 4000
 DEFAULT_TIMEOUT_SECONDS = 10.0
 MAX_RESPONSE_BYTES = 2_000_000
+MAX_BATCH_URLS = 8
+MAX_TOTAL_CHARS = 20000
 USER_AGENT = "Zarathushtra/1.0 (web_fetch)"
 
 Fetcher = Any
@@ -33,12 +37,17 @@ HostResolver = Any
 
 
 class WebFetchArgs(BaseModel):
-    url: str = Field(..., description="Absolute http(s) URL to fetch.")
+    url: Union[str, List[str]] = Field(
+        ...,
+        description=(
+            "One http(s) URL, or a list of URLs to fetch in one batched call."
+        ),
+    )
     max_chars: int = Field(
         DEFAULT_MAX_CHARS,
         ge=200,
         le=20000,
-        description="Maximum characters of text to return.",
+        description="Maximum characters of text to return per URL.",
     )
 
 
@@ -173,27 +182,59 @@ def build_web_tools(
     fetch = fetcher or (lambda url: _default_fetcher(url, timeout))
 
     @tool("web_fetch", args_schema=WebFetchArgs)
-    def web_fetch(url: str, max_chars: int = default_max_chars) -> str:
-        """Fetch one public http(s) URL and return bounded plain text."""
+    def web_fetch(url: Union[str, List[str]], max_chars: int = default_max_chars) -> str:
+        """Fetch one or more public http(s) URLs and return bounded plain text.
 
-        clean_url = url.strip()
-        refusal = _check_url(clean_url, resolve)
-        if refusal is not None:
-            return refusal
-        try:
-            status, content_type, payload = fetch(clean_url)
-        except Exception as error:
-            return f"Web fetch failed: {error}"
-        if status >= 400:
-            return f"Fetch failed with HTTP {status}."
-        if not payload:
-            return "(no content)"
-        text = _decode(payload, content_type)
-        if "html" in content_type.lower():
-            text = _html_to_text(text)
-        text = " ".join(text.split())
-        if not text:
-            return "(no content)"
-        return text[: max(int(max_chars), 0)]
+        Batch known URLs together in one call (a list of URLs) instead of
+        calling web_fetch repeatedly: each result is labeled with its URL and
+        one bad URL never fails the rest of the batch, saving tool round
+        trips. The batch limit is 8 URLs per call.
+        """
+
+        if isinstance(url, str):
+            candidates = [url]
+        elif isinstance(url, (list, tuple)):
+            candidates = [item for item in url if isinstance(item, str)]
+        else:
+            return "Provide one http(s) URL or a list of URLs."
+
+        cleaned: List[str] = []
+        for candidate in candidates:
+            stripped = candidate.strip()
+            if stripped and stripped not in cleaned:
+                cleaned.append(stripped)
+        if not cleaned:
+            return "Provide at least one URL."
+        if len(cleaned) > MAX_BATCH_URLS:
+            return (
+                f"Batch limit is {MAX_BATCH_URLS} URLs per call; fetch the "
+                "remaining URLs in another call."
+            )
+
+        def fetch_one(target: str) -> str:
+            refusal = _check_url(target, resolve)
+            if refusal is not None:
+                return refusal
+            try:
+                status, content_type, payload = fetch(target)
+            except Exception as error:
+                return f"Web fetch failed: {error}"
+            if status >= 400:
+                return f"Fetch failed with HTTP {status}."
+            if not payload:
+                return "(no content)"
+            text = _decode(payload, content_type)
+            if "html" in content_type.lower():
+                text = _html_to_text(text)
+            text = " ".join(text.split())
+            if not text:
+                return "(no content)"
+            return text[: max(int(max_chars), 0)]
+
+        if len(cleaned) == 1:
+            return fetch_one(cleaned[0])
+
+        blocks = [f"== {target} ==\n{fetch_one(target)}" for target in cleaned]
+        return "\n\n".join(blocks)[:MAX_TOTAL_CHARS]
 
     return [web_fetch]

@@ -46,7 +46,9 @@ threads and must make subagent chats *visible*:
 * Web and search domains
 
 =web_fetch= ships behind =[web] enabled = true= in config.toml: one http(s)
-URL per call, bounded plain text output, and fail-closed SSRF guards
+URL *or a batch of URLs* per call (up to 8, deduped, failures stay inline so
+one bad URL never fails the batch — batch known URLs together to save tool
+round trips), bounded plain text output, and fail-closed SSRF guards
 (http/https only, no embedded credentials, every resolved host address must
 be public). =web_search= is scaffolded behind a backend seam
 (=async search(query, k) -> list of {title, url, snippet}=); production

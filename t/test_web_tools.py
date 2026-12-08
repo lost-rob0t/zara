@@ -3,7 +3,7 @@ import asyncio
 import pytest
 
 from zara.agent.tools.builtin_tools import get_builtin_tools
-from zara.agent.tools.web_tools import build_web_tools
+from zara.agent.tools.web_tools import MAX_BATCH_URLS, build_web_tools
 
 
 def fake_fetcher(url):
@@ -136,3 +136,77 @@ def test_web_fetch_empty_body(tools):
     )
     result = asyncio.run(by_name(tools, "web_fetch").ainvoke({"url": "https://zara.local/empty"}))
     assert "no content" in result.lower()
+
+
+def test_web_fetch_batch_returns_labeled_blocks():
+    def multi_fetcher(url):
+        return 200, "text/plain", f"body of {url}".encode()
+
+    tools = build_web_tools(
+        {"enabled": True}, fetcher=multi_fetcher, resolver=public_resolver
+    )
+    result = asyncio.run(
+        by_name(tools, "web_fetch").ainvoke(
+            {"url": ["https://a.local/x", "https://b.local/y"]}
+        )
+    )
+    assert "== https://a.local/x ==" in result
+    assert "== https://b.local/y ==" in result
+    assert "body of https://a.local/x" in result
+    assert "body of https://b.local/y" in result
+
+
+def test_web_fetch_batch_reports_failures_inline():
+    def mixed_fetcher(url):
+        if "missing" in url:
+            return 404, "text/plain", b"gone"
+        return 200, "text/plain", f"body of {url}".encode()
+
+    tools = build_web_tools(
+        {"enabled": True}, fetcher=mixed_fetcher, resolver=public_resolver
+    )
+    result = asyncio.run(
+        by_name(tools, "web_fetch").ainvoke(
+            {"url": ["https://a.local/missing", "https://b.local/ok"]}
+        )
+    )
+    assert "404" in result
+    assert "body of https://b.local/ok" in result
+
+
+def test_web_fetch_batch_dedupes_urls():
+    calls: list[str] = []
+
+    def counting_fetcher(url):
+        calls.append(url)
+        return 200, "text/plain", f"body of {url}".encode()
+
+    tools = build_web_tools(
+        {"enabled": True}, fetcher=counting_fetcher, resolver=public_resolver
+    )
+    result = asyncio.run(
+        by_name(tools, "web_fetch").ainvoke(
+            {"url": ["https://a.local/x", "https://a.local/x", "https://b.local/y"]}
+        )
+    )
+    assert calls == ["https://a.local/x", "https://b.local/y"]
+    assert result.count("== https://a.local/x ==") == 1
+    assert result.count("== https://b.local/y ==") == 1
+
+
+def test_web_fetch_batch_rejects_oversized_batch():
+    tools = build_web_tools({"enabled": True}, fetcher=fake_fetcher, resolver=public_resolver)
+    urls = [f"https://n{i}.local/" for i in range(MAX_BATCH_URLS + 1)]
+    result = asyncio.run(by_name(tools, "web_fetch").ainvoke({"url": urls}))
+    assert "batch limit" in result.lower()
+
+
+def test_web_fetch_batch_rejects_empty_list():
+    tools = build_web_tools({"enabled": True}, fetcher=fake_fetcher, resolver=public_resolver)
+    result = asyncio.run(by_name(tools, "web_fetch").ainvoke({"url": []}))
+    assert "at least one url" in result.lower()
+
+
+def test_web_fetch_tool_instructions_recommend_batching(tools):
+    description = by_name(tools, "web_fetch").description.lower()
+    assert "batch" in description
