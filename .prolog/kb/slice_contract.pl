@@ -228,6 +228,11 @@ task(example_and_docs, 3,
 done(skill_contract_codec, '6938a0b6',
     'swipl -q -g run_tests -t halt t/skill_registry.pl green (33/33 plunit) at that commit; observed via prolog-verify task prolog-skills; scripts/test-prolog-skills.sh gate green').
 
+done(skill_protocol_tools, '60915e08',
+    'pytest t/test_skill_tools.py green (8/8) at that commit; prolog-verify observed; skill_list/skill_run StructuredTools over PrologSkillRegistry with the expert error-string convention').
+done(skill_registry_wiring, '60915e08',
+    'pytest t/test_skill_wiring.py green (7/7) at that commit; prolog-verify observed; [skills] enabled+prolog_enabled+prolog_search_paths fail-closed validation, broken skills disable tools with a logged warning').
+
 % Query surface ----------------------------------------------------------------
 
 active_milestone(M) :-

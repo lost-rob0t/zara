@@ -1,0 +1,151 @@
+"""ToolRegistry wiring for ZARA-SKILL/1 runtime skills."""
+
+from __future__ import annotations
+
+import pathlib
+
+import pytest
+
+from zara.agent.tools.registry import ToolRegistry
+from zara.config import DEFAULT_CONFIG_TOML, ZaraConfig
+from zara.prolog_engine import PrologEngine
+
+from test_prolog_skills import ECHO_SKILL, write_skill
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+_ENGINE = None
+
+
+def get_runtime_engine() -> PrologEngine:
+    """One real engine with the full main.pl runtime, cached for the module."""
+
+    global _ENGINE
+    if _ENGINE is None:
+        _ENGINE = PrologEngine(REPO_ROOT / "main.pl")
+    return _ENGINE
+
+
+def make_registry(
+    tmp_path: pathlib.Path, monkeypatch, config: ZaraConfig | None = None
+) -> ToolRegistry:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    (tmp_path / "home").mkdir(exist_ok=True)
+    (tmp_path / "xdg").mkdir(exist_ok=True)
+    registry = ToolRegistry(
+        prolog_engine=get_runtime_engine(), config=config
+    )
+    return registry
+
+
+def test_default_config_wires_skill_tools(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(DEFAULT_CONFIG_TOML)
+    config = ZaraConfig(str(config_path))
+    project = tmp_path / "project"
+    project.mkdir()
+    skills_dir = project / ".zara" / "skills"
+    write_skill(skills_dir, "echo", ECHO_SKILL)
+    config._config["skills"]["prolog_search_paths"] = [str(skills_dir)]
+
+    registry = make_registry(tmp_path, monkeypatch, config)
+    registry.load_builtin_tools()
+
+    assert {"skill_list", "skill_run"}.issubset(registry.list_tools())
+    result = registry.invoke_composed_tool(
+        "skill_run", {"name": "echo", "args_json": '{"text": "hi"}'}
+    )
+    assert result == "hi"
+
+
+def test_prolog_enabled_false_removes_skill_tools(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(DEFAULT_CONFIG_TOML)
+    config = ZaraConfig(str(config_path))
+    config._config["skills"]["prolog_enabled"] = False
+
+    registry = make_registry(tmp_path, monkeypatch, config)
+    registry.load_builtin_tools()
+
+    assert registry.list_tools() == [] or {
+        "skill_list",
+        "skill_run",
+    }.isdisjoint(registry.list_tools())
+
+
+def test_skills_enabled_false_removes_skill_tools(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(DEFAULT_CONFIG_TOML)
+    config = ZaraConfig(str(config_path))
+    config._config["skills"]["enabled"] = False
+
+    registry = make_registry(tmp_path, monkeypatch, config)
+    registry.load_builtin_tools()
+
+    assert {
+        "skill_list",
+        "skill_run",
+    }.isdisjoint(registry.list_tools())
+
+
+def test_broken_skill_disables_skill_tools_without_killing_startup(
+    tmp_path, monkeypatch
+):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(DEFAULT_CONFIG_TOML)
+    config = ZaraConfig(str(config_path))
+    project = tmp_path / "project"
+    project.mkdir()
+    config._config["skills"]["prolog_search_paths"] = [str(project)]
+
+    skills_dir = project / ".zara" / "skills"
+    write_skill(
+        skills_dir,
+        "broken",
+        ":- module(zara_skill_broken, []).\nsyntax_error_here((",
+    )
+    config._config["skills"]["prolog_search_paths"] = [str(skills_dir)]
+    registry = make_registry(tmp_path, monkeypatch, config)
+    registry.load_builtin_tools()
+
+    assert {
+        "skill_list",
+        "skill_run",
+    }.isdisjoint(registry.list_tools())
+
+
+def test_invalid_prolog_search_paths_fail_closed(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(DEFAULT_CONFIG_TOML)
+    config = ZaraConfig(str(config_path))
+    config._config["skills"]["prolog_search_paths"] = "also-not-a-list"
+
+    registry = make_registry(tmp_path, monkeypatch, config)
+    with pytest.raises(ValueError, match="prolog_search_paths"):
+        registry.load_builtin_tools()
+
+
+def test_invalid_prolog_enabled_fail_closed(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(DEFAULT_CONFIG_TOML)
+    config = ZaraConfig(str(config_path))
+    config._config["skills"]["prolog_enabled"] = "yes"
+
+    registry = make_registry(tmp_path, monkeypatch, config)
+    with pytest.raises(ValueError, match="prolog_enabled"):
+        registry.load_builtin_tools()
+
+
+def test_skill_tools_are_absent_without_an_engine(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(DEFAULT_CONFIG_TOML)
+    config = ZaraConfig(str(config_path))
+
+    registry = ToolRegistry(config=config)
+    registry.load_builtin_tools()
+
+    assert {
+        "skill_list",
+        "skill_run",
+    }.isdisjoint(registry.list_tools())

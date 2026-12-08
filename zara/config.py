@@ -273,6 +273,11 @@ skill_max_tokens = 6000
 [skills]
 enabled = true
 search_paths = []
+# Prolog-native runtime skills (ZARA-SKILL/1). Project .zara/skills and the
+# XDG global skills directory are scanned by default; extra roots here are
+# additive fallbacks after the project and global roots.
+prolog_enabled = true
+prolog_search_paths = []
 
 [memory]
 # Long-term memory settings
