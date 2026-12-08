@@ -225,6 +225,9 @@ task(example_and_docs, 3,
     'Bundled example org skill under skills/runtime/, wiki/prolog-skills.org documenting all formats + roots + prolog-rlm seam, CHANGELOG Unreleased entry, durable KB promotion',
     'nix develop -c bash scripts/test-prolog-skills.sh').
 
+done(skill_contract_codec, '6938a0b6',
+    'swipl -q -g run_tests -t halt t/skill_registry.pl green (33/33 plunit) at that commit; observed via prolog-verify task prolog-skills; scripts/test-prolog-skills.sh gate green').
+
 % Query surface ----------------------------------------------------------------
 
 active_milestone(M) :-

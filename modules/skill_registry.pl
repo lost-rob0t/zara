@@ -5,6 +5,7 @@
     clear_skills/0,
     valid_skill_name/1,
     skill_error_code/1,
+    skill_result_cap/1,
     skill_problem/2,
     skill_problems/2,
     valid_skill/1,
@@ -12,7 +13,10 @@
     skill_args/2,
     skill_catalog_rows/1,
     skill_arg_rows/1,
-    skill_invoke/3
+    skill_catalog_row/4,
+    skill_arg_row/6,
+    skill_invoke/3,
+    skill_invoke_row/6
 ]).
 % Portable ZARA-SKILL/1 codec: the registration and execution contract for
 % prolog-native zara runtime skills.
@@ -51,6 +55,11 @@
 :- multifile skill_run/3.
 
 skill_protocol('ZARA-SKILL/1').
+
+% Bounded outputs are a repository invariant (json_limits, the ZARA-RUNTIME/1
+% 262144 response bound): results above the cap fail closed as invalid_result
+% instead of marshalling an unbounded string into the host.
+skill_result_cap(262144).
 
 skill_error_code(unknown_skill).
 skill_error_code(invalid_descriptor).
@@ -252,6 +261,19 @@ skill_arg_rows(Rows) :-
         ),
         Rows).
 
+skill_catalog_row(Name, Description, SideEffect, ArgCount) :-
+    valid_skill_names(Names),
+    meta_member(Names, Name),
+    skill_descriptor(Name, Description, SideEffect),
+    skill_args(Name, Args),
+    length(Args, ArgCount).
+
+skill_arg_row(Name, Index, ArgName, ArgType, Required, Description) :-
+    valid_skill_names(Names),
+    meta_member(Names, Name),
+    skill_args(Name, Args),
+    nth0(Index, Args, arg(ArgName, ArgType, Required, Description)).
+
 valid_skill_names(Names) :-
     (   setof(Name, valid_skill(Name), Names)
     ->  true
@@ -272,6 +294,13 @@ skill_invoke(Name, Args, Result) :-
     % Functional single-result contract: one terminal result per invocation,
     % never a choicepoint surface for callers.
     once(skill_invoke_step(Name, Args, Result)).
+
+skill_invoke_row(Name, ArgsDict, StatusKind, Text, ErrorCode, ErrorMessage) :-
+    skill_invoke(Name, ArgsDict, Result),
+    result_row(Result, StatusKind, Text, ErrorCode, ErrorMessage).
+
+result_row(ok(Text), ok, Text, none, none).
+result_row(error(Code, Message), error, none, Code, Message).
 
 skill_invoke_step(Name, Args, Result) :-
     (   \+ skill(Name, _)
@@ -331,15 +360,16 @@ check_type(boolean, false).
 run_skill(Name, Args, Result) :-
     catch(
         once((   skill_run(Name, Args, Raw)
-             ->  normalize_result(Raw, Result)
-             ;   Result = error(skill_failed, "skill_run failed")
+             ->  normalize_result(Raw, RawResult)
+             ;   RawResult = error(skill_failed, "skill_run failed")
              )),
         Error,
         (   message_to_string(Error, Message)
-        ->  Result = error(skill_failed, Message)
-        ;   Result = error(skill_failed, "skill_run raised an unprintable error")
+        ->  RawResult = error(skill_failed, Message)
+        ;   RawResult = error(skill_failed, "skill_run raised an unprintable error")
         )
-    ).
+    ),
+    normalize_result_capped(RawResult, Result).
 
 normalize_result(Text, ok(Text)) :-
     string(Text),
@@ -349,6 +379,17 @@ normalize_result(Atom, ok(Text)) :-
     atom_string(Atom, Text),
     !.
 normalize_result(_, error(invalid_result, "skill result must be a string")).
+
+% Run normalization first, then enforce the bounded-output contract on the
+% terminal form so every caller sees the same cap.
+normalize_result_capped(Result0, Result) :-
+    skill_result_cap(Cap),
+    (   Result0 = ok(Text),
+        string_length(Text, Length),
+        Length > Cap
+    ->  Result = error(invalid_result, "skill result exceeds the result cap")
+    ;   Result = Result0
+    ).
 
 describe_problem(unknown_arg(Name), Message) :-
     format(string(Message), "unknown argument: ~w", [Name]).

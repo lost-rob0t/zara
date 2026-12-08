@@ -240,6 +240,64 @@ test(clear_skills_resets_state) :-
     \+ skill_registry:skill(echo_test, _),
     \+ skill_registry:skill_run(echo_test, _, _).
 
+% --- flat row projections (pyswip marshalling) ---------------------------------
+
+test(catalog_row_enumerates_sorted) :-
+    skill_registry:clear_skills,
+    echo_spec(EchoSpec),
+    no_impl_spec(NoImplSpec),
+    minimal_spec(MinimalSpec),
+    register_fixture(echo_test, EchoSpec),
+    assert_echo_run,
+    register_fixture(no_impl_test, NoImplSpec),
+    register_fixture(minimal_test, MinimalSpec),
+    skill_registry:assertz(skill_registry:skill_run(minimal_test, _Args, "ok")),
+    findall(row(Name, Description, SideEffect, Count),
+        skill_registry:skill_catalog_row(Name, Description, SideEffect, Count),
+        Rows),
+    Rows == [row(echo_test, "Echo the supplied text back.", pure, 2),
+             row(minimal_test, "Minimal skill.", pure, 0)].
+
+test(arg_row_enumerates_declaration_order) :-
+    skill_registry:clear_skills,
+    echo_spec(Spec),
+    register_fixture(echo_test, Spec),
+    assert_echo_run,
+    findall(row(Name, Index, ArgName, ArgType, Required, ArgDescription),
+        skill_registry:skill_arg_row(Name, Index, ArgName, ArgType,
+                                     Required, ArgDescription),
+        Rows),
+    Rows == [row(echo_test, 0, text, string, true, "Text to echo."),
+             row(echo_test, 1, prefix, string, false, "Optional prefix.")].
+
+% --- flat invoke rows ------------------------------------------------------------
+
+test(invoke_row_ok_is_flat) :-
+    skill_registry:clear_skills,
+    echo_spec(Spec),
+    register_fixture(echo_test, Spec),
+    assert_echo_run,
+    skill_registry:skill_invoke_row(echo_test, _{text:"hi"}, ok, "hi", none, none).
+
+test(invoke_row_error_is_flat) :-
+    skill_registry:clear_skills,
+    skill_registry:skill_invoke_row(nosuch, _{}, error, none, unknown_skill, _).
+
+test(result_cap_is_pinned) :-
+    skill_registry:skill_result_cap(262144).
+
+test(invoke_rejects_oversized_result) :-
+    skill_registry:clear_skills,
+    minimal_spec(Spec),
+    register_fixture(big_test, Spec),
+    length(Big, 262145),
+    maplist(=(0'x), Big),
+    atom_codes(BigAtom, Big),
+    assertz(skill_registry:skill_run(big_test, _Args, BigAtom)),
+    skill_registry:skill_invoke(big_test, _{}, error(invalid_result, _)),
+    skill_registry:skill_invoke_row(big_test, _{}, error, none,
+                                    invalid_result, _).
+
 % --- helpers ------------------------------------------------------------------
 
 register_fixture(Name, Spec) :-
