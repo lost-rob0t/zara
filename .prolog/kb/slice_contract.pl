@@ -258,3 +258,33 @@ done(registry_requires_approval_conversation_scoped, '3b24cbf8',
     'pytest t/test_file_tool_permissions.py t/test_file_access_policy.py t/test_zara1_tool_approvals.py green (28 passed) at the repair tree; full ZARA-021 test-all re-run at the merge-prep head; prolog-verify observations in .prolog/runs/24b7b3124eee4c51b4b69d118983fd04').
 
 milestone_done(android_docs_websearch_2026_11).
+
+% --- Lane: agent tool-domain scaffold (2026-12-08) -----------------------------
+% Operator direction: Zara's agent gains chat tools modeled on ChatGPT dots
+% (persistent named sub-agent chats with an ongoing responsibility, durable
+% threads, message-and-reply, activity view, on-screen chat) plus web and
+% search tool domains. This milestone scaffolds the tools/ domain layout and
+% the tool surfaces with injected hub/backend seams; the concrete chat hub is
+% the next milestone.
+milestone(agent_tools_scaffold_2026_12, [slice(1), slice(2), slice(3)]).
+
+slice(1, "Split builtin_tools.py into domain modules with builtin_tools as composition root").
+slice(2, "Dot-shaped chat tools plus web/search tool surfaces with injected seams").
+slice(3, "Registry wiring, wiki + changelog documentation").
+
+task(tools_domain_split, 1,
+    'core/memory/task/code_session tool builders live in domain modules; builtin_tools re-exports keep runtime/host.py, agent, and tests working',
+    'nix develop -c python -m pytest -q t/test_task_tools.py t/test_memory.py t/test_coding_skills.py t/test_todo_surface_toggle.py t/test_task_host_wiring.py').
+task(chat_web_search_surfaces, 2,
+    'chat_spawn/chat_send/chat_act/chat_read/chat_status/chat_list behind a ChatHub seam; web_fetch with SSRF guards and multi-URL batching; web_search behind a backend seam; all tested',
+    'nix develop -c python -m pytest -q t/test_chat_tools.py t/test_web_tools.py t/test_search_tools.py').
+task(scaffold_wiring_docs, 3,
+    '[web] config gate wired in registry; wiki/agent-chat-tools.org documents the dot model; CHANGELOG entry',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(tools_domain_split, 'caf73ca0', 'pytest t/test_task_tools.py t/test_memory.py t/test_coding_skills.py t/test_todo_surface_toggle.py t/test_task_host_wiring.py exited 0; 106 passed across the focused tool suites including chat/web/search at the same tree').
+done(chat_web_search_surfaces, 'caf73ca0', 'pytest t/test_chat_tools.py t/test_web_tools.py t/test_search_tools.py exited 0; 106 passed across the focused tool suites at that tree (chat surfaces, batched web_fetch with SSRF guards, search seam)').
+done(scaffold_wiring_docs, 'caf73ca0', 'nix develop -c bash scripts/test-all.sh exited 0 at the tree with the ledger closed (4051 passed including the contract gate; prolog-verify observe remains broken in the flake env per handoff — evidence is the exact command and exit code)').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(agent_tools_scaffold_2026_12).
