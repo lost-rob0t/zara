@@ -604,3 +604,36 @@ done(admin_socket_resolution_fallback, 'a1fa47a3',
     'nix develop -c python -m pytest -q t/test_pairing.py exited 0 (11 passed) at a1fa47a3; regression test reaches a live runtime-lease gateway socket and plan.control_socket_path reports it').
 done(local_oob_self_pairing, 'a1fa47a3',
     'nix develop -c python -m pytest -q t/test_daemon_client_config.py t/test_pairing.py exited 0 (22 passed) at a1fa47a3; unpaired local client self-enrolls via owner control socket (ipc + loopback tcp), remote endpoint and dead-socket cases stay manual').
+
+% ---- Milestone: bot review findings on the CI-portability PR (2026-12-08) ----
+% Provenance: two bot reviews on the GitHub mirror of Forgejo PR #411
+% (github-advanced-security[bot] review 6249319077, chatgpt-codex-connector
+% review 6249426865). Work happens on Forgejo only; findings addressed one
+% by one on branch fix/ci-portable-action-refs.
+milestone(review_findings_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Prolog ledger hardening: fact allowlist on load, claim-release occurrence tying").
+task(ledger_load_allowlist, 1,
+    'modules/project_kb.pl load_facts_term only accepts the declared kb_project_kb fact functor/arities, checks duplicates with clause/2, never calls loaded terms; a fact file carrying builtin-shaped terms (halt, assertz, shell) degrades that file to error without executing anything',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+task(claim_occurrence_tying, 1,
+    'claim_released/4 records the claimed-at stamp of the exact occurrence it releases so release-then-reclaim in the same worktree leaves the new claim active and releasable',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+
+slice(2, "Project skill trust gate (P1): repo skill content never consults by default").
+task(project_skill_trust_gate, 2,
+    'ToolRegistry wiring consults project-root skills (repo .zara/skills and repo skills/runtime) only when skills.trust_project_skills=true; default false skips them with a logged warning so directives in untrusted repo content never execute at startup',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py t/test_prolog_skills.py t/test_skill_tools.py').
+
+slice(3, "Pairing instructions, ledger truncation signal, Nix installer checksum pin").
+task(pair_code_android_instructions, 3,
+    'zara pair code stops telling Android users to enter server+code in Settings > Connection (no such flow exists on Android); code mode keeps only the supported pair-client CLI instruction',
+    'nix develop -c python -m pytest -q t/test_pairing_code.py t/test_pairing.py').
+task(ledger_query_truncation, 3,
+    'ProjectKB list queries (tasks/ideas/issues/branches/facts/conflicts) fetch limit+1 and expose .truncated plus a warning when the 256-row cap hid records',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py').
+task(nix_installer_checksum, 3,
+    'scripts/install-nix-portable.sh downloads install.sha256 next to the pinned installer, verifies with sha256sum -c before executing, both downloads share the retry loop',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py && bash -n scripts/install-nix-portable.sh').
