@@ -361,6 +361,37 @@ done(registry_requires_approval_conversation_scoped, '3b24cbf8',
 
 milestone_done(android_docs_websearch_2026_11).
 
+% --- Milestone: prolog-rlm uploaded context documents (2026-12) ---------------
+% Close the LangChain <-> prolog-rlm context gap: Zara uploads (context_ids /
+% ContextAttachmentStore) currently die with "Prolog-RLM sidecar does not
+% support context handles" while the LangGraph backend renders them into the
+% prompt. Target: the sidecar owns the context when the prolog-rlm backend is
+% active — documents cross ZARA-RUNTIME/1 as structured context_documents and
+% become the opaque RLM context object (peek/search/slice), not prompt stuffing.
+% Sidecar repo: ~/starintel/prolog-rlm branch prolog-rlm
+% (worktree ~/git/worktrees/prolog-rlm-feat-zara-context-docs).
+milestone(prolog_rlm_context_2026_12, [
+    slice(1), slice(2)
+]).
+
+slice(1, "ZARA-RUNTIME/1 sidecar accepts bounded structured context_documents and renders them as the opaque RLM context").
+slice(2, "Zara PrologRLMRuntimeBackend resolves uploaded context_ids into sidecar documents and owns an attachment store when the backend is active").
+
+task(rlm_sidecar_context_documents, 1,
+    'rlm_zara_runtime.pl accepts context_documents [{name,content}] with fail-closed bounds, renders named opaque document blocks into the rlm context, and the descriptor advertises context.documents support',
+    'swipl -q -s test/run_tests.pl (prolog-rlm repo)').
+task(zara_backend_context_ids, 2,
+    'PrologRLMRuntimeBackend accepts context_ids via a principal-checked ContextAttachmentStore, implements acquire_text_context/revoke_text_context, sends context_documents on generate, and create_runtime_backend wires the store',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py t/test_runtime_backend_selection.py').
+
+done(rlm_sidecar_context_documents, 'fff2d60 (prolog-rlm repo, branch prolog-rlm)',
+    'prolog-rlm run_tests.pl green 1486/1486 at sidecar head fff2d60 (11 new adapter tests); machine-observed exit 0 via bash -c cd worktree && swipl run_tests.pl in Zara run journal; live HTTP e2e on port 18791 proved documents accepted, marker injection and combined-size bounds fail closed before provider execution').
+
+done(zara_backend_context_ids, '281f6aae',
+    'pytest t/test_prolog_rlm_backend.py t/test_runtime_backend_selection.py green 27/27 at Zara head 281f6aae (machine-observed exit 0, run journal); daemon path covered by test_daemon_rlm_backend_owns_uploaded_context; deliverable commits dde0b2b2 (backend+store documents view) and 281f6aae (daemon wiring)').
+
+milestone_done(prolog_rlm_context_2026_12).
+
 % --- Milestone: agent steering across desktop + android (2026-12) -------------
 % Provenance: the mid-generation input gap (desktop dropped input silently in
 % _submit_turn_text; android disabled the composer while operationBusy). Both
