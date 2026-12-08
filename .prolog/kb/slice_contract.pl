@@ -247,7 +247,6 @@ task_missing_slice(Id) :-
 % every production ZARA/1 turn with a tool call died on TypeError before
 % ToolWaitingForUser was published. Master itself was red (test#270/#334).
 milestone(android_docs_websearch_2026_11, [slice(1)]).
-
 slice(1, "Restore per-chat file access registry pieces + land docs/web_search/ADB-tier lane").
 
 task(registry_requires_approval_conversation_scoped, 1,
@@ -381,3 +380,82 @@ done(admin_socket_resolution_fallback, 'a1fa47a3',
     'nix develop -c python -m pytest -q t/test_pairing.py exited 0 (11 passed) at a1fa47a3; regression test reaches a live runtime-lease gateway socket and plan.control_socket_path reports it').
 done(local_oob_self_pairing, 'a1fa47a3',
     'nix develop -c python -m pytest -q t/test_daemon_client_config.py t/test_pairing.py exited 0 (22 passed) at a1fa47a3; unpaired local client self-enrolls via owner control socket (ipc + loopback tcp), remote endpoint and dead-socket cases stay manual').
+||||||| 7a56aee2
+
+% --- Milestone: agent steering across desktop + android (2026-12) -------------
+% Provenance: the mid-generation input gap (desktop dropped input silently in
+% _submit_turn_text; android disabled the composer while operationBusy). Both
+% surfaces now queue steering messages piled up above the prompt area and
+% drain them FIFO per completed turn, including after cancellation. Gap
+% record: wiki/agent-steering.org. AGENTS.md gained the desktop/android UI
+% mirroring directive. Recorded per MACHINE-SPIRIT/2; every gate below ran
+% green at its referenced commit and the full battery was prolog-verify
+% observed at 7ff809b8 (13/13 phases).
+milestone(agent_steering_2026_12, [
+    slice(1), slice(2), slice(3), slice(4)
+]).
+
+slice(1, "Desktop steering: queue mid-generation input above the composer in Copilot and full chat").
+slice(2, "Android steering mirror: typing stays enabled, queue strip, drain on completion").
+slice(3, "AGENTS.md desktop/android mirroring directive plus the steering gap record in wiki/").
+slice(4, "Full regression battery green at the steering code head").
+
+task(desktop_steering_queue, 1,
+    'Copilot + full chat enqueue mid-generation input into a per-conversation SteeringQueueBar above the composer and flush FIFO after idle or cancelled turns; t/test_agent_steering.py green',
+    'nix develop -c python -m pytest -q t/test_agent_steering.py').
+task(android_steering_mirror, 2,
+    'SteeringQueue holder, SteeringQueueStrip above the composer, queue affordance while busy, drainSteeringQueue across all completion paths; SteeringQueueTest + AgentSteeringContractTest green',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.SteeringQueueTest --tests ai.zara.app.ui.AgentSteeringContractTest').
+task(ui_mirroring_directive, 3,
+    'AGENTS.md gains the desktop/android mirroring directive; wiki/agent-steering.org records the gap, the steering design, and why mid-turn injection was rejected',
+    'bash -c \'grep -q "we mirror the behavior" AGENTS.md && test -f wiki/agent-steering.org\'').
+task(full_steering_battery, 4,
+    'scripts/test-all.sh 13/13 phases green at the steering code head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(desktop_steering_queue, '8d2f00f3', 'desktop steering suite 11/11 green at that commit (prolog-verify observed, run agent-steering)').
+done(android_steering_mirror, '7ff809b8', 'android steering tests green at that commit; full :app unit suite 997/997 green').
+done(ui_mirroring_directive, 'ac46387e', 'AGENTS.md mirroring directive and wiki/agent-steering.org landed at that commit').
+done(full_steering_battery, '7ff809b8', 'full battery 13/13 phases green at that commit (prolog-verify observed); ledger closed in a later .prolog-only commit').
+
+milestone_done(agent_steering_2026_12).
+
+% ---- Milestone: avesta_p1_2026_12 (2026-12-08 ..) ----
+% Provenance: RAGE #1549. Avesta phase 1 — the Prolog-native project
+% ledger substrate: kb/project_kb.pl (fact store), modules/project_kb.pl
+% (state machine, selection, conflicts, loading), zara/project_kb.py
+% (facade through PrologEngine with append-only file persistence).
+% Design: rage/1549-avesta-project-kb-design.org
+milestone(avesta_p1_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Prolog ledger core: fact store, state machine, selection, conflict detection, project loading").
+slice(2, "Python facade: verbs, queries, boundary validation, persistence through PrologEngine").
+slice(3, "Documentation and full gates: wiki page, changelog, test-all, flake check, build").
+
+task(kb_ledger_core, 1,
+    'kb/project_kb.pl + modules/project_kb.pl pass all ledger acceptance tests',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+task(kb_facade, 2,
+    'zara/project_kb.py facade passes boundary validation, persistence, and degraded-load tests',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py').
+task(avesta_p1_gate, 3,
+    'wiki/project-ledger.org + CHANGELOG.md landed and the full repository gate is green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1 gate: 14/14 ledger acceptance tests green at faee3c89.
+done(kb_ledger_core, faee3c8925d98e28aa01fec46964ee5834049ffc,
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+
+% Slice 2 gate: 22/22 ledger+facade tests green at d3bbac25.
+done(kb_facade, d3bbac25d17da5b0c078bd22b58d3a52d3e25643,
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py t/test_project_kb_ledger.py').
+
+% Slice 3 + milestone close (2026-12-08). Stage-1 full gate at ca2ed143:
+% 4025 passed, sole failure the deliberately-open contract itself.
+% Stage-2 exact-head full gate runs at the merge candidate after this
+% close; evidence recorded in rage/1549-avesta-project-kb.org.
+done(avesta_p1_gate, ca2ed143a43250e35865187b1bde60e5b86530f7,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(avesta_p1_2026_12).

@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Added
+
+- Zara now ships a Prolog-native project ledger: projects get durable namespaced knowledge plus an IDEA/BUG/TODO/NEXT/STRT work lifecycle stored entirely as Prolog fact files. Bugs are weighted and outrank feature todos, starting a task requires a worktree claim (so an agent fleet can't double-claim), queue order is symbolic, and contradictory knowledge facts create explicit conflicts instead of silently overwriting. See `wiki/project-ledger.org`.
+
 ### Changed
 
 - CI now tiers its testing instead of running the whole battery four to five times per change. Every push runs a fast tier (deterministic phases, the pytest suite sharded six ways across parallel jobs, and the daemon-lifecycle security scripts) that reports in roughly half an hour; the heavy battery (hash-seed matrices, sandboxed suite re-run, packaged builds, microphone stacks, emulator device acceptance, formal gates) moved to a scheduled nightly workflow with the same failure reporting as the push tier; and releases keep gating on the full battery via the unchanged single `scripts/test-all.sh` command. See `wiki/ci-test-tiering.org`.
@@ -29,6 +33,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- Agent steering: sending a chat message while Zara is still replying no longer drops it. On the desktop Copilot and full chat the message joins a visible queue piled up directly above the prompt (each entry removable before it is sent), and once the current reply finishes the queued messages start their turns in order, including after a stop. The Android chat mirrors the behavior: typing stays available mid-reply and a queued strip above the prompt shows what will send next.
 - Settings gains a Plugins page: every installed, discovered, disabled, or failed service plugin appears with its version, builtin/user source, health (ready/disabled/unavailable/degraded/error), registered capabilities, the capabilities it may compose, and its `plugins.<name>` config entry point — read straight from the runtime's plugin manager, never rendering configuration values, with refresh and an explicit unavailable state when the runtime is not attached.
 - Desktop Connections settings gain "Pair Remote device": the desktop hosts a short-lived pairing window for any mesh device with a scannable QR code, the exact steps, the advertised endpoint data, a countdown, six-digit code verification with approve/reject, and operator nicknames ("Pixel 9", "Kitchen display") that persist with the enrolled device in the security state. Renaming paired devices is available from the same page.
 - The desktop Copilot gains a Prolog inspector drawer (Ctrl+I or the header Inspector button): a live, read-only view of the one authoritative engine with a bounded query console (generation-fenced results, honest cancel, 50-solution and 4096-byte caps), a KB facts browser over allowlisted `desktop_ade:*` projections, and the conversation's live symbolic state — no engine mutation, no new dependencies, and desktop themes keep projecting from the Android authority.
