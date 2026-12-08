@@ -228,3 +228,128 @@ def test_successful_open_resets_failure_streak():
     assert speaker._stream is not None
     assert speaker.open_failures == 0
     speaker.close()
+
+
+def _np_block(value: int, frames: int = 4):
+    return np.full((frames, 1), value, dtype="<i2")
+
+
+class BlockingSinkStream(FakeSinkStream):
+    def __init__(self):
+        super().__init__()
+        self.release = threading.Event()
+        self.write_started = threading.Event()
+
+    def write(self, block):
+        self.write_started.set()
+        self.release.wait(timeout=5.0)
+        self.writes.append(bytes(block))
+
+
+def build_speaker_with_sink(sink, **kwargs) -> PcmStreamSpeaker:
+    speaker = PcmStreamSpeaker(**kwargs)
+    speaker._ensure_stream = lambda *args, **kwargs: None
+    speaker._stream = sink
+    return speaker
+
+
+def test_bounded_queue_drops_newest_and_counts():
+    sink = BlockingSinkStream()
+    speaker = build_speaker_with_sink(sink, chunk_queue_blocks=2)
+
+    speaker.start(format={"sample_rate": 24000}, turn_id="turn-bq")
+    speaker.chunk(b"\x01\x00" * 8, turn_id="turn-bq")
+    speaker.chunk(b"\x02\x00" * 8, turn_id="turn-bq")
+    speaker.chunk(b"\x03\x00" * 8, turn_id="turn-bq")
+    speaker.chunk(b"\x04\x00" * 8, turn_id="turn-bq")
+
+    assert speaker.chunks_dropped == 2
+    assert speaker._queue.qsize() == 2
+
+    sink.release.set()
+    speaker.finish(turn_id="turn-bq")
+    speaker.close()
+
+    assert len(sink.writes) == 2
+    assert sink.writes[0][0:2] == b"\x01\x00"
+    assert sink.writes[1][0:2] == b"\x02\x00"
+
+
+def test_idle_writer_does_not_count_underruns():
+    sink = FakeSinkStream()
+    speaker = build_speaker_with_sink(sink)
+
+    speaker._ensure_writer()
+    time.sleep(0.3)
+    speaker.close()
+
+    assert speaker.underruns == 0
+
+
+def test_active_turn_starvation_counts_underruns():
+    sink = FakeSinkStream()
+    speaker = build_speaker_with_sink(sink)
+
+    speaker.start(format={"sample_rate": 24000}, turn_id="turn-ur")
+    time.sleep(0.3)
+    speaker.close()
+
+    assert speaker.underruns >= 1
+
+
+def test_prebuffer_waits_for_second_block():
+    sink = FakeSinkStream()
+    speaker = build_speaker_with_sink(sink, prebuffer_blocks=2)
+
+    speaker.start(format={"sample_rate": 24000}, turn_id="turn-pb")
+    speaker.chunk(b"\x01\x00" * 8, turn_id="turn-pb")
+    time.sleep(0.15)
+    assert sink.writes == []
+
+    speaker.chunk(b"\x02\x00" * 8, turn_id="turn-pb")
+    deadline = time.monotonic() + 2.0
+    while len(sink.writes) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    speaker.finish(turn_id="turn-pb")
+    speaker.close()
+
+    assert len(sink.writes) == 2
+    assert sink.writes[0][0:2] == b"\x01\x00"
+    assert sink.writes[1][0:2] == b"\x02\x00"
+
+
+def test_prebuffer_timeout_flushes_single_block():
+    sink = FakeSinkStream()
+    speaker = build_speaker_with_sink(
+        sink, prebuffer_blocks=2, prebuffer_timeout=0.2
+    )
+
+    speaker.start(format={"sample_rate": 24000}, turn_id="turn-pbt")
+    speaker.chunk(b"\x01\x00" * 8, turn_id="turn-pbt")
+    time.sleep(0.4)
+    speaker.finish(turn_id="turn-pbt")
+    speaker.close()
+
+    assert len(sink.writes) == 1
+    assert sink.writes[0][0:2] == b"\x01\x00"
+
+
+def test_wake_speaker_factory_applies_bounded_playback_config():
+    from zara.wake import build_pcm_speaker
+
+    speaker = build_pcm_speaker(
+        {
+            "speaker_queue_blocks": 8,
+            "speaker_prebuffer_blocks": 3,
+            "speaker_prebuffer_timeout": 0.5,
+        }
+    )
+    assert speaker._chunk_queue_blocks == 8
+    assert speaker._prebuffer_blocks == 3
+    assert speaker._prebuffer_timeout == 0.5
+
+    defaults = build_pcm_speaker({})
+    assert defaults._chunk_queue_blocks == 256
+    assert defaults._prebuffer_blocks == 1
+    assert defaults._prebuffer_timeout == 0.25
