@@ -89,3 +89,35 @@
   seed =.prolog/ledger.pl= (phase-two backlog as ledger events) and
   draft =skills/project-ledger/SKILL.md= (the agent procedure). These
   land on this branch ahead of the final exact-head gate.
+
+** Dogfood integration
+
+- Seeded ledger :: =.prolog/ledger.pl= (16 lines, all verbs ok on first
+  attempt) carries the phase-two devel loop: five feature todos
+  (avesta_agent_tools, avesta_neural_bridge, avesta_voice_capture,
+  avesta_todo_link, avesta_self_migration), five backing ledger issues,
+  one branch (=phase_two=), two session ideas, and one weight-4 bug
+  (scope collision caveat) — landed at =0d87bfb9=. Scope: =zarathushtra=.
+- Agent procedure :: =skills/project-ledger/SKILL.md= defines the
+  OpenCode-side loop (queue-before-work, worktree gate, claim flow,
+  gate-green completion, slice_contract vs avesta authority split,
+  knowledge etiquette, honest bug weights, quick-reference swipl
+  one-liners).
+- Design fix from dogfooding :: the skill draft exposed that
+  =complete_task= left a live claim on a terminal task, permanently
+  busy-ing the worktree slot. Fixed semantics: a claim on a terminal
+  task is history (=open_claim/3=); completion frees the slot
+  automatically. TDD: red =test_complete_frees_worktree= → green; 23/23
+  at =39699d08=.
+- Loader degradation note :: the 24 legacy =.prolog/kb/*.pl= files
+  error-degrade under the avesta loader (non-avesta functors, rules,
+  directives). This is the seeded =avesta_self_migration= task, not a
+  phase-1 defect.
+
+** Milestone close
+
+- Ledger :: =done(avesta_p1_gate)= + =milestone_done(avesta_p1_2026_12)=
+  appended at =8d7e4db9=; =t/test_prolog_todo_contract.py= 4/4 green
+  after close.
+- Stage-2 exact-head gate :: full =test-all.sh= + =nix flake check= +
+  =nix build= at the final head; result recorded below.
