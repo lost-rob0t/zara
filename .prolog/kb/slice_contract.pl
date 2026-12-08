@@ -406,3 +406,22 @@ done(parity_streaming, '7e68fcaf (client) + sidecar commit on prolog-rlm branch'
     'sidecar cursor-polled events: suite green 1493/1493 (machine-observed exit 0); client AssistantStarted/Delta/Complete publication: focused pytest exit 0 at 7e68fcaf; live HTTP e2e proved handshake + events polling against the real sidecar on port 18791; descriptor reports supports_streaming:true with generation.stream capability').
 
 milestone_done(prolog_rlm_parity_2026_12).
+
+% --- Milestone: parity follow-up config prompt probe fix (2026-12) -----------
+% Discovered by the parity full-suite gate: a long multi-line inline
+% [agent] system_prompt crashed get_agent_system_prompt with
+% OSError ENAMETOOLONG (Path.exists on a >255-char component). Reproduced
+% on every tree including pristine master; fixed by bounding the
+% filepath probe (newlines or >512 chars => prompt text).
+milestone(parity_prompt_probe_2026_12, [slice(1)]).
+
+slice(1, "Inline system prompt text is never probed as a filesystem path").
+
+task(parity_prompt_probe_bound, 1,
+    'get_agent_system_prompt treats newline-containing or >512-char system_prompt values as inline prompt text; real prompt-file paths keep the read-from-disk behavior',
+    'nix develop -c python -m pytest -q t/test_config.py t/test_agent_mode_core_plugin.py::test_speak_text_defaults_to_llamacpp_provider').
+
+done(parity_prompt_probe_bound, 'f780a2f3',
+    'red: ENAMETOOLONG reproduced by test_inline_system_prompt_with_newlines_is_not_treated_as_a_path on pristine trees; green: 58 passed (test_config.py + the previously failing speak-text test) at f780a2f3').
+
+milestone_done(parity_prompt_probe_2026_12).
