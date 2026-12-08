@@ -584,3 +584,37 @@ def test_document_batch_bounds_fail_closed_client_side(sidecar):
             await backend.stop()
 
     asyncio.run(run())
+
+
+def test_daemon_rlm_backend_owns_uploaded_context(sidecar, tmp_path):
+    from zara.config import ZaraConfig
+    from zara.context import ContextSensitivity
+    from zara.principals import PrincipalContext
+    from zara.runtime.bridge import RuntimeEventBus
+    from zara.server_core import RuntimeSupervisor
+
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        '[agent]\nbackend = "prolog_rlm"\n'
+        f'prolog_rlm_endpoint = "{sidecar}"\n'
+    )
+
+    class Prolog:
+        def get_wake_words(self):
+            return []
+
+        def query_all(self, query, *args, **kwargs):
+            raise AssertionError(query)
+
+    supervisor = RuntimeSupervisor(config=ZaraConfig(str(config_file)), prolog_factory=lambda _: Prolog())
+    principal = PrincipalContext("user:alice")
+    host = supervisor._build_default_host(principal, RuntimeEventBus())
+    backend = host._backend_factory()
+    context_id = backend.acquire_text_context(
+        "uploaded body", conversation_id="conv-daemon", display_name="notes.txt",
+        sensitivity=ContextSensitivity.PRIVATE,
+    )
+    assert context_id.startswith("ctx-")
+    assert backend.principal_id == "user:alice"
+    assert backend._attachment_store.principal == principal
+    assert backend.revoke_text_context(context_id, conversation_id="conv-daemon") is True
