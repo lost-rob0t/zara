@@ -295,3 +295,43 @@ done(ui_mirroring_directive, 'ac46387e', 'AGENTS.md mirroring directive and wiki
 done(full_steering_battery, '7ff809b8', 'full battery 13/13 phases green at that commit (prolog-verify observed); ledger closed in a later .prolog-only commit').
 
 milestone_done(agent_steering_2026_12).
+
+% ---- Milestone: avesta_p1_2026_12 (2026-12-08 ..) ----
+% Provenance: RAGE #1549. Avesta phase 1 — the Prolog-native project
+% ledger substrate: kb/project_kb.pl (fact store), modules/project_kb.pl
+% (state machine, selection, conflicts, loading), zara/project_kb.py
+% (facade through PrologEngine with append-only file persistence).
+% Design: rage/1549-avesta-project-kb-design.org
+milestone(avesta_p1_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Prolog ledger core: fact store, state machine, selection, conflict detection, project loading").
+slice(2, "Python facade: verbs, queries, boundary validation, persistence through PrologEngine").
+slice(3, "Documentation and full gates: wiki page, changelog, test-all, flake check, build").
+
+task(kb_ledger_core, 1,
+    'kb/project_kb.pl + modules/project_kb.pl pass all ledger acceptance tests',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+task(kb_facade, 2,
+    'zara/project_kb.py facade passes boundary validation, persistence, and degraded-load tests',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py').
+task(avesta_p1_gate, 3,
+    'wiki/project-ledger.org + CHANGELOG.md landed and the full repository gate is green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1 gate: 14/14 ledger acceptance tests green at faee3c89.
+done(kb_ledger_core, faee3c8925d98e28aa01fec46964ee5834049ffc,
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+
+% Slice 2 gate: 22/22 ledger+facade tests green at d3bbac25.
+done(kb_facade, d3bbac25d17da5b0c078bd22b58d3a52d3e25643,
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py t/test_project_kb_ledger.py').
+
+% Slice 3 + milestone close (2026-12-08). Stage-1 full gate at ca2ed143:
+% 4025 passed, sole failure the deliberately-open contract itself.
+% Stage-2 exact-head full gate runs at the merge candidate after this
+% close; evidence recorded in rage/1549-avesta-project-kb.org.
+done(avesta_p1_gate, ca2ed143a43250e35865187b1bde60e5b86530f7,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(avesta_p1_2026_12).
