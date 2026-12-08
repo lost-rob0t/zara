@@ -11,6 +11,20 @@
 % where hooks live; inspect the redirected path.
 hooks_path_redirected('core.hooksPath -> <ci-cd-v2-worktree>/.githooks').
 
+% The hook inherits the pushing shell's PATH. A stale ~/.nix-profile
+% symlink makes "nix: command not found" fail the push instantly
+% (verified 2026-12-08, push-4); remedy: prepend
+% /nix/var/nix/profiles/default/bin (the daemon profile) before pushing.
+nix_path_remedy(prepend, '/nix/var/nix/profiles/default/bin').
+
+% Harness-bound shells cap long command trees: two push attempts died at
+% ~14-15 min inside the pre-push battery (right before the ALL PHASES
+% PASSED banner), while standalone 14:20 batteries completed. Verified
+% remedy (push-3): launch the push detached so it survives the shell -
+%   setsid nohup bash -c 'git push ... > log 2>&1; echo exit:$? >> log' &
+% then check the log file instead of the streamed output.
+push_runtime_cap(killed_long_harness_commands, 'use setsid-detached push + log file').
+
 % Every real push runs the complete ZARA-021 battery in the pusher's
 % checkout; a push therefore takes a full test-all run (~14 min), never
 % network time. Do not misattribute push latency to ssh/remote slowness.
