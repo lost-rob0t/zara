@@ -247,7 +247,6 @@ task_missing_slice(Id) :-
 % every production ZARA/1 turn with a tool call died on TypeError before
 % ToolWaitingForUser was published. Master itself was red (test#270/#334).
 milestone(android_docs_websearch_2026_11, [slice(1)]).
-
 slice(1, "Restore per-chat file access registry pieces + land docs/web_search/ADB-tier lane").
 
 task(registry_requires_approval_conversation_scoped, 1,
@@ -258,3 +257,41 @@ done(registry_requires_approval_conversation_scoped, '3b24cbf8',
     'pytest t/test_file_tool_permissions.py t/test_file_access_policy.py t/test_zara1_tool_approvals.py green (28 passed) at the repair tree; full ZARA-021 test-all re-run at the merge-prep head; prolog-verify observations in .prolog/runs/24b7b3124eee4c51b4b69d118983fd04').
 
 milestone_done(android_docs_websearch_2026_11).
+
+% --- Milestone: agent steering across desktop + android (2026-12) -------------
+% Provenance: the mid-generation input gap (desktop dropped input silently in
+% _submit_turn_text; android disabled the composer while operationBusy). Both
+% surfaces now queue steering messages piled up above the prompt area and
+% drain them FIFO per completed turn, including after cancellation. Gap
+% record: wiki/agent-steering.org. AGENTS.md gained the desktop/android UI
+% mirroring directive. Recorded per MACHINE-SPIRIT/2; every gate below ran
+% green at its referenced commit and the full battery was prolog-verify
+% observed at 7ff809b8 (13/13 phases).
+milestone(agent_steering_2026_12, [
+    slice(1), slice(2), slice(3), slice(4)
+]).
+
+slice(1, "Desktop steering: queue mid-generation input above the composer in Copilot and full chat").
+slice(2, "Android steering mirror: typing stays enabled, queue strip, drain on completion").
+slice(3, "AGENTS.md desktop/android mirroring directive plus the steering gap record in wiki/").
+slice(4, "Full regression battery green at the steering code head").
+
+task(desktop_steering_queue, 1,
+    'Copilot + full chat enqueue mid-generation input into a per-conversation SteeringQueueBar above the composer and flush FIFO after idle or cancelled turns; t/test_agent_steering.py green',
+    'nix develop -c python -m pytest -q t/test_agent_steering.py').
+task(android_steering_mirror, 2,
+    'SteeringQueue holder, SteeringQueueStrip above the composer, queue affordance while busy, drainSteeringQueue across all completion paths; SteeringQueueTest + AgentSteeringContractTest green',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.SteeringQueueTest --tests ai.zara.app.ui.AgentSteeringContractTest').
+task(ui_mirroring_directive, 3,
+    'AGENTS.md gains the desktop/android mirroring directive; wiki/agent-steering.org records the gap, the steering design, and why mid-turn injection was rejected',
+    'bash -c \'grep -q "we mirror the behavior" AGENTS.md && test -f wiki/agent-steering.org\'').
+task(full_steering_battery, 4,
+    'scripts/test-all.sh 13/13 phases green at the steering code head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(desktop_steering_queue, '8d2f00f3', 'desktop steering suite 11/11 green at that commit (prolog-verify observed, run agent-steering)').
+done(android_steering_mirror, '7ff809b8', 'android steering tests green at that commit; full :app unit suite 997/997 green').
+done(ui_mirroring_directive, 'ac46387e', 'AGENTS.md mirroring directive and wiki/agent-steering.org landed at that commit').
+done(full_steering_battery, '7ff809b8', 'full battery 13/13 phases green at that commit (prolog-verify observed); ledger closed in a later .prolog-only commit').
+
+milestone_done(agent_steering_2026_12).
