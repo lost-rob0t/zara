@@ -38,6 +38,19 @@ logger = logging.getLogger(__name__)
 _SKILL_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _ARG_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _MODULE_DIRECTIVE_RE = re.compile(r"^\s*:-\s*module\b[^\n]*\n?", re.MULTILINE)
+_MD_FENCE_RE = re.compile(
+    r"^[ \t]*```prolog[^\n]*\n(.*?)^[ \t]*```", re.MULTILINE | re.DOTALL
+)
+_ORG_BLOCK_RE = re.compile(
+    r"^[ \t]*#\+begin_src[ \t]+prolog([^\n]*)\n(.*?)^[ \t]*#\+end_src",
+    re.MULTILINE | re.DOTALL | re.IGNORECASE,
+)
+_ORG_TITLE_RE = re.compile(r"^[ \t]*#\+TITLE:[ \t]*(.+?)[ \t]*$", re.MULTILINE | re.IGNORECASE)
+_ORG_DESC_RE = re.compile(
+    r"^[ \t]*#\+DESCRIPTION:[ \t]*(.+?)[ \t]*$", re.MULTILINE | re.IGNORECASE
+)
+_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\n(.*?)\n---[ \t]*(?:\n|\Z)", re.DOTALL)
+_FRONTMATTER_KEY_RE = re.compile(r"^([A-Za-z_-]+):[ \t]*(.*?)$", re.MULTILINE)
 _CATALOG_ROW_LIMIT = 256
 
 
@@ -84,6 +97,15 @@ class SkillDescriptor:
     args: tuple[SkillArg, ...]
     source: Path
     scope: str
+
+
+@dataclass(frozen=True)
+class _SkillSource:
+    name: str
+    format: str  # native | markdown | org
+    path: Path
+    scope: str
+    meta: Dict[str, str]
 
 
 def resolve_skill_roots(
@@ -134,7 +156,7 @@ class PrologSkillRegistry:
         self.roots = tuple(Path(root) for root in roots)
         self._repo_root = repo_root
         self._config_home = config_home
-        self._sources: Dict[str, tuple[str, Path]] = {}
+        self._sources: Dict[str, _SkillSource] = {}
         self._descriptors: Dict[str, SkillDescriptor] = {}
 
     def discover(self) -> list[SkillDescriptor]:
@@ -145,33 +167,35 @@ class PrologSkillRegistry:
         """
 
         self._engine.query_once("skill_registry:clear_skills")
-        candidates: Dict[str, tuple[str, Path]] = {}
-        shadowed: list[tuple[str, Path]] = []
+        candidates: Dict[str, _SkillSource] = {}
+        shadowed: list[_SkillSource] = []
         for index, root in enumerate(self.roots):
             scope = self._scope_for(index, root)
-            for name, path in _native_skill_files(root):
-                _validate_skill_name(name, path)
-                if name in candidates:
-                    shadowed.append((name, path))
+            for source in _skill_sources(root, scope):
+                existing = candidates.get(source.name)
+                if existing is not None:
+                    if existing.path != source.path:
+                        shadowed.append(source)
                     continue
-                candidates[name] = (scope, path)
-        for name, path in shadowed:
+                candidates[source.name] = source
+        for source in shadowed:
             logger.info(
                 "skill %r from %s is shadowed by a higher-precedence skill",
-                name,
-                path,
+                source.name,
+                source.path,
             )
-        for name, (scope, path) in candidates.items():
-            compiled = self._compile(name, path)
+        for source in candidates.values():
+            compiled = self._compile(source)
             try:
                 self._engine.consult(compiled)
             except Exception as error:
                 raise SkillConfigError(
-                    f"cannot load skill {name!r} from {path}: {error}"
+                    f"cannot load skill {source.name!r} from {source.path}: {error}"
                 ) from error
         self._sources = candidates
         self._validate_discovered(candidates)
         self._descriptors = {d.name: d for d in self._project_catalog()}
+        self._validate_authored_metadata(candidates, self._descriptors)
         return list(self._descriptors.values())
 
     def reload(self) -> list[SkillDescriptor]:
@@ -206,22 +230,30 @@ class PrologSkillRegistry:
 
     # --- internals ---------------------------------------------------------
 
-    def _compile(self, name: str, path: Path) -> Path:
+    def _compile(self, source: _SkillSource) -> Path:
         """Materialize one skill as a module file in the compiled directory.
 
         Skills are authored without a module declaration; the registry owns
-        module identity so consulting is idempotent per skill name.
+        module identity so consulting is idempotent per skill name. Native
+        files are stripped and re-wrapped the same way markdown fences and
+        org tangles are, so every format takes one canonical compiled path.
         """
 
         try:
-            raw = path.read_text(encoding="utf-8")
+            raw = source.path.read_text(encoding="utf-8")
         except OSError as error:
             raise SkillConfigError(
-                f"cannot read skill {name!r} from {path}: {error}"
+                f"cannot read skill {source.name!r} from {source.path}: {error}"
             ) from error
-        body = _MODULE_DIRECTIVE_RE.sub("", raw, count=1)
-        compiled = _compiled_dir() / f"{name}.pl"
-        rendered = f":- module(zara_skill_{name}, []).\n{body}"
+        if source.format == "markdown":
+            body = _extract_prolog_fences(raw, source.path)
+        elif source.format == "org":
+            body = _tangle_org_prolog(raw, source.path)
+        else:
+            body = raw
+        body = _MODULE_DIRECTIVE_RE.sub("", body, count=1)
+        compiled = _compiled_dir() / f"{source.name}.pl"
+        rendered = f":- module(zara_skill_{source.name}, []).\n{body}"
         if not compiled.exists() or compiled.read_text(encoding="utf-8") != rendered:
             staging = compiled.with_suffix(".pl.tmp")
             staging.write_text(rendered, encoding="utf-8")
@@ -244,10 +276,10 @@ class PrologSkillRegistry:
         return "extra"
 
     def _validate_discovered(
-        self, candidates: Mapping[str, tuple[str, Path]]
+        self, candidates: Mapping[str, _SkillSource]
     ) -> None:
         registered = {row["Name"] for row in self._registered_rows()}
-        for name, (scope, path) in candidates.items():
+        for name, source in candidates.items():
             if name not in registered:
                 problems = self._engine.query_all(
                     f"skill_registry:skill_problem({_atom(name)}, Problem)"
@@ -256,8 +288,36 @@ class PrologSkillRegistry:
                     sorted(_text(row["Problem"]) for row in problems)
                 )
                 raise SkillConfigError(
-                    f"skill {name!r} from {path} has an invalid descriptor"
+                    f"skill {name!r} from {source.path} has an invalid descriptor"
                     + (f": {detail}" if detail else "")
+                )
+
+    def _validate_authored_metadata(
+        self,
+        candidates: Mapping[str, _SkillSource],
+        descriptors: Mapping[str, SkillDescriptor],
+    ) -> None:
+        """Authored keywords/frontmatter must not drift from the code."""
+
+        for name, source in candidates.items():
+            descriptor = descriptors.get(name)
+            if descriptor is None:
+                continue
+            authored_name = source.meta.get("name")
+            if authored_name is not None and authored_name != name:
+                raise SkillConfigError(
+                    f"skill {source.path} declares name {authored_name!r} "
+                    f"but the skill directory/name is {name!r}"
+                )
+            authored_description = source.meta.get("description")
+            if (
+                authored_description is not None
+                and authored_description != descriptor.description
+            ):
+                raise SkillConfigError(
+                    f"skill {source.path} declares description "
+                    f"{authored_description!r} but its implementation "
+                    f"registers {descriptor.description!r}"
                 )
 
     def _registered_rows(self) -> list[Dict[str, Any]]:
@@ -292,35 +352,176 @@ class PrologSkillRegistry:
                     description=_text(row["Description"]),
                     side_effect=_text(row["SideEffect"]),
                     args=tuple(args_by_skill.get(name, ())),
-                    source=source[1] if source else Path(""),
-                    scope=source[0] if source else "extra",
+                    source=source.path if source else Path(""),
+                    scope=source.scope if source else "extra",
                 )
             )
         return descriptors
 
 
-def _native_skill_files(root: Path) -> list[tuple[str, Path]]:
-    """Enumerate native skill candidates: ``<name>.pl`` and ``<name>/skill.pl``."""
+def _skill_sources(root: Path, scope: str) -> list[_SkillSource]:
+    """Enumerate authored skill sources in one root, precedence applied.
+
+    Within a skill directory the tangled/native ``skill.pl`` artifact wins
+    over re-tangling an org source (the emacs org-babel workflow produces it
+    first). An org source and markdown fences both defining logic is an
+    error; implementation-free markdown or org is not a runtime skill and is
+    ignored here.
+    """
 
     if not root.is_dir():
         return []
-    entries: list[tuple[str, Path]] = []
+    sources: list[_SkillSource] = []
     for child in sorted(root.iterdir()):
         if child.is_file() and child.suffix == ".pl":
-            entries.append((child.stem, child))
-        elif child.is_dir():
-            skill = child / "skill.pl"
-            if skill.is_file():
-                entries.append((child.name, skill))
-    return entries
+            sources.append(
+                _SkillSource(child.stem, "native", child, scope, {})
+            )
+            continue
+        if child.is_file() and child.suffix == ".org":
+            source = _org_source(child.stem, child, scope)
+            if source is not None:
+                sources.append(source)
+            continue
+        if child.is_dir():
+            skill_pl = child / "skill.pl"
+            skill_org = child / "skill.org"
+            skill_md = child / "SKILL.md"
+            org_source = (
+                _org_source(child.name, skill_org, scope)
+                if skill_org.is_file()
+                else None
+            )
+            md_source = (
+                _markdown_source(child.name, skill_md, scope)
+                if skill_md.is_file()
+                else None
+            )
+            if org_source is not None and md_source is not None:
+                raise SkillConfigError(
+                    f"ambiguous skill implementation for {child.name!r}: "
+                    f"{skill_org} and {skill_md} both define logic"
+                )
+            if skill_pl.is_file():
+                if md_source is not None:
+                    raise SkillConfigError(
+                        f"ambiguous skill implementation for {child.name!r}: "
+                        f"{skill_md} fences and {skill_pl} both define logic"
+                    )
+                # The tangled artifact (or hand-written native skill) wins
+                # over re-tangling the org source beside it.
+                sources.append(
+                    _SkillSource(child.name, "native", skill_pl, scope, {})
+                )
+                continue
+            if org_source is not None:
+                sources.append(org_source)
+            elif md_source is not None:
+                sources.append(md_source)
+            # else: prompt-context-only or empty — not a runtime skill
+    names: Dict[str, list[_SkillSource]] = {}
+    for source in sources:
+        names.setdefault(source.name, []).append(source)
+    resolved: list[_SkillSource] = []
+    for name, group in names.items():
+        natives = [s for s in group if s.format == "native"]
+        orgs = [s for s in group if s.format == "org"]
+        mds = [s for s in group if s.format == "markdown"]
+        if len(natives) > 1 or len(orgs) > 1:
+            raise SkillConfigError(
+                f"ambiguous skill implementation for {name!r}: "
+                + ", ".join(str(s.path) for s in group)
+            )
+        if mds and (natives or orgs):
+            raise SkillConfigError(
+                f"ambiguous skill implementation for {name!r}: "
+                + ", ".join(str(s.path) for s in group)
+            )
+        if natives:
+            resolved.append(natives[0])
+        elif orgs:
+            resolved.append(orgs[0])
+        else:
+            resolved.append(mds[0])
+    _validate_skill_names(resolved)
+    return resolved
 
 
-def _validate_skill_name(name: str, path: Path) -> None:
-    if not _SKILL_NAME_RE.fullmatch(name):
+def _org_source(name: str, path: Path, scope: str) -> Optional[_SkillSource]:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as error:
         raise SkillConfigError(
-            f"invalid skill name {name!r} for {path}; "
-            "names must be lowercase snake_case"
-        )
+            f"cannot read skill source {name!r} from {path}: {error}"
+        ) from error
+    body = _tangle_org_prolog(raw, path)
+    if not body:
+        return None
+    meta: Dict[str, str] = {}
+    title = _ORG_TITLE_RE.search(raw)
+    if title:
+        meta["name"] = title.group(1)
+    description = _ORG_DESC_RE.search(raw)
+    if description:
+        meta["description"] = description.group(1)
+    return _SkillSource(name, "org", path, scope, meta)
+
+
+def _markdown_source(
+    name: str, path: Path, scope: str
+) -> Optional[_SkillSource]:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise SkillConfigError(
+            f"cannot read skill source {name!r} from {path}: {error}"
+        ) from error
+    body = _extract_prolog_fences(raw, path)
+    if not body:
+        return None
+    meta = _frontmatter_meta(raw)
+    return _SkillSource(name, "markdown", path, scope, meta)
+
+
+def _tangle_org_prolog(raw: str, path: Path) -> str:
+    """Tangle ``#+begin_src prolog`` blocks; ``:tangle no`` blocks excluded."""
+
+    parts: list[str] = []
+    for match in _ORG_BLOCK_RE.finditer(raw):
+        header = match.group(1)
+        if ":tangle" in header and re.search(
+            r":tangle[ \t]+no\b", header, re.IGNORECASE
+        ):
+            continue
+        parts.append(match.group(2))
+    return "\n".join(parts)
+
+
+def _extract_prolog_fences(raw: str, path: Path) -> str:
+    """Concatenate ```prolog fence bodies from markdown skill text."""
+
+    parts = [match.group(1) for match in _MD_FENCE_RE.finditer(raw)]
+    return "\n".join(parts)
+
+
+def _frontmatter_meta(raw: str) -> Dict[str, str]:
+    match = _FRONTMATTER_RE.match(raw)
+    if match is None:
+        return {}
+    meta: Dict[str, str] = {}
+    for key, value in _FRONTMATTER_KEY_RE.findall(match.group(1)):
+        if key in ("name", "description"):
+            meta[key] = value.strip()
+    return meta
+
+
+def _validate_skill_names(sources: Sequence[_SkillSource]) -> None:
+    for source in sources:
+        if not _SKILL_NAME_RE.fullmatch(source.name):
+            raise SkillConfigError(
+                f"invalid skill name {source.name!r} for {source.path}; "
+                "names must be lowercase snake_case"
+            )
 
 
 def _same_path(left: Path, right: Path) -> bool:

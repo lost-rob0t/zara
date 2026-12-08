@@ -1,0 +1,145 @@
+#+TITLE: Prolog-Native Runtime Skills (ZARA-SKILL/1)
+
+Zara runtime skills are [[file:../skills/runtime/word_count/skill.org][prolog-native capabilities]] for the conversational
+agent runtimes: the skill logic lives entirely in SWI-Prolog, registered
+through multifile facts, and Python only marshals between the agent tool
+protocol and the Prolog contract. There is exactly one protocol tool pair:
+=skill_list= (catalog JSON) and =skill_run(name, args_json)=.
+
+This is one step of many toward [[https://github.com/lost-rob0t/prolog-rlm][prolog-rlm]]: skills register the same way
+=rlm_tool_loader:tool_pack/2= packs do, so skill files consult unchanged
+into the ZARA-RUNTIME/1 sidecar when the runner binding migrates (see
+[[*Migration seam][Migration seam]]).
+
+* Contract
+
+The portable codec is =modules/skill_registry.pl=, pinned by
+=t/skill_registry.pl= and =scripts/test-prolog-skills.sh=. A skill
+registers a descriptor and an implementation clause:
+
+#+begin_src prolog
+:- multifile skill_registry:skill/2.
+:- multifile skill_registry:skill_run/3.
+
+skill_registry:skill(<name>, skill([
+    description("..."),          % required, 1..1024 chars
+    side_effect(pure),           % pure|read|write|process, default pure
+    arg(<name>, string, [required(true), description("...")])
+]).
+
+skill_registry:skill_run(<name>, ArgsDict, Text) :- ...
+#+end_src
+
+- names are lowercase snake atoms =/[a-z][a-z0-9_]*/=
+- =ArgsDict= is a SWI dict keyed by declared arg names; types are
+  =string|integer|number|boolean=
+- =Text= is a string (atoms are coerced); results above the
+  =skill_result_cap= (262144) fail closed as =invalid_result=
+- invocation projects into a closed error vocabulary
+  (=unknown_skill=, =invalid_descriptor=, =invalid_args=, =unknown_arg=,
+  =missing_arg=, =invalid_type=, =no_implementation=, =skill_failed=,
+  =invalid_result=) instead of throwing, so remote hosts read one binding
+
+Flat row projections (=skill_catalog_row/4=, =skill_arg_row/6=,
+=skill_invoke_row/6=) exist because nested compounds stringify under pyswip
+marshalling — the =frame_head_row=/=plan_head_row= pattern. Nested SWI
+compounds must never cross the Python boundary.
+
+* Authoring formats
+
+One skill per name; the formats share the registration contract above.
+Code is the single declaration surface: metadata keywords/frontmatter are
+optional and validated against the registered descriptor at load (drift
+fails discovery with the file named).
+
+** Org mode (the default zara format)
+
+A literate org file whose =#+begin_src prolog= blocks are *tangled* to
+=skill.pl= and consulted — org-babel semantics: blocks with =:tangle no=
+are excluded, and the default tangle target is =skill.pl= beside the
+source. When a tangled =skill.pl= already exists next to the org file (the
+emacs org-babel workflow), it wins and is consulted directly.
+
+- flat: =<root>/<name>.org= (name = file stem)
+- directory: =<root>/<name>/skill.org=
+
+#+begin_src org
+#+TITLE: word_count
+#+DESCRIPTION: Count words and lines in supplied text.
+
+* Implementation
+#+begin_src prolog :tangle skill.pl
+skill_registry:skill(word_count, skill([...])).
+skill_registry:skill_run(word_count, Args, Report) :- ...
+#+end_src
+#+end_src
+
+=#+TITLE= and =#+DESCRIPTION=, when present, must match the registered
+descriptor.
+
+** Markdown
+
+=<root>/<name>/SKILL.md= whose =```prolog= fences are the implementation,
+or (without fences) a sibling =skill.pl=. Frontmatter =name= /
+=description=, when present, must match. Implementation-free markdown is
+not a runtime skill and is ignored by this registry (it may still serve as
+prompt context through the =SkillRegistry=).
+
+** Native prolog
+
+=<root>/<name>.pl= or =<root>/<name>/skill.pl=. Skills are authored
+without a =:- module= declaration: the registry owns module identity per
+skill name and consults a registry-compiled module file, so reconsults
+replace clauses cleanly instead of tripping SWI's module-redefinition
+guard.
+
+* Roots and precedence
+
+Skill roots resolve like the expert-pack roots
+(=resolve_skill_roots=):
+
+1. project =<repo>/.zara/skills=
+2. global =$XDG_CONFIG_HOME/zarathushtra/skills= (default
+   =~/.config/zarathushtra/skills=)
+3. =skills.prolog_search_paths= extras
+4. bundled =<repo>/skills/runtime=
+
+The same skill name in a higher-precedence root shadows lower roots
+(shadowing is logged). An ambiguous implementation (org + markdown fences
+for one name) fails discovery.
+
+* Configuration
+
+#+begin_src toml
+[skills]
+enabled = true
+prolog_enabled = true            # master + prolog switches, both default on
+prolog_search_paths = []         # extra skill roots (additive fallbacks)
+#+end_src
+
+The tool pair is registered by =ToolRegistry.load_builtin_tools= only when
+a prolog engine is available. A broken skill disables the tool pair with a
+logged warning instead of failing agent startup; malformed configuration
+values fail closed.
+
+* Migration seam
+
+- skill files are plain SWI-Prolog; the =skill_registry= multifile
+  registration is the same idiom as prolog-rlm's =rlm_tool_loader:tool_pack/2=
+- =PrologSkillRegistry= is the single runner binding: today it consults and
+  invokes through the in-process =PrologEngine=; moving to prolog-rlm means
+  binding it to the =ZARA-RUNTIME/1= sidecar (=zara/runtime/prolog_rlm.py=)
+  without touching skill files or the tool layer
+- the prolog contract (=modules/skill_registry.pl=) is host-agnostic pure
+  SWI with flat marshalling rows, exactly what a remote sidecar needs
+
+* Testing
+
+#+begin_src sh
+swipl -q -g run_tests -t halt t/skill_registry.pl   # contract codec
+nix develop -c python -m pytest -q t/test_prolog_skills.py      # loader + invoke
+nix develop -c python -m pytest -q t/test_skill_tools.py        # protocol tools
+nix develop -c python -m pytest -q t/test_skill_wiring.py       # registry wiring
+nix develop -c python -m pytest -q t/test_skill_formats.py      # md + org formats
+bash scripts/test-prolog-skills.sh                  # aggregate gate
+#+end_src

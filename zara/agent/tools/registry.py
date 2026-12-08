@@ -288,9 +288,15 @@ class ToolRegistry:
             from ...prolog_skills import PrologSkillRegistry, resolve_skill_roots
 
             try:
+                roots = resolve_skill_roots(repo_root, search_paths)
+                bundled = repo_root / "skills" / "runtime"
+                if bundled.is_dir():
+                    resolved = bundled.resolve()
+                    if resolved not in roots:
+                        roots.append(resolved)
                 skill_registry = PrologSkillRegistry(
                     self.prolog_engine,
-                    resolve_skill_roots(repo_root, search_paths),
+                    roots,
                     repo_root=repo_root,
                 )
                 skill_registry.discover()
