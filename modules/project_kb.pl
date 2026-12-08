@@ -155,6 +155,12 @@ active_claim(Scope, Id, Worktree, AgentId, Commit) :-
     claim(Scope, Id, Worktree, AgentId, Commit, _),
     \+ claim_released(Scope, Id, Worktree, _).
 
+% A claim on a terminal task is history: completing or canceling frees
+% the worktree slot.
+open_claim(Scope, Id, Worktree) :-
+    active_claim(Scope, Id, Worktree, _, _),
+    \+ task_terminal(Scope, Id).
+
 task_state(Scope, Id, State) :-
     task_created(Scope, Id, _, _, _),
     task_state_(Scope, Id, State).
@@ -482,7 +488,7 @@ start_task(Scope, Id, Worktree, AgentId, Commit, error, Reason) :-
     ;   task_terminal(ScopeA, IdA) -> Reason = terminal_state
     ;   \+ kb_project_kb:promote_next(ScopeA, IdA, _) -> Reason = must_be_next
     ;   active_claim(ScopeA, IdA, _, _, _) -> Reason = already_claimed
-    ;   active_claim(ScopeA, _, WorktreeA, _, _) -> Reason = worktree_busy
+    ;   open_claim(ScopeA, _, WorktreeA) -> Reason = worktree_busy
     ).
 start_task(Scope, Id, Worktree, AgentId, Commit, ok, [Line]) :-
     must_scope(Scope),
@@ -499,7 +505,7 @@ start_task(Scope, Id, Worktree, AgentId, Commit, ok, [Line]) :-
     \+ task_terminal(ScopeA, IdA),
     kb_project_kb:promote_next(ScopeA, IdA, _),
     \+ active_claim(ScopeA, IdA, _, _, _),
-    \+ active_claim(ScopeA, _, WorktreeA, _, _),
+    \+ open_claim(ScopeA, _, WorktreeA),
     now_iso(Now),
     assertz(kb_project_kb:claim(ScopeA, IdA, WorktreeA, AgentA, CommitA, Now)),
     render_line(claim(ScopeA, IdA, WorktreeA, AgentA, CommitA, Now), Line).

@@ -158,6 +158,29 @@ def test_one_claim_per_worktree(engine: PrologEngine) -> None:
     )
 
 
+def test_complete_frees_worktree(engine: PrologEngine) -> None:
+    scope = "'t14_freeslot'"
+    call(engine, "record_task", [scope, "'t14_a'", "feature", "'First'"])
+    call(engine, "record_task", [scope, "'t14_b'", "feature", "'Second'"])
+    call(engine, "promote_next", [scope, "'t14_a'"])
+    call(engine, "promote_next", [scope, "'t14_b'"])
+    status, payload = call(
+        engine, "start_task",
+        [scope, "'t14_a'", "'wt-z'", "'agent-1'", "'dd000001'"],
+    )
+    assert status == "ok", payload
+    status, payload = call(
+        engine, "complete_task",
+        [scope, "'t14_a'", "'dd000001'", "'pytest gate'"],
+    )
+    assert status == "ok", payload
+    status, payload = call(
+        engine, "start_task",
+        [scope, "'t14_b'", "'wt-z'", "'agent-1'", "'dd000002'"],
+    )
+    assert status == "ok", payload
+
+
 def test_release_claim(engine: PrologEngine) -> None:
     scope = "'t5_release'"
     call(engine, "record_task", [scope, "'t5_task'", "feature", "'Handoff'"])
