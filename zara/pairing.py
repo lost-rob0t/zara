@@ -567,7 +567,7 @@ def plan_host_pairing(
         host = _local_route_address()
     directory = security_directory(config, security_dir)
     state = PersistentSecurityState(directory)
-    control_socket_path = state.control_socket_path
+    control_socket_path = _live_owner_control_socket(config, security_dir)
     SecurityAdminClient(control_socket_path).request("list")
     return PairingHostPlan(
         endpoint=_endpoint_with_host(resolved, host),
@@ -577,6 +577,73 @@ def plan_host_pairing(
         security_dir=directory,
         control_socket_path=control_socket_path,
     )
+
+
+def _live_owner_control_socket(config, security_dir: str | None) -> Path:
+    """Return the live owner-local admin socket: security-dir first, then the
+    runtime-lease gateway location used by ``--remote-endpoint`` daemons."""
+    from zara.server import default_control_socket_path
+    from zara.security_admin import SecurityAdminClient, SecurityAdminError
+    from zara.security_state import PersistentSecurityState
+
+    candidates = [
+        PersistentSecurityState(security_directory(config, security_dir)).control_socket_path,
+        default_control_socket_path(),
+    ]
+    for path in candidates:
+        try:
+            SecurityAdminClient(path).request("list")
+        except SecurityAdminError:
+            continue
+        return path
+    raise SecurityAdminError("security admin endpoint is not running")
+
+
+def ensure_local_pairing(config=None):
+    """Self-enroll a same-host desktop or service through the owner trust boundary.
+
+    A local client never runs the pairing ceremony: when the daemon endpoint is
+    owner-local (private IPC or loopback TCP) and the daemon's owner-local admin
+    control socket is live, this process is already inside the same owner trust
+    boundary that socket guards, so it enrolls its own CURVE identity directly.
+    A daemon on a remote host keeps the manual QR / OTP code / URI ceremony.
+    """
+    from zara.client_enrollment import ClientEnrollmentStore
+    from zara.daemon_client import resolve_daemon_endpoint
+    from zara.security_admin import SecurityAdminClient, SecurityAdminError
+    from zara.security_state import PersistentSecurityState, SecurityStateError
+
+    endpoint = str(resolve_daemon_endpoint(config)).strip()
+    if not _endpoint_is_owner_local(endpoint):
+        return None
+    if getattr(config, "config_dir", None) is None:
+        return None
+    store = ClientEnrollmentStore.for_config(config)
+    if store.ready_profile() is not None:
+        return None
+    try:
+        control_socket_path = _live_owner_control_socket(config, None)
+        server_key = PersistentSecurityState(security_directory(config, None)).server_public_key()
+    except (SecurityAdminError, SecurityStateError, OSError):
+        return None
+    public_key, _secret_key = store.identity_or_create()
+    device_id = derive_device_id(public_key, "desktop")
+    try:
+        SecurityAdminClient(control_socket_path).request(
+            "enroll", public_key=public_key, device_id=device_id
+        )
+    except SecurityAdminError:
+        return None
+    return store.complete_pairing(endpoint=endpoint, server_public_key=server_key)
+
+
+def _endpoint_is_owner_local(endpoint: str) -> bool:
+    parsed = urlparse(endpoint)
+    if parsed.scheme == "ipc":
+        return True
+    if parsed.scheme == "tcp":
+        return (parsed.hostname or "").lower() in _LOOPBACK_HOSTS
+    return False
 
 
 def security_directory(config, explicit: str | None) -> Path:
@@ -743,6 +810,7 @@ __all__ = [
     "PairingExpired",
     "PairingResult",
     "derive_device_id",
+    "ensure_local_pairing",
     "main",
     "pair_client",
     "pair_client_main",

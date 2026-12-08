@@ -300,7 +300,8 @@ def test_plan_host_pairing_reuses_endpoint_host_when_advertise_host_is_unset(tmp
         admin.close(timeout=1.0)
 
 
-def test_plan_host_pairing_fails_fast_without_live_security_admin(tmp_path) -> None:
+def test_plan_host_pairing_fails_fast_without_live_security_admin(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
     state = PersistentSecurityState(tmp_path / "quiet")
     state.initialize()
     with pytest.raises(SecurityAdminError):
@@ -309,3 +310,29 @@ def test_plan_host_pairing_fails_fast_without_live_security_admin(tmp_path) -> N
             advertise_host="10.0.0.5",
             security_dir=str(tmp_path / "quiet"),
         )
+
+
+def test_plan_host_pairing_falls_back_to_runtime_lease_control_socket(tmp_path, monkeypatch) -> None:
+    from zara.server import default_control_socket_path
+
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path / "runtime"))
+    (tmp_path / "runtime" / "zarathushtra").mkdir(parents=True)
+    state = PersistentSecurityState(tmp_path / "security")
+    state.initialize()
+    admin = SecurityAdminServer(
+        state,
+        capabilities={Capability.SESSION_BASIC},
+        control_socket_path=default_control_socket_path(),
+    )
+    admin.bind_registry(state.load_registry())
+    admin.start()
+    try:
+        plan = plan_host_pairing(
+            endpoint="tcp://127.0.0.1:7731",
+            advertise_host="10.0.0.5",
+            security_dir=str(tmp_path / "security"),
+        )
+        assert plan.control_socket_path == default_control_socket_path()
+        assert SecurityAdminClient(plan.control_socket_path).request("list") == []
+    finally:
+        admin.close(timeout=1.0)

@@ -258,3 +258,34 @@ done(registry_requires_approval_conversation_scoped, '3b24cbf8',
     'pytest t/test_file_tool_permissions.py t/test_file_access_policy.py t/test_zara1_tool_approvals.py green (28 passed) at the repair tree; full ZARA-021 test-all re-run at the merge-prep head; prolog-verify observations in .prolog/runs/24b7b3124eee4c51b4b69d118983fd04').
 
 milestone_done(android_docs_websearch_2026_11).
+
+% --- Milestone: pairing unfuck (2026-12-07) ------------------------------------
+% Operator verdict: pairing UX is terrible and the desktop "always starts up
+% unpaired and not working". Design directive from the operator: local
+% desktop/services must never run a pairing ceremony - same host means the
+% owner trust boundary (owner-local admin socket) already holds, so clients
+% self-enroll out-of-band. The manual ceremony (QR / OTP code / URI) exists
+% only for a Zara daemon on a remote host.
+milestone(pairing_unfuck_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Local OOB pairing: same-host desktop/services self-enroll via the owner-local admin socket; admin socket resolution spans security-dir and runtime-lease locations (#1539)").
+slice(2, "OTP claim code for remote pairing: broker accepts a one-time 16-letter code; pair-client consumes code + server contact").
+slice(3, "zara pair qr|code|desktop modes: QR mode always shows the plain URI, code mode prints contact+code, desktop mode prints URI+code for remote hosts").
+
+task(admin_socket_resolution_fallback, 1,
+    'plan_host_pairing reaches the live owner-local admin socket when the daemon runs --remote-endpoint gateway mode (runtime-lease zara-control.sock fallback)',
+    'nix develop -c python -m pytest -q t/test_pairing.py').
+task(local_oob_self_pairing, 1,
+    'unpaired same-host desktop/service clients self-enroll via the owner-local control socket and complete pairing with no manual URI/QR step; remote-host daemons keep the manual ceremony',
+    'nix develop -c python -m pytest -q t/test_daemon_client_config.py t/test_pairing.py').
+task(broker_otp_code_claim, 2,
+    'PairingBroker issues a single one-time claim code; code claims are single-use, normalize case/separators, and wrong codes reject without consuming the session',
+    'nix develop -c python -m pytest -q t/test_pairing.py').
+task(pair_client_code_flow, 2,
+    "'zara pair-client --code CODE --server HOST:PORT' completes desktop/service pairing against a remote broker without any URI",
+    'nix develop -c python -m pytest -q t/test_pairing.py').
+task(pair_cli_modes_qr_uri_always, 3,
+    "'zara pair' dispatches qr|code|desktop (default qr); QR never hides the zara://pair/v1 URI; code mode binds a deterministic pairing port and prints contact+code; desktop mode prints URI+code without QR art",
+    'nix develop -c python -m pytest -q t/test_pairing.py t/test_pairing_code.py').
