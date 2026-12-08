@@ -42,6 +42,29 @@ timing_window(zara1_tool_approvals_outer_wall, '120s -> 900s', commit('2369b998'
 timing_window(production_host_lifecycle, 'start/shutdown/join 5s -> 60s', commit('7c7c732d'), verified_run(232, phase_8_pass)).
 timing_window(mcp_test_fixture_connect, '5s -> 30s, request 2s -> 10s', commit('42362e72'), verification_pending).
 
+% Second slow-runner widening wave (2026-12-08). Remote evidence: runs
+% 415/416 (master 7a56aee2) and 423/424 (PR 398) failed the same
+% spawn-heavy families on the git-server runners while every failing test
+% passed on a dev host and inside a faithful catthehacker container repro:
+%   - security_process_chaos fork-storm join 8s -> 60s
+%   - security_admin client socket timeout 1s -> 10s (production surface)
+%   - packaged entrypoint shutdown 60s -> 300s
+%   - context_summary drain wait 1s -> 30s, subprocess wall 60s -> 300s
+%   - installed-restart wheel build 120s -> 300s, phase wall 45s -> 120s
+%   - cli context runtime fixture start 5s -> 60s, client start 5s -> 60s
+% Also: ci.yml failure reports now dump runner ceilings (nproc, free,
+% cgroup memory/pids max+peak) into issue 383 so the next red carries
+% the runner's actual limits. Reproduction evidence: full shard-0 file
+% list passed in a cold catthehacker/ubuntu:act-latest container with
+% nix single-user (766 passed, 1:49) - the container image and code are
+% not the variable; the shared runner's budgets are.
+timing_window(security_process_chaos_fork_join, '8s -> 60s', run_evidence([415, 416, 423]), reproduced_container_pass).
+timing_window(security_admin_socket_timeout, '1s -> 10s', run_evidence([423, 424]), reproduced_container_pass).
+timing_window(packaged_entrypoint_shutdown, '60s -> 300s', run_evidence([423]), reproduced_container_pass).
+timing_window(context_summary_drain, '1s -> 30s, subprocess 60s -> 300s', run_evidence([423]), reproduced_container_pass).
+timing_window(installed_restart_walls, '120s -> 300s, 45s -> 120s', run_evidence([424]), reproduced_container_pass).
+timing_window(cli_context_runtime_start, '5s -> 60s', run_evidence([423]), reproduced_container_pass).
+
 % Failure self-reporting: the test job tees the gate log to ARTIFACT_DIR and,
 % on failure, posts phase markers + log tail to issue #383 via the Actions
 % token (commit 950f8303, enriched d58a6581). Forgejo v17 has NO job-log API
@@ -58,6 +81,11 @@ failure_evidence_pattern('tee log + grep markers/error lines + tail, POST /issue
 % the relative '/api/v1', crashing node actions with ERR_INVALID_URL; and
 % exec cannot run while the daemon service holds ~/.cache/actcache/bolt.db
 % (single-writer lock, Open timeout) - stop forgejo-runner-repo.service first.
+% Postscript 2026-12-07: that desktop runner service was registered on the
+% live instance with a job-matching label and stole zara CI jobs (see
+% forgejo_ci_platform.pl rogue_local_runner/2); the operator ordered it
+% removed - service stopped and disabled. Do not re-enable it for exec
+% experiments without unregistering the label first.
 exec_mode_not_faithful(mock_event_skips_steps).
 exec_mode_not_faithful(default_image_node20_bullseye).
 exec_mode_not_faithful(relative_api_url_breaks_node_actions).

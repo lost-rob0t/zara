@@ -11,6 +11,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- CI spawn-heavy tests no longer time out on the shared git-server runners: the fork-storm join window (8s→60s), the security-admin client socket timeout (1s→10s), the packaged-entrypoint shutdown wall (60s→300s), context-summary drain waits (1s→30s, subprocess 60s→300s), installed-restart walls (120s→300s, 45s→120s), and the CLI context runtime fixture (5s→60s) are all widened on remote failure evidence from runs 415/416/423/424, with no assertion weakened — and CI failure reports now dump the runner's actual ceilings (CPU, memory, cgroup pids) into issue #383 so the next red comes with numbers.
 - The desktop no longer starts up unpaired on its own machine: an unpaired same-host desktop or service enrolls its own CURVE identity through the owner-local security-admin control socket the moment it needs daemon credentials, so the desktop app works immediately after daemon startup instead of waiting for a manual pairing dance.
 - `zara pair` finally works against `--remote-endpoint` daemons: host pairing now reaches the live owner-local admin socket through the runtime-lease gateway location when the security-dir socket is not the live one (issue #1539).
 

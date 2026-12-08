@@ -155,7 +155,7 @@ def test_runtime_restart_retains_occupied_slot_and_does_not_queue_another_summar
         assert calls == [1]
     finally:
         release.set()
-        assert finished.wait(1)
+        assert finished.wait(30)
         if host.is_alive:
             host.shutdown("test cleanup").result(timeout=2)
             host.join(timeout=2)
@@ -188,7 +188,7 @@ def test_runtime_shutdown_bounds_resistant_background_drain_in_isolated_process(
     ''')
     # Cold runners pay the full zara import chain before the shutdown
     # assertion; the bounded-drain contract is asserted INSIDE the child.
-    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=300)
     assert result.returncode == 0, result.stderr
     assert "bounded shutdown complete" in result.stdout
     assert "remain quarantined" in result.stderr

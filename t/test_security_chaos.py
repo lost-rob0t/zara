@@ -77,7 +77,7 @@ def test_live_security_admin_survives_concurrent_enroll_revoke_interleavings(tmp
                 with pytest.raises(KeyNotActive):
                     registry.resolve_public_key(public_key)
     finally:
-        admin.close(timeout=1.0)
+        admin.close(timeout=10.0)
 
 
 def test_partial_admin_request_does_not_poison_next_owner_request(tmp_path: Path):
@@ -102,7 +102,7 @@ def test_partial_admin_request_does_not_poison_next_owner_request(tmp_path: Path
         assert result["active"] is True
         assert registry.resolve_public_key(public_key).device_id == "after-partial"
     finally:
-        admin.close(timeout=1.0)
+        admin.close(timeout=10.0)
 
 
 def test_live_enrollment_divergence_rolls_persistence_back(tmp_path: Path):
