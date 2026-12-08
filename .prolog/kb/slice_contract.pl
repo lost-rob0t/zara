@@ -238,6 +238,13 @@ done(native_skill_loader, '385af6b1',
 done(skill_invoke_protocol, '385af6b1',
     'pytest t/test_prolog_skills.py green (17/17) at that commit; prolog-verify observed; typed arg marshalling, error-code mapping, result cap surfacing, reload').
 
+done(example_and_docs, '70219cb9',
+    'scripts/test-prolog-skills.sh gate green (plunit 33/33 + bundled example loads and runs through the registry); wiki/prolog-skills.org + CHANGELOG entry + .prolog/kb/skill_system.pl promotion landed in the same slice').
+
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(prolog_skills_2026_12).
+
 % Query surface ----------------------------------------------------------------
 
 active_milestone(M) :-
