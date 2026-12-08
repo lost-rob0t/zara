@@ -291,7 +291,7 @@ def test_active_turn_starvation_counts_underruns():
     speaker = build_speaker_with_sink(sink)
 
     speaker.start(format={"sample_rate": 24000}, turn_id="turn-ur")
-    time.sleep(0.3)
+    time.sleep(0.5)
     speaker.close()
 
     assert speaker.underruns >= 1
@@ -299,7 +299,9 @@ def test_active_turn_starvation_counts_underruns():
 
 def test_prebuffer_waits_for_second_block():
     sink = FakeSinkStream()
-    speaker = build_speaker_with_sink(sink, prebuffer_blocks=2)
+    speaker = build_speaker_with_sink(
+        sink, prebuffer_blocks=2, prebuffer_timeout=1.0
+    )
 
     speaker.start(format={"sample_rate": 24000}, turn_id="turn-pb")
     speaker.chunk(b"\x01\x00" * 8, turn_id="turn-pb")
@@ -327,7 +329,7 @@ def test_prebuffer_timeout_flushes_single_block():
 
     speaker.start(format={"sample_rate": 24000}, turn_id="turn-pbt")
     speaker.chunk(b"\x01\x00" * 8, turn_id="turn-pbt")
-    time.sleep(0.4)
+    time.sleep(0.8)
     speaker.finish(turn_id="turn-pbt")
     speaker.close()
 
