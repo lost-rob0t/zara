@@ -354,6 +354,16 @@ task(runner_timing_budgets, 1,
 done(runner_timing_budgets, 'WIDEN-COMMIT',
     'nix develop -c python -m pytest -q t/test_ci_tiering_contract.py t/test_security_chaos.py t/test_security_process_chaos.py t/test_cli_context_acquisition.py t/test_context_summary_work.py t/test_server.py t/test_pure_symbolic_installed_restart_acceptance.py exited 0 (126 passed) at the widening tree; the push pre-push hook runs the full ZARA-021 battery as integration proof').
 
+% Provenance correction: the WIDEN-COMMIT placeholder above names no commit.
+% The widening slice landed as 8f896efa; a missed budget family
+% (context_summary host.start/restart/shutdown 2s, slot-holding waits) was
+% fixed in ed9a43f2 after run 425's ceiling-instrumented report showed the
+% real trigger was host.start().result(timeout=2) on a cold no-cache runner.
+done(runner_timing_budgets, '8f896efa',
+    'nix develop -c python -m pytest -q t/test_ci_tiering_contract.py t/test_security_chaos.py t/test_security_process_chaos.py t/test_cli_context_acquisition.py t/test_context_summary_work.py t/test_server.py t/test_pure_symbolic_installed_restart_acceptance.py exited 0 (126 passed); CI run 425 turned shards 0/2/3 green').
+done(runner_timing_budgets, 'ed9a43f2',
+    'nix develop -c python -m pytest -q t/test_context_summary_work.py exited 0 (11 passed) locally and the full shard-4 file list exited 0 (661 passed) inside a memory-capped 2 GiB catthehacker container at ed9a43f2; push pre-push hook runs the full ZARA-021 battery').
+
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(runner_budget_2026_12).
 
