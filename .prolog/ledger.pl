@@ -14,3 +14,4 @@ idea(zarathushtra,idea_conflict_adjudication,"When a conflict is recalled, the L
 task_created(zarathushtra,dogfood_scope_collision,bug,"Two projects with the same directory basename share a ledger scope in one engine","2026-12-08T08:06:41Z").
 bug_weight(zarathushtra,dogfood_scope_collision,4).
 kb_fact(zarathushtra,fact_avesta_p1,avesta,phase_one,substrate_landed,["issue-1549"],'opencode-rage-1549',0.95,"2026-12-08T08:06:42Z").
+kb_fact(zarathushtra,fact_avesta_merged,avesta,phase_one,merged,['forgejo-pr-405','merge-a81a637e','ci-8of8-success'],'opencode-rage-1549',0.99,"2026-12-08T09:44:11Z").
