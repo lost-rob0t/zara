@@ -77,6 +77,18 @@ skill_registry:skill_run(word_count, Args, Report) :- ...
 =#+TITLE= and =#+DESCRIPTION=, when present, must match the registered
 descriptor.
 
+Org mode is the default zara format, but prolog source blocks are never
+required. Two no-blocks workflows work out of the box:
+
+- skip org entirely and author =skill.pl= directly (native format)
+- keep a notes-only =skill.org= (metadata, design notes — zero src blocks)
+  beside =skill.pl=: the artifact wins and the org is pure documentation.
+  Its =TITLE=/=DESCRIPTION= keywords are not validated, because it is not
+  the implementation source.
+
+Only an org file with *no implementation anywhere* is not a runtime skill
+(nothing for =skill_run= to execute); it is ignored by this registry.
+
 ** Markdown
 
 =<root>/<name>/SKILL.md= whose =```prolog= fences are the implementation,

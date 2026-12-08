@@ -192,6 +192,40 @@ def test_tangled_artifact_wins_over_org_source(tmp_path):
     assert descriptors[0].source.name == "skill.pl"
 
 
+def test_org_without_prolog_blocks_is_documentation_beside_a_native_skill(tmp_path):
+    """Org files never have to carry prolog src blocks: a notes-only org
+    beside a skill.pl is pure documentation; the artifact is the skill."""
+
+    registry = make_registry(tmp_path)
+    write_dir_skill(
+        registry.roots[0],
+        "echo",
+        "skill.org",
+        "#+TITLE: echo\n#+DESCRIPTION: Echo the supplied text back.\n\n"
+        "Design notes only. No source blocks.\n",
+    )
+    write_dir_skill(registry.roots[0], "echo", "skill.pl", ECHO_SKILL)
+
+    descriptors = registry.discover()
+
+    assert [d.name for d in descriptors] == ["echo"]
+    assert descriptors[0].source.name == "skill.pl"
+    assert registry.invoke("echo", {"text": "hi"}) == "hi"
+
+
+def test_flat_notes_org_beside_flat_pl(tmp_path):
+    registry = make_registry(tmp_path)
+    (registry.roots[0] / "echo.org").write_text(
+        "#+TITLE: echo\n\nNotes only, no source blocks.\n", encoding="utf-8"
+    )
+    (registry.roots[0] / "echo.pl").write_text(ECHO_SKILL, encoding="utf-8")
+
+    descriptors = registry.discover()
+
+    assert [d.name for d in descriptors] == ["echo"]
+    assert descriptors[0].source.name == "echo.pl"
+
+
 def test_org_tangle_no_block_is_excluded(tmp_path):
     registry = make_registry(tmp_path)
     body = ECHO_ORG.replace(

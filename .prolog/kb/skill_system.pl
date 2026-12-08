@@ -17,6 +17,7 @@ skill_wiring('ToolRegistry.load_builtin_tools behind [skills] enabled + prolog_e
 skill_root_precedence([project_.zara_skills, xdg_global, prolog_search_paths_extras, bundled_skills_runtime]).
 skill_formats([org_default_tangled, markdown_fences_or_sibling_pl, native_pl]).
 skill_authoring_rule('code is the single declaration surface; org TITLE/DESCRIPTION keywords and markdown frontmatter name/description are optional and validated against the registered descriptor at load').
+skill_authoring_rule('org src blocks are never required: skill.pl alone is a first-class skill, and a notes-only skill.org beside skill.pl is unvalidated documentation (the artifact wins rule covers it); only org/markdown with no implementation anywhere is not a runtime skill').
 skill_tangle_workflow('org src blocks tangle to skill.pl beside the source; an existing skill.pl wins over re-tangling; loader tangles at load when the artifact is absent').
 skill_migration_seam('PrologSkillRegistry is the single runner binding (in-process PrologEngine today); the ZARA-RUNTIME/1 sidecar takes it over in a later step without touching skill files or the tool layer').
 
