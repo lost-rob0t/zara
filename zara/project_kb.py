@@ -15,6 +15,7 @@ explicit ``scope`` for that case.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,13 +23,42 @@ from typing import Any, Optional
 
 from .prolog_engine import PrologEngine, _prolog_atom
 
+logger = logging.getLogger(__name__)
+
 _ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 _KINDS = ("bug", "feature")
 _LEDGER_FILE = "ledger.pl"
+_QUERY_LIMIT = 256
 
 
 class ProjectKBError(RuntimeError):
     """A verb was rejected at the boundary or by the ledger itself."""
+
+
+class LedgerRows(list):
+    """Ledger query result that reports when the row cap hid records.
+
+    List queries cap at ``_QUERY_LIMIT`` rows; ``truncated`` is True when
+    the ledger held at least one more matching row, so callers never
+    mistake a capped page for the whole ledger.
+    """
+
+    def __init__(self, rows: "list[Any]" = (), *, truncated: bool = False) -> None:
+        super().__init__(rows)
+        self.truncated = truncated
+
+
+def _query_rows(engine: PrologEngine, goal: str) -> LedgerRows:
+    rows = engine.query_all(goal, max_solutions=_QUERY_LIMIT + 1)
+    truncated = len(rows) > _QUERY_LIMIT
+    if truncated:
+        logger.warning(
+            "project ledger query truncated at %d rows: %s",
+            _QUERY_LIMIT,
+            goal,
+        )
+        rows = rows[:_QUERY_LIMIT]
+    return LedgerRows(rows, truncated=truncated)
 
 
 @dataclass(frozen=True)
@@ -307,12 +337,12 @@ class ProjectKB:
         return self._task_from_row(task_id, row)
 
     def tasks(self) -> list[LedgerTask]:
-        rows = self._engine.query_all(self._task_row_goal(None), max_solutions=256)
+        rows = _query_rows(self._engine, self._task_row_goal(None))
         results = []
         for row in rows:
             task_id = str(_decode(row["Id"]))
             results.append(self._task_from_row(task_id, row))
-        return results
+        return LedgerRows(results, truncated=rows.truncated)
 
     def queue(self, worktree: str) -> list[LedgerTask]:
         if not _sized(worktree, 256):
@@ -332,18 +362,21 @@ class ProjectKB:
         return entries
 
     def ideas(self) -> list[LedgerIdea]:
-        rows = self._engine.query_all(
+        rows = _query_rows(
+            self._engine,
             f"project_kb:idea_row({_quote(self._scope)}, Id, Text, At)",
-            max_solutions=256,
         )
-        return [
-            LedgerIdea(
-                id=str(_decode(row["Id"])),
-                text=str(_decode(row["Text"])),
-                at=str(_decode(row["At"])),
-            )
-            for row in rows
-        ]
+        return LedgerRows(
+            [
+                LedgerIdea(
+                    id=str(_decode(row["Id"])),
+                    text=str(_decode(row["Text"])),
+                    at=str(_decode(row["At"])),
+                )
+                for row in rows
+            ],
+            truncated=rows.truncated,
+        )
 
     def issues(self, task_id: Optional[str] = None) -> list[LedgerIssue]:
         if task_id is not None:
@@ -351,30 +384,36 @@ class ProjectKB:
         goal = f"project_kb:issue_row({_quote(self._scope)}, Id, TaskId, Text, At)"
         if task_id is not None:
             goal += f", TaskId == {_quote(task_id)}"
-        rows = self._engine.query_all(goal, max_solutions=256)
-        return [
-            LedgerIssue(
-                id=str(_decode(row["Id"])),
-                task_id=str(_decode(row["TaskId"])),
-                text=str(_decode(row["Text"])),
-                at=str(_decode(row["At"])),
-            )
-            for row in rows
-        ]
+        rows = _query_rows(self._engine, goal)
+        return LedgerRows(
+            [
+                LedgerIssue(
+                    id=str(_decode(row["Id"])),
+                    task_id=str(_decode(row["TaskId"])),
+                    text=str(_decode(row["Text"])),
+                    at=str(_decode(row["At"])),
+                )
+                for row in rows
+            ],
+            truncated=rows.truncated,
+        )
 
     def branches(self) -> list[LedgerBranch]:
-        rows = self._engine.query_all(
+        rows = _query_rows(
+            self._engine,
             f"project_kb:branch_row({_quote(self._scope)}, Id, IssueIds, At)",
-            max_solutions=256,
         )
-        return [
-            LedgerBranch(
-                id=str(_decode(row["Id"])),
-                issue_ids=[str(_decode(item)) for item in row["IssueIds"]],
-                at=str(_decode(row["At"])),
-            )
-            for row in rows
-        ]
+        return LedgerRows(
+            [
+                LedgerBranch(
+                    id=str(_decode(row["Id"])),
+                    issue_ids=[str(_decode(item)) for item in row["IssueIds"]],
+                    at=str(_decode(row["At"])),
+                )
+                for row in rows
+            ],
+            truncated=rows.truncated,
+        )
 
     def facts(self, topic: Optional[str] = None) -> list[LedgerFact]:
         if topic is not None and not _sized(topic, 128):
@@ -385,36 +424,42 @@ class ProjectKB:
         )
         if topic is not None:
             goal += f", Topic == {_quote(topic)}"
-        rows = self._engine.query_all(goal, max_solutions=256)
-        return [
-            LedgerFact(
-                id=str(_decode(row["Id"])),
-                topic=str(_decode(row["Topic"])),
-                subject=str(_decode(row["Subject"])),
-                pred=str(_decode(row["Pred"])),
-                args=[str(_decode(item)) for item in row["Args"]],
-                author=str(_decode(row["Author"])),
-                at=str(_decode(row["At"])),
-                status=str(_decode(row["Status"])),
-            )
-            for row in rows
-        ]
+        rows = _query_rows(self._engine, goal)
+        return LedgerRows(
+            [
+                LedgerFact(
+                    id=str(_decode(row["Id"])),
+                    topic=str(_decode(row["Topic"])),
+                    subject=str(_decode(row["Subject"])),
+                    pred=str(_decode(row["Pred"])),
+                    args=[str(_decode(item)) for item in row["Args"]],
+                    author=str(_decode(row["Author"])),
+                    at=str(_decode(row["At"])),
+                    status=str(_decode(row["Status"])),
+                )
+                for row in rows
+            ],
+            truncated=rows.truncated,
+        )
 
     def conflicts(self) -> list[LedgerConflict]:
-        rows = self._engine.query_all(
+        rows = _query_rows(
+            self._engine,
             f"project_kb:conflict_row({_quote(self._scope)}, Subject, "
             "FactA, FactB, At)",
-            max_solutions=256,
         )
-        return [
-            LedgerConflict(
-                subject=str(_decode(row["Subject"])),
-                fact_a=str(_decode(row["FactA"])),
-                fact_b=str(_decode(row["FactB"])),
-                at=str(_decode(row["At"])),
-            )
-            for row in rows
-        ]
+        return LedgerRows(
+            [
+                LedgerConflict(
+                    subject=str(_decode(row["Subject"])),
+                    fact_a=str(_decode(row["FactA"])),
+                    fact_b=str(_decode(row["FactB"])),
+                    at=str(_decode(row["At"])),
+                )
+                for row in rows
+            ],
+            truncated=rows.truncated,
+        )
 
     # ------------------------------------------------------------------
     # Internals

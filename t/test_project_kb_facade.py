@@ -39,6 +39,26 @@ def kb(tmp_path: pathlib.Path) -> ProjectKB:
     return ProjectKB(get_engine(), project)
 
 
+def test_list_queries_report_truncation_past_the_cap(kb: ProjectKB) -> None:
+    """Row caps surface instead of hiding records (review r4847644997).
+
+    Every list query caps at 256 rows; results carry an explicit
+    ``truncated`` flag so callers never mistake a capped page for the
+    whole ledger.
+    """
+
+    for index in range(260):
+        kb.record_task(f"cap_task_{index}", "feature", f"Task {index}")
+    rows = kb.tasks()
+    assert len(rows) == 256
+    assert rows.truncated is True
+    assert rows[0].id == "cap_task_0"
+
+    ideas = kb.ideas()
+    assert ideas.truncated is False
+    assert isinstance(ideas, list)
+
+
 def test_persistence_roundtrip(tmp_path: pathlib.Path) -> None:
     engine = get_engine()
     project = tmp_path / "roundtrip"
