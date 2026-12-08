@@ -3,6 +3,11 @@
 The short code is only a one-time lookup alias for an existing ``zara://pair/v1``
 bootstrap URI. It never grants long-term authority; CURVE/ZAP enrollment remains
 the trust boundary.
+
+Crypto contract: codes are generated from the ``secrets`` CSPRNG, compared with
+``hmac.compare_digest`` (constant time), and short (6 digits) only because the
+broker caps wrong attempts — the lockout, not entropy, carries the brute-force
+defense.
 """
 
 from __future__ import annotations
@@ -13,9 +18,9 @@ import threading
 import time
 from dataclasses import dataclass
 
-PAIRING_CODE_LENGTH = 16
+PAIRING_CODE_LENGTH = 6
 PAIRING_CODE_GROUP = 3
-PAIRING_CODE_ALPHABET = string.ascii_uppercase
+PAIRING_CODE_ALPHABET = "0123456789"
 MIN_PAIRING_TTL_SECONDS = 15
 MAX_PAIRING_TTL_SECONDS = 600
 
@@ -29,34 +34,28 @@ class PairingCodeExpired(PairingCodeError):
 
 
 def normalize_pairing_code(raw: str) -> str:
-    """Return the canonical 16-letter code, accepting case and display separators."""
+    """Return the canonical 6-digit code, accepting display separators."""
 
     if not isinstance(raw, str):
         raise PairingCodeError("pairing code must be text")
 
-    letters: list[str] = []
+    digits: list[str] = []
     for character in raw:
         if character == "-" or character.isspace():
             continue
-        if "a" <= character <= "z":
-            letters.append(character.upper())
+        if "0" <= character <= "9":
+            digits.append(character)
             continue
-        if "A" <= character <= "Z":
-            letters.append(character)
-            continue
-        raise PairingCodeError("pairing code must contain letters only")
+        raise PairingCodeError("pairing code must contain digits only")
 
-    canonical = "".join(letters)
+    canonical = "".join(digits)
     if len(canonical) != PAIRING_CODE_LENGTH:
-        raise PairingCodeError("pairing code must contain exactly 16 letters")
+        raise PairingCodeError("pairing code must contain exactly 6 digits")
     return canonical
 
 
 def render_pairing_code(raw: str) -> str:
-    """Render a canonical code in three-letter groups.
-
-    Sixteen letters intentionally render as ``ABC-DEF-GHI-JKL-MNO-P``.
-    """
+    """Render a canonical code in two three-digit groups (``123-456``)."""
 
     canonical = normalize_pairing_code(raw)
     return "-".join(

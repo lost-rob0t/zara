@@ -33,6 +33,9 @@ from zara.security import SecurityRegistry
 
 _PROTOCOL_VERSION = 1
 _MAX_MESSAGE_BYTES = 4096
+_MAX_CLAIM_CODE_ATTEMPTS = 3
+_REQUEST_WINDOW_SECONDS = 5.0
+_DEFAULT_DECISION_TIMEOUT_SECONDS = 60.0
 _DEFAULT_TIMEOUT_SECONDS = 120
 _WILDCARD_HOSTS = {"", "0.0.0.0", "::", "*"}
 _LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -141,6 +144,7 @@ class PairingBroker:
         expires_at: int,
         bind_host: str = "0.0.0.0",
         bind_port: int = 0,
+        decision_timeout: float = _DEFAULT_DECISION_TIMEOUT_SECONDS,
         enroll: Optional[Callable[[str, str], object]] = None,
     ) -> None:
         self.endpoint = _validate_tcp_endpoint(endpoint)
@@ -149,11 +153,14 @@ class PairingBroker:
             raise ValueError("pairing token is too short")
         self.token = token
         self.expires_at = int(expires_at)
+        self._decision_timeout = max(0.1, min(float(decision_timeout), 600.0))
         self._enroll = enroll or (lambda _public_key, _device_id: None)
         self._claims: queue.Queue[PairingClaim] = queue.Queue(maxsize=1)
         self._result: queue.Queue[PairingResult] = queue.Queue(maxsize=1)
         self._stop = threading.Event()
         self._claimed = threading.Event()
+        self._locked = threading.Event()
+        self._failed_code_attempts = 0
         self._claim_code: str | None = None
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -205,6 +212,8 @@ class PairingBroker:
             remaining = self.expires_at - time.time()
             if remaining <= 0:
                 raise PairingExpired("pairing session expired")
+            if self._locked.is_set():
+                raise PairingError("pairing session locked after repeated wrong claim codes")
             if stop is not None and stop.is_set():
                 raise PairingCancelled("pairing session was cancelled")
             try:
@@ -257,7 +266,13 @@ class PairingBroker:
             self._put_result(PairingResult(False, "expired"))
 
     def _handle_connection(self, connection: socket.socket) -> bool:
-        connection.settimeout(max(0.1, min(5.0, self.expires_at - time.time())))
+        if self._locked.is_set():
+            _safe_send(connection, {"status": "rejected", "code": "invalid_code"})
+            connection.close()
+            return False
+        connection.settimeout(
+            max(0.1, min(_REQUEST_WINDOW_SECONDS, self.expires_at - time.time()))
+        )
         try:
             request = _recv_message(connection)
             if not isinstance(request, dict):
@@ -277,6 +292,7 @@ class PairingBroker:
                 if self._claim_code is None or not hmac.compare_digest(
                     supplied_code, self._claim_code
                 ):
+                    self._register_wrong_claim_code()
                     _safe_send(connection, {"status": "rejected", "code": "invalid_code"})
                     connection.close()
                     return False
@@ -319,8 +335,13 @@ class PairingBroker:
         self._finish_claim(claim)
         return True
 
+    def _register_wrong_claim_code(self) -> None:
+        self._failed_code_attempts += 1
+        if self._failed_code_attempts >= _MAX_CLAIM_CODE_ATTEMPTS:
+            self._locked.set()
+
     def _finish_claim(self, claim: PairingClaim) -> None:
-        deadline = float(self.expires_at)
+        deadline = min(float(self.expires_at), time.time() + self._decision_timeout)
         decision: tuple[str, str | None] | None = None
         while not self._stop.is_set() and time.time() < deadline:
             try:

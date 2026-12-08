@@ -362,7 +362,8 @@ def _send_code_request(
     return connection, stream
 
 
-def test_broker_claim_code_is_sixteen_letters_and_single_issue() -> None:
+def test_broker_claim_code_is_six_digits_and_single_issue(monkeypatch) -> None:
+    monkeypatch.setattr("zara.pairing.generate_pairing_code", lambda: "424242")
     broker = PairingBroker(
         endpoint="tcp://10.0.0.5:7731",
         server_public_key=SERVER_KEY,
@@ -372,17 +373,17 @@ def test_broker_claim_code_is_sixteen_letters_and_single_issue() -> None:
     )
     try:
         code = broker.issue_claim_code()
-        assert len(code) == 16
+        assert len(code) == 6
+        assert code.isdigit()
         assert code.isascii()
-        assert code.isalpha()
-        assert code == code.upper()
         with pytest.raises(PairingError):
             broker.issue_claim_code()
     finally:
         broker.close()
 
 
-def test_valid_claim_code_reaches_approval_without_a_token() -> None:
+def test_valid_claim_code_reaches_approval_without_a_token(monkeypatch) -> None:
+    monkeypatch.setattr("zara.pairing.generate_pairing_code", lambda: "424242")
     broker = PairingBroker(
         endpoint="tcp://10.0.0.5:7731",
         server_public_key=SERVER_KEY,
@@ -393,7 +394,7 @@ def test_valid_claim_code_reaches_approval_without_a_token() -> None:
     )
     try:
         code = broker.issue_claim_code()
-        connection, stream = _send_code_request(broker.address, code.lower())
+        connection, stream = _send_code_request(broker.address, "424-242")
         response = _read_json_line(stream)
         assert response["status"] == "pending"
         claim = broker.wait_for_claim()
@@ -406,7 +407,8 @@ def test_valid_claim_code_reaches_approval_without_a_token() -> None:
         broker.close()
 
 
-def test_wrong_claim_code_rejects_without_consuming_the_session() -> None:
+def test_wrong_claim_code_rejects_without_consuming_the_session(monkeypatch) -> None:
+    monkeypatch.setattr("zara.pairing.generate_pairing_code", lambda: "424242")
     broker = PairingBroker(
         endpoint="tcp://10.0.0.5:7731",
         server_public_key=SERVER_KEY,
@@ -416,7 +418,7 @@ def test_wrong_claim_code_rejects_without_consuming_the_session() -> None:
     )
     try:
         broker.issue_claim_code()
-        connection, stream = _send_code_request(broker.address, "ZZZZZZZZZZZZZZZZ")
+        connection, stream = _send_code_request(broker.address, "000000")
         assert _read_json_line(stream) == {"status": "rejected", "code": "invalid_code"}
         connection.close()
 
@@ -437,7 +439,7 @@ def test_code_claim_without_an_issued_code_is_rejected() -> None:
         bind_host="127.0.0.1",
     )
     try:
-        connection, stream = _send_code_request(broker.address, "ABCDEFGHIJKLMNOP")
+        connection, stream = _send_code_request(broker.address, "123456")
         assert _read_json_line(stream) == {"status": "rejected", "code": "invalid_code"}
         connection.close()
     finally:
@@ -450,13 +452,13 @@ def test_code_claim_without_an_issued_code_is_rejected() -> None:
         {
             "version": 1,
             "token": "field-set-token",
-            "code": "ABCDEFGHIJKLMNOP",
+            "code": "123456",
             "public_key": CLIENT_KEY,
             "client_kind": "android",
         },
         {
             "version": 1,
-            "code": "ABCDEFGHIJKLMNOP",
+            "code": "123456",
             "client_kind": "android",
         },
     ],
@@ -536,7 +538,10 @@ def test_pair_client_with_code_completes_without_a_uri(tmp_path) -> None:
     assert devices == [derive_device_id(profile.public_key, "desktop")]
 
 
-def test_pair_client_with_code_wrong_code_fails_without_a_profile(tmp_path) -> None:
+def test_pair_client_with_code_wrong_code_fails_without_a_profile(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr("zara.pairing.generate_pairing_code", lambda: "424242")
     store = ClientEnrollmentStore(tmp_path / "client-curve.json")
     broker = PairingBroker(
         endpoint="tcp://10.0.0.5:7731",
@@ -549,7 +554,7 @@ def test_pair_client_with_code_wrong_code_fails_without_a_profile(tmp_path) -> N
         broker.issue_claim_code()
         with pytest.raises(PairingError, match="invalid_code"):
             pair_client_with_code(
-                f"127.0.0.1:{broker.address[1]}", "ZZZZZZZZZZZZZZZZ", store=store
+                f"127.0.0.1:{broker.address[1]}", "000000", store=store
             )
         assert store.ready_profile() is None
     finally:
@@ -559,7 +564,7 @@ def test_pair_client_with_code_wrong_code_fails_without_a_profile(tmp_path) -> N
 def test_pair_client_with_code_unreachable_broker_fails_cleanly(tmp_path) -> None:
     store = ClientEnrollmentStore(tmp_path / "client-curve.json")
     with pytest.raises(PairingError, match="could not reach pairing broker"):
-        pair_client_with_code("127.0.0.1:1", "ABCDEFGHIJKLMNOP", store=store)
+        pair_client_with_code("127.0.0.1:1", "123456", store=store)
     assert store.ready_profile() is None
 
 
@@ -567,7 +572,7 @@ def test_pair_client_with_code_rejects_invalid_server_contacts(tmp_path, monkeyp
     store = ClientEnrollmentStore(tmp_path / "client-curve.json")
     for contact in ("host", "host:abc", "host:70000", "host:", ":6060"):
         with pytest.raises(ValueError, match="HOST:PORT"):
-            pair_client_with_code(contact, "ABCDEFGHIJKLMNOP", store=store)
+            pair_client_with_code(contact, "123456", store=store)
 
     captured: dict[str, object] = {}
 
@@ -577,7 +582,7 @@ def test_pair_client_with_code_rejects_invalid_server_contacts(tmp_path, monkeyp
 
     monkeypatch.setattr("zara.pairing.socket.create_connection", fake_create_connection)
     with pytest.raises(PairingError, match="could not reach pairing broker"):
-        pair_client_with_code("[::1]:6060", "ABCDEFGHIJKLMNOP", store=store)
+        pair_client_with_code("[::1]:6060", "123456", store=store)
     assert captured["address"] == ("::1", 6060)
 
 
@@ -585,11 +590,11 @@ def test_pair_client_main_requires_one_credential_shape() -> None:
     with pytest.raises(SystemExit):
         pair_client_main([])
     with pytest.raises(SystemExit):
-        pair_client_main(["--code", "ABCDEFGHIJKLMNOP"])
+        pair_client_main(["--code", "123456"])
     with pytest.raises(SystemExit):
         pair_client_main(["--server", "127.0.0.1:6060"])
     with pytest.raises(SystemExit):
-        pair_client_main(["zara://pair/v1?x=1", "--code", "ABCDEFGHIJKLMNOP"])
+        pair_client_main(["zara://pair/v1?x=1", "--code", "123456"])
 
 
 def _consecutive_free_ports() -> tuple[int, int]:
@@ -658,22 +663,22 @@ def test_pairing_announcement_offers_uri_or_contact_per_mode() -> None:
     from zara.pairing import _pairing_announcement
 
     uri = "zara://pair/v1?broker_host=10.0.0.5&broker_port=1"
-    qr_lines = _pairing_announcement("qr", uri, "ABCDEFGHIJKLMNOP", "10.0.0.5:6061", "block art")
+    qr_lines = _pairing_announcement("qr", uri, "123456", "10.0.0.5:6061", "block art")
     assert uri in qr_lines
     assert "block art" in qr_lines
 
-    degraded = _pairing_announcement("qr", uri, "ABCDEFGHIJKLMNOP", "10.0.0.5:6061", None)
+    degraded = _pairing_announcement("qr", uri, "123456", "10.0.0.5:6061", None)
     assert uri in degraded
 
-    desktop_lines = _pairing_announcement("desktop", uri, "ABCDEFGHIJKLMNOP", "10.0.0.5:6061", None)
+    desktop_lines = _pairing_announcement("desktop", uri, "123456", "10.0.0.5:6061", None)
     assert uri in desktop_lines
-    assert any("ABCDEFGHIJKLMNOP" in line for line in desktop_lines)
+    assert any("123456" in line for line in desktop_lines)
     assert not any("█" in line for line in desktop_lines)
 
-    code_lines = _pairing_announcement("code", uri, "ABCDEFGHIJKLMNOP", "10.0.0.5:6061", None)
+    code_lines = _pairing_announcement("code", uri, "123456", "10.0.0.5:6061", None)
     assert not any("zara://" in line for line in code_lines)
     assert any("10.0.0.5:6061" in line for line in code_lines)
-    assert any("ABCDEFGHIJKLMNOP" in line for line in code_lines)
+    assert any("123456" in line for line in code_lines)
 
 
 def test_render_pairing_qr_produces_block_text() -> None:
@@ -751,7 +756,7 @@ def test_main_desktop_mode_prints_uri_and_code_without_qr_art(tmp_path, monkeypa
     try:
         output = _wait_for_pairing_output(capsys, "zara://pair/v1")
         assert "█" not in output
-        match = re.search(r"--code ([A-Z]{16})", output)
+        match = re.search(r"--code ([0-9]{6})", output)
         assert match is not None
 
         client_result: list[object] = []
@@ -801,7 +806,7 @@ def test_main_code_mode_pairs_by_code_on_endpoint_port_plus_one(
     try:
         output = _wait_for_pairing_output(capsys, "--code ")
         assert "zara://" not in output
-        match = re.search(r"--code ([A-Z]{16})", output)
+        match = re.search(r"--code ([0-9]{6})", output)
         assert match is not None
 
         client_result: list[object] = []
@@ -859,3 +864,103 @@ def test_main_code_mode_fails_fast_when_pairing_port_is_busy(tmp_path, monkeypat
 
     assert results == [2]
     assert "Pairing unavailable" in captured.err
+
+
+def test_three_wrong_claim_codes_lock_the_session(monkeypatch) -> None:
+    monkeypatch.setattr("zara.pairing.generate_pairing_code", lambda: "424242")
+    broker = PairingBroker(
+        endpoint="tcp://10.0.0.5:7731",
+        server_public_key=SERVER_KEY,
+        token="lockout-token",
+        expires_at=int(time.time()) + 30,
+        bind_host="127.0.0.1",
+    )
+    try:
+        broker.issue_claim_code()
+        for _attempt in range(3):
+            connection, stream = _send_code_request(broker.address, "000000")
+            assert _read_json_line(stream) == {"status": "rejected", "code": "invalid_code"}
+            connection.close()
+
+        connection, stream = _send_code_request(broker.address, "424242")
+        assert _read_json_line(stream) == {"status": "rejected", "code": "invalid_code"}
+        connection.close()
+        with pytest.raises(PairingError, match="locked"):
+            broker.wait_for_claim()
+    finally:
+        broker.close()
+
+
+def test_one_wrong_claim_code_does_not_lock_the_session(monkeypatch) -> None:
+    monkeypatch.setattr("zara.pairing.generate_pairing_code", lambda: "424242")
+    broker = PairingBroker(
+        endpoint="tcp://10.0.0.5:7731",
+        server_public_key=SERVER_KEY,
+        token="no-lockout-token",
+        expires_at=int(time.time()) + 30,
+        bind_host="127.0.0.1",
+        enroll=lambda public_key, device_id: None,
+    )
+    try:
+        broker.issue_claim_code()
+        connection, stream = _send_code_request(broker.address, "000000")
+        assert _read_json_line(stream) == {"status": "rejected", "code": "invalid_code"}
+        connection.close()
+
+        connection, stream = _send_code_request(broker.address, "424-242")
+        assert _read_json_line(stream)["status"] == "pending"
+        broker.approve(broker.wait_for_claim())
+        assert _read_json_line(stream)["status"] == "approved"
+        connection.close()
+    finally:
+        broker.close()
+
+
+def test_pending_claim_decision_window_expires_the_attempt(monkeypatch) -> None:
+    monkeypatch.setattr("zara.pairing.generate_pairing_code", lambda: "424242")
+    broker = PairingBroker(
+        endpoint="tcp://10.0.0.5:7731",
+        server_public_key=SERVER_KEY,
+        token="decision-window-token",
+        expires_at=int(time.time()) + 30,
+        bind_host="127.0.0.1",
+        decision_timeout=0.3,
+    )
+    try:
+        code = broker.issue_claim_code()
+        started = time.monotonic()
+        connection, stream = _send_code_request(broker.address, code)
+        assert _read_json_line(stream)["status"] == "pending"
+        final = _read_json_line(stream)
+        elapsed = time.monotonic() - started
+        assert final == {"status": "rejected", "code": "expired"}
+        assert elapsed < 5.0
+        result = broker.wait_for_result(timeout=2.0)
+        assert not result.approved
+        assert result.code == "expired"
+        connection.close()
+    finally:
+        broker.close()
+
+
+def test_claim_request_window_closes_idle_connections() -> None:
+    broker = PairingBroker(
+        endpoint="tcp://10.0.0.5:7731",
+        server_public_key=SERVER_KEY,
+        token="request-window-token",
+        expires_at=int(time.time()) + 30,
+        bind_host="127.0.0.1",
+    )
+    try:
+        started = time.monotonic()
+        connection = socket.create_connection(broker.address, timeout=2.0)
+        connection.settimeout(10.0)
+        stream = connection.makefile("rwb", buffering=0)
+        raw = stream.readline(4097)
+        elapsed = time.monotonic() - started
+        assert raw.endswith(b"\n")
+        assert json.loads(raw) == {"status": "rejected", "code": "invalid_payload"}
+        assert elapsed < 8.0
+        connection.close()
+    finally:
+        broker.close()
