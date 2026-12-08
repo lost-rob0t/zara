@@ -85,6 +85,10 @@ def curve_client_config(config: Optional[ZaraConfig] = None) -> Optional[CurveCl
     )
     if not any(values):
         paired = _paired_profile(config)
+        if paired is None:
+            from zara.pairing import ensure_local_pairing
+
+            paired = ensure_local_pairing(config)
         return None if paired is None else paired.curve_config()
     if not all(values):
         raise ValueError(

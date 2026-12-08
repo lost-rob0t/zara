@@ -1011,16 +1011,21 @@ class ZaraConfig:
             # Inline prompt text, not a filesystem path: probing it as one
             # crashes on path-length limits instead of falling through.
             return str(prompt_value)
-        if not prompt_path.is_absolute():
-            candidate = self.config_dir / expanded
-            if candidate.exists():
-                prompt_path = candidate
+        try:
+            if not prompt_path.is_absolute():
+                candidate = self.config_dir / expanded
+                if candidate.exists():
+                    prompt_path = candidate
 
-        if prompt_path.exists() and prompt_path.is_file():
-            try:
-                return prompt_path.read_text(encoding="utf-8")
-            except Exception:
-                return str(prompt_value)
+            if prompt_path.exists() and prompt_path.is_file():
+                try:
+                    return prompt_path.read_text(encoding="utf-8")
+                except Exception:
+                    return str(prompt_value)
+        except OSError:
+            # The value is not a usable path (long or malformed); treat it as
+            # literal prompt text.
+            pass
 
         return str(prompt_value)
 

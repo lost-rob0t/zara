@@ -2,6 +2,7 @@
 :- ensure_loaded(daemon_startup).
 :- ensure_loaded(voice_ingress_stt).
 :- ensure_loaded(desktop_copilot_ui).
+:- ensure_loaded(agent_steering).
 :- ensure_loaded(org_fleet_delivery).
 :- ensure_loaded(android_toolchain).
 :- ensure_loaded(android_model_providers).

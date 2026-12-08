@@ -172,6 +172,19 @@ jobs:
           {
             echo "pytest shard $SHARD failed at head ${GITHUB_SHA} (run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT})"
             echo
+            echo "Runner ceilings:"
+            echo '```'
+            nproc || true
+            free -m || true
+            df -h /tmp "$GITHUB_WORKSPACE" || true
+            cat /proc/loadavg || true
+            for ceiling in memory.max memory.peak pids.max pids.current cpu.max; do
+              value="$(cat "/sys/fs/cgroup/$ceiling" 2>/dev/null || true)"
+              echo "$ceiling: ${value:-unavailable}"
+            done
+            grep -E "nr_periods|nr_throttled|throttled_usec" /sys/fs/cgroup/cpu.stat 2>/dev/null || true
+            echo '```'
+            echo
             echo "Failure/error lines:"
             echo '```'
             grep -nE "FAILED|ERROR|Error:|Traceback|assert" "$ARTIFACT_DIR/pytest-shard-$SHARD.log" | tail -20 || true

@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from zara.desktop.attachments import MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_FILES, compose_turn_text
-from zara.desktop.conversation import MessageRecord, MessageRole, MessageStatus
+from zara.desktop.conversation import MessageRecord, MessageRole, MessageStatus, SteeringEntry
 from zara.desktop.org_markup import detect_markup, org_to_html, split_org_blocks
 from zara.desktop.theme import refresh_dynamic_style
 
@@ -348,6 +348,88 @@ class AttachmentBar(QWidget):
     def _choose_files(self) -> list[str]:
         selected, _filter = QFileDialog.getOpenFileNames(self, "Attach files")
         return list(selected)
+
+
+class SteeringQueueBar(QFrame):
+    """Queued mid-generation messages, piled up directly above the prompt.
+
+    Each steering entry renders as a removable row; the bar hides itself
+    while the queue is empty so the prompt area keeps its density.
+    """
+
+    removal_requested = Signal(str)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("zaraSteeringQueue")
+        self._entries: tuple[SteeringEntry, ...] = ()
+        self._remove_buttons: dict[str, QPushButton] = {}
+
+        self.queue_label = QLabel()
+        self.queue_label.setObjectName("zaraSteeringQueueLabel")
+
+        self.rows_host = QWidget(self)
+        self.rows_layout = QVBoxLayout(self.rows_host)
+        self.rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.rows_layout.setSpacing(4)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(6)
+        layout.addWidget(self.queue_label)
+        layout.addWidget(self.rows_host)
+        self._sync_visibility()
+
+    def entries(self) -> tuple[SteeringEntry, ...]:
+        return self._entries
+
+    def remove_button(self, entry_id: str) -> QPushButton:
+        return self._remove_buttons[entry_id]
+
+    def set_entries(self, entries: tuple[SteeringEntry, ...]) -> None:
+        if entries == self._entries:
+            return
+        self._entries = tuple(entries)
+        for button in self._remove_buttons.values():
+            button.deleteLater()
+        self._remove_buttons.clear()
+        while self.rows_layout.count():
+            item = self.rows_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.setParent(None)
+                widget.deleteLater()
+        for entry in self._entries:
+            row = QWidget(self.rows_host)
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(6)
+            text_label = QLabel(entry.text)
+            text_label.setObjectName("zaraSteeringQueueText")
+            metrics = QFontMetrics(text_label.font())
+            text_label.setText(metrics.elidedText(entry.text, Qt.TextElideMode.ElideRight, 420))
+            text_label.setToolTip(entry.text)
+            row_layout.addWidget(text_label, 1)
+            remove = QPushButton("×")
+            remove.setObjectName("zaraSteeringRemove")
+            remove.setAccessibleName(f"Remove queued message {entry.text}")
+            remove.setToolTip("Remove this queued message")
+            remove.clicked.connect(
+                lambda _checked=False, entry_id=entry.id: self.removal_requested.emit(entry_id)
+            )
+            self._remove_buttons[entry.id] = remove
+            row_layout.addWidget(remove)
+            self.rows_layout.addWidget(row)
+        self._sync_visibility()
+
+    def _sync_visibility(self) -> None:
+        if self._entries:
+            count = len(self._entries)
+            self.queue_label.setText(f"Queued for after this reply ({count})")
+            self.setVisible(True)
+        else:
+            self.queue_label.clear()
+            self.setVisible(False)
 
 
 class ComposerActionButton(QPushButton):
@@ -716,4 +798,5 @@ __all__ = [
     "ChipFlowLayout",
     "ComposerActionButton",
     "MessageWidget",
+    "SteeringQueueBar",
 ]
