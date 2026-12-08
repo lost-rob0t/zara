@@ -10,7 +10,7 @@ import pytest
 from zara.runtime import events
 from zara.runtime.bridge import RuntimeEventBus
 from zara.runtime.tts_output import TtsOutputBridge
-from zara.tts.engine import StreamChunk
+from zara.tts.engine import StreamChunk, TTSEngine
 
 
 def _wav_bytes() -> bytes:
@@ -174,3 +174,33 @@ def test_reset_engine_without_cached_engine_does_not_build_one():
     )
 
     bridge.reset_engine()
+
+
+@pytest.mark.asyncio
+async def test_stream_qwen3_reuses_client_across_phrases(monkeypatch):
+    constructions = []
+
+    class _FakeStreamClient:
+        def __init__(self, *args, **kwargs):
+            constructions.append(self)
+            self.closed = False
+
+        async def stream_speech(self, text, voice):
+            yield b"\x01\x00"
+
+        async def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(
+        "zara.tts.engine.Qwen3TTSClient", _FakeStreamClient
+    )
+    engine = TTSEngine("qwen3", {"tts": {}})
+
+    async for _ in engine.synthesize_stream("first phrase."):
+        pass
+    async for _ in engine.synthesize_stream("second phrase."):
+        pass
+
+    assert len(constructions) == 1
+    await engine.close()
+    assert constructions[0].closed

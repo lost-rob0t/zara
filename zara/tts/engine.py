@@ -49,6 +49,7 @@ class TTSEngine:
         self.provider = "qwen3" if provider == "qwen" else provider
         self.config = config or {}
         self.qwen3_client = None
+        self._qwen3_stream_client = None
         tts_config = self.config.get("tts", {}) or {}
         self.total_timeout = float(tts_config.get("total_timeout", 30.0))
         self.connect_timeout = float(tts_config.get("connect_timeout", 5.0))
@@ -331,15 +332,19 @@ class TTSEngine:
 
     async def _stream_qwen3(self, text: str) -> AsyncIterator[StreamChunk]:
         """Stream s16le 24 kHz mono PCM chunks from the OpenAI-compatible
-        server as they are generated. The client is closed when the
-        consumer stops early, including cancellation."""
-        client = Qwen3TTSClient(
-            self.qwen3_url,
-            total_timeout=self.total_timeout,
-            connect_timeout=self.connect_timeout,
-            read_timeout=self.read_timeout,
-        )
+        server as they are generated. The streaming client is cached so a
+        turn's phrases reuse one HTTP session; the client is closed when
+        the consumer stops early, including cancellation."""
+        if self._qwen3_stream_client is None:
+            self._qwen3_stream_client = Qwen3TTSClient(
+                self.qwen3_url,
+                total_timeout=self.total_timeout,
+                connect_timeout=self.connect_timeout,
+                read_timeout=self.read_timeout,
+            )
+        client = self._qwen3_stream_client
         first = True
+        completed = False
         try:
             async for audio in client.stream_speech(
                 text=text,
@@ -352,6 +357,7 @@ class TTSEngine:
                     first_chunk=first,
                 )
                 first = False
+            completed = True
         except asyncio.CancelledError:
             yield StreamChunk(
                 provider=self.provider,
@@ -368,7 +374,10 @@ class TTSEngine:
                 error=str(error),
             )
         finally:
-            await client.close()
+            if not completed:
+                await client.close()
+                if self._qwen3_stream_client is client:
+                    self._qwen3_stream_client = None
 
     async def _synthesize_local(self, text: str) -> tuple[bytes, str]:
         if self.local_engine == "piper":
@@ -518,6 +527,9 @@ class TTSEngine:
         if self.qwen3_client:
             await self.qwen3_client.close()
             self.qwen3_client = None
+        if self._qwen3_stream_client:
+            await self._qwen3_stream_client.close()
+            self._qwen3_stream_client = None
         if self.provider == "11labs":
             from . import elevenlabs
 
