@@ -104,3 +104,48 @@ def test_nix_installer_is_checksum_verified_before_execution() -> None:
     assert verify_at < execute_at, (
         "checksum verification must run before the installer executes"
     )
+
+
+def test_single_user_install_provisions_the_build_group() -> None:
+    """The container recipe is implemented, not just the conf workaround.
+
+    The Forgejo runner containers need the standard nixbld group to exist
+    with the invoking user as a member before a single-user install
+    (verified operator recipe); the script previously only emptied
+    build-users-group.
+    """
+
+    script = (ROOT / "scripts" / "install-nix-portable.sh").read_text(
+        encoding="utf-8"
+    )
+    single_user_at = script.index("use_daemon=false")
+    installer_at = script.index("installer_options=")
+    single_user_block = script[single_user_at:installer_at]
+    assert "groupadd" in single_user_block, (
+        "the single-user path must create the nixbld group"
+    )
+    assert "gpasswd -a" in single_user_block, (
+        "the single-user path must add the invoking user to nixbld"
+    )
+
+
+def test_fast_gates_capture_the_install_log() -> None:
+    """Install failures must reach the #383 report with evidence.
+
+    The report step only grepped test-fast.log, so a fast-gates failure
+    in checkout, whitespace, or Install Nix produced an empty report
+    (Forgejo runs 449/451/453) with no way to tell which step died.
+    """
+
+    ci = (WORKFLOW_DIR / "ci.yml").read_text(encoding="utf-8")
+    assert re.search(
+        r"install-nix-portable\.sh.*2>&1 \| tee \"\$ARTIFACT_DIR/install-nix\.log\"",
+        ci,
+        re.DOTALL,
+    ) or re.search(
+        r"bash scripts/install-nix-portable\.sh 2>&1 \| tee .*install-nix\.log",
+        ci,
+    ), "the Install Nix step must tee its output into the artifact dir"
+    assert "install-nix.log" in ci.split("Report failure summary")[1], (
+        "the failure report must include the install log when present"
+    )

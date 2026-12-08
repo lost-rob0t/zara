@@ -38,16 +38,25 @@ if [[ -e /run/systemd/system ]]; then
 else
   use_daemon=false
   add_config "build-users-group ="
-  mkdir_cmd=(mkdir -p /etc/nix)
-  chmod_cmd=(chmod 0755 /etc/nix)
-  if command -v sudo >/dev/null 2>&1; then
-    sudo "${mkdir_cmd[@]}"
-    sudo "${chmod_cmd[@]}"
-    sudo cp "$workdir/nix.conf" /etc/nix/nix.conf
-  else
-    "${mkdir_cmd[@]}"
-    "${chmod_cmd[@]}"
-    cp "$workdir/nix.conf" /etc/nix/nix.conf
+  privileged() {
+    if command -v sudo >/dev/null 2>&1; then
+      sudo "$@"
+    else
+      "$@"
+    fi
+  }
+  privileged mkdir -p /etc/nix
+  privileged chmod 0755 /etc/nix
+  privileged cp "$workdir/nix.conf" /etc/nix/nix.conf
+  # Hardened runner images need the standard build group to exist with
+  # the invoking user as a member even for a single-user install
+  # (verified container recipe); harmless when it is already provisioned.
+  run_user="${USER:-$(id -un)}"
+  if command -v groupadd >/dev/null 2>&1; then
+    privileged groupadd --system nixbld 2>/dev/null || true
+  fi
+  if command -v gpasswd >/dev/null 2>&1; then
+    privileged gpasswd -a "$run_user" nixbld 2>/dev/null || true
   fi
 fi
 
