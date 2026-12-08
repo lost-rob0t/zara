@@ -61,6 +61,7 @@ def get_builtin_tools(
     task_service=None,
     expert_config: Optional[Dict[str, Any]] = None,
     code_session_manager=None,
+    skill_registry=None,
     web_config: Optional[Dict[str, Any]] = None,
     chat_hub=None,
     search_backend=None,
@@ -76,6 +77,10 @@ def get_builtin_tools(
         tools.extend(build_file_tools(**file_tool_config))
     if expert_config is not None:
         tools.extend(build_expert_tools(**expert_config))
+    if skill_registry is not None:
+        from .skill_tools import build_skill_tools
+
+        tools.extend(build_skill_tools(skill_registry))
     tools.extend(build_todo_tools())
 
     if task_service is not None:

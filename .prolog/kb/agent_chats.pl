@@ -19,7 +19,7 @@ planned_slice(subagent_chat_hub, 1,
     "ChatHub with durable threads over daemon conversation state; chat_ids openable as normal conversations; tools share the existing tool-approval policy").
 
 planned_slice(subagent_chat_hub, 2,
-    "Desktop/console UI: subagent chats render as normal chats, and the parent thread gains a compact sub-chat thread view listing spawned chats with live status").
+    "Sub-chat thread view on BOTH surfaces (desktop renders it; Android mirrors it in Compose with contract parity per the desktop/Android UI mirroring rule), and subagent chats render as normal chats on each").
 
 planned_slice(subagent_chat_hub, 3,
     "Many concurrent subagent chats (spawn limit, per-chat steering/context/interrupt/pause/resume/stop actions wired end-to-end)").

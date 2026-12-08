@@ -273,6 +273,11 @@ skill_max_tokens = 6000
 [skills]
 enabled = true
 search_paths = []
+# Prolog-native runtime skills (ZARA-SKILL/1). Project .zara/skills and the
+# XDG global skills directory are scanned by default; extra roots here are
+# additive fallbacks after the project and global roots.
+prolog_enabled = true
+prolog_search_paths = []
 
 [memory]
 # Long-term memory settings
@@ -1001,17 +1006,22 @@ class ZaraConfig:
             return None
 
         expanded = os.path.expanduser(os.path.expandvars(str(prompt_value)))
-        prompt_path = Path(expanded)
-        if not prompt_path.is_absolute():
-            candidate = self.config_dir / expanded
-            if candidate.exists():
-                prompt_path = candidate
+        try:
+            prompt_path = Path(expanded)
+            if not prompt_path.is_absolute():
+                candidate = self.config_dir / expanded
+                if candidate.exists():
+                    prompt_path = candidate
 
-        if prompt_path.exists() and prompt_path.is_file():
-            try:
-                return prompt_path.read_text(encoding="utf-8")
-            except Exception:
-                return str(prompt_value)
+            if prompt_path.exists() and prompt_path.is_file():
+                try:
+                    return prompt_path.read_text(encoding="utf-8")
+                except Exception:
+                    return str(prompt_value)
+        except OSError:
+            # The value is not a usable path (long or malformed); treat it as
+            # literal prompt text.
+            pass
 
         return str(prompt_value)
 
