@@ -1,0 +1,199 @@
+"""Web fetch tool with SSRF guards.
+
+``web_fetch`` retrieves one http(s) URL and returns bounded plain text.
+Fail-closed guards: http/https only, no embedded credentials, and every
+resolved host address must be public (loopback, private, link-local,
+reserved, multicast, and unspecified ranges are refused).
+
+Configuration lives under ``[web]`` in config.toml; the tool is registered
+only when ``[web].enabled`` is true. A fetcher/resolver may be injected for
+tests; production uses :mod:`requests` and :func:`socket.getaddrinfo`.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import socket
+from html.parser import HTMLParser
+from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
+
+from langchain_core.tools import StructuredTool, tool
+from pydantic import BaseModel, Field
+
+WEB_TOOL_NAMES = frozenset({"web_fetch"})
+
+DEFAULT_MAX_CHARS = 4000
+DEFAULT_TIMEOUT_SECONDS = 10.0
+MAX_RESPONSE_BYTES = 2_000_000
+USER_AGENT = "Zarathushtra/1.0 (web_fetch)"
+
+Fetcher = Any
+HostResolver = Any
+
+
+class WebFetchArgs(BaseModel):
+    url: str = Field(..., description="Absolute http(s) URL to fetch.")
+    max_chars: int = Field(
+        DEFAULT_MAX_CHARS,
+        ge=200,
+        le=20000,
+        description="Maximum characters of text to return.",
+    )
+
+
+def _default_fetcher(url: str, timeout: float) -> Tuple[int, str, bytes]:
+    import requests
+
+    response = requests.get(
+        url,
+        headers={"User-Agent": USER_AGENT, "Accept": "text/*, application/json;q=0.9"},
+        timeout=timeout,
+        stream=True,
+    )
+    chunks: List[bytes] = []
+    remaining = MAX_RESPONSE_BYTES
+    for chunk in response.iter_content(chunk_size=65536):
+        if remaining <= 0:
+            break
+        chunks.append(chunk[:remaining])
+        remaining -= len(chunk)
+    return (
+        response.status_code,
+        response.headers.get("Content-Type", ""),
+        b"".join(chunks),
+    )
+
+
+def _resolve_host(host: str) -> Tuple[str, ...]:
+    infos = socket.getaddrinfo(host, None)
+    return tuple(sorted({str(info[4][0]) for info in infos}))
+
+
+def _check_url(url: str, resolver) -> Optional[str]:
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https"):
+        return f"Only http and https URLs are supported, not '{parts.scheme}'."
+    if "@" in parts.netloc:
+        return "URLs with embedded credentials are not supported."
+    host = parts.hostname
+    if not host:
+        return "URL has no host."
+    try:
+        addresses = resolver(host)
+    except OSError as error:
+        return f"Could not resolve host '{host}': {error}"
+    for address in addresses:
+        try:
+            parsed = ipaddress.ip_address(address)
+        except ValueError:
+            continue
+        if (
+            parsed.is_private
+            or parsed.is_loopback
+            or parsed.is_link_local
+            or parsed.is_reserved
+            or parsed.is_multicast
+            or parsed.is_unspecified
+        ):
+            return (
+                f"Refusing to fetch non-public address '{address}' for "
+                f"host '{host}'."
+            )
+    return None
+
+
+class _TextExtractor(HTMLParser):
+    _SKIP = {"script", "style"}
+    _BLOCK = {
+        "address", "article", "aside", "blockquote", "br", "div", "dd", "dl",
+        "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2",
+        "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p",
+        "pre", "section", "table", "td", "th", "tr", "ul",
+    }
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._parts: List[str] = []
+        self._skip_depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self._SKIP:
+            self._skip_depth += 1
+        elif tag in self._BLOCK:
+            self._parts.append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in self._SKIP and self._skip_depth > 0:
+            self._skip_depth -= 1
+        elif tag in self._BLOCK:
+            self._parts.append(" ")
+
+    def handle_data(self, data):
+        if self._skip_depth == 0 and data.strip():
+            self._parts.append(data.strip())
+
+    def text(self) -> str:
+        return " ".join(" ".join(self._parts).split())
+
+
+def _html_to_text(html: str) -> str:
+    extractor = _TextExtractor()
+    extractor.feed(html)
+    extractor.close()
+    return extractor.text()
+
+
+def _decode(payload: bytes, content_type: str) -> str:
+    charset = "utf-8"
+    for part in content_type.split(";"):
+        part = part.strip().lower()
+        if part.startswith("charset="):
+            charset = part.split("=", 1)[1].strip("'\" ") or "utf-8"
+    try:
+        return payload.decode(charset, errors="replace")
+    except LookupError:
+        return payload.decode("utf-8", errors="replace")
+
+
+def build_web_tools(
+    config: Optional[Dict[str, Any]] = None,
+    fetcher: Optional[Fetcher] = None,
+    resolver: Optional[HostResolver] = None,
+) -> List[StructuredTool]:
+    """Build the web tools; empty unless ``[web].enabled`` is true."""
+
+    settings = dict(config or {})
+    if not settings.get("enabled"):
+        return []
+
+    timeout = float(settings.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
+    default_max_chars = int(settings.get("max_chars", DEFAULT_MAX_CHARS))
+    resolve = resolver or _resolve_host
+    fetch = fetcher or (lambda url: _default_fetcher(url, timeout))
+
+    @tool("web_fetch", args_schema=WebFetchArgs)
+    def web_fetch(url: str, max_chars: int = default_max_chars) -> str:
+        """Fetch one public http(s) URL and return bounded plain text."""
+
+        clean_url = url.strip()
+        refusal = _check_url(clean_url, resolve)
+        if refusal is not None:
+            return refusal
+        try:
+            status, content_type, payload = fetch(clean_url)
+        except Exception as error:
+            return f"Web fetch failed: {error}"
+        if status >= 400:
+            return f"Fetch failed with HTTP {status}."
+        if not payload:
+            return "(no content)"
+        text = _decode(payload, content_type)
+        if "html" in content_type.lower():
+            text = _html_to_text(text)
+        text = " ".join(text.split())
+        if not text:
+            return "(no content)"
+        return text[: max(int(max_chars), 0)]
+
+    return [web_fetch]

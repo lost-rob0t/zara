@@ -4,6 +4,11 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Added
+
+- The agent gains a web tool behind `[web] enabled = true`: `web_fetch` retrieves one public http(s) URL and returns bounded plain text (HTML stripped to text), with fail-closed guards — http/https only, no embedded credentials, and non-public resolved addresses (loopback, private, link-local, reserved) are refused.
+- The builtin toolset is organized into domain modules (`core`, `memory`, `task`, `code_session`, `chat`, `web`, `search`) assembled by one composition root, and the agent-chat domain is scaffolded for the dots-style system: `chat_spawn`/`chat_send`/`chat_act`/`chat_read`/`chat_status`/`chat_list` behind a chat-hub seam (activates when the hub lands; see `wiki/agent-chat-tools.org`), with `web_search` scaffolded behind a search-backend seam.
+
 ### Changed
 
 - CI now tiers its testing instead of running the whole battery four to five times per change. Every push runs a fast tier (deterministic phases, the pytest suite sharded six ways across parallel jobs, and the daemon-lifecycle security scripts) that reports in roughly half an hour; the heavy battery (hash-seed matrices, sandboxed suite re-run, packaged builds, microphone stacks, emulator device acceptance, formal gates) moved to a scheduled nightly workflow with the same failure reporting as the push tier; and releases keep gating on the full battery via the unchanged single `scripts/test-all.sh` command. See `wiki/ci-test-tiering.org`.

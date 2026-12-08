@@ -315,6 +315,7 @@ class ToolRegistry:
             file_access_policy=self._file_access_policy,
             expert_config=expert_config,
             code_session_manager=code_session_manager,
+            web_config=self.config.get_section("web") if self.config else None,
         )
         if file_skill_names is not None:
             all_tools = [
