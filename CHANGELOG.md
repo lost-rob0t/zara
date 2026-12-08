@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Fixed
+
+- A long multi-line `[agent] system_prompt` in config.toml no longer crashes startup (or the TTS plugin) with "File name too long": inline prompt text containing newlines or exceeding 512 characters is treated as prompt text, never probed as a prompt-file path.
+
 ### Changed
 
 - CI now tiers its testing instead of running the whole battery four to five times per change. Every push runs a fast tier (deterministic phases, the pytest suite sharded six ways across parallel jobs, and the daemon-lifecycle security scripts) that reports in roughly half an hour; the heavy battery (hash-seed matrices, sandboxed suite re-run, packaged builds, microphone stacks, emulator device acceptance, formal gates) moved to a scheduled nightly workflow with the same failure reporting as the push tier; and releases keep gating on the full battery via the unchanged single `scripts/test-all.sh` command. See `wiki/ci-test-tiering.org`.
