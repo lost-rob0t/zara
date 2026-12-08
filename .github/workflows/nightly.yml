@@ -41,7 +41,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        uses: cachix/install-nix-action@v31
 
       - name: Run formal AGENTIC-15 verification
         run: |
@@ -103,7 +103,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        uses: cachix/install-nix-action@v31
 
       - name: Build packaged Zara
         run: nix build
@@ -162,7 +162,7 @@ jobs:
 
       - name: Install Nix
         id: nix_install
-        uses: https://github.com/cachix/install-nix-action@v31
+        uses: cachix/install-nix-action@v31
 
       - name: Run full Python suite under adversarial runtime settings
         id: suite
@@ -329,7 +329,7 @@ jobs:
           }
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        uses: cachix/install-nix-action@v31
 
       - name: Load update-compatible Android signing key for rolling master builds
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -465,7 +465,7 @@ jobs:
 
       - name: Capture Android screenshot evidence and verify Zara Code install
         id: android_acceptance
-        uses: https://github.com/reactivecircus/android-emulator-runner@v2
+        uses: reactivecircus/android-emulator-runner@v2
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         with:
@@ -620,7 +620,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        uses: cachix/install-nix-action@v31
 
       - name: Re-run formal proof after live-app gates
         run: |

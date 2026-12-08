@@ -134,6 +134,29 @@ def test_workflow_yaml_has_no_duplicate_keys() -> None:
     )
 
 
+def test_workflow_action_refs_are_portable() -> None:
+    # GitHub Actions rejects full-URL uses outright ("Unable to resolve
+    # action https:/github.com, repository not found" — github.com has
+    # never accepted that form, actions/checkout#254), while Forgejo
+    # resolves unqualified refs through actions.DEFAULT_ACTIONS_URL. CI
+    # runs on BOTH platforms, so every uses: must be the unqualified
+    # owner/action@ref form (run 46802638705, 2026-12-02: the
+    # install-nix-action full URL insta-failed every GitHub job in
+    # seconds; the Nov 29 tree with unqualified refs was green).
+    offenders = []
+    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        for line_no, line in enumerate(
+            path.read_text(encoding="utf-8").splitlines(), start=1
+        ):
+            stripped = line.strip()
+            if stripped.startswith("uses:") and "https://" in stripped:
+                offenders.append(f"{path.name}:{line_no}: {stripped}")
+    assert not offenders, (
+        "full-URL uses: refs insta-fail on GitHub Actions; use the "
+        "unqualified owner/action@ref form:\n" + "\n".join(offenders)
+    )
+
+
 def test_heavy_workflows_share_one_runner_lock() -> None:
     # The 10-slot runner OOM-kills concurrent heavy jobs: runs 388/392/394
     # (2026-12-01) lost gradle daemons and pytest-spawned servers to
