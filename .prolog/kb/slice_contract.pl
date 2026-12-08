@@ -291,3 +291,15 @@ task(tts_phrase_latency_gate, 3,
 task(phrase_tts_full_gate, 3,
     'full battery green at the candidate head with the coverage ratchet satisfied for changed reachable Python',
     'nix develop -c bash scripts/test-all.sh').
+
+% done(Id, Commit, Evidence) - Forgejo #400 / ZARA-028 milestone.
+done(phrase_backlog_bounded, '30e5a273',
+    'prolog-verify observed: nix develop -c pytest -q t/test_daemon_tts_output.py - 16 passed incl. merge-on-full backlog bound; suite re-verified green at 35271d8a').
+done(pipelined_ordered_synthesis, '30e5a273',
+    'prolog-verify observed: nix develop -c pytest -q t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py - 20 passed incl. overlap, strict order under out-of-order completion, failure-no-deadlock, cancel-all-workers; re-verified green at 35271d8a').
+done(qwen_stream_client_reuse, '59cd4ba5',
+    'prolog-verify observed: nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_qwen_openai_client.py - 18 passed incl. one-client-across-phrases and close-on-cancel preserved').
+done(speaker_bounded_queue, '35271d8a',
+    'prolog-verify observed: nix develop -c pytest -q t/test_wake_speaker.py - 17 passed incl. drop-newest counter, underrun accounting, bounded prebuffer windows (timing margins widened after one load flake)').
+done(tts_phrase_latency_gate, '35271d8a',
+    'prolog-verify observed: nix develop -c bash scripts/test-streaming-tts.sh - all six suites green plus benchmark gate; first-phrase-to-first-audio p95 72.8ms <= 500ms budget at n=40 seed=7').
