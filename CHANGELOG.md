@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Added
+
+- Zara now ships a Prolog-native project ledger: projects get durable namespaced knowledge plus an IDEA/BUG/TODO/NEXT/STRT work lifecycle stored entirely as Prolog fact files. Bugs are weighted and outrank feature todos, starting a task requires a worktree claim (so an agent fleet can't double-claim), queue order is symbolic, and contradictory knowledge facts create explicit conflicts instead of silently overwriting. See `wiki/project-ledger.org`.
+
 ### Changed
 
 - Voice responses now start speaking sooner and stay continuous: the daemon cuts streamed replies into phrases and synthesizes the next phrase while the current one is still playing (instead of waiting for each phrase to finish), so long spoken answers no longer have dead air between sentences. Playback memory is now bounded — a pathologically stalled audio sink drops tail audio instead of growing without limit — and the wake listener's playback counts underruns for the voice soak gate.
