@@ -245,6 +245,33 @@ done(example_and_docs, '70219cb9',
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(prolog_skills_2026_12).
 
+% --- Milestone: prolog-rlm skill bridge (real interop) --------------------------
+% Step two of the prolog-rlm migration: vendor prolog-rlm as a flake input,
+% load its tool loader inside Zara's SWI engine when present, and project the
+% live ZARA-SKILL/1 catalog into an rlm tool pack (manifest + trusted loader),
+% so prolog-rlm agents discover and capability-gated-invoke zara skills
+% through rlm_tool's own ABI. Skill files stay unchanged; the bridge is the
+% interop surface the idiom-mirror milestone prepared.
+milestone(prolog_rlm_bridge_2026_12, [slice(1), slice(2)]).
+
+slice(1, "Vendor prolog-rlm and bridge the live skill catalog into its tool loader").
+
+task(rlm_dependency_wiring, 1,
+    'flake input github:lost-rob0t/prolog-rlm pinned, PROLOG_RLM_HOME exported by the dev shell, and modules/skill_rlm_bridge.pl conditionally loading rlm_tool_loader (dormant and clean when the env is absent, active inside the flake env), consulted from main.pl',
+    'nix develop -c python -m pytest -q t/test_skill_rlm_bridge.py').
+task(skill_catalog_manifest, 1,
+    'skill_rlm_bridge:sync_from_skill_registry/0 projects every valid skill into rlm_tool_loader:tool_pack/2 + tool_pack_manifest/2 tool_export rows with the effect mapping (pure|read->read, write->write, process->process) and name-matched tool(Name) capabilities, retract+reassert on every sync',
+    'nix develop -c swipl -q -g run_tests -t halt t/skill_rlm_bridge.pl').
+
+slice(2, "Load and invoke zara skills through prolog-rlm's tool ABI").
+
+task(rlm_pack_invocation, 2,
+    'rlm_load_tools(Registry, zara_skills) registers every synced skill via the trusted loader with tool_schema/arguments/result projections; tool_invoke/7 capability-gates a zara skill end-to-end and returns its text through the result schema',
+    'nix develop -c swipl -q -g run_tests -t halt t/skill_rlm_bridge.pl').
+task(rlm_bridge_docs, 2,
+    'wiki/prolog-skills.org migration section updated from planned seam to consumed dependency with the dormant-mode contract, CHANGELOG entry, durable KB facts, and the aggregate gate extended',
+    'nix develop -c bash scripts/test-prolog-skills.sh').
+
 % Query surface ----------------------------------------------------------------
 
 active_milestone(M) :-

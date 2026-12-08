@@ -196,6 +196,11 @@ class PrologSkillRegistry:
         self._validate_discovered(candidates)
         self._descriptors = {d.name: d for d in self._project_catalog()}
         self._validate_authored_metadata(candidates, self._descriptors)
+        # Prolog-RLM interop: project the fresh catalog into the rlm tool
+        # pack when the bridge is active; dormant engines ignore this.
+        self._engine.query_once(
+            "catch(skill_rlm_bridge:sync_from_skill_registry, _, true)"
+        )
         return list(self._descriptors.values())
 
     def reload(self) -> list[SkillDescriptor]:

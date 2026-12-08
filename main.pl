@@ -11,6 +11,7 @@
 :- use_module('kb/android_control').  % typed Android ADB plans + vision policy
 :- use_module('kb/intents').
 :- use_module('modules/skill_registry').
+:- use_module('modules/skill_rlm_bridge').
 :- use_module('modules/file_skill_resolver').
 :- use_module('modules/config_loader').
 :- use_module('modules/hooks_loader').

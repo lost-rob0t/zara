@@ -11,6 +11,38 @@ This is one step of many toward [[https://github.com/lost-rob0t/prolog-rlm][prol
 into the ZARA-RUNTIME/1 sidecar when the runner binding migrates (see
 [[*Migration seam][Migration seam]]).
 
+* prolog-rlm bridge (real interop)
+
+Zara *vendors prolog-rlm* as a flake input and loads its tool loader inside
+the SWI engine (=modules/skill_rlm_bridge.pl=, exported by the dev shell as
+=PROLOG_RLM_HOME=). After every skill discovery, =sync_from_skill_registry/0=
+projects the live catalog into
+
+#+begin_src prolog
+rlm_tool_loader:tool_pack(zara_skills, skill_rlm_bridge:load_zara_skill_pack).
+rlm_tool_loader:tool_pack_manifest(zara_skills, tool_pack_manifest{...}).
+#+end_src
+
+so any prolog-rlm agent registry can load and invoke zara skills through
+its own ABI:
+
+#+begin_src prolog
+rlm_tool:tool_registry_create(Registry),
+rlm_tool_loader:rlm_load_tools(Registry, zara_skills, ok(Load)),
+rlm_tool:tool_invoke(Registry, [tool(echo)], echo, _{text:"hi"}, [],
+                     ok(Execution), Trace),   % Execution.value.text = "hi"
+#+end_src
+
+- effects map =pure|read -> read= (least privilege), =write -> write=,
+  =process -> process=; capabilities are =tool(<skill-name>)=, name-matched
+  per rlm's register contract
+- the arguments/result JSON schemas project from the skill descriptor;
+  zara's argument validation, result cap and closed error vocabulary stay
+  authoritative inside =skill_invoke/3=
+- *dormant contract*: without =PROLOG_RLM_HOME= the bridge loads cleanly
+  and reports inactive; the skill system and =main.pl= are unaffected.
+  The gate script pins both modes.
+
 * Contract
 
 The portable codec is =modules/skill_registry.pl=, pinned by
@@ -138,12 +170,12 @@ values fail closed.
 
 - skill files are plain SWI-Prolog; the =skill_registry= multifile
   registration is the same idiom as prolog-rlm's =rlm_tool_loader:tool_pack/2=
-- =PrologSkillRegistry= is the single runner binding: today it consults and
-  invokes through the in-process =PrologEngine=; moving to prolog-rlm means
-  binding it to the =ZARA-RUNTIME/1= sidecar (=zara/runtime/prolog_rlm.py=)
-  without touching skill files or the tool layer
-- the prolog contract (=modules/skill_registry.pl=) is host-agnostic pure
-  SWI with flat marshalling rows, exactly what a remote sidecar needs
+- **prolog-rlm is now a consumed dependency** (see [[*prolog-rlm bridge (real interop)][the bridge]]): vendored via
+  the flake, its tool loader runs inside zara's engine and zara skills are
+  loadable/invokable through =rlm_tool= by any prolog-rlm agent
+- remaining migration steps: bind =PrologSkillRegistry='s runner to the
+  ZARA-RUNTIME/1 sidecar for sidecar-hosted execution, then move intent
+  resolution
 
 * Testing
 
