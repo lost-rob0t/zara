@@ -1,0 +1,73 @@
+* Run identity
+- Consumed issue :: #1549
+- Branch :: =rage/1549-avesta-project-kb=
+- RAGE start commit :: =7a56aee25a9a20a457e691e56e4889458fa45580=
+
+* Control-plane discovery
+- Mode :: Auto-RAGE selected by =.rage.toml= (=adadr_mode = "auto-rage"=),
+  consistent with prior run logs (e.g. =rage/1333-desktop-android-ui-parity.org=).
+- Queue :: no open issue owned this work (searched by title/keyword);
+  #1549 filed from the user's 2026-12-08 session directive before consumption.
+
+* Iteration 1
+** Analyze
+- Research :: =rage/1549-avesta-project-kb-research.org=.
+- Key evidence :: PrologEngine serialized/module-qualified goals and flat-row
+  requirement; process-global PySWIP runtime forces scope-argument
+  namespaces; append-only file conventions from =slice_contract.pl=;
+  test house pattern =t/test_semantic_corpus.py=; whole-brain gate
+  =phase_prolog_load= consults =main.pl=.
+
+** Design and adversarial review
+- Design :: =rage/1549-avesta-project-kb-design.org=.
+- Selected boundary :: scope-arg fact store in =kb/project_kb.pl=; logic in
+  =modules/project_kb.pl= (main.pl-included); Python facade
+  =zara/project_kb.py=; STRT derived from =claim/6=; conflict rows instead
+  of silent overwrite; append-only ledger files with Prolog-owned term
+  rendering.
+
+** Decision gate
+- Auto-RAGE decision :: =ACCEPT REALIZATION=.
+- Excluded :: neural bridge, voice intents, agent tools, TodoStore
+  linkage, migration of Zara's own ledger, CI contract rewrite.
+
+** Realize / TDD
+
+- Worktree :: run moved from the main checkout to
+  =~/git/worktrees/zarathushtra-rage-1549-avesta-project-kb= (managed by
+  the git-worktrees skill) after start evidence; master owns the main
+  checkout again for parallel agents.
+- Ledger claim :: =open_task/3= queried first; slices 1-3 claimed in
+  =.prolog/kb/slice_contract.pl= milestone =avesta_p1_2026_12=.
+- RED 1 :: =nix develop -c pytest -q t/test_project_kb_ledger.py=
+  failed 2 + errored 12 with =PrologStartupError= (missing
+  =kb/project_kb.pl=) — the expected missing-contract failure; no
+  production code existed.
+- GREEN 1 :: slice 1 landed at =faee3c89= — 14/14 ledger tests green at
+  that head. Bugs fixed during the cycle: SWI-10 =stamp_date_time/3=
+  takes an integer UTC offset (not =utc=); re-exporting imported
+  predicates creates empty local definitions that shadow the import
+  (removed the re-exports, tests target =kb_project_kb:= directly);
+  =record_task/6= export arity; =task_terminal/2= and =active_claim/5=
+  wrongly =kb_project_kb:-qualified; =Priority-Key-Id= left-associative
+  parsing broke =arg(3)= (switched to =cand/3= wrapper); =load_files/2=
+  in SWI 10 returns success on syntax errors and ignores the =module(M)=
+  option in this context — replaced with a strict =read_term= loader
+  using =syntax_errors(fail)=, ground-only bare facts, and
+  identity-dedupe for idempotent reload; =note_fact= error clause
+  claimed =fact_exists= before the idempotent path (identical re-asserts
+  now pass through to =ok([])=).
+- done(kb_ledger_core, faee3c89, focused ledger gate) appended to the
+  ledger contract.
+- RED 2 :: =t/test_project_kb_facade.py= collection failed with
+  =ModuleNotFoundError: zara.project_kb= — expected missing facade.
+- GREEN 2 :: slice 2 landed at =d3bbac25= — 22/22 (facade + ledger)
+  green at that head. Findings recorded: pyswip returns only bound
+  variables (queries must always name their columns); project-scope
+  defaults to the directory basename — same-basename projects share a
+  scope in the process-global engine (documented caveat, explicit
+  =scope= parameter for that case); queue order NEXT-before-TODO
+  verified independent of bug weights.
+- done(kb_facade, d3bbac25, focused facade+ledger gate) appended.
+- Slice 3 :: =wiki/project-ledger.org= + CHANGELOG =Added= entry landed
+  at =cff5be8a=.
