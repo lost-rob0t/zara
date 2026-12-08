@@ -482,11 +482,16 @@ class RuntimeHost:
 
             store = self._task_store
             if store is None:
-                from zara.database import get_database
-                store = TaskStore(
-                    get_database(),
-                    step_log_chars=tasks_config["step_log_chars"],
-                )
+                def build_store():
+                    from zara.database import get_database
+                    from zara.tasks.store import TaskStore
+
+                    return TaskStore(
+                        get_database(),
+                        step_log_chars=tasks_config["step_log_chars"],
+                    )
+
+                store = await asyncio.to_thread(build_store)
             runner = TaskRunner(
                 store=store,
                 submit_turn=self._task_submit_turn,
