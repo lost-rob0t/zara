@@ -280,7 +280,7 @@ contract_violations(Violations) :-
     findall(Id, open_task(Id, _Slice, _Gate), Violations).
 
 contract_satisfied :-
-    \+ contract_violations(_).
+    \+ (contract_violations(Violations), Violations \= []).
 
 % Structural integrity ---------------------------------------------------------
 
