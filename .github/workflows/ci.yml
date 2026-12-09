@@ -444,12 +444,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [fast-gates, pytest, integration-scripts]
+    needs: [plan, fast-gates, prolog-gates, pytest, integration-scripts]
     steps:
       - name: Publish run result to Discord
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          NEED_RESULTS: fast-gates=${{ needs.fast-gates.result }} pytest=${{ needs.pytest.result }} integration-scripts=${{ needs.integration-scripts.result }}
+          NEED_RESULTS: plan=${{ needs.plan.result }} fast-gates=${{ needs.fast-gates.result }} prolog-gates=${{ needs.prolog-gates.result }} pytest=${{ needs.pytest.result }} integration-scripts=${{ needs.integration-scripts.result }}
           GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
