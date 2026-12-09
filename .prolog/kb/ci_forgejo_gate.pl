@@ -229,3 +229,7 @@ runner_container_memory_ceiling(two_gib, verified_run(479)).
 android_latest_budget(assembly, daemon_1g_workers_2).
 android_latest_budget(fixture_free_tests, daemon_768m_one_worker).
 android_latest_budget(single_fixture_interop, daemon_512m_one_worker).
+% Run 511 lesson: sizing must be EXPORTED. Plain shell GRADLE_OPTS
+% assignments are invisible to gradle, which then honors
+% android/gradle.properties (-Xmx2g) and dies at the 2 GiB wall.
+android_latest_budget(transport, exported_env_var_not_shell_assignment).
