@@ -185,20 +185,26 @@ def test_adaptive_copilot_uses_mobile_first_header_hierarchy(tmp_path) -> None:
         window.show()
         qt_app.processEvents()
         assert window.brand_label.isHidden()
-        assert window.expand_button.text() == "History"
+        assert window.expand_button.text() == ""
+        assert not window.expand_button.icon().isNull()
 
         window.set_presentation(CopilotPresentation.EXPANDED)
         qt_app.processEvents()
         assert window.brand_label.isHidden()
-        assert window.expand_button.text() == "History"
+        assert window.expand_button.text() == ""
+        assert not window.expand_button.icon().isNull()
 
         # The header history affordance summons the palette, not a collapse.
         window.expand_button.click()
         qt_app.processEvents()
         assert not window.history_panel.isHidden()
+        assert window.history_panel.parent() is window, "palette floats"
         window.expand_button.click()
         qt_app.processEvents()
-        assert window.history_panel.isHidden()
+        assert window.history_panel.parent() is window.copilot_body, (
+            "dismiss restores the docked sidebar per its persisted visibility"
+        )
+        assert not window.history_panel.isHidden()
     finally:
         window.prepare_for_quit()
         window.close()
