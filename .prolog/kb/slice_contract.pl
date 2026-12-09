@@ -548,16 +548,16 @@ task(android_oom_full_gate, 3,
 
 % Slice 1+2 gates: 66 contract/diagnostics/release/fleet/llm-serve
 % contract tests green at d5c045b0 (prolog-verify observed).
-done(android_gate_phase_split, d5c045b0,
+done(android_gate_phase_split, 'd5c045b0',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py').
-done(kotlin_inprocess_ci, d5c045b0,
+done(kotlin_inprocess_ci, 'd5c045b0',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
 
 % Slice 3 stage-1 full gate at d5c045b0: 4040 passed, sole failure the
 % then-deliberately-open contract itself (phases 1-9 PASS; fail-fast
 % stops before phase 11). Stage-2 exact-head full gate runs at the
 % merge candidate (PR CI) plus a local fully-green run at the close head.
-done(android_oom_full_gate, d5c045b0,
+done(android_oom_full_gate, 'd5c045b0',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_oom_2026_12).
 
@@ -587,9 +587,9 @@ task(android_2gib_full_gate, 3,
     'nix develop -c bash scripts/test-all.sh').
 
 % Slice 1+2 gates: 71 gate-contract tests green at 27c066ce.
-done(gate_2gib_phase_sizing, 27c066ce,
+done(gate_2gib_phase_sizing, '27c066ce',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
-done(fixture_lifetime_scoping, 27c066ce,
+done(fixture_lifetime_scoping, '27c066ce',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py').
 
 % Slice 3 stage-1 full gate at 27c066ce: 4069 passed, sole failure the
@@ -597,7 +597,7 @@ done(fixture_lifetime_scoping, 27c066ce,
 % attempt segfaulted in Qt desktop tests under local load; the rerun
 % completed the whole suite. Stage-2 exact-head gate: PR CI plus the
 % live android-latest run on master.
-done(android_2gib_full_gate, 27c066ce,
+done(android_2gib_full_gate, '27c066ce',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_2gib_budget_2026_12).
 
@@ -624,13 +624,13 @@ task(android_export_full_gate, 2,
     'nix develop -c bash scripts/test-all.sh').
 
 % Slice 1 gate: 72 gate-contract tests green at 186432b2.
-done(gate_export_gradle_opts, 186432b2,
+done(gate_export_gradle_opts, '186432b2',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
 
 % Slice 2 stage-1 full gate at 186432b2: 4070 passed, sole failure the
 % then-deliberately-open contract itself (phases 1-9 PASS). Stage-2
 % exact-head gates: PR CI plus the live android-latest run.
-done(android_export_full_gate, 186432b2,
+done(android_export_full_gate, '186432b2',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_env_export_2026_12).
 
@@ -784,16 +784,16 @@ task(android_isolation_full_gate, 3,
     'nix develop -c bash scripts/test-all.sh').
 
 % Slice 1+2 gates: 71 gate-contract tests green at 697a7a5a.
-done(gate_compile_isolation, 697a7a5a,
+done(gate_compile_isolation, '697a7a5a',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
-done(android_failure_ceilings, 697a7a5a,
+done(android_failure_ceilings, '697a7a5a',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
 
 % Slice 3 stage-1 full gate at 697a7a5a: 4069 passed, sole failure the
 % then-deliberately-open contract itself (phases 1-9 PASS). A first
 % attempt segfaulted in Qt desktop tests under local load; the rerun
 % completed the whole suite. Stage-2 exact-head gate: PR CI.
-done(android_isolation_full_gate, 697a7a5a,
+done(android_isolation_full_gate, '697a7a5a',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
 
@@ -906,31 +906,31 @@ slice(5, "Full repository gate, Android APK deployment to the wireless ADB devic
 task(actor_split_budgets, 1,
     'Turn event stream receives use the turn budget; hello/capability/accept/voice acks use the request budget; updateBudgets applies and validates',
     'cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
-done(actor_split_budgets, 292e4982,
+done(actor_split_budgets, '292e4982',
     'focused ZaraTextClientActorTurnBudgetTest 5/5 green then full ai.zara.app.runtime package green (BUILD SUCCESSFUL) at 292e4982; slow-delta test proves a 400ms silent stream survives a 120ms ack budget').
 
 task(protocol_v2_negotiation, 2,
     'Client hello advertises versions [1,2] plus turn_event_wait_ms; gateway negotiates version, echoes clamped wait, v1 stays extension-free; Kotlin codecs reject the field on v1',
     'nix develop -c python -m pytest -q t/test_zmq_transport.py and cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
-done(protocol_v2_negotiation, e8ecbc54,
+done(protocol_v2_negotiation, 'e8ecbc54',
     't/test_zmq_transport.py 21 passed (5 negotiation tests: v2 echo, clamp to MAX_TURN_EVENT_WAIT_MS, invalid ignored, v2 absent, v1 extension-free) plus 167 protocol battery tests passed; Kotlin codec/voice/actor negotiation suites green in the runtime package at e8ecbc54').
 
 task(desktop_budget_facts, 3,
     'kb/config.pl packaged defaults; managed fact kinds remote_request_timeout/remote_turn_wait with bounds; Connections page spins load and save them; daemon client carries TransportConfig request_timeout',
     'nix develop -c python -m pytest -q t/test_remote_budget_settings.py t/test_desktop_launch_surface.py t/test_prolog_studio.py t/test_desktop_settings_window.py').
-done(desktop_budget_facts, 740b2816,
+done(desktop_budget_facts, '740b2816',
     '35 tests passed across the four files at 740b2816: swipl-verified kb defaults, managed-fact round trip with bounds, window load/save, and TransportConfig(request_timeout=25.0) from facts').
 
 task(android_budget_workspace, 4,
     'RemoteBudgetSettings workspace store parse/render round trip; session applies budgets to the actor at startup and on update; Connection UI edits them; docs and changelog updated',
     'cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
-done(android_budget_workspace, ea2e6ed6,
+done(android_budget_workspace, 'ea2e6ed6',
     'runtime package 163 tests green at ea2e6ed6 including RemoteBudgetSettingsTest round trip, malformed-source rejection, and the slow-turn stream proof (deltas reach the UI listener before completion); StockZaraServerInteropTest now asserts negotiatedTurnEventBudgetMillis==60000 against the real stock server').
 
 task(full_gate_and_device, 5,
     'Repository-wide gate green at the final head; app-debug.apk built through the android gate and installed over wireless ADB on SM-G991U1; a live text turn against the running zara-server completes with streaming deltas',
     'nix develop -c bash scripts/test-all.sh').
-done(full_gate_and_device, 41d7ce5a,
+done(full_gate_and_device, '41d7ce5a',
     'nix develop -c bash scripts/test-all.sh at 41d7ce5a: 4185 passed, sole failure the then-deliberately-open slice-5 contract test (t/test_prolog_todo_contract.py), matching the milestone branch design; app-debug.apk built (assembleDebug) and installed over wireless ADB on SM-G991U1 10.50.50.69:43931 with pm path ai.zara.app verified; the on-device UI turn remains gated by the phone keyguard (user unlock required) and the wire path is proven by the real-server interop suites').
 
 % Every task of every slice carries done/3; the milestone is closed.
@@ -943,9 +943,9 @@ milestone_done(remote_transport_selfheal_2026_12).
 % remain 15s/60s. Supersedes the slice-1-era assumption that only the ack
 % budget was pinned in interop tests.
 superseded_task(actor_split_budgets, actor_split_budgets).
-done(actor_split_budgets, c535ce01,
+done(actor_split_budgets, 'c535ce01',
     'RemoteRecoveryInteropTest matrix actor pins requestTimeoutMillis=5000 AND turnEventTimeoutMillis=5000 so the CLOSE arm classifies TRANSPORT_TIMEOUT within its 20s deadline; android gate rerun launched at c535ce01').
-done(full_gate_and_device, 96994dfb,
+done(full_gate_and_device, '96994dfb',
     'final head 96994dfb: scripts/test-android.sh full gate green (semantic parity, native builds, unit tests, stock-server interop 1/1 with the v2 negotiation assertion negotiatedTurnEventBudgetMillis==60000 against the real gateway, recovery matrix 2/2 with CLOSE-classified TRANSPORT_TIMEOUT and version-mismatch probe at version 99, all 15 APKs built and installability-checked); repository-wide test-all.sh at 41d7ce5a was 4185 passed with only the then-open contract failing, and the post-close contract test is 4/4 green; app-debug.apk deployed over wireless ADB (pm path ai.zara.app verified) — the on-device UI turn awaits the user unlocking the keyguard').
 
 % Milestone remains closed; the revision entries record the recovery-matrix
