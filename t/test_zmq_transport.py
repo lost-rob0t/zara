@@ -723,3 +723,83 @@ def test_heartbeat_defaults_tolerate_loaded_hosts():
     config = TransportConfig()
     assert config.heartbeat_interval_ms >= 10_000
     assert config.heartbeat_timeout_ms >= 30_000
+
+
+# ---------------------------------------------------------------------------
+# ZARA/1 protocol version 2 negotiation: turn-event wait budgets.
+#
+# Backwards compatibility contract:
+#   - a v1-only client gets hello.ok version=1 with no extension fields;
+#   - the turn_event_wait_ms extension only appears when version 2 is
+#     negotiated, so strict old clients never observe unknown keys;
+#   - invalid client offers are ignored, never fatal.
+# ---------------------------------------------------------------------------
+
+
+def _negotiate_hello(zmq_context, transport_config, versions, wait_ms=None):
+    endpoint = unique_endpoint("gateway-negotiate")
+    supervisor = FakeSupervisor()
+    gateway = ZaraZmqGateway(
+        endpoint,
+        supervisor=supervisor,
+        principal=PrincipalContext("local-owner"),
+        context=zmq_context,
+        config=transport_config,
+    )
+    gateway.start().result(timeout=1.0)
+    dealer = zmq_context.socket(zmq.DEALER)
+    try:
+        dealer.setsockopt(zmq.IDENTITY, f"route-{versions}".encode())
+        apply_socket_options(dealer, transport_config, router=False)
+        dealer.connect(endpoint)
+        body: dict = {"versions": list(versions)}
+        if wait_ms is not None:
+            body["turn_event_wait_ms"] = wait_ms
+        dealer.send_multipart(
+            encode_message(
+                ProtocolMessage(
+                    type="hello",
+                    id="hello-negotiate",
+                    timestamp_ns=1,
+                    payload_count=0,
+                    body=body,
+                )
+            )
+        )
+        return receive_message(dealer)
+    finally:
+        dealer.close(0)
+        gateway.close(timeout=1.0)
+
+
+def test_hello_negotiates_version_two_and_echoes_turn_event_wait(zmq_context, transport_config):
+    reply = _negotiate_hello(zmq_context, transport_config, [1, 2], wait_ms=45_000)
+    assert reply.type == "hello.ok"
+    assert reply.body["version"] == 2
+    assert reply.body["turn_event_wait_ms"] == 45_000
+
+
+def test_hello_version_two_without_offer_omits_the_extension(zmq_context, transport_config):
+    reply = _negotiate_hello(zmq_context, transport_config, [1, 2])
+    assert reply.type == "hello.ok"
+    assert reply.body["version"] == 2
+    assert "turn_event_wait_ms" not in reply.body
+
+
+def test_hello_clamps_excessive_turn_event_wait(zmq_context, transport_config):
+    reply = _negotiate_hello(zmq_context, transport_config, [1, 2], wait_ms=10**9)
+    assert reply.body["version"] == 2
+    assert reply.body["turn_event_wait_ms"] == transport.MAX_TURN_EVENT_WAIT_MS
+
+
+def test_hello_ignores_invalid_turn_event_wait(zmq_context, transport_config):
+    reply = _negotiate_hello(zmq_context, transport_config, [1, 2], wait_ms="soon")
+    assert reply.body["version"] == 2
+    assert "turn_event_wait_ms" not in reply.body
+
+
+def test_hello_version_one_stays_free_of_extension_fields(zmq_context, transport_config):
+    reply = _negotiate_hello(zmq_context, transport_config, [1])
+    assert reply.type == "hello.ok"
+    assert reply.body["version"] == 1
+    assert "turn_event_wait_ms" not in reply.body

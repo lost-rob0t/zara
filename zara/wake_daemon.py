@@ -79,6 +79,9 @@ class PcmStreamSpeaker:
         *,
         stream_factory: Optional[Callable[[int], object]] = None,
         open_timeout: float = DEFAULT_OPEN_TIMEOUT,
+        chunk_queue_blocks: int = 256,
+        prebuffer_blocks: int = 1,
+        prebuffer_timeout: float = 0.25,
     ) -> None:
         self._stream = None
         self._stream_factory = stream_factory or _default_output_stream_factory
@@ -88,9 +91,18 @@ class PcmStreamSpeaker:
         )
         self.open_failures = 0
         self.chunks_dropped = 0
+        self.chunks_played = 0
+        self.underruns = 0
+        self._chunk_queue_blocks = max(1, int(chunk_queue_blocks))
+        self._prebuffer_blocks = max(1, int(prebuffer_blocks))
+        self._prebuffer_timeout = max(0.0, float(prebuffer_timeout))
+        self._held: list = []
+        self._first_hold: Optional[float] = None
         self._last_open_failure_log = 0.0
         self._last_drop_log = 0.0
-        self._queue: "queue.Queue[Optional[np.ndarray]]" = queue.Queue()
+        self._queue: "queue.Queue[Optional[np.ndarray]]" = queue.Queue(
+            maxsize=self._chunk_queue_blocks
+        )
         self._writer: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._drain = threading.Event()
@@ -104,7 +116,6 @@ class PcmStreamSpeaker:
         self.cancelled_turns: list[str] = []
         self.started_turns: list[str] = []
         self.finished_turns: list[str] = []
-        self.chunks_played: int = 0
 
     @property
     def is_active(self) -> bool:
@@ -184,18 +195,47 @@ class PcmStreamSpeaker:
             try:
                 block = self._queue.get(timeout=0.1)
             except queue.Empty:
+                if self._active_turns:
+                    self.underruns += 1
                 continue
             if block is None:
+                self._flush_held()
                 self._drained.set()
                 continue
             self._drained.clear()
             stream = self._stream
             if stream is None or self._stop.is_set():
                 continue
-            try:
-                stream.write(block)
-            except Exception:
-                logger.warning("Speaker write failed", exc_info=True)
+            if self._prebuffer_blocks <= 1:
+                self._write_block(stream, block)
+                continue
+            now = time.monotonic()
+            with self._lock:
+                if self._first_hold is None:
+                    self._first_hold = now
+                self._held.append(block)
+                satisfied = len(self._held) >= self._prebuffer_blocks
+                timed_out = now - self._first_hold >= self._prebuffer_timeout
+                turn_ended = not self._active_turns
+            if satisfied or timed_out or turn_ended:
+                self._flush_held()
+
+    def _flush_held(self) -> None:
+        stream = self._stream
+        with self._lock:
+            held = list(self._held)
+            self._held.clear()
+            self._first_hold = None
+        if not held or stream is None:
+            return
+        for item in held:
+            self._write_block(stream, item)
+
+    def _write_block(self, stream, block) -> None:
+        try:
+            stream.write(block)
+        except Exception:
+            logger.warning("Speaker write failed", exc_info=True)
 
     def start(self, **kwargs) -> None:
         turn_id = str(kwargs.get("turn_id") or "")
@@ -227,14 +267,39 @@ class PcmStreamSpeaker:
                 )
             return
         block = np.frombuffer(bytes(payload), dtype="<i2").reshape(-1, 1)
-        self._queue.put(block)
+        try:
+            self._queue.put_nowait(block)
+        except queue.Full:
+            self.chunks_dropped += 1
+            now = time.monotonic()
+            if now - self._last_drop_log >= CHUNK_DROP_LOG_INTERVAL:
+                self._last_drop_log = now
+                logger.warning(
+                    "Speaker playback queue full (%d blocks); dropping audio "
+                    "chunk for turn %s (sink stalled beyond the bounded "
+                    "playback buffer)",
+                    self._chunk_queue_blocks,
+                    turn_id or "<unknown>",
+                )
+            return
         self.chunks_played += 1
+
+    def _queue_sentinel(self) -> None:
+        while True:
+            try:
+                self._queue.put_nowait(None)
+                return
+            except queue.Full:
+                try:
+                    self._queue.get_nowait()
+                except queue.Empty:
+                    continue
 
     def finish(self, *, turn_id=None, **kwargs) -> None:
         if turn_id is not None:
             self._active_turns.discard(str(turn_id))
             self.finished_turns.append(str(turn_id))
-        self._queue.put(None)
+        self._queue_sentinel()
         self._drained.wait(timeout=5.0)
         callback = self.on_playback_finished
         if callback is not None:
@@ -247,6 +312,9 @@ class PcmStreamSpeaker:
         if turn_id is not None:
             self.cancelled_turns.append(str(turn_id))
             self._active_turns.discard(str(turn_id))
+        with self._lock:
+            self._held.clear()
+            self._first_hold = None
         while True:
             try:
                 self._queue.get_nowait()
@@ -259,7 +327,7 @@ class PcmStreamSpeaker:
 
     def close(self) -> None:
         self._stop.set()
-        self._queue.put(None)
+        self._queue_sentinel()
         writer = self._writer
         if writer is not None:
             writer.join(timeout=2.0)
