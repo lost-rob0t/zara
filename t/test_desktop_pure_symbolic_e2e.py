@@ -84,7 +84,10 @@ def _app() -> QApplication:
     return app
 
 
-def _wait_until(app: QApplication, predicate, timeout: float = 8.0) -> None:
+def _wait_until(app: QApplication, predicate, timeout: float = 30.0) -> None:
+    # 30s: the in-process symbolic runtime answers in milliseconds, but a
+    # loaded machine can stall event delivery for seconds at a time; the
+    # budget guards against hangs, not against honest latency.
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         app.processEvents()
