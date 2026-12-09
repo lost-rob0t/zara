@@ -35,5 +35,7 @@ class ChatErrorWiringTest {
         assertTrue(session.contains("return captureLocalFailure(CompletableFuture.failedFuture(error))"))
         assertTrue(session.contains("return captureLocalFailure(future.thenApply"))
         assertTrue(session.contains("ChatErrorDetails.retainedFailure(error)?.let { return it }"))
+        assertTrue("Server rejections must carry the wire server code into snapshots",
+            session.contains("serverCode = classified?.serverCode,"))
     }
 }

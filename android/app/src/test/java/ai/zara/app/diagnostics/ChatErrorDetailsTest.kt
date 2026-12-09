@@ -1,16 +1,20 @@
 package ai.zara.app.diagnostics
 
+import ai.zara.app.runtime.ZaraWireException
 import org.junit.Assert.*
 import org.junit.Test
 
 class ChatErrorDetailsTest {
-    private fun capture(error: Throwable = IllegalStateException("symbolic predicate unavailable")) =
-        ChatErrorDetails.capture(
+    private fun capture(
+        error: Throwable = IllegalStateException("symbolic predicate unavailable"),
+        serverCode: String? = null,
+    ) = ChatErrorDetails.capture(
             version = "0.3.1-alpha", versionCode = 6, sourceSha = "370834cc",
             runtimeMode = "local", conversationId = "local-chat-a", turnId = "turn-a",
             requestId = "request-a", code = "local.symbolic.failed", error = error,
             events = listOf("local_symbolic.failed", "local_model.generate.failed"),
-            localServerPhase = "ready", localServerGeneration = 1, capturedAtMillis = 1,
+            localServerPhase = "ready", localServerGeneration = 1, serverCode = serverCode,
+            capturedAtMillis = 1,
         )
 
     @Test fun capturesActualFailureWhenGlobalTelemetryIsEmpty() {
@@ -55,5 +59,28 @@ class ChatErrorDetailsTest {
         assertTrue(details.contains("cause_class=unavailable"))
         assertTrue(details.contains("turn_id=unknown"))
         assertFalse(details.contains("remote.not_connected"))
+    }
+
+    @Test fun serverWireCodeSurvivesIntoTheSnapshotForServerRejections() {
+        val details = ChatErrorDetails.capture(
+            version = "0.4.0-alpha", versionCode = 7, sourceSha = "771b40c2",
+            runtimeMode = "remote", conversationId = "local-chat-b", turnId = null,
+            requestId = "request-b", code = "protocol.server_error",
+            error = ZaraWireException(
+                "turn submit failed: runtime_error",
+                code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_SERVER_ERROR,
+                serverCode = "runtime_error",
+                retryable = false,
+            ),
+            events = listOf("chat.turn.failed"), capturedAtMillis = 1,
+            serverCode = "runtime_error",
+        )
+        assertTrue(details.contains("code=protocol.server_error"))
+        assertTrue(details.contains("server_code=runtime_error"))
+        assertFalse(details.contains("cause_message="))
+    }
+    @Test fun serverCodeIsExplicitlyUnknownWhenTheFailureHasNoWireCode() {
+        val details = capture(serverCode = null)
+        assertTrue(details.contains("server_code=unknown"))
     }
 }

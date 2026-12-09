@@ -116,6 +116,26 @@ class RemoteRecoveryInteropTest {
             "final recovery turn",
         ).get(20, TimeUnit.SECONDS)
         assertEquals("stock server response", finalTurn.text)
+
+        arm(controlFifo, "LATE_CATALOG")
+        runCatching {
+            actor.pluginCatalog(generation4, fourthSession.sessionId).get(20, TimeUnit.SECONDS)
+        }
+        val catalogFailure = awaitFailureAfter(failures, closeFailure)
+        assertEquals(ZaraFailureCodes.TRANSPORT_TIMEOUT, catalogFailure.code)
+        assertTrue(
+            ai.zara.app.telemetry.ZaraFailures.isSessionDesyncing(catalogFailure.code, catalogFailure.retryable),
+        )
+
+        val generation5 = 5L
+        val fifthSession = actor.connect(ServerProfile.create(endpoint), generation5).get(20, TimeUnit.SECONDS)
+        val afterCatalogTurn = actor.submitText(
+            generation5,
+            fifthSession.sessionId,
+            null,
+            "after stale catalog recovery",
+        ).get(20, TimeUnit.SECONDS)
+        assertEquals("stock server response", afterCatalogTurn.text)
         actor.close()
     }
 

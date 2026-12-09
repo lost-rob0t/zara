@@ -8,6 +8,9 @@ socket and can inject one armed failure mode into the next interaction:
   ARM OUT_OF_ORDER      assistant.delta arrives before turn.accepted
   ARM CLOSE             abrupt transport close mid-stream, socket rebinds
   ARM STALE             first post-reconnect frame carries the old session_id
+  ARM LATE_CATALOG      withhold the plugin.catalog.completed reply so the
+                        client request times out and the shared dealer queue
+                        is left with an unreplied request
 
 Control: stdin (one command per line) plus the FIFO whose path is published
 in the fixture file as ``control_fifo`` (ARM <MODE>, STOP).
@@ -53,7 +56,7 @@ def _write_fixture(path: Path, values: dict[str, str]) -> None:
         os.fsync(output.fileno())
 
 
-VALID_MODES = {"MALFORMED", "VERSION_MISMATCH", "OUT_OF_ORDER", "CLOSE", "STALE"}
+VALID_MODES = {"MALFORMED", "VERSION_MISMATCH", "OUT_OF_ORDER", "CLOSE", "STALE", "LATE_CATALOG"}
 
 
 class _SessionState:
@@ -250,8 +253,25 @@ class RecoveryFixture:
                     stream=message.stream_id,
                 ),
             )
+        elif message.type == "plugin.catalog":
+            self.handle_plugin_catalog(identity, state, message)
         else:
             _trace("handler", "ignored", type=message.type)
+
+    def handle_plugin_catalog(self, identity: bytes, state: _SessionState, message: ProtocolMessage) -> None:
+        mode = self.take_armed()
+        if mode == "LATE_CATALOG":
+            _trace("inject", "catalog_withheld", reply_to=message.id)
+            return
+        self._send(
+            identity,
+            self._message(
+                "plugin.catalog.completed",
+                session=state.session_id,
+                reply_to=message.id,
+                body={"entries": [], "truncated": False},
+            ),
+        )
 
     def handle_hello(self, identity: bytes, state: _SessionState, message: ProtocolMessage) -> None:
         mode = self.take_armed() if self._armed_applies_to_hello() else None

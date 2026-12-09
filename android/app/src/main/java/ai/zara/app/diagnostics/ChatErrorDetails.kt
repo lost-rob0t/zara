@@ -56,6 +56,7 @@ object ChatErrorDetails {
         events: List<String> = emptyList(),
         localServerPhase: String? = null,
         localServerGeneration: Long? = null,
+        serverCode: String? = null,
         capturedAtMillis: Long = System.currentTimeMillis(),
     ): String {
         val text = buildString {
@@ -70,6 +71,7 @@ object ChatErrorDetails {
             field("request_id", requestId)
             field("turn_id", turnId)
             field("code", code)
+            field("server_code", serverCode)
             field("local_server_phase", localServerPhase)
             field("local_server_generation", localServerGeneration)
             fun cause(prefix: String, failure: Throwable?) {

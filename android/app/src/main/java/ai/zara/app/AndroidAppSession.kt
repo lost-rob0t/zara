@@ -596,6 +596,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
             code = failureCode, error = error, secondaryError = secondaryError, events = events,
             localServerPhase = if (local) server.phase.name.lowercase() else null,
             localServerGeneration = if (local) server.generation else null,
+            serverCode = classified?.serverCode,
         )
     }
 

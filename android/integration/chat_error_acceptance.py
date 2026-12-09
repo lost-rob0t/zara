@@ -26,6 +26,8 @@ def saved_error_details(data: bytes) -> str:
         raise AssertionError('Private exception text entered saved error details')
     if 'code=local.turn.failed\n' not in result or 'cause_class=' not in result:
         raise AssertionError('Saved snapshot did not capture the actual local failure')
+    if 'server_code=' not in result:
+        raise AssertionError('Saved snapshot did not capture the wire server code field')
     return result
 
 
