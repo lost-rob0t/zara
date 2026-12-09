@@ -284,6 +284,9 @@ instantiating the config manager.
   with =ZARA_CAPTURE_STALL_TIMEOUT=) so the listener never wedges without a
   log (#881).
 - Playback mirrors capture: daemon audio.output streams render through a
+  persistent client-side pulse stream; the pipeline contracts (bounded queues,
+  pipelined phrase synthesis, underrun accounting, latency gate) are documented
+  in =wiki/voice-output-pipeline.org=. Playback is a
   Pulse/PipeWire-rated =pacat= sink with a bounded open; a failed open logs
   once and the turn degrades silently instead of blocking the event pump.
   =ZARA_PULSE_SINK= pins the sink and =ZARA_PREFER_SHARED_OUTPUT=0= restores

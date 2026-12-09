@@ -591,11 +591,14 @@ class ZaraServer:
 
         sample_rate = self._audio_output_sample_rate()
         try:
+            tts_section = self._tts_section()
             self._tts_bridge = TtsOutputBridge(
                 subscription=supervisor.subscribe(principal, maxsize=256),
                 publish=lambda event: supervisor.publish(principal, event),
                 engine_factory=self._build_tts_engine,
                 sample_rate=sample_rate,
+                phrase_backlog=int(tts_section.get("phrase_backlog", 32)),
+                pipeline_depth=int(tts_section.get("pipeline_depth", 2)),
             )
         except AttributeError:
             self._tts_bridge = None
@@ -630,15 +633,21 @@ class ZaraServer:
         except Exception:
             return 24000
 
-    def _build_tts_engine(self):
-        from zara.tts.engine import TTSEngine
-
+    def _tts_section(self) -> dict:
         config = self._config
         if config is None:
             from zara.config import get_config
 
             config = get_config()
-        tts_section = config.get_section("tts") or {}
+        try:
+            return config.get_section("tts") or {}
+        except Exception:
+            return {}
+
+    def _build_tts_engine(self):
+        from zara.tts.engine import TTSEngine
+
+        tts_section = self._tts_section()
         provider = str(tts_section.get("provider", "llamacpp"))
         return TTSEngine(provider=provider, config={"tts": tts_section})
 
