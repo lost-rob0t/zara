@@ -253,7 +253,7 @@ def test_plan_job_carries_the_whitespace_gate() -> None:
     plan = _job(CI.read_text(encoding="utf-8"), "plan")
     fast = _job(CI.read_text(encoding="utf-8"), "fast-gates")
     assert "git diff --check" in plan
-    assert "git diff --check" not in fast
+    assert "git diff --check" in fast
 
 
 def test_gate_jobs_are_planned_and_heavy_tier_is_merge_only() -> None:
