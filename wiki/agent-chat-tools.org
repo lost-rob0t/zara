@@ -41,7 +41,11 @@ threads and must make subagent chats *visible*:
 - the parent thread renders a compact sub-chat thread view from
   hub-published chat metadata (id, name, responsibility, status, turns);
 - spawned chats share Zara's existing tool-approval policy — no second
-  approval channel.
+  approval channel. The boundary decision is made up front: the
+  state-changing tools (=chat_spawn=, =chat_send=, =chat_act=) carry
+  =zara_requires_approval= metadata now, before hub wiring lands, so the
+  existing ToolRegistry approval machinery already governs them; the
+  read-only views (=chat_read=, =chat_status=, =chat_list=) stay unguarded.
 
 * Web and search domains
 
@@ -50,7 +54,33 @@ URL *or a batch of URLs* per call (up to 8, deduped, failures stay inline so
 one bad URL never fails the batch — batch known URLs together to save tool
 round trips), bounded plain text output, and fail-closed SSRF guards
 (http/https only, no embedded credentials, every resolved host address must
-be public). =web_search= is scaffolded behind a backend seam
+be public).
+
+The guard surface, in detail:
+
+- *Redirects are never followed.* A redirect is a hop the guard has not
+  validated, so =web_fetch= reports it inline
+  (=redirected to <target>; blocked by SSRF guard=) and fetching the target
+  is an explicit new =web_fetch= call that goes through the full guard
+  again. A public URL that 302s to =http://127.0.0.1:<port>= or a
+  link-local metadata address is refused, not fetched.
+- *The fetch is pinned to the validated address.* The guard resolves the
+  host once; the default fetcher connects to that literal address —
+  hostname in the Host header, TLS SNI and certificate verification stay on
+  the hostname for https — and performs no DNS resolution of its own, so a
+  short-TTL rebinding record that passes the public-IP check cannot swap
+  the target at connect time (the check-then-fetch TOCTOU is closed, not
+  accepted as residual risk). Proxies are not honored: the connection is
+  direct to the validated address.
+- *Bounded output*: per-URL =max_chars= (200–20000) and a 2 MB response
+  byte cap; a batch whose combined text exceeds 20000 characters is cut
+  with an explicit truncation marker instead of silently dropping trailing
+  URL blocks.
+- *Config is fail-safe*: a malformed =[web]= section (bad
+  =timeout_seconds= type, non-positive timeout) logs a warning and
+  registers no web tools instead of crashing agent startup.
+
+=web_search= is scaffolded behind a backend seam
 (=async search(query, k) -> list of {title, url, snippet}=); production
 backend wiring follows with the chat hub.
 
