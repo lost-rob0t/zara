@@ -12,7 +12,9 @@ nickname_contract('device nicknames live in PersistentSecurityState client recor
 
 cancellation_contract('PairingBroker.wait_for_claim/1 takes an optional stop event and raises PairingCancelled promptly; the desktop dialog cancels without waiting out the expiry window').
 
-qr_rendering('desktop QR uses the nix-managed python qrcode package (qr_pixmap in zara/desktop/windows/pairing_host.py); on ImportError it degrades to URI copy, never crashes').
+qr_rendering('desktop QR uses the nix-managed python qrcode package (qr_pixmap in zara/desktop/windows/pairing_host.py); on ImportError it degrades to URI copy, never crashes; the CLI shares the same package since 2026-12-07 (qrencode subprocess removed)').
+
+oob_self_pairing('unpaired same-host clients auto-pair: daemon_client.curve_client_config calls zara.pairing.ensure_local_pairing which self-enrolls through the live owner-local admin socket (security-dir first, runtime-lease gateway fallback); remote endpoints keep the manual ceremony').
 
 mesh_wording('pairing UI and nicknames are device-generic (Phone/Desktop/Device fallback from device_id kind prefix); never hardcode Android').
 

@@ -5,6 +5,7 @@ Uses LangChain tools directly. The old custom registry is deprecated.
 """
 
 import logging
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Dict, List, Optional, Any, TYPE_CHECKING
@@ -268,6 +269,47 @@ class ToolRegistry:
                         error,
                     )
 
+        skill_registry = None
+        skills_config = self.config.get_section("skills") if self.config else {}
+        skills_enabled = skills_config.get("enabled", True)
+        if not isinstance(skills_enabled, bool):
+            raise ValueError("skills.enabled must be boolean")
+        prolog_skills_enabled = skills_config.get("prolog_enabled", True)
+        if not isinstance(prolog_skills_enabled, bool):
+            raise ValueError("skills.prolog_enabled must be boolean")
+        if self.prolog_engine is not None and skills_enabled and prolog_skills_enabled:
+            search_paths = skills_config.get("prolog_search_paths", [])
+            if not isinstance(search_paths, list) or any(
+                not isinstance(path, str) or not path.strip()
+                for path in search_paths
+            ):
+                raise ValueError(
+                    "skills.prolog_search_paths must be a list of non-empty strings"
+                )
+            from ...prolog_skills import PrologSkillRegistry, resolve_skill_roots
+
+            try:
+                roots = resolve_skill_roots(repo_root, search_paths)
+                bundled_candidates = [
+                    repo_root / "skills" / "runtime",
+                    Path(sys.prefix) / "share/zarathushtra/skills/runtime",
+                ]
+                for bundled in bundled_candidates:
+                    if not bundled.is_dir():
+                        continue
+                    resolved = bundled.resolve()
+                    if resolved not in roots:
+                        roots.append(resolved)
+                skill_registry = PrologSkillRegistry(
+                    self.prolog_engine,
+                    roots,
+                    repo_root=repo_root,
+                )
+                skill_registry.discover()
+            except Exception as error:
+                logger.warning("Skill tools disabled: %r", error)
+                skill_registry = None
+
         todos_enabled = todo_config.get("enabled", True)
         if not isinstance(todos_enabled, bool):
             raise ValueError("todo.enabled must be true or false")
@@ -315,6 +357,7 @@ class ToolRegistry:
             file_access_policy=self._file_access_policy,
             expert_config=expert_config,
             code_session_manager=code_session_manager,
+            skill_registry=skill_registry,
         )
         if file_skill_names is not None:
             all_tools = [

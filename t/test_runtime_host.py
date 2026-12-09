@@ -340,3 +340,66 @@ def test_runtime_package_remains_qt_free():
 
     assert "PySide6" not in source
     assert "PyQt" not in source
+
+
+def test_task_store_initialization_keeps_runtime_loop_dispatchable(monkeypatch):
+    """The runtime loop must stay dispatchable while the task store initializes.
+
+    The packaged-server CI hang (rc=-9 after a 300s kill): TaskStore's
+    synchronous sqlite schema init ran inline in the host loop, so a
+    ShutdownRuntime dispatched during it queued behind the block and the loop
+    thread hung past the server's shutdown deadline. The store construction
+    runs off-loop (asyncio.to_thread), keeping the loop dispatchable at all
+    times so shutdown is processed immediately.
+    """
+    from types import SimpleNamespace
+
+    tasks_config = {
+        "enabled": True,
+        "step_log_chars": 200,
+        "max_concurrent": 1,
+        "max_task_steps": 5,
+        "wall_clock_minutes": 1,
+    }
+    config = SimpleNamespace(
+        get_tasks_config=lambda: dict(tasks_config),
+        get_api_service_config=lambda: {"enabled": False},
+    )
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    class BlockingStore:
+        def __init__(self, *args, **kwargs):
+            entered.set()
+            release.wait(30)
+
+    monkeypatch.setattr("zara.tasks.store.TaskStore", BlockingStore)
+
+    published: list[str] = []
+
+    def recording_publisher(event) -> None:
+        published.append(f"{getattr(event, 'kind', event)}: {getattr(event, 'reason', '')}")
+
+    backend = ImmediateBackend()
+    host = RuntimeHost(lambda: backend, publisher=recording_publisher, config=config)
+    try:
+        host.start()
+        assert entered.wait(60), (
+            "task store initialization never started; host events: "
+            + " | ".join(published[-6:])
+        )
+
+        probe_done = threading.Event()
+
+        async def probe() -> None:
+            probe_done.set()
+
+        probe_future = asyncio.run_coroutine_threadsafe(probe(), host._loop)
+        probe_future.result(timeout=5)
+        assert probe_done.is_set(), "the runtime loop was blocked by task store initialization"
+    finally:
+        release.set()
+        host.shutdown("test cleanup").result(timeout=15)
+        host.join(timeout=10)
+    assert not host.is_alive

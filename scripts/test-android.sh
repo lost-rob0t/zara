@@ -16,6 +16,58 @@ bash "$repo_root/scripts/test-android-semantic-parity.sh"
 export ZARA_TREALLA_LIBRARY_ROOT="$PWD/app/build/trealla"
 bash ./build-trealla.sh
 
+# The adversary key is an ephemeral CI fixture, never a product signing secret.
+# Its only purpose is to prove Android's signature-level LOCAL_AI boundary rejects
+# a differently signed package while the normal app + llm-serve lineage matches.
+adversary_key_dir="$(mktemp -d)"
+adversary_keystore="$adversary_key_dir/adversary.keystore"
+cleanup_adversary_key() {
+  rm -rf "$adversary_key_dir"
+}
+trap cleanup_adversary_key EXIT
+keytool -genkeypair -noprompt \
+  -keystore "$adversary_keystore" \
+  -storepass android \
+  -keypass android \
+  -alias adversary \
+  -dname "CN=Zara Local AI Adversary,O=Zara Test,C=US" \
+  -keyalg RSA \
+  -keysize 2048 \
+  -validity 1 >/dev/null 2>&1
+chmod 600 "$adversary_keystore"
+export ZARA_ANDROID_ADVERSARY_KEYSTORE="$adversary_keystore"
+
+gradle_log="$(mktemp)"
+# Phase A assembles every APK before a single fixture exists. Compile,
+# dex and R8 are the shared runner's heaviest work, and runs 444 and
+# 454 proved the daemon gets OOM-killed whenever that work shares the
+# container with the two resident Zara server stacks. The fixtures are
+# only needed to execute the unit tests, and by then every compile task
+# is up-to-date from this phase's build cache.
+if ! gradle --no-daemon \
+  :app:assembleDebug \
+  :code-editor:assembleDebug \
+  :termux-bridge:assembleDebug \
+  :llm-serve:assembleDebug \
+  :llm-serve:assembleAdversary \
+  :org-app:assembleDebug \
+  :org-editor:assembleDebug \
+  :org-todo:assembleDebug \
+  :org-reminder:assembleDebug \
+  :org-timer:assembleDebug \
+  :org-roam:assembleDebug \
+  :org-graph:assembleDebug \
+  :org-home:assembleDebug \
+  :wear-app:assembleDebug \
+  :wear-voice:assembleDebug 2>&1 | tee "$gradle_log"; then
+  diagnostics_dir="app/build/reports/semantic-parity"
+  mkdir -p "$diagnostics_dir"
+  tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
+  echo "android/wear/code/termux/llm-serve/org-fleet APK assembly gate failed" >&2
+  exit 1
+fi
+rm -f "$gradle_log"
+
 interop_dir="$(mktemp -d)"
 interop_fixture="$interop_dir/fixture.env"
 interop_control="$interop_dir/control.fifo"
@@ -32,7 +84,7 @@ cleanup_interop() {
   exec 9<&- || true
   rm -rf "$interop_dir"
 }
-trap cleanup_interop EXIT
+trap 'cleanup_adversary_key; cleanup_interop' EXIT
 
 nix develop "$repo_root" -c env \
   PYTHONPATH="$repo_root${PYTHONPATH:+:$PYTHONPATH}" \
@@ -70,7 +122,7 @@ cleanup_recovery() {
   fi
   rm -rf "$recovery_dir"
 }
-trap 'cleanup_interop; cleanup_recovery' EXIT
+trap 'cleanup_adversary_key; cleanup_interop; cleanup_recovery' EXIT
 
 nix develop "$repo_root" -c env \
   PYTHONPATH="$repo_root${PYTHONPATH:+:$PYTHONPATH}" \
@@ -97,28 +149,12 @@ fi
 chmod 600 "$recovery_fixture"
 export ZARA_RECOVERY_FIXTURE="$recovery_fixture"
 
-# The adversary key is an ephemeral CI fixture, never a product signing secret.
-# Its only purpose is to prove Android's signature-level LOCAL_AI boundary rejects
-# a differently signed package while the normal app + llm-serve lineage matches.
-adversary_key_dir="$(mktemp -d)"
-adversary_keystore="$adversary_key_dir/adversary.keystore"
-cleanup_adversary_key() {
-  rm -rf "$adversary_key_dir"
-}
-trap 'cleanup_interop; cleanup_recovery; cleanup_adversary_key' EXIT
-keytool -genkeypair -noprompt \
-  -keystore "$adversary_keystore" \
-  -storepass android \
-  -keypass android \
-  -alias adversary \
-  -dname "CN=Zara Local AI Adversary,O=Zara Test,C=US" \
-  -keyalg RSA \
-  -keysize 2048 \
-  -validity 1 >/dev/null 2>&1
-chmod 600 "$adversary_keystore"
-export ZARA_ANDROID_ADVERSARY_KEYSTORE="$adversary_keystore"
-
 gradle_log="$(mktemp)"
+# Phase B executes every module's unit tests with both fixtures up: the
+# org-sync/llm-serve tests exercise the stock server and recovery
+# transport through ZARA_STOCK_FIXTURE/ZARA_RECOVERY_FIXTURE. Every
+# compile task is up-to-date from phase A, so no compile work shares
+# the container with the two resident server stacks.
 if ! gradle --no-daemon \
   :app:testDebugUnitTest \
   :shared-ui:testDebugUnitTest \
@@ -139,22 +175,7 @@ if ! gradle --no-daemon \
   :org-graph:testDebugUnitTest \
   :org-home:testDebugUnitTest \
   :wear-app:testDebugUnitTest \
-  :wear-voice:testDebugUnitTest \
-  :app:assembleDebug \
-  :code-editor:assembleDebug \
-  :termux-bridge:assembleDebug \
-  :llm-serve:assembleDebug \
-  :llm-serve:assembleAdversary \
-  :org-app:assembleDebug \
-  :org-editor:assembleDebug \
-  :org-todo:assembleDebug \
-  :org-reminder:assembleDebug \
-  :org-timer:assembleDebug \
-  :org-roam:assembleDebug \
-  :org-graph:assembleDebug \
-  :org-home:assembleDebug \
-  :wear-app:assembleDebug \
-  :wear-voice:assembleDebug 2>&1 | tee "$gradle_log"; then
+  :wear-voice:testDebugUnitTest 2>&1 | tee "$gradle_log"; then
   diagnostics_dir="app/build/reports/semantic-parity"
   mkdir -p "$diagnostics_dir"
   tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
