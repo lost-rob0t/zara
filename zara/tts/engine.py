@@ -380,7 +380,8 @@ class TTSEngine:
                 error=str(error),
             )
         finally:
-            self._qwen3_stream_refs -= 1
+            if self._qwen3_stream_refs > 0:
+                self._qwen3_stream_refs -= 1
             if not completed:
                 self._qwen3_stream_dirty = True
             if self._qwen3_stream_refs == 0 and self._qwen3_stream_dirty:

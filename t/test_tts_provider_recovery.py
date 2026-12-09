@@ -355,3 +355,51 @@ async def test_concurrent_phrase_stream_error_does_not_close_sibling_session(
     assert client.closed
     assert engine._qwen3_stream_client is None
     assert len(constructions) == 1
+
+
+@pytest.mark.asyncio
+async def test_engine_close_mid_stream_keeps_error_teardown_working(monkeypatch):
+    constructions = []
+    hold = asyncio.Event()
+
+    class _FakeStreamClient:
+        def __init__(self, *args, **kwargs):
+            constructions.append(self)
+            self.closed = False
+
+        async def stream_speech(self, text, voice):
+            if text.startswith("bad"):
+                raise RuntimeError("provider failure")
+            yield b"\x01\x00"
+            await hold.wait()
+            yield b"\x02\x00"
+
+        async def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(
+        "zara.tts.engine.Qwen3TTSClient", _FakeStreamClient
+    )
+    engine = TTSEngine("qwen3", {"tts": {}})
+
+    held = engine.synthesize_stream("held phrase.")
+    first = await asyncio.wait_for(held.__anext__(), timeout=2.0)
+    assert first.audio == b"\x01\x00"
+
+    await engine.close()
+
+    hold.set()
+    second = await asyncio.wait_for(held.__anext__(), timeout=2.0)
+    assert second.audio == b"\x02\x00"
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(held.__anext__(), timeout=2.0)
+
+    failing = engine.synthesize_stream("bad phrase.")
+    error_chunk = await asyncio.wait_for(failing.__anext__(), timeout=2.0)
+    assert error_chunk.error
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(failing.__anext__(), timeout=2.0)
+
+    assert len(constructions) == 2
+    assert constructions[1].closed
+    assert engine._qwen3_stream_client is None
