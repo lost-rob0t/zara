@@ -714,3 +714,39 @@ done(android_failure_ceilings, 697a7a5a,
 done(android_isolation_full_gate, 697a7a5a,
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
+
+% ---- Milestone: remote chat protocol.unexpected_message fix (2026-12-09) ----
+% Provenance: two ZARA-CHAT-ERROR/1 captures at source_sha 771b40c2
+% (protocol.unexpected_message :292 poisoned dealer queue; and
+% protocol.server_error :284 with the wire server_code missing from
+% snapshots). KB facts in kb/android_remote_transport.pl.
+milestone(chat_unexpected_message_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Plugin catalog timeouts report a desyncing typed failure so an abandoned reply cannot poison the next turn, and ZARA-CHAT-ERROR/1 captures carry the wire server_code").
+
+task(actor_catalog_failure_report, 1,
+    'ZaraTextClientActor.pluginCatalog wraps its wire work in reportConnectionFailureIfCurrent (ZaraOperation.CATALOG); unit + interop recovery matrix prove the typed timeout and clean reconnect',
+    'cd android && nix develop . -c env ZARA_RECOVERY_FIXTURE=<fixture.env> gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorFailureReportTest --tests ai.zara.app.runtime.RemoteRecoveryInteropTest').
+task(snapshot_server_code, 1,
+    'ChatErrorDetails.capture emits server_code= from the classified ZaraWireException and captureChatError passes classified?.serverCode; unit + source wiring contract prove it',
+    'cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.diagnostics.ChatErrorDetailsTest --tests ai.zara.app.diagnostics.ChatErrorWiringTest').
+task(full_gate_chat_fix, 1,
+    'Full repository gate green at the merged fix head',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Focused android unit + interop gates (including the new ARM LATE_CATALOG
+% scenario) and the diagnostics/server_code gates: green at 516b9d6b and
+% re-verified at the closure head. Full repository gate: first run at
+% 516b9d6b caught the acceptance fixture missing server_code (fixed in
+% 58b4b7fa); a mid-suite Qt segfault (copilot.py eventFilter, known local
+% load flake per android_latest_compile_isolation_2026_12) was rerun; the
+% final run at 58b4b7fa passed all 13 phases.
+done(actor_catalog_failure_report, 58b4b7fa,
+    'nix develop <worktree>/android -c bash -c "cd android && ZARA_RECOVERY_FIXTURE=<fixture.env> gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorFailureReportTest --tests ai.zara.app.runtime.RemoteRecoveryInteropTest"').
+done(snapshot_server_code, 58b4b7fa,
+    'nix develop <worktree>/android -c bash -c "cd android && gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.diagnostics.ChatErrorDetailsTest --tests ai.zara.app.diagnostics.ChatErrorWiringTest --tests ai.zara.app.conversations.ConversationErrorDetailsTest"').
+done(full_gate_chat_fix, 58b4b7fa,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(chat_unexpected_message_2026_12).
