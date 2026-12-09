@@ -1,9 +1,58 @@
 import asyncio
+import http.server
+import socket
+import threading
+from contextlib import contextmanager
 
 import pytest
 
+from zara.agent.tools import web_tools
 from zara.agent.tools.builtin_tools import get_builtin_tools
-from zara.agent.tools.web_tools import MAX_BATCH_URLS, build_web_tools
+from zara.agent.tools.web_tools import MAX_BATCH_URLS, MAX_RESPONSE_BYTES, build_web_tools
+
+REDIRECT_SOURCE = "https://public.example/start"
+REDIRECT_TARGET = "http://127.0.0.1:8080/admin"
+
+
+class _FakeResponse:
+    def __init__(self, status_code, headers, body=b""):
+        self.status_code = status_code
+        self.headers = headers
+        self._body = body
+
+    def iter_content(self, chunk_size):
+        yield self._body
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc_info):
+        self.close()
+        return False
+
+
+class _FollowingRequests:
+    """Emulates requests.get with the library's documented default: redirects are followed.
+
+    Following happens inside the library, so with the default the private hop
+    is fetched and its response returned without any further requests.get call;
+    ``allow_redirects=False`` suppresses the hop.
+    """
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    def __call__(self, url, headers=None, timeout=None, stream=False, allow_redirects=True):
+        self.calls.append(url)
+        if url == REDIRECT_SOURCE and allow_redirects:
+            self.calls.append(REDIRECT_TARGET)
+            return _FakeResponse(200, {"Content-Type": "text/plain"}, b"secret admin page")
+        if url == REDIRECT_SOURCE:
+            return _FakeResponse(302, {"Location": REDIRECT_TARGET})
+        return _FakeResponse(200, {"Content-Type": "text/plain"}, b"secret admin page")
 
 
 def fake_fetcher(url):
@@ -210,3 +259,29 @@ def test_web_fetch_batch_rejects_empty_list():
 def test_web_fetch_tool_instructions_recommend_batching(tools):
     description = by_name(tools, "web_fetch").description.lower()
     assert "batch" in description
+
+
+def test_web_fetch_refuses_redirect_to_private_target(monkeypatch):
+    fake = _FollowingRequests()
+    monkeypatch.setattr("requests.get", fake)
+    tools = build_web_tools({"enabled": True}, resolver=public_resolver)
+    result = asyncio.run(
+        by_name(tools, "web_fetch").ainvoke({"url": REDIRECT_SOURCE})
+    )
+    assert all("127.0.0.1" not in call for call in fake.calls)
+    assert "redirect" in result.lower()
+    assert "127.0.0.1:8080" in result
+
+
+def test_web_fetch_surfaces_redirect_target_inline():
+    def redirecting_fetcher(url):
+        raise web_tools.WebRedirectError(url, REDIRECT_TARGET)
+
+    tools = build_web_tools(
+        {"enabled": True}, fetcher=redirecting_fetcher, resolver=public_resolver
+    )
+    result = asyncio.run(
+        by_name(tools, "web_fetch").ainvoke({"url": REDIRECT_SOURCE})
+    )
+    assert f"redirected to {REDIRECT_TARGET}" in result
+    assert "blocked by ssrf guard" in result.lower()

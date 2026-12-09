@@ -18,7 +18,7 @@ import ipaddress
 import socket
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple, Union
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 from langchain_core.tools import StructuredTool, tool
 from pydantic import BaseModel, Field
@@ -34,6 +34,20 @@ USER_AGENT = "Zarathushtra/1.0 (web_fetch)"
 
 Fetcher = Any
 HostResolver = Any
+
+
+class WebRedirectError(Exception):
+    """A fetch target answered with a redirect hop that was not followed.
+
+    Redirects are never followed automatically: every hop would need its own
+    SSRF validation, so the redirect is surfaced as text and fetching the
+    target is an explicit, fully re-validated web_fetch call.
+    """
+
+    def __init__(self, url: str, location: str) -> None:
+        super().__init__(f"{url} redirected to {location or '(no Location header)'}")
+        self.url = url
+        self.location = location
 
 
 class WebFetchArgs(BaseModel):
@@ -54,24 +68,28 @@ class WebFetchArgs(BaseModel):
 def _default_fetcher(url: str, timeout: float) -> Tuple[int, str, bytes]:
     import requests
 
-    response = requests.get(
+    with requests.get(
         url,
         headers={"User-Agent": USER_AGENT, "Accept": "text/*, application/json;q=0.9"},
         timeout=timeout,
         stream=True,
-    )
-    chunks: List[bytes] = []
-    remaining = MAX_RESPONSE_BYTES
-    for chunk in response.iter_content(chunk_size=65536):
-        if remaining <= 0:
-            break
-        chunks.append(chunk[:remaining])
-        remaining -= len(chunk)
-    return (
-        response.status_code,
-        response.headers.get("Content-Type", ""),
-        b"".join(chunks),
-    )
+        allow_redirects=False,
+    ) as response:
+        if 300 <= response.status_code < 400:
+            location = response.headers.get("Location") or ""
+            raise WebRedirectError(url, urljoin(url, location))
+        chunks: List[bytes] = []
+        remaining = MAX_RESPONSE_BYTES
+        for chunk in response.iter_content(chunk_size=65536):
+            if remaining <= 0:
+                break
+            chunks.append(chunk[:remaining])
+            remaining -= len(chunk)
+        return (
+            response.status_code,
+            response.headers.get("Content-Type", ""),
+            b"".join(chunks),
+        )
 
 
 def _resolve_host(host: str) -> Tuple[str, ...]:
@@ -217,6 +235,9 @@ def build_web_tools(
                 return refusal
             try:
                 status, content_type, payload = fetch(target)
+            except WebRedirectError as redirect:
+                location = redirect.location or "(no Location header)"
+                return f"[redirected to {location}; blocked by SSRF guard]"
             except Exception as error:
                 return f"Web fetch failed: {error}"
             if status >= 400:
