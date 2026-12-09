@@ -149,7 +149,7 @@ class AgentManager:
         self.approval_controller.bind_event_publisher(publisher)
 
     def replace_memory_manager(self, memory_manager) -> None:
-        from .tools.builtin_tools import (
+        from .tools.memory_tools import (
             build_forget_tool, build_memory_list_tool, build_recall_tool, build_remember_tool,
         )
         from .tool_cancellation import original_tool
