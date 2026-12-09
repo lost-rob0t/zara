@@ -386,6 +386,10 @@ class FullChatWindow(QWidget):
 
     def regenerate_from_message(self, message_id: str) -> None:
         """Resubmit the latest user turn on explicit request from a reply."""
+        # Regenerate stays a no-op while the request's receipt is outstanding:
+        # resubmitting the same text then would duplicate the in-flight turn.
+        if self.conversations.has_pending_request(self.current_conversation_id):
+            return
         state = self.conversations.get_state(self.current_conversation_id)
         last_user = state.latest_message(role=MessageRole.USER)
         if last_user is None:
