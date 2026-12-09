@@ -14,7 +14,7 @@ metadata:
 
 Use this skill when the user explicitly asks for a RAGE run in Zara.
 
-RAGE is an issue-driven research-to-merge workflow. The GitHub Issues list is the queue; the repo is not permitted to hallucinate its own target because a README looked lonely.
+RAGE is an issue-driven research-to-merge workflow. The Forgejo issue list (`git.starintel.actor/nsaspy/zara`) is the queue; the repo is not permitted to hallucinate its own target because a README looked lonely. (Migration mapping 2026-12-08: GitHub #127→Forgejo #399, #29→#400, #30→#401, #31→#402, #134→#403; pre-migration issues remain GitHub-era historical evidence, see `forgejo_issue/2` in `planning/backlog.pl`.)
 
 ## 1. Consume the issue queue
 
@@ -116,4 +116,4 @@ After opening/pushing the PR, verify GitHub Actions for the exact candidate SHA.
 
 ## 7. Continue only by consuming the next issue
 
-After a successful issue, re-read the GitHub issue queue and select the next eligible issue. Do not silently jump ahead, merge an epic wholesale, or substitute a prose TODO for the queue.
+After a successful issue, re-read the Forgejo issue queue (`git.starintel.actor/nsaspy/zara`) and select the next eligible issue. Do not silently jump ahead, merge an epic wholesale, or substitute a prose TODO for the queue.

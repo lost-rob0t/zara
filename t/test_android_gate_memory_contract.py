@@ -1,127 +1,177 @@
-"""CI gate: the android-latest build must never compile beside the interop fixtures.
+"""CI gate: the android gate must fit the runner's measured 2 GiB cgroup.
 
-The shared runner kills oversized process sets with SIGKILL ("Gradle
-build daemon disappeared unexpectedly", runs 388-400/402/406/408/410/
-413/415/435/439/444/447/454). Run 454 proved that unit-test tasks still
-compile every module with both Zara server fixtures resident, so the
-kill site survives any heap tuning: the gate must assemble every APK
-before a single fixture exists, start the fixtures, and only then run
-unit tests (compilation is up-to-date by then, so no compile work
-coexists with the two resident server stacks). CI must also keep Kotlin
-compilation inside the capped gradle daemon instead of spawning a
-second JVM, and every failure report must carry the runner's actual
-memory ceilings so the next red comes with numbers.
+The runner ceilings dumped by run 479 measured the job container at
+``memory.max: 2147483648`` (hard 2 GiB) with ``memory.peak`` right at
+the wall — the phase-A assembly alone, with NO fixtures resident,
+OOM-killed the 1536m gradle daemon (`:org-core:compileDebugKotlin`,
+runs 444/454/461/474/479 share the kill signature). The gate must
+therefore be sized to the measured budget and must never hold
+compilation, both server fixtures, and test JVMs in the container at
+the same time:
+
+- Phase A: assemble every APK with the fixtures not started, daemon at
+  1g, two workers.
+- Phase B1: run every module's unit tests fixture-free (the interop
+  tests self-skip via assumeTrue), daemon at 768m, ONE worker.
+- Phase B2/B3: run each interop class against its single live fixture
+  (stock, then recovery), daemon at 512m, ONE worker.
+
+The workflow must not re-impose a global heap on top of the per-phase
+sizing, and its failure report must keep carrying measured ceilings.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 GATE = REPO_ROOT / "scripts" / "test-android.sh"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "android-latest.yml"
 
-
-def _gradle_invocations(script: str) -> list[str]:
-    marker = "if ! gradle --no-daemon \\"
-    blocks: list[str] = []
-    remaining = script
-    while marker in remaining:
-        _head, rest = remaining.split(marker, 1)
-        blocks.append(rest.split("\nfi\n", 1)[0])
-        remaining = rest.split("\nfi\n", 1)[1]
-    return blocks
+_PHASE = re.compile(
+    r'export GRADLE_OPTS="(?P<opts>[^"]+)"\nif ! gradle --no-daemon \\\n(?P<body>.*?)\nfi\n',
+    re.S,
+)
 
 
-def test_android_gate_assembles_apks_before_any_fixture_exists() -> None:
-    script = GATE.read_text(encoding="utf-8")
-    blocks = _gradle_invocations(script)
-    assert len(blocks) == 2, f"expected two gradle phases, found {len(blocks)}"
+def _phases(script: str) -> list[dict[str, str]]:
+    return [
+        {"opts": match.group("opts"), "body": match.group("body")}
+        for match in _PHASE.finditer(script)
+    ]
 
-    assemble_phase, test_phase = blocks
-    assert ":app:assembleDebug" in assemble_phase
-    assert ":llm-serve:assembleAdversary" in assemble_phase
-    assert "testDebugUnitTest" not in assemble_phase
 
-    assert ":app:testDebugUnitTest" in test_phase
-    assert "assembleDebug" not in test_phase
+def test_android_gate_runs_four_budget_sized_gradle_phases() -> None:
+    phases = _phases(GATE.read_text(encoding="utf-8"))
+    assert len(phases) == 4, f"expected four gradle phases, found {len(phases)}"
 
-    # Both fixtures are started strictly between the two gradle phases:
-    # the assembly phase never shares the runner with a server stack.
-    before_assemble, _, after_first = script.partition("if ! gradle --no-daemon \\")
-    assembly_rest = after_first.split("\nfi\n", 1)[1]
-    between = assembly_rest.partition("if ! gradle --no-daemon \\")[0]
-    assert "stock_zara_server_fixture.py" in between
-    assert "remote_recovery_fixture.py" in between
-    assert "grep -qx 'READY'" in between
-    assert not before_assemble.count("stock_zara_server_fixture.py"), (
-        "the stock fixture must not start before the assembly phase"
+    assemble, tests, stock, recovery = phases
+
+    # Phase A: assembly only, no fixtures, 1g daemon, two workers.
+    assert ":app:assembleDebug" in assemble["body"]
+    assert ":llm-serve:assembleAdversary" in assemble["body"]
+    assert "testDebugUnitTest" not in assemble["body"]
+    assert "-Dorg.gradle.jvmargs=-Xmx1g" in assemble["opts"]
+    assert "-Dorg.gradle.workers.max=2" in assemble["opts"]
+
+    # Phase B1: every module's unit tests fixture-free, 768m daemon,
+    # one worker (a single test JVM at a time).
+    assert ":app:testDebugUnitTest" in tests["body"]
+    assert ":org-home:testDebugUnitTest" in tests["body"]
+    assert "--tests" not in tests["body"]
+    assert "-Dorg.gradle.jvmargs=-Xmx768m" in tests["opts"]
+    assert "-Dorg.gradle.workers.max=1" in tests["opts"]
+
+    # Phase B2/B3: each interop class against its own fixture, 512m
+    # daemon, one worker.
+    assert (
+        ':app:testDebugUnitTest --tests "ai.zara.app.runtime.StockZaraServerInteropTest"'
+        in stock["body"]
     )
-    assert not before_assemble.count("remote_recovery_fixture.py"), (
-        "the recovery fixture must not start before the assembly phase"
+    assert "-Dorg.gradle.jvmargs=-Xmx512m" in stock["opts"]
+    assert "-Dorg.gradle.workers.max=1" in stock["opts"]
+    assert (
+        ':app:testDebugUnitTest --tests "ai.zara.app.runtime.RemoteRecoveryInteropTest"'
+        in recovery["body"]
     )
+    assert "-Dorg.gradle.jvmargs=-Xmx512m" in recovery["opts"]
+    assert "-Dorg.gradle.workers.max=1" in recovery["opts"]
+
+    for phase in phases:
+        assert "-Dkotlin.compiler.execution.strategy=in-process" in phase["opts"]
 
 
-def test_android_gate_stops_both_fixtures_after_the_test_phase() -> None:
-    script = GATE.read_text(encoding="utf-8")
-    after_second = script.split("if ! gradle --no-daemon \\")[-1]
-    teardown_start = after_second.split("\nfi\n", 1)[1]
-
-    assert "printf 'STOP\\n' >&9" in teardown_start
-    assert 'wait "$interop_pid"' in teardown_start
-    assert "unset ZARA_STOCK_FIXTURE" in teardown_start
-    assert 'kill "$recovery_pid"' in teardown_start
-    assert 'wait "$recovery_pid"' in teardown_start
-    assert "unset ZARA_RECOVERY_FIXTURE" in teardown_start
-
-
-def test_android_gate_emits_stock_server_log_before_failing_the_fixture_phase() -> None:
-    # The fixtures-dependent phase (unit tests) keeps the full diagnostics:
-    # the stock server log is printed and preserved before the gate fails.
+def test_android_gate_scopes_fixture_lifetime_around_the_interop_phases() -> None:
     script = GATE.read_text(encoding="utf-8")
     marker = "if ! gradle --no-daemon \\"
-    blocks = []
-    remaining = script
-    while marker in remaining:
-        _head, rest = remaining.split(marker, 1)
-        block, remaining = rest.split("\nfi\n", 1)
-        blocks.append(block)
-    fixture_phase = next(b for b in blocks if ":app:testDebugUnitTest" in b)
+    positions = []
+    search_from = 0
+    while True:
+        found = script.find(marker, search_from)
+        if found == -1:
+            break
+        positions.append(found)
+        search_from = found + len(marker)
+    assemble_at, tests_at, stock_at, recovery_at = positions
 
-    assert 'cat "$interop_log" >&2' in fixture_phase
+    stock_start = script.index("stock_zara_server_fixture.py")
+    recovery_start = script.index("remote_recovery_fixture.py")
+    # The explicit teardown after phase B2 (not cleanup_interop's own
+    # STOP, which sits inside the fixture block definition).
+    stock_teardown = script.index("printf 'STOP\\n' >&9", script.index("export ZARA_STOCK_FIXTURE"))
+
+    # No fixture exists before or during phases A and B1.
+    assert stock_start > tests_at
+    assert recovery_start > tests_at
+    # The stock fixture is up for phase B2 only, and stopped before the
+    # recovery fixture starts for phase B3.
+    assert stock_start < stock_at
+    assert stock_teardown > stock_at
+    assert stock_teardown < recovery_start
+    assert recovery_start < recovery_at
+
+
+def test_android_gate_stops_both_fixtures_before_the_apk_checks() -> None:
+    script = GATE.read_text(encoding="utf-8")
+    interop_task = ':app:testDebugUnitTest --tests "ai.zara.app.runtime.RemoteRecoveryInteropTest"'
+    tail = script[script.index(interop_task):]
+    # The stock fixture was already stopped between B2 and B3 (pinned
+    # by the lifetime test); phase B3's teardown stops recovery.
+    assert 'kill "$recovery_pid"' in tail
+    assert 'wait "$recovery_pid"' in tail
+    assert "unset ZARA_RECOVERY_FIXTURE" in tail
+    assert "check-android-apk-installable.sh" in tail
+
+
+def test_android_gate_emits_the_live_fixture_log_before_failing_an_interop_phase() -> None:
+    phases = _phases(GATE.read_text(encoding="utf-8"))
+    stock_phase = phases[2]
+    recovery_phase = phases[3]
+
+    assert 'cat "$interop_log" >&2' in stock_phase["body"]
     assert (
         'echo "stock ZaraServer Android/Wear/Code/Termux/Org interop gate failed" >&2'
-        in fixture_phase
+        in stock_phase["body"]
     )
-    assert 'cp "$interop_log" "$diagnostics_dir/stock-zara-server.log"' in fixture_phase
-    assert 'cp "$recovery_log" "$diagnostics_dir/remote-recovery-fixture.log"' in fixture_phase
-    assert "exit 1" in fixture_phase
+    assert 'cp "$interop_log" "$diagnostics_dir/stock-zara-server.log"' in stock_phase["body"]
+    assert "exit 1" in stock_phase["body"]
+
+    assert 'cat "$recovery_log" >&2' in recovery_phase["body"]
+    assert 'echo "remote recovery interop gate failed" >&2' in recovery_phase["body"]
+    assert (
+        'cp "$recovery_log" "$diagnostics_dir/remote-recovery-fixture.log"'
+        in recovery_phase["body"]
+    )
+    assert "exit 1" in recovery_phase["body"]
 
 
-def test_android_latest_build_never_spawns_a_second_kotlin_jvm() -> None:
+def test_android_workflow_carries_no_global_gradle_heap_and_keeps_ceilings() -> None:
+    # Gradle sizing is owned per-phase by the gate script against the
+    # measured 2 GiB cgroup; the workflow must not re-impose a global
+    # heap on it.
     workflow = WORKFLOW.read_text(encoding="utf-8")
     build_job = workflow.split("\n  build-android-latest:", 1)[1].split(
         "\n  publish-android-latest:", 1
     )[0]
+    assert "GRADLE_OPTS" not in build_job
 
-    # The proven heap/worker caps stay in force ...
-    assert "-Xmx1536m" in build_job
-    assert "org.gradle.workers.max=2" in build_job
-    # ... and the Kotlin compile daemon (a second ~1536m JVM) must not
-    # exist in CI.
-    assert "-Dkotlin.compiler.execution.strategy=in-process" in build_job
-
-
-def test_android_latest_failure_report_carries_runner_memory_ceilings() -> None:
-    # Run 454 died with the same signature after heap tuning; the only
-    # way to size the next mitigation is measured ceilings in the
-    # failure report (same evidence channel PR #413 gave ci.yml).
-    workflow = WORKFLOW.read_text(encoding="utf-8")
-    report = workflow.split("name: Report failure summary", 1)[1].split(
-        "- name:", 1
-    )[0]
-
+    report = workflow.split("name: Report failure summary", 1)[1].split("- name:", 1)[0]
     assert "Runner ceilings:" in report
-    assert "free -m" in report
     assert "memory.max" in report
     assert "pids.max" in report
+
+
+def test_android_gate_exports_each_phase_gradle_opts_into_the_environment() -> None:
+    # Run 511 shipped the per-phase sizing as plain shell assignments,
+    # which gradle never sees: the daemon fell back to gradle.properties'
+    # -Xmx2g, peaked the 2 GiB cgroup, and was killed. Each phase's
+    # GRADLE_OPTS must be exported so the env var actually reaches the
+    # gradle client (the mechanism run 444 proved via the workflow env).
+    script = GATE.read_text(encoding="utf-8")
+    phases = _phases(script)
+    assert len(phases) == 4
+    # Every assignment is exported (the _PHASE regex only matches
+    # exported ones; this also forbids any bare re-assignment).
+    assert script.count('GRADLE_OPTS="') == len(phases)
+    assert 'export GRADLE_OPTS="' in script

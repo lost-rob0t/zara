@@ -7,6 +7,7 @@ queued messages to the agent in order once the conversation goes idle.
 
 from __future__ import annotations
 
+import inspect
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -16,7 +17,6 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from zara.database import DatabaseManager
-from zara.desktop.chat_widgets import SteeringQueueBar
 from zara.desktop.conversation import ConversationService, ConversationStore
 from zara.desktop.theme import desktop_stylesheet
 from zara.desktop.windows import CopilotWindow
@@ -217,6 +217,42 @@ def test_copilot_flushes_queue_after_cancelled_turn(tmp_path) -> None:
         dispose(window)
 
 
+def test_copilot_submits_directly_when_only_the_receipt_is_stale(tmp_path) -> None:
+    """A stale submit receipt must not queue a message for an idle runtime.
+
+    Under load the bridge can apply turn.started and turn.completed before
+    the submit receipt is bound, leaving has_pending_request() momentarily
+    true with no active turn. The runtime serializes turns itself, so the
+    composer must submit directly instead of parking the text in steering;
+    parking it there strands the message when the event stream stalls.
+    """
+    qt_app, bridge, service, window = make_copilot(tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        service.add_user_message(conversation_id, "first question", request_id="req-1")
+        service.apply_event(
+            events.TurnStarted(turn_id="turn-1", conversation_id=conversation_id)
+        )
+        service.apply_event(
+            events.AssistantComplete(
+                turn_id="turn-1", conversation_id=conversation_id, text="reply"
+            )
+        )
+        window.sync_from_shared_state()
+        assert service.get_state(conversation_id).active_turn_id is None
+
+        window.composer.setPlainText("follow-up")
+        window.submit_current_text()
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == ["follow-up"], (
+            "idle runtime (receipt merely stale) must take the message directly"
+        )
+        assert service.steering_entries(conversation_id) == ()
+    finally:
+        dispose(window)
+
+
 def test_copilot_steering_chip_can_be_removed_before_flush(tmp_path) -> None:
     qt_app, bridge, service, window = make_copilot(tmp_path)
     try:
@@ -326,3 +362,12 @@ def test_stylesheet_styles_the_steering_queue_strip() -> None:
     stylesheet = desktop_stylesheet("outrun")
     assert "QFrame#zaraSteeringQueue" in stylesheet
     assert "QPushButton#zaraSteeringRemove" in stylesheet
+
+
+# -- Event filter regression guard --------------------------------------------
+
+
+def test_copilot_window_never_installs_an_application_event_filter() -> None:
+    """The app-wide steering filter segfaulted on concurrent widget teardown."""
+    init_source = inspect.getsource(CopilotWindow.__init__)
+    assert "installEventFilter" not in init_source

@@ -561,6 +561,79 @@ done(android_oom_full_gate, d5c045b0,
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_oom_2026_12).
 
+% ---- Milestone: android-latest 2 GiB budget sizing (2026-12-08, iteration 3) ----
+% Provenance: run 479 (db55b8db, dispatched with the compile-isolation
+% fix landed) failed PHASE A — assembly with no fixtures resident —
+% and its ceilings dump measured the job container at a hard 2 GiB
+% cgroup: memory.max 2147483648, memory.peak 2151587840 (at the wall).
+% A 1536m daemon plus workers alone exceeds the budget during Kotlin
+% compilation; the entire gate must be sized to fit 2 GiB by phase.
+milestone(android_latest_2gib_budget_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Size every gate phase to the measured 2 GiB cgroup: 1g assembly, 768m fixture-free tests, 512m per single-fixture interop phase, one test JVM at a time").
+slice(2, "Scope fixture lifetimes: stock fixture up only for phase B2, recovery only for phase B3 (interop classes self-skip via assumeTrue elsewhere)").
+slice(3, "Contract tests + full repository gate green at the sizing head").
+
+task(gate_2gib_phase_sizing, 1,
+    'scripts/test-android.sh carries per-phase GRADLE_OPTS (1g/2workers assembly, 768m/1worker tests, 512m/1worker interop) with in-process Kotlin and the workflow carries no global heap',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+task(fixture_lifetime_scoping, 2,
+    'stock fixture lives only across phase B2 and recovery only across phase B3, both stopped before the APK checks',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py').
+task(android_2gib_full_gate, 3,
+    'Full repository gate green at the sizing head (sole expected failure: the then-open contract)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1+2 gates: 71 gate-contract tests green at 27c066ce.
+done(gate_2gib_phase_sizing, 27c066ce,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+done(fixture_lifetime_scoping, 27c066ce,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py').
+
+% Slice 3 stage-1 full gate at 27c066ce: 4069 passed, sole failure the
+% then-deliberately-open contract itself (phases 1-9 PASS). One earlier
+% attempt segfaulted in Qt desktop tests under local load; the rerun
+% completed the whole suite. Stage-2 exact-head gate: PR CI plus the
+% live android-latest run on master.
+done(android_2gib_full_gate, 27c066ce,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(android_latest_2gib_budget_2026_12).
+
+% ---- Milestone: android-latest phase env export (2026-12-09, iteration 4) ----
+% Provenance: run 511 (07dce905, the 2 GiB-sized gate) failed phase A
+% with the daemon at -Xmx2g: the per-phase GRADLE_OPTS assignments were
+% plain shell variables, never exported, so gradle fell back to
+% android/gradle.properties (-Xmx2g), peaked the cgroup
+% (memory.peak 2157899776 vs memory.max 2147483648) and was killed at
+% :app:mergeDebugAssets. Mechanism precedent: run 444's workflow-env
+% GRADLE_OPTS reached the daemon as -Xmx1536m.
+milestone(android_latest_env_export_2026_12, [
+    slice(1), slice(2)
+]).
+
+slice(1, "Export each phase's GRADLE_OPTS so the sizing reaches gradle; contract pins the export").
+slice(2, "Contract tests + full repository gate green at the export head").
+
+task(gate_export_gradle_opts, 1,
+    'scripts/test-android.sh exports all four per-phase GRADLE_OPTS assignments; contracts parse the export form',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+task(android_export_full_gate, 2,
+    'Full repository gate green at the export head (sole expected failure: the then-open contract)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1 gate: 72 gate-contract tests green at 186432b2.
+done(gate_export_gradle_opts, 186432b2,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+
+% Slice 2 stage-1 full gate at 186432b2: 4070 passed, sole failure the
+% then-deliberately-open contract itself (phases 1-9 PASS). Stage-2
+% exact-head gates: PR CI plus the live android-latest run.
+done(android_export_full_gate, 186432b2,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(android_latest_env_export_2026_12).
+
 
 % --- Milestone: pairing unfuck (2026-12-07) ------------------------------------
 % Operator verdict: pairing UX is terrible and the desktop "always starts up
