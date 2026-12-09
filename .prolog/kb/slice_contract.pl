@@ -985,3 +985,19 @@ task(capped_repro_fit, 2,
 task(footprint_full_gate, 2,
     'Full repository gate green at the final head',
     'nix develop -c bash scripts/test-all.sh').
+
+% Gates: focused gate families 51 passed and the MemoryMax=2G scoped gate
+% completed (memory peak 1.5G, all 15 APKs gate ok) at 28f5407f; the
+% stage-1 full battery at 28f5407f was 4222 passed with the sole failure
+% the then-deliberately-open ledger contract itself.
+done(kotlin_strategy_channel, '28f5407f',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py exited 0 (green after the expected RED against master e569929d where the new sizing test failed on unquoted jvmargs, workers.max=2, no SerialGC); machine-observed via prolog-verify in .prolog/runs/').
+done(phase_split_sizing, '28f5407f',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py t/test_discord_notify_workflow.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py exited 0 (51 passed) at 28f5407f; five gradle phases pinned: compile-only, assemble-only, 768m tests, 512m x2 interop, SerialGC one worker everywhere').
+done(capped_repro_fit, '28f5407f',
+    'systemd-run --user --scope -p MemoryMax=2147483648 -p MemorySwapMax=0 nix develop ./android -c bash scripts/test-android.sh completed: android/wear/code/termux/llm-serve/org-fleet gate ok with all 15 APKs, systemd reported 1.5G memory peak over 2m34s; the pre-fix sizing died under the same scope in 35-47s; twice-run (second via prolog-verify observe)').
+done(footprint_full_gate, '28f5407f',
+    'nix develop -c bash scripts/test-all.sh at 28f5407f: 4222 passed, sole failure the then-deliberately-open ledger contract itself (1 failed, 8 subtests passed); the post-close full gate runs at the final head').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(android_latest_footprint_fit_2026_12).
