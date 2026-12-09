@@ -950,3 +950,38 @@ done(full_gate_and_device, 96994dfb,
 
 % Milestone remains closed; the revision entries record the recovery-matrix
 % budget pin and the fixture version probe move.
+
+% ---- Milestone: android-latest aggregate footprint fit (2026-12-09) ----
+% Provenance: Forgejo issue 383 self-reports, android-latest runs 509-572
+% (all master pushes on 2026-12-09) failed the same OOM kill after the
+% runner_budget_2026_12 and android_latest_compile_isolation_2026_12
+% sizing landed. Run 572's full job log showed daemonOpts=-Xmx1g, so the
+% exported heap DID reach the daemon and heap sizing was never the
+% binding constraint. A local MemoryMax=2G cgroup repro attributed the
+% real consumer: the GRADLE_OPTS -D in-process flag never reaches the
+% Kotlin Gradle plugin, so an unbounded Kotlin compile daemon
+% (gradle.properties kotlin.daemon.jvmargs=-Xmx1536m) spawned beside the
+% gradle daemon and crossed the 2 GiB wall at the first Kotlin compile.
+% The kill was reproduced locally, two insufficient sizings (in-process
+% in a single compile+assemble invocation; a 384m Kotlin daemon beside a
+% 768m gradle daemon) were reproduced dying, and the shipped split was
+% reproduced fitting (~1.6 GiB peak) before CI.
+milestone(android_latest_footprint_fit_2026_12, [
+    slice(1), slice(2)
+]).
+
+slice(1, "Compile Kotlin in-process via gradle.properties (the channel the plugin actually reads) and split phase A into compile-only then assemble-only gradle invocations so compile and assemble residency never overlap; SerialGC + one worker everywhere").
+slice(2, "Local MemoryMax=2G cgroup repro of the updated gate fits, contract tests pin the 5-phase sizing, full repository gate green at the final head").
+
+task(kotlin_strategy_channel, 1,
+    'android/gradle.properties sets kotlin.compiler.execution.strategy=in-process and drops the dead kotlin.daemon.jvmargs; scripts/test-android.sh carries no kotlin.* GRADLE_OPTS flag; contract tests pin the channel switch',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
+task(phase_split_sizing, 1,
+    'scripts/test-android.sh runs a compile-only phase then an assemble-only phase (1g SerialGC daemon, one worker each) before any fixture exists; B phases keep 768m/512m SerialGC one-worker sizing',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py').
+task(capped_repro_fit, 2,
+    'the exact updated scripts/test-android.sh gate completes inside a local MemoryMax=2147483648 systemd-run scope (the runner condition), conservative because it forces real recompilation',
+    'systemd-run --user --scope -p MemoryMax=2147483648 nix develop ./android -c bash scripts/test-android.sh').
+task(footprint_full_gate, 2,
+    'Full repository gate green at the final head',
+    'nix develop -c bash scripts/test-all.sh').

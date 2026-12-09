@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -134,14 +135,25 @@ def test_android_latest_caps_gradle_memory_like_the_proven_gate():
     # wall — a 1536m daemon plus workers alone crossed it during Kotlin
     # compilation (runs 444/454/461/474/479). Gradle sizing is now owned
     # per-phase by the gate script against that measured budget: 1g
-    # assembly, 768m fixture-free tests, 512m per interop phase, one
-    # test JVM at a time, and in-process Kotlin so no second JVM exists.
+    # compile-only and assembly phases, 768m fixture-free tests, 512m
+    # per interop phase with a single live fixture, one test JVM at a
+    # time. Run 572 proved the exported daemon heap reaches gradle yet
+    # the wall still killed the daemon at the first Kotlin compile, so
+    # Kotlin compiles in-process via gradle.properties (a GRADLE_OPTS
+    # -D never reaches the Kotlin plugin and the unbounded compile
+    # daemon it defaulted to was the real consumer), every daemon runs
+    # on SerialGC, and no phase ever runs two build tasks concurrently.
     gate = (ROOT / "scripts/test-android.sh").read_text()
+    properties = (ROOT / "android/gradle.properties").read_text()
 
-    assert 'export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx1g -Dorg.gradle.workers.max=2' in gate
-    assert 'export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx768m -Dorg.gradle.workers.max=1' in gate
-    assert gate.count('export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx512m -Dorg.gradle.workers.max=1') == 2
-    assert gate.count("-Dkotlin.compiler.execution.strategy=in-process") == 4
+    assert "kotlin.compiler.execution.strategy=in-process" in properties
+    assert not re.search(r"^kotlin\.daemon\.jvmargs", properties, re.M)
+    assert not re.search(r'^export GRADLE_OPTS="[^"]*kotlin', gate, re.M)
+
+    assert 'export GRADLE_OPTS="-Dorg.gradle.jvmargs=\'-Xmx1g -XX:+UseSerialGC\' -Dorg.gradle.workers.max=1' in gate
+    assert 'export GRADLE_OPTS="-Dorg.gradle.jvmargs=\'-Xmx768m -XX:+UseSerialGC\' -Dorg.gradle.workers.max=1' in gate
+    assert gate.count('export GRADLE_OPTS="-Dorg.gradle.jvmargs=\'-Xmx512m -XX:+UseSerialGC\' -Dorg.gradle.workers.max=1') == 2
+    assert gate.count("-Dorg.gradle.workers.max=2") == 0
 
     workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
     build_job = workflow.split("\n  build-android-latest:", 1)[1].split(
