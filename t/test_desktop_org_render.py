@@ -1,0 +1,199 @@
+"""Desktop chat Org rendering: tables, drawers, results, and highlighted src blocks."""
+
+from __future__ import annotations
+
+import os
+import re
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication
+
+from zara.desktop.chat_widgets import MessageWidget
+from zara.desktop.conversation import MessageRecord, MessageRole, MessageStatus
+from zara.desktop.org_markup import detect_markup, highlight_code, org_to_html
+
+
+TABLE_ONLY = "| Name | Count |\n|------+-------|\n| alpha | 2 |"
+
+
+def make_record(**overrides):
+    fields = dict(
+        id="m1",
+        conversation_id="c1",
+        sequence=0,
+        role=MessageRole.ASSISTANT,
+        content=TABLE_ONLY,
+        status=MessageStatus.COMPLETE,
+        created_at="now",
+        updated_at="now",
+    )
+    fields.update(overrides)
+    return MessageRecord(**fields)
+
+
+def test_detect_markup_table_only_reply_is_org():
+    assert detect_markup(TABLE_ONLY) == "org"
+    assert detect_markup("| a | b |") == "org"
+
+
+def test_org_to_html_table_separator_rows_skipped_and_header_cells():
+    html = org_to_html(TABLE_ONLY)
+    assert "<table>" in html
+    assert "<th>Name</th>" in html and "<th>Count</th>" in html
+    assert "<td>alpha</td>" in html and "<td>2</td>" in html
+    assert "<tr><th>" in html
+    assert "-+-" not in html
+    assert "<td></td>" not in html
+    assert html.count("<tr>") == 2
+
+
+def test_org_to_html_table_leading_separator_row_skipped():
+    html = org_to_html("|---+---|\n| a | b |\n| 1 | 2 |")
+    assert "<th>a</th>" in html
+    assert "<td>1</td>" in html
+    assert html.count("<tr>") == 2
+
+
+def test_org_to_html_table_inline_markup_in_cells():
+    org = "| *bold* | /em/ |\n|---+---|\n| =code= | plain |"
+    html = org_to_html(org)
+    assert "<th><strong>bold</strong></th>" in html
+    assert "<th><em>em</em></th>" in html
+    assert "<td><code>code</code></td>" in html
+
+
+def test_org_to_html_drawer_blocks_hidden():
+    org = (
+        ":PROPERTIES:\n"
+        ":header-args: :tangle yes\n"
+        ":END:\n"
+        "* Result\n"
+        "content here\n"
+    )
+    html = org_to_html(org)
+    assert "PROPERTIES" not in html
+    assert "header-args" not in html
+    assert "<h1>Result</h1>" in html
+    assert "content here" in html
+
+
+def test_org_to_html_unterminated_drawer_ends_at_blank_line():
+    org = ":PROPERTIES:\n:custom: value\n\nvisible after\n"
+    html = org_to_html(org)
+    assert "visible after" in html
+    assert "custom" not in html
+
+
+def test_org_to_html_results_block_preformatted():
+    org = "* Output\n#+RESULTS:\n: 2 < 3\n"
+    html = org_to_html(org)
+    assert "<pre>" in html
+    assert "2 &lt; 3" in html
+    assert "<b>" not in html
+    assert "+RESULTS" not in html
+    assert "<h1>Output</h1>" in html
+
+
+def test_org_to_html_results_block_spans_multiple_lines_until_blank():
+    org = "#+RESULTS:\n: line one\n: line two\n\nafter"
+    html = org_to_html(org)
+    assert "<pre>line one\nline two</pre>" in html
+    assert "<pre>after" not in html
+    assert "after" in html
+
+
+def test_org_to_html_example_block_preformatted():
+    org = "#+BEGIN_EXAMPLE\necho \"<hello>\"\n#+END_EXAMPLE\n"
+    html = org_to_html(org)
+    assert "<pre>" in html
+    assert "&lt;hello&gt;" in html
+    assert "<hello>" not in html
+    assert "+BEGIN_EXAMPLE" not in html
+
+
+def test_org_to_html_escapes_html_in_plain_text():
+    html = org_to_html("* Title\n<script>alert(1)</script>")
+    assert "<script>" not in html
+    assert "&lt;script&gt;" in html
+
+
+def test_highlight_code_python_produces_colored_spans():
+    html = highlight_code("def f():\n    return 1", "python")
+    assert "style=" in html
+    assert "<span" in html
+    plain = re.sub(r"<[^>]+>", "", html)
+    assert "def f():" in plain
+    assert "return 1" in plain
+
+
+def test_highlight_code_unknown_language_falls_back_to_escaped_pre():
+    html = highlight_code("<script>alert(1)</script>", "definitely-not-a-language")
+    assert html.startswith("<pre>")
+    assert html.endswith("</pre>")
+    assert "&lt;script&gt;" in html
+    assert "<script>" not in html
+    assert 'class="highlight"' not in html
+
+
+def test_highlight_code_empty_language_falls_back():
+    html = highlight_code("print(1)", "")
+    assert html.startswith("<pre>")
+    assert html.endswith("</pre>")
+
+
+def test_highlight_code_escapes_html_in_code():
+    html = highlight_code('print("<b>&amp;")', "python")
+    assert "<b>" not in html
+    assert "&lt;b&gt;" in html
+
+
+def test_message_widget_table_only_org_reply_renders_table():
+    qt_app = QApplication.instance() or QApplication([])
+    widget = MessageWidget(make_record(content=TABLE_ONLY))
+    try:
+        bodies = [
+            widget.content_layout.itemAt(i).widget()
+            for i in range(widget.content_layout.count())
+        ]
+        htmls = " ".join(
+            view.toHtml() for view in bodies if hasattr(view, "toHtml")
+        )
+        assert "Name" in htmls and "alpha" in htmls
+        assert "<table" in htmls.lower()
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_message_widget_src_block_renders_highlighted_code_body():
+    qt_app = QApplication.instance() or QApplication([])
+    org = "#+BEGIN_SRC python\ndef f():\n    return 1\n#+END_SRC"
+    widget = MessageWidget(make_record(content=org))
+    try:
+        assert len(widget.code_bodies) == 1
+        body = widget.code_bodies[0]
+        assert "def f():" in body.toPlainText()
+        assert "return 1" in body.toPlainText()
+        body_html = body.toHtml()
+        assert "<span" in body_html or "color:" in body_html
+        assert len(widget.code_blocks) == 1
+        assert widget.code_blocks[0] == "def f():\n    return 1"
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_message_widget_code_body_has_no_scrollbars_and_is_read_only():
+    qt_app = QApplication.instance() or QApplication([])
+    org = "#+BEGIN_SRC python\nprint(1)\n#+END_SRC"
+    widget = MessageWidget(make_record(content=org))
+    try:
+        body = widget.code_bodies[0]
+        assert body.isReadOnly()
+        assert body.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert body.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()

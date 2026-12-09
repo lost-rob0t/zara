@@ -1,0 +1,51 @@
+* Run identity
+- Consumed issue :: #441 (git.starintel.actor/nsaspy/zara) — "desktop chat Org rendering incomplete: tables render as plain text, src blocks have no syntax highlighting"
+- Branch :: =slice-1-org-render=
+- RAGE start commit :: =c46af5e63= (master merge head)
+- Parity obligation :: Android mirror in the same branch per AGENTS.md Desktop/Android UI Mirroring (#458 checklist).
+
+* Iteration 1 — 2026-12-09
+
+** Research (evidence)
+- =zara/desktop/org_markup.py= verified at c46af5e63:
+  - =detect_markup= (:29) recognizes =#+= blocks, =*= headings, =[[]][link]= syntax only. A table-only reply matches none → returns ="markdown"= → renders through the markdown path as plain text. This is THE reported bug.
+  - =split_org_blocks= (:46) carves only =#+BEGIN_SRC/=#+END_SRC= into =("code", body, lang)= segments; every other Org block stays a =("text", …)= segment.
+  - =_render_text_segment= (:105) renders =|…|= lines as =<table>= but every row becomes =<td>= cells: separator rows (=|---+---|=) become junk cells, the first row never becomes =<th>=, and no drawer (=:PROPERTIES:= … =:END:=) or =#+RESULTS:= handling exists.
+  - =org_to_html= src-block path emits plain =<pre>= (escaped); existing test =t/test_reply_format.py::test_org_to_html_renders_src_blocks_as_code= depends on it.
+- =zara/desktop/chat_widgets.py= verified: =_add_code_block= (:722) wires container (objectName =zaraCodeBlock=) + header (language =QLabel= + "Copy" =QPushButton= hooked to =copy_code(index)= / =self.code_blocks=) + a read-only =QPlainTextEdit= (objectName =zaraCodeEditor=, height clamped 72–260). No highlighting.
+- Theme QSS styles =QPlainTextEdit#zaraCodeEditor= (panel background, mono font) — the replacement body must keep that objectName for styling parity.
+- =_MessageBody(QTextBrowser)= (:37) is the existing document-height-fitting pattern (timer + =documentSizeChanged=, =setFixedHeight= capped at =maximum_height=).
+- Pygments 2.20.0 importable in the nix develop env (verified: =python -c "import pygments"= → 2.20.0). NOT declared in =flake.nix pythonLibs= (transitive). Per mission: no new dependency declaration; =highlight_code= guards the import and falls back to a plain escaped =<pre>=.
+- Android =android/app/src/main/java/ai/zara/app/ui/ZaraApp.kt=: =AssistantMessage= (:1693) renders assistant text as a single plain =Text(text)=; no org block parsing anywhere in the app module.
+- Clipboard callback pattern: =MainActivity.kt::copyChatErrorDetails= (:1457) = (String) -> Boolean via =ClipboardManager.setPrimaryClip=, threaded =MainActivity(:1058) → ZaraApp root param (:341) → ChatSurface (:1269) → ChatErrorDetailsAction (:1370).
+- Contract-test pattern: =android/.../ui/AgentSteeringContractTest.kt= reads =File("src/main/java/...")= source text and asserts contains — the model for =OrgRenderParityTest.kt=.
+
+** Design (decided — implement exactly this)
+- =org_markup.py=:
+  - =detect_markup=: a line matching =^\s*\|.+\|\s*$= → "org" (fixes the table-only-reply bug).
+  - =_render_text_segment= table rendering: skip separator rows (all cells matching =^[-+ :]*$=); first non-separator row renders =<tr><th>…</th></tr>=; subsequent rows keep =<td>=; inline markup applies inside cells.
+  - Drawers: =^:\w+:$= open line through =^:END:$= line hidden entirely.
+  - =#+RESULTS:= opens a preformatted block (content until a blank-line-delimited end or next block marker) rendered as escaped =<pre>=; =#+BEGIN_EXAMPLE= … =#+END_EXAMPLE= likewise (markers excluded, content escaped).
+  - =org_to_html= src-block path stays plain =<pre>=.
+  - New public =highlight_code(code, language) -> str=: pygments =HtmlFormatter(noclasses=True, style="default")=, lexer by language name; unknown/empty/failed/missing-pygments → plain escaped =<pre>=. Deterministic. Exported in =__all__=.
+- =chat_widgets.py= =_add_code_block=: keep container/header/copy-button wiring exactly; replace =QPlainTextEdit= with a =QTextBrowser= code body (objectName =zaraCodeEditor= preserved), scrollbars off, fixed height fitted to document (no cap → grows with content), monospace font, HTML from =highlight_code(code, language)=. Bodies exposed for tests via =self.code_bodies=. No copy-behavior, bubble-width, or role-label changes.
+- Android mirror (same branch):
+  - New =android/app/src/main/java/ai/zara/app/ui/OrgMarkup.kt=: deterministic Org block parser (headings by asterisk count, bullet/ordered lists, tables with header row + separator-row skip, src blocks with language capture, example/results blocks preformatted, drawer hiding, inline bold/italic/code markers) + composable renderer with per-language minimal keyword coloring (python, kotlin, bash, json, org; fallback plain); code blocks =Surface= + monospace, horizontal scroll inside code blocks only, no =verticalScroll= in message bodies.
+  - =AssistantMessage= wires the org renderer; per-code-block copy =IconButton= (contentDescription "Copy code") wired through =onCopyCodeSnippet: (String) -> Boolean= threaded MainActivity → ZaraApp → ChatSurface → AssistantMessage, mirroring the =onCopyChatErrorDetails= pattern (=copyCodeSnippet= in MainActivity).
+  - Tests: =OrgMarkupTest.kt= (parser unit) + =OrgRenderParityTest.kt= (source-contract per AgentSteeringContractTest pattern).
+
+** Acceptance criteria → tests
+- Table-only reply detected as org → =test_detect_markup_table_only_reply_is_org=, widget-level =test_message_widget_table_only_org_reply_renders_table=.
+- Separator rows skipped, =<th>= header, =<td>= body, inline markup in cells → =test_org_to_html_table_separator_rows_skipped_and_header_cells=, =test_org_to_html_table_inline_markup_in_cells=.
+- Drawer hidden → =test_org_to_html_drawer_blocks_hidden=.
+- =#+RESULTS:= / =#+BEGIN_EXAMPLE= as escaped =<pre>= → =test_org_to_html_results_block_preformatted=, =test_org_to_html_example_block_preformatted=.
+- =highlight_code= colored spans + text preserved; unknown language → escaped =<pre>=; no =<script>= passthrough → =test_highlight_code_python=, =test_highlight_code_unknown_language_falls_back=, =test_highlight_code_escapes_html=.
+- Empty code → =test_highlight_code_empty_code=; separator/drawer branches covered by the matrix above.
+- Android parser + source contract → =OrgMarkupTest.kt=, =OrgRenderParityTest.kt=.
+- Gate: =nix develop -c python -m pytest -q t/test_desktop_org_render.py t/test_reply_format.py t/test_desktop_mobile_parity.py=; =cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "ai.zara.app.ui.OrgMarkupTest" --tests "ai.zara.app.ui.OrgRenderParityTest"=; then =nix develop -c bash scripts/test-all.sh= at exact head.
+
+** TDD / implementation log
+- RED :: t/test_desktop_org_render.py written first against the c46af5e63 implementation; failing run recorded below.
+- RED pytest :: =nix develop -c python -m pytest -q t/test_desktop_org_render.py= → =ImportError: cannot import name 'highlight_code' from 'zara.desktop.org_markup'= (1 error during collection; expected red — the public function does not exist yet).
+- RED per-behavior probe :: inline =python -c= harness over the c46af5e63 implementation, exit evidence: =FAIL detect_markup(table-only) == org= / =FAIL <th>Name</th> in table html= / =FAIL separator junk absent= / =FAIL drawer hidden= / =FAIL results as pre= / =FAIL example as pre= — every mission behavior red for the expected reason before implementation.
+- RED commit :: rage log + t/test_desktop_org_render.py (see git log below).
