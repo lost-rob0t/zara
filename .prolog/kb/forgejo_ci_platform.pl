@@ -44,3 +44,35 @@ rogue_local_runner(removed_2026_12_07, ubuntu_latest_label_stole_zara_jobs).
 
 % Merge automation recipe that worked end-to-end:
 forgejo_merge_recipe("POST pulls/{i}/merge {Do:merge} -> 200; then GET pulls/{i} verify merged:true + merge_commit_sha; then GET branches/master confirm head").
+
+% Artifact transport (verified 2026-12-08 during PR 422 via live probes on
+% the instance; probe evidence posted to CI issue #383).
+%
+% actions/upload-artifact@v4 / download-artifact@v4 bundle @actions/artifact
+% v2, whose isGhes() (toolkit packages/artifact src/internal/shared/config.ts;
+% same code in the v4.6.2 bundle) reads GITHUB_SERVER_URL and aborts with
+% GHESNotSupportedError on any non-github.com host BEFORE contacting the
+% server. The Forgejo instance does serve the artifact v4 API end-to-end:
+% probe run 504 invoked the real v4 client manually and uploaded +
+% downloaded an artifact with exit 0 (CreateArtifact 200 with a signed
+% upload URL on git.starintel.actor).
+artifact_transport_ghe_abort("v4 actions abort with GHESNotSupportedError on non-github.com hosts before contacting the server; isGhes() reads GITHUB_SERVER_URL (v4.6.2 bundle verified 2026-12-08)").
+artifact_transport_transported_ok("Forgejo 17.0.2 serves the artifact v4 API: manual v4 client upload/download round-trip exit 0 (probe run 504); ACTIONS_RESULTS_URL is the runner proxy, signed blob URLs point at the instance").
+
+% act_runner env gap: user-defined step env reaches run: shell steps but NOT
+% JS-action processes (probe run 508: a run: step override printed github.com
+% while a local JS action with the same step env still saw the runner URL).
+% A step-level GITHUB_SERVER_URL override therefore cannot neutralize the
+% client-side abort in real artifact steps.
+act_runner_env_gap("user step env does not propagate into JS-action processes (probe run 508); run: shell steps do get step env").
+artifact_transport_fix("artifact steps use the vendored Gitea-compatible v4 fork as local actions ./.github/actions/gitea-upload-artifact and ./.github/actions/gitea-download-artifact; the fork patches isGhes() to return false, local paths resolve on both gate hosts, and no override is needed").
+artifact_transport_rejected("@v3 is dead on the GitHub gate host and frozen upstream; christopherhx fork slugs are not mirrored on data.forgejo.org so owner/repo@ref does not resolve on the Forgejo runner; step env override is dead because of act_runner_env_gap").
+artifact_transport_provenance("vendored from ChristopherHX/gitea-upload-artifact@81f940d004763f986ba3582c007fd842dd5cb0d7 and ChristopherHX/gitea-download-artifact@75635f32b4c1c41c4b3d64e8f85210112ed4c9c7 (branch v4); upgrade = re-clone branch v4, verify function isGhes() still returns false in dist/index.js, copy action.yml + dist/index.js + LICENSE; contract enforced by t/test_cross_platform_evidence_gate.py::test_ci_artifact_steps_upload_on_forgejo").
+
+% Action slug resolution: bare owner/repo@ref slugs resolve against
+% data.forgejo.org (t/test_ci_action_ref_portability docstring; 404s verified
+% 2026-12-08 via git ls-remote). The actions org is mirrored there incl. the
+% v3/v4 tags of upload/download-artifact.
+artifact_slug_host("data.forgejo.org mirrors actions/* (upload-artifact v3+v4 tags, download-artifact, cache, checkout, setup-*); cachix/*, reactivecircus/*, christopherhx/* are NOT mirrored").
+% Local actions (uses: ./path) resolve on this runner after actions/checkout
+% (probe run 508 executed a local JS action successfully).
