@@ -38,12 +38,15 @@ chmod 600 "$adversary_keystore"
 export ZARA_ANDROID_ADVERSARY_KEYSTORE="$adversary_keystore"
 
 gradle_log="$(mktemp)"
-# Phase A assembles every APK before a single fixture exists. Compile,
-# dex and R8 are the shared runner's heaviest work, and runs 444 and
-# 454 proved the daemon gets OOM-killed whenever that work shares the
-# container with the two resident Zara server stacks. The fixtures are
-# only needed to execute the unit tests, and by then every compile task
-# is up-to-date from this phase's build cache.
+# Phase A assembles every APK before a single fixture exists. The
+# runner's job container has a hard 2 GiB cgroup (measured by run 479:
+# memory.max 2147483648 with memory.peak at the wall); a 1536m daemon
+# plus workers crossed it during Kotlin compilation with nothing else
+# resident (runs 444/454/461/474/479), so every phase below is sized
+# to the measured budget and Kotlin compilation stays in-process so no
+# second JVM exists. Phase A: 1g daemon, two workers for the
+# compile-heavy assembly.
+GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx1g -Dorg.gradle.workers.max=2 -Dkotlin.compiler.execution.strategy=in-process"
 if ! gradle --no-daemon \
   :app:assembleDebug \
   :code-editor:assembleDebug \
@@ -64,6 +67,42 @@ if ! gradle --no-daemon \
   mkdir -p "$diagnostics_dir"
   tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
   echo "android/wear/code/termux/llm-serve/org-fleet APK assembly gate failed" >&2
+  exit 1
+fi
+rm -f "$gradle_log"
+
+gradle_log="$(mktemp)"
+# Phase B1 runs every module's unit tests fixture-free: without the
+# fixture env vars the two :app interop classes self-skip via
+# assumeTrue and run for real in phases B2/B3. Every compile task is
+# up-to-date from phase A. 768m daemon, one worker: a single test JVM
+# at a time inside the 2 GiB cgroup.
+GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx768m -Dorg.gradle.workers.max=1 -Dkotlin.compiler.execution.strategy=in-process"
+if ! gradle --no-daemon \
+  :app:testDebugUnitTest \
+  :shared-ui:testDebugUnitTest \
+  :editor-core:testDebugUnitTest \
+  :code-editor:testDebugUnitTest \
+  :termux-bridge:testDebugUnitTest \
+  :llm-serve:testDebugUnitTest \
+  :org-core:testDebugUnitTest \
+  :org-storage:testDebugUnitTest \
+  :org-sync-core:testDebugUnitTest \
+  :org-surfaces:testDebugUnitTest \
+  :org-app:testDebugUnitTest \
+  :org-editor:testDebugUnitTest \
+  :org-todo:testDebugUnitTest \
+  :org-reminder:testDebugUnitTest \
+  :org-timer:testDebugUnitTest \
+  :org-roam:testDebugUnitTest \
+  :org-graph:testDebugUnitTest \
+  :org-home:testDebugUnitTest \
+  :wear-app:testDebugUnitTest \
+  :wear-voice:testDebugUnitTest 2>&1 | tee "$gradle_log"; then
+  diagnostics_dir="app/build/reports/semantic-parity"
+  mkdir -p "$diagnostics_dir"
+  tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
+  echo "android unit test gate failed (fixtures not started)" >&2
   exit 1
 fi
 rm -f "$gradle_log"
@@ -111,6 +150,27 @@ fi
 chmod 600 "$interop_fixture"
 export ZARA_STOCK_FIXTURE="$interop_fixture"
 
+gradle_log="$(mktemp)"
+# Phase B2 runs the stock-server interop class against its live
+# fixture: 512m daemon, one worker, a single fixture resident.
+GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx512m -Dorg.gradle.workers.max=1 -Dkotlin.compiler.execution.strategy=in-process"
+if ! gradle --no-daemon \
+  :app:testDebugUnitTest --tests "ai.zara.app.runtime.StockZaraServerInteropTest" 2>&1 | tee "$gradle_log"; then
+  diagnostics_dir="app/build/reports/semantic-parity"
+  mkdir -p "$diagnostics_dir"
+  tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
+  cp "$interop_log" "$diagnostics_dir/stock-zara-server.log"
+  cat "$interop_log" >&2
+  echo "stock ZaraServer Android/Wear/Code/Termux/Org interop gate failed" >&2
+  exit 1
+fi
+rm -f "$gradle_log"
+
+printf 'STOP\n' >&9
+wait "$interop_pid"
+interop_pid=""
+unset ZARA_STOCK_FIXTURE
+
 recovery_dir="$(mktemp -d)"
 recovery_fixture="$recovery_dir/fixture.env"
 recovery_log="$recovery_dir/server.log"
@@ -150,47 +210,20 @@ chmod 600 "$recovery_fixture"
 export ZARA_RECOVERY_FIXTURE="$recovery_fixture"
 
 gradle_log="$(mktemp)"
-# Phase B executes every module's unit tests with both fixtures up: the
-# org-sync/llm-serve tests exercise the stock server and recovery
-# transport through ZARA_STOCK_FIXTURE/ZARA_RECOVERY_FIXTURE. Every
-# compile task is up-to-date from phase A, so no compile work shares
-# the container with the two resident server stacks.
+# Phase B3 runs the remote-recovery interop class against its live
+# fixture: 512m daemon, one worker, a single fixture resident.
+GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx512m -Dorg.gradle.workers.max=1 -Dkotlin.compiler.execution.strategy=in-process"
 if ! gradle --no-daemon \
-  :app:testDebugUnitTest \
-  :shared-ui:testDebugUnitTest \
-  :editor-core:testDebugUnitTest \
-  :code-editor:testDebugUnitTest \
-  :termux-bridge:testDebugUnitTest \
-  :llm-serve:testDebugUnitTest \
-  :org-core:testDebugUnitTest \
-  :org-storage:testDebugUnitTest \
-  :org-sync-core:testDebugUnitTest \
-  :org-surfaces:testDebugUnitTest \
-  :org-app:testDebugUnitTest \
-  :org-editor:testDebugUnitTest \
-  :org-todo:testDebugUnitTest \
-  :org-reminder:testDebugUnitTest \
-  :org-timer:testDebugUnitTest \
-  :org-roam:testDebugUnitTest \
-  :org-graph:testDebugUnitTest \
-  :org-home:testDebugUnitTest \
-  :wear-app:testDebugUnitTest \
-  :wear-voice:testDebugUnitTest 2>&1 | tee "$gradle_log"; then
+  :app:testDebugUnitTest --tests "ai.zara.app.runtime.RemoteRecoveryInteropTest" 2>&1 | tee "$gradle_log"; then
   diagnostics_dir="app/build/reports/semantic-parity"
   mkdir -p "$diagnostics_dir"
   tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
-  cp "$interop_log" "$diagnostics_dir/stock-zara-server.log"
-  cp "$recovery_log" "$diagnostics_dir/remote-recovery-fixture.log" 2>/dev/null || true
-  cat "$interop_log" >&2
-  echo "stock ZaraServer Android/Wear/Code/Termux/Org interop gate failed" >&2
+  cp "$recovery_log" "$diagnostics_dir/remote-recovery-fixture.log"
+  cat "$recovery_log" >&2
+  echo "remote recovery interop gate failed" >&2
   exit 1
 fi
 rm -f "$gradle_log"
-
-printf 'STOP\n' >&9
-wait "$interop_pid"
-interop_pid=""
-unset ZARA_STOCK_FIXTURE
 
 kill "$recovery_pid" 2>/dev/null || true
 wait "$recovery_pid" 2>/dev/null || true
