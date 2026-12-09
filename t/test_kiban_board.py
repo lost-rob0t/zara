@@ -1,0 +1,258 @@
+"""CI gate: the internal kiban board and the forgejo issue mirror must agree.
+
+The canonical board lives in ``.zara/kiban/board.pl``; the generated issue
+mirror in ``.zara/kiban/issues.pl`` (rebuilt by
+``.zara/plugins/kiban/import_issues.py`` from tea/gh, never hand-edited).
+This gate fails while:
+
+- the mirror drifts from its own provenance (counts, unique indexes);
+- board cards collide, cite unknown ranks/columns, or reference closed
+  issues;
+- triage coverage is incomplete (every open issue must be carded exactly
+  once);
+- the bug-first selection contract breaks (``kiban_select_next/1``,
+  ``kiban_select_bug/1``, ``kiban_bugs_first/1``);
+- the committed rendered view (``kiban/BOARD.md``) drifts from a fresh
+  deterministic render;
+- ``kiban_init_into/2`` stops being idempotent.
+
+Future agents: query this state through the prolog MCP server, never by
+re-reading HTML from the remote tracker.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import subprocess
+from pathlib import Path
+
+import pytest
+from langchain_core.tools import BaseTool
+
+from test_prolog_skills import get_engine
+
+from zara.prolog_skills import PrologSkillRegistry
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+ISSUES = REPO_ROOT / ".zara" / "kiban" / "issues.pl"
+BOARD = REPO_ROOT / ".zara" / "kiban" / "board.pl"
+RENDER = REPO_ROOT / ".zara" / "plugins" / "kiban" / "render.pl"
+BOARD_VIEW = REPO_ROOT / ".zara" / "kiban" / "BOARD.md"
+
+CANONICAL_COLUMNS = [
+    "triage",
+    "update",
+    "p0",
+    "p1",
+    "p2",
+    "working",
+    "validate",
+    "finished",
+]
+
+
+def _swipl(goal: str, files: tuple[Path, ...] = (ISSUES, BOARD)) -> subprocess.CompletedProcess[str]:
+    cmd = ["swipl", "-q"]
+    for path in files:
+        cmd += ["-s", path.as_posix()]
+    cmd += ["-g", goal, "-t", "halt"]
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=120, cwd=REPO_ROOT)
+
+
+@pytest.mark.skipif(not ISSUES.exists(), reason="issue mirror missing")
+@pytest.mark.skipif(not BOARD.exists(), reason="kiban board missing")
+class TestIssueMirror:
+    def test_provenance_count_matches_facts(self) -> None:
+        result = _swipl(
+            "issues_synced(_Src, _Repo, _Stamp, Count), "
+            "findall(I, forgejo_issue(I, _, _, _), Issues), "
+            "length(Issues, N), sort(Issues, Unique), length(Unique, N), "
+            "( Count =:= N -> halt(0) ; "
+            "format('provenance says ~w issues, file carries ~w~n', [Count, N]), halt(1) )"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_indexes_unique_and_states_valid(self) -> None:
+        result = _swipl(
+            "findall(I, forgejo_issue(I, _, _, _), All), sort(All, Unique), "
+            "length(All, N), length(Unique, N), "
+            "forall(forgejo_issue(_, S, _, _), member(S, [open, closed])), "
+            "halt(0)"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(not ISSUES.exists(), reason="issue mirror missing")
+@pytest.mark.skipif(not BOARD.exists(), reason="kiban board missing")
+class TestBoardStructure:
+    def test_canonical_columns_declared(self) -> None:
+        result = _swipl(
+            "forall(member(C, [" + ",".join(CANONICAL_COLUMNS) + "]), "
+            "kiban_column(_, C, _)), "
+            "findall(C, kiban_column(_, C, _), Cs), sort(Cs, UC), length(UC, 8), halt(0)"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_cards_unique_wellranked_on_open_issues(self) -> None:
+        result = _swipl(
+            "findall(C-I-R, kiban_card(I, C, R, _), Cards), "
+            "sort(Cards, Keyed), length(Cards, N), length(Keyed, N), "
+            "forall(member(C-I-R, Cards), (kiban_column(_, C, _), integer(R), R >= 1, "
+            "catch(forgejo_issue(I, open, _, _), _, fail))), "
+            "halt(0)"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_ranks_contiguous_per_column(self) -> None:
+        result = _swipl(
+            "forall((kiban_column(_, C, _), findall(R, kiban_card(_, C, R, _), Rs), "
+            "sort(Rs, Sorted), length(Sorted, N)), "
+            "(N == 0 ; (numlist(1, N, Expected), Sorted == Expected))), halt(0)"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_triage_coverage_complete(self) -> None:
+        result = _swipl(
+            "findall(I, forgejo_issue(I, open, _, _), Open), length(Open, NOpen), "
+            "findall(I, kiban_card(I, _, _, _), Carded0), sort(Carded0, Carded), "
+            "length(Carded, NCarded), "
+            "(   NOpen =:= NCarded, forall(member(I, Open), kiban_card(I, _, _, _)) "
+            "->  halt(0) ; "
+            "    findall(M, (forgejo_issue(M, open, _, _), \\+ kiban_card(M, _, _, _)), Missing), "
+            "    findall(E, (kiban_card(E, _, _, _), \\+ member(E, Open)), Extra), "
+            "    format('uncarded open issues: ~w~ncarded but not open: ~w~n', [Missing, Extra]), "
+            "    halt(1) )"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(not ISSUES.exists(), reason="issue mirror missing")
+@pytest.mark.skipif(not BOARD.exists(), reason="kiban board missing")
+class TestBugFirstSelection:
+    def test_bugs_first_returns_only_bugs_deterministically(self) -> None:
+        result = _swipl(
+            "findall(I, (kiban_card(I, C, _, _), kiban_backlog_column(C), kiban_is_bug(I)), Bugs), "
+            "sort(Bugs, BugSet), "
+            "kiban_bugs_first(Ordered), sort(Ordered, OSet), OSet == BugSet, "
+            "kiban_bugs_first(Ordered2), Ordered2 == Ordered, "
+            "(   Ordered == [] -> true "
+            ";   nth1(1, Ordered, Head), kiban_select_bug(B), kiban_select_bug(B2), "
+            "    B == B2, B == Head ), "
+            "halt(0)"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_select_next_deterministic(self) -> None:
+        result = _swipl(
+            "kiban_select_next(P1), kiban_select_next(P2), kiban_select_next(P3), "
+            "P1 == P2, P2 == P3, "
+            "(   kiban_order(working, []) -> "
+            "        (   kiban_bugs_first([B|_]) -> P1 == B ; true ) "
+            ";   true ), halt(0)"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_select_next_skips_parked_columns(self) -> None:
+        result = _swipl(
+            "kiban_select_next(P), "
+            "\\+ (kiban_card(P, C, _, _), member(C, [update, finished, validate])), halt(0)"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(not ISSUES.exists(), reason="issue mirror missing")
+@pytest.mark.skipif(not BOARD.exists(), reason="kiban board missing")
+class TestInitAndRender:
+    def test_kiban_init_into_is_idempotent(self, tmp_path: Path) -> None:
+        target = tmp_path / "kb"
+        first = _swipl(
+            f"kiban_init_into('{target.as_posix()}'), halt(0)",
+            files=(BOARD,),
+        )
+        assert first.returncode == 0, first.stdout + first.stderr
+        created = target / "kiban_board.pl"
+        assert created.is_file(), "init did not create the board file"
+        digest_one = hashlib.sha256(created.read_bytes()).hexdigest()
+        body = created.read_text(encoding="utf-8")
+        assert body.count("kiban_column(") == 8, "skeleton must seed the 8 canonical columns"
+
+        second = _swipl(
+            f"kiban_init_into('{target.as_posix()}'), halt(0)",
+            files=(BOARD,),
+        )
+        assert second.returncode == 0, second.stdout + second.stderr
+        digest_two = hashlib.sha256(created.read_bytes()).hexdigest()
+        assert digest_one == digest_two, "init must not rewrite an existing board"
+
+    def test_render_is_deterministic(self) -> None:
+        assert RENDER.is_file(), "renderer script missing"
+        runs = [
+            subprocess.run(
+                ["swipl", "-q", RENDER.as_posix()],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                cwd=REPO_ROOT,
+            )
+            for _ in range(2)
+        ]
+        for run in runs:
+            assert run.returncode == 0, run.stdout + run.stderr
+        assert runs[0].stdout == runs[1].stdout, "renderer output is not deterministic"
+        assert "Next (bug-first)" in runs[0].stdout
+        for column in CANONICAL_COLUMNS:
+            assert column in runs[0].stdout, f"rendered board misses column {column}"
+
+    def test_committed_view_matches_render(self) -> None:
+        assert BOARD_VIEW.is_file(), ".zara/kiban/BOARD.md missing; run the renderer"
+        fresh = subprocess.run(
+            ["swipl", "-q", RENDER.as_posix()],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            cwd=REPO_ROOT,
+        )
+        assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+        committed = BOARD_VIEW.read_text(encoding="utf-8")
+        assert committed == fresh.stdout, ".zara/kiban/BOARD.md drifted; re-run .zara/plugins/kiban/render.pl"
+
+
+@pytest.mark.skipif(not (REPO_ROOT / ".zara" / "skills" / "kiban").is_dir(), reason="runtime skill not installed")
+class TestRuntimeSkillWiring:
+    def test_kiban_runtime_skills_register(self) -> None:
+        engine = get_engine()
+        roots = [REPO_ROOT / ".zara" / "skills"]
+        registry = PrologSkillRegistry(engine, roots, repo_root=REPO_ROOT)
+        names = {descriptor.name for descriptor in registry.catalog()}
+        assert {"kiban", "kiban_next", "kiban_init", "kiban_status"} <= names
+
+    def test_runtime_init_creates_board(self, tmp_path: Path) -> None:
+        engine = get_engine()
+        roots = [REPO_ROOT / ".zara" / "skills"]
+        registry = PrologSkillRegistry(engine, roots, repo_root=REPO_ROOT)
+        report = registry.invoke("kiban_init", {"repo": str(tmp_path)})
+        created = tmp_path / ".zara" / "kiban" / "board.pl"
+        assert created.is_file(), report
+        assert "kiban_column(" in created.read_text(encoding="utf-8")
+        before = created.read_bytes()
+        again = registry.invoke("kiban_init", {"repo": str(tmp_path)})
+        assert "exists" in again
+        assert created.read_bytes() == before
+
+
+class TestKibanPlugin:
+    def test_plugin_registers_langchain_tools(self) -> None:
+        plugin_init = REPO_ROOT / ".zara" / "plugins" / "kiban" / "__init__.py"
+        assert plugin_init.is_file(), "kiban plugin entry missing"
+        spec = importlib.util.spec_from_file_location("kiban_plugin_under_test", plugin_init)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        tools = module.register_tools(None)  # loader contract: callable without engine
+        names = {tool.name for tool in tools}
+        assert {"kiban_next", "kiban_status", "kiban_init"} <= names
+        assert all(isinstance(tool, BaseTool) for tool in tools)
+
+
+if __name__ == "__main__":
+    pytest.main([__file__])

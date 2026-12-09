@@ -1,0 +1,288 @@
+% Internal kiban board — the canonical triage surface for nsaspy/zara.
+%
+% The kiban triage system ships as the .zara/plugins/kiban plugin; this file
+% is the plugin's board state. State lives under .zara/kiban/ because .zara/
+% is becoming the unified agent-state root (.zara/skills, .zara/plugins,
+% expert packs); .prolog/ migrates under .zara/ in a later slice.
+%
+% The remote Forgejo board projects/1 ("Bug Squash Run") is a stale mirror:
+% Forgejo 17.0.2 exposes no project API (all /api/v1 project endpoints 404),
+% so the remote board cannot be driven programmatically. This file is the
+% authority; .zara/kiban/BOARD.md is its rendered view; .zara/kiban/issues.pl
+% is the generated issue mirror (.zara/plugins/kiban/import_issues.py, tea/gh).
+%
+% Rules (enforced by t/test_kiban_board.py):
+%   - Exactly one kiban_card/4 per open issue; ranks are 1..N contiguous per
+%     column. Card facts are append-only history: re-triage appends a
+%     kiban_move/5 record and never deletes cards.
+%   - Columns mirror the remote project (remote board ids recorded in
+%     kiban_remote_column/2) plus two internal-only tiers (p1, p2).
+%   - Selection is bug-first: kiban_select_next/1 = resume working head,
+%     else first open bug (tier order p0 < p1 < p2 < triage, rank within
+%     tier), else tier heads in order.
+%   - Agents query this file through the prolog MCP server; never scrape the
+%     remote board.
+
+:- dynamic(kiban_move/5).
+
+% ---- board identity and columns ----------------------------------------------
+
+kiban_board(kiban_bsq, 'Bug Squash Run', 'https://git.starintel.actor/nsaspy/zara/projects/1').
+kiban_column(kiban_bsq, triage, 'Triage').
+kiban_column(kiban_bsq, update, 'update issues').
+kiban_column(kiban_bsq, p0, 'P0 backlog').
+kiban_column(kiban_bsq, p1, 'P1 backlog').
+kiban_column(kiban_bsq, p2, 'P2 backlog').
+kiban_column(kiban_bsq, working, 'Working on now').
+kiban_column(kiban_bsq, validate, 'validate').
+kiban_column(kiban_bsq, finished, 'Finished').
+kiban_column_order([triage, update, p0, p1, p2, working, validate, finished]).
+
+% Remote Forgejo project column ids (projects/1). p1/p2 are intentionally
+% absent: they are internal-only ranking tiers with no remote counterpart.
+kiban_remote_column(triage, 1).
+kiban_remote_column(update, 4).
+kiban_remote_column(p0, 2).
+kiban_remote_column(working, 3).
+kiban_remote_column(finished, 5).
+kiban_remote_column(validate, 12).
+
+% Provenance: HTML scrape of projects/1, 2026-12-08 (no API on Forgejo 17).
+kiban_remote_card(triage, 417).
+kiban_remote_card(triage, 418).
+kiban_remote_card(update, 215).
+kiban_remote_card(update, 344).
+kiban_remote_card(update, 351).
+kiban_remote_card(update, 352).
+kiban_remote_card(update, 358).
+kiban_remote_card(p0, 364).
+kiban_remote_card(p0, 415).
+kiban_remote_card(p0, 416).
+kiban_remote_card(validate, 360).
+
+kiban_backlog_column(triage).
+kiban_backlog_column(p0).
+kiban_backlog_column(p1).
+kiban_backlog_column(p2).
+
+kiban_column_weight(p0, 0).
+kiban_column_weight(p1, 1).
+kiban_column_weight(p2, 2).
+kiban_column_weight(triage, 3).
+
+% ---- cards (initial triage 2026-12-08) ----------------------------------------
+
+% Content-derived label: the title says the intent bug; the forgejo label is
+% absent on issue 364.
+kiban_card_labels(364, [bug]).
+
+% Initial triage moves: the two remote "Uncategorized" cards land on the p1
+% tier; every other remote card already matches its new column.
+kiban_move('2026-12-08T00:00:00Z', 417, uncategorized, p1, 'initial triage 2026-12-08: remote Uncategorized card moved onto the p1 tier').
+kiban_move('2026-12-08T00:00:00Z', 418, uncategorized, p1, 'initial triage 2026-12-08: remote Uncategorized card moved onto the p1 tier').
+% p0 (12 cards)
+kiban_card(403, p0, 1, 'P0 release gate: daemon replaces the core ChatGPT Voice workflow (newer thread; #134 is the older twin)').
+kiban_card(359, p0, 2, 'P0: collapse Quick/Full Chat into one adaptive Copilot + screenshot CI').
+kiban_card(206, p0, 3, 'P0 hardware release: real Samsung acceptance + exact downloadable APK').
+kiban_card(205, p0, 4, 'P0 gate: adversarial Android/Samsung lifecycle+security matrix').
+kiban_card(320, p0, 5, 'P0 Android UI: design system, full-height drawer, screenshot harness').
+kiban_card(319, p0, 6, 'P0 Android Chat: symbolic empty state, active conversation, composer').
+kiban_card(318, p0, 7, 'P0 Android Logic: Logic browser + Prolog source/runtime inspection').
+kiban_card(122, p0, 8, 'P0: harden bounded utterance rewriter on the prolog-rlm direct-mode path').
+kiban_card(364, p0, 9, 'bug: clear-all-todos intent falls into list_todos').
+kiban_card(415, p0, 10, 'bug: desktop Qt suite intermittently hangs / once segfaulted pytest phase').
+kiban_card(416, p0, 11, 'bug: pyswip teardown — prolog-rlm async threads survive interpreter exit').
+kiban_card(392, p0, 12, 'bug: nightly CI broken (heavy battery tier)').
+
+% p1 (44 cards)
+kiban_card(417, p1, 1, 'prolog-rlm migration step 1 (handoff next action): bind skill execution to ZARA-RUNTIME/1 sidecar').
+kiban_card(418, p1, 2, 'prolog-rlm migration step 2 (handoff next action): move intent resolution onto prolog-rlm').
+kiban_card(414, p1, 3, 'AGENTS.md promises the coverage harness; build scripts/test-coverage.sh + baseline').
+kiban_card(51, p1, 4, 'ZARA-031 context management + skill files: skill-file half shipped by prolog_skills_2026_12; scope the remainder').
+kiban_card(391, p1, 5, 'move Android to nsaspy/zara-droid').
+kiban_card(316, p1, 6, 'P1 Android Scheduled: task list, inspection, safe controls').
+kiban_card(317, p1, 7, 'P1 Android Projects: persistent contexts, project-scoped chat').
+kiban_card(313, p1, 8, 'P1 Android Runtime: unify Voice/Remote/Diagnostics modes').
+kiban_card(314, p1, 9, 'P1 Android Themes: six semantic-token themes + preview').
+kiban_card(315, p1, 10, 'P1 Android Plugins: catalog, permissions, config, health').
+kiban_card(312, p1, 11, 'plugin lifecycle: explicit unavailable/disabled startup state').
+kiban_card(197, p1, 12, 'P1: modern Compose Zara app shell on shared runtime state').
+kiban_card(198, p1, 13, 'P1: one hot-reloadable Prolog authority for Android semantics/providers').
+kiban_card(199, p1, 14, 'P1: typed Android app/browser/YouTube/ChatGPT adapters').
+kiban_card(200, p1, 15, 'P1: timer, alarm, dual-calendar capability adapters').
+kiban_card(201, p1, 16, 'P1: fail-closed Termux named-action adapter').
+kiban_card(202, p1, 17, 'P1: server-side SmartThings OAuth/device/event provider').
+kiban_card(203, p1, 18, 'P1: harden Samsung background voice/audio/reconnect lifecycle').
+kiban_card(204, p1, 19, 'P1 gate: Prolog-defined cross-component commands without APK rebuild').
+kiban_card(216, p1, 20, 'P1: wire transcript normalization into voice/dictation/routing (pre-req of #122)').
+kiban_card(166, p1, 21, 'P1: declarative voice-fixture manifest').
+kiban_card(167, p1, 22, 'P1: zara-record-voice-fixtures tooling').
+kiban_card(168, p1, 23, 'P1: real speech corpus in-repo + VAD/STT regression').
+kiban_card(161, p1, 24, 'P1 gate: semantic dialogue/provider/device routing across reconnects').
+kiban_card(169, p1, 25, 'P1 human release gate: new commands by real voice on live hardware').
+kiban_card(149, p1, 26, 'P1: publish Nix-built zara-server OCI image to GHCR').
+kiban_card(180, p1, 27, 'P1: container volumes/non-root/read-only-root hardening').
+kiban_card(181, p1, 28, 'P1: deterministic container lifecycle + readiness + upgrade').
+kiban_card(183, p1, 29, 'P1 release gate: container secrets/listener policy/provenance').
+kiban_card(87, p1, 30, 'P1 desktop: global shortcuts for Wayland/X11').
+kiban_card(88, p1, 31, 'P1 desktop: context attachments + permission UI').
+kiban_card(89, p1, 32, 'P1 desktop: render structured tool execution + approvals in chat').
+kiban_card(90, p1, 33, 'P1 desktop: voice states + desktop notifications').
+kiban_card(323, p1, 34, 'worker loop: cross-repo reviewer (exact-head review/audit)').
+kiban_card(324, p1, 35, 'worker loop: frontier research (mobile/voice/model)').
+kiban_card(346, p1, 36, 'worker loop: core+android usability/offline hardening').
+kiban_card(322, p1, 37, 'worker fleet: staggered v2 roster + test gates').
+kiban_card(152, p1, 38, 'EPIC container: native Android client, embedded Prolog, typed capabilities').
+kiban_card(153, p1, 39, 'EPIC container: reproducible zara-server container distribution + GHCR').
+kiban_card(151, p1, 40, 'EPIC container: principal-scoped voice commands + real speech corpus').
+kiban_card(150, p1, 41, 'EPIC container: portable semantic intents, slot dialogue, routing').
+kiban_card(194, p1, 42, 'EPIC container: Samsung system-assistant + SmartThings').
+kiban_card(321, p1, 43, 'EPIC container: Android UI/UX overhaul (children #316-#320 carded above)').
+kiban_card(399, p1, 44, 'EPIC container: daemon/ZMQ/multi-user/voice (older twin #127)').
+
+% p2 (38 cards)
+kiban_card(400, p2, 1, 'ZARA-028: phrase-sized TTS streaming into persistent low-latency player').
+kiban_card(401, p2, 2, 'ZARA-029: optimize warm startup / voice critical path').
+kiban_card(402, p2, 3, 'ZARA-030: full-duplex soak, interruption, latency release gate').
+kiban_card(332, p2, 4, 'MACHINE-SPIRIT 1/8: extraction boundary + pinned Prolog-RLM runtime').
+kiban_card(331, p2, 5, 'MACHINE-SPIRIT 2/8: pure symbolic task state machine').
+kiban_card(330, p2, 6, 'MACHINE-SPIRIT 3/8: planning/graph executive on rlm_plan+rlm_graph').
+kiban_card(329, p2, 7, 'MACHINE-SPIRIT 4/8: capability bridge through canonical tools').
+kiban_card(328, p2, 8, 'MACHINE-SPIRIT 5/8: TaskRunner executor + one-store persistence').
+kiban_card(327, p2, 9, 'MACHINE-SPIRIT 6/8: symbolic context/evidence workspace').
+kiban_card(326, p2, 10, 'MACHINE-SPIRIT 7/8: adversarial/property/chaos harness').
+kiban_card(325, p2, 11, 'MACHINE-SPIRIT 8/8: finite v0 acceptance + extraction proof').
+kiban_card(176, p2, 12, 'P2: Android local/degraded Prolog behavior without server duplication').
+kiban_card(175, p2, 13, 'P2: Android mic/wake/manual activation + streamed playback').
+kiban_card(177, p2, 14, 'P2: programmable commands Linux/Android parity').
+kiban_card(178, p2, 15, 'P2 release gate: adversarial Android lifecycle/parity matrix').
+kiban_card(179, p2, 16, 'P2 human release gate: real-device Android with embedded Prolog + voice').
+kiban_card(345, p2, 17, 'EPIC container: cognitive kernel — intent OS, voice parity, autonomy').
+kiban_card(347, p2, 18, 'EPIC container: offline-first standalone Android (symbolics + on-device LLM)').
+kiban_card(338, p2, 19, 'kernel epic: epistemic memory (evidence, contradictions, TMS)').
+kiban_card(337, p2, 20, 'kernel epic: action escrow (proof-gated side effects)').
+kiban_card(336, p2, 21, 'kernel epic: model-independent identity + graceful degradation').
+kiban_card(335, p2, 22, 'kernel epic: behavior debugger (causal explanations, replay)').
+kiban_card(343, p2, 23, 'kernel epic: causal effect journal + cross-capability undo').
+kiban_card(342, p2, 24, 'kernel epic: branchable reality (hypothetical world state)').
+kiban_card(341, p2, 25, 'kernel epic: conversational policy programming → verified Prolog').
+kiban_card(340, p2, 26, 'kernel epic: speculative intent branching').
+kiban_card(339, p2, 27, 'kernel epic: privacy-preserving ambient perception').
+kiban_card(220, p2, 28, 'EPIC container: selectable post-STT normalization backends (local S1-mini)').
+kiban_card(182, p2, 29, 'P2: container model/cache/plugin policy + Compose deployment').
+kiban_card(91, p2, 30, 'P2 desktop: command palette + capability registry').
+kiban_card(92, p2, 31, 'P2 desktop: settings + sanitized diagnostics').
+kiban_card(93, p2, 32, 'P2 desktop: advanced Prolog reasoning inspector').
+kiban_card(94, p2, 33, 'P2 desktop: unify Zarathushtra Pets with event stream + tray').
+kiban_card(95, p2, 34, 'P3 desktop packaging + platform lifecycle (lowest tier)').
+kiban_card(56, p2, 35, 'local recall visual-context intent + client adapter').
+kiban_card(396, p2, 36, 'multi-provider support (owner typo providor)').
+kiban_card(228, p2, 37, 'P2: flake consumes/configures zara-plugins').
+kiban_card(229, p2, 38, 'P2: plugin download/install from zara-plugins registry').
+
+% update (5 cards)
+kiban_card(215, update, 1, 'parked remotely: P1 release gate transcript normalization (re-triage after #122/#216)').
+kiban_card(344, update, 2, 'parked remotely: epic conversational transactions').
+kiban_card(351, update, 3, 'parked remotely: PluginRuntime canonical capability lookup').
+kiban_card(352, update, 4, 'parked remotely: plugin API canonical cancellation').
+kiban_card(358, update, 5, 'parked remotely: P1 voice durable chats + auto title/summary').
+
+% triage (8 cards)
+kiban_card(1, triage, 1, 'ORDER root: ZARA-000 roadmap — keep open forever, never card as work').
+kiban_card(29, triage, 2, 'possible duplicate of #400 (ZARA-028 older thread) — confirm then close').
+kiban_card(30, triage, 3, 'possible duplicate of #401 (ZARA-029 older thread) — confirm then close').
+kiban_card(31, triage, 4, 'possible duplicate of #402 (ZARA-030 older thread) — confirm then close').
+kiban_card(127, triage, 5, 'possible duplicate of #399 (daemon/ZMQ epic older thread) — confirm then close').
+kiban_card(134, triage, 6, 'possible duplicate of #403 (voice release gate older thread) — confirm then close').
+kiban_card(223, triage, 7, 'security scoping needed: guest/public principals + tool capability isolation').
+kiban_card(397, triage, 8, 'vague (project KB) — needs owner intent').
+
+% validate (1 cards)
+kiban_card(360, validate, 1, 'epic unified native Copilot — parked in remote validate column pending closure evidence').
+
+% working (0 cards), finished (0 cards) — populated by kiban_move/5 records as work starts.
+
+% ---- selection (bugs first) ----
+
+kiban_issue_labels(Issue, Labels) :-
+    (   catch(forgejo_issue(Issue, _, _, Labels0), _, fail) -> true ; Labels0 = [] ),
+    (   kiban_card_labels(Issue, Extra) -> append(Labels0, Extra, Labels) ; Labels = Labels0 ).
+
+kiban_is_bug(Issue) :-
+    kiban_issue_labels(Issue, Labels),
+    memberchk(bug, Labels).
+
+kiban_order(Column, Ordered) :-
+    findall(R-Issue, kiban_card(Issue, Column, R, _), Pairs),
+    sort(Pairs, Sorted),
+    findall(Issue, member(_-Issue, Sorted), Ordered).
+
+kiban_bugs_first(Ordered) :-
+    findall(W-R-Issue,
+            (   kiban_card(Issue, Column, R, _),
+                kiban_backlog_column(Column),
+                kiban_column_weight(Column, W),
+                kiban_is_bug(Issue)),
+            Pairs),
+    sort(Pairs, Sorted),
+    findall(Issue, member(_-_-Issue, Sorted), Ordered).
+
+kiban_select_bug(Bug) :-
+    kiban_bugs_first([Bug|_]).
+
+kiban_first_of(Column, Issue) :-
+    kiban_order(Column, [Issue|_]).
+
+% kiban_select_next(+1): resume the working head, else squash the first bug,
+% else the tier heads p0 -> p1 -> p2 -> triage. Parked columns (update,
+% validate, finished) are never selected.
+kiban_select_next(Issue) :-
+    (   kiban_first_of(working, Issue) -> true
+    ;   kiban_select_bug(Issue) -> true
+    ;   kiban_first_of(p0, Issue) -> true
+    ;   kiban_first_of(p1, Issue) -> true
+    ;   kiban_first_of(p2, Issue) -> true
+    ;   kiban_first_of(triage, Issue) -> true
+    ;   Issue = none ).
+
+kiban_summary(Summary) :-
+    kiban_column_order(Columns),
+    findall(Column-Count,
+            (   member(Column, Columns),
+                kiban_order(Column, Cards),
+                length(Cards, Count)),
+            Summary).
+
+% ---- init (idempotent bootstrap) ----------------------------------------------
+%
+% Seeds the canonical 8-column skeleton into a target checkout so fresh
+% clones and other repositories can start a board; never rewrites an
+% existing board unless Force is true.
+
+kiban_init_into(Dir) :- kiban_init_into(Dir, false).
+
+kiban_init_into(Dir, Force) :-
+    make_directory_path(Dir),
+    format(atom(Board), '~w/kiban_board.pl', [Dir]),
+    (   exists_file(Board), Force \== true -> true
+    ;   kiban_skeleton_terms(Terms),
+        setup_call_cleanup(
+            open(Board, write, Stream, [encoding(utf8)]),
+            (   format(Stream, '% GENERATED skeleton — replace/extend with authored kiban facts.~n', []),
+                format(Stream, ':- dynamic(kiban_card/4).~n', []),
+                format(Stream, ':- dynamic(kiban_move/5).~n', []),
+                forall(member(Term, Terms), format(Stream, '~q.~n', [Term])) ),
+            close(Stream)) ).
+
+kiban_skeleton_terms([
+    kiban_board(kiban_bsq, 'Bug Squash Run', 'https://git.starintel.actor/nsaspy/zara/projects/1'),
+    kiban_column(kiban_bsq, triage, 'Triage'),
+    kiban_column(kiban_bsq, update, 'update issues'),
+    kiban_column(kiban_bsq, p0, 'P0 backlog'),
+    kiban_column(kiban_bsq, p1, 'P1 backlog'),
+    kiban_column(kiban_bsq, p2, 'P2 backlog'),
+    kiban_column(kiban_bsq, working, 'Working on now'),
+    kiban_column(kiban_bsq, validate, 'validate'),
+    kiban_column(kiban_bsq, finished, 'Finished'),
+    kiban_column_order([triage, update, p0, p1, p2, working, validate, finished])
+]).
