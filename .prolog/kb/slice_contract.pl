@@ -794,3 +794,51 @@ milestone_done(forgejo_discord_2026_12).
 % Stage-2 full gate: the parent session runs
 % nix develop -c bash scripts/test-all.sh at this final head before
 % push (precedent: the avesta and android-latest closure comments).
+||||||| parent of 41d7ce5a (chore(contract): open remote_transport_selfheal_2026_12 milestone with slices 1-4 delivered)
+
+% ---- Milestone: remote transport self-heal (2026-12) ----
+% Android diagnostics diag-56fba289402eb8f1 (2026-12-09T04:25Z, app 0.4.0-alpha
+% build 771b40c2): ZARA/1 text submits timed out at the single 5s client
+% receive budget during multi-second silent LLM calls (api.z.ai 6.9-13.1s);
+% each retry reconnected into a fresh session and the gateway dropped the
+% orphaned route mid-turn ("Dropping route with 1 active turn(s)"). Goals:
+% survive slow turns, negotiate wait budgets with strict backwards
+% compatibility, make budgets user-configurable through Prolog on both
+% platforms, and stream assistant text live.
+milestone(remote_transport_selfheal_2026_12, [
+    slice(1), slice(2), slice(3), slice(4), slice(5)
+]).
+
+slice(1, "ZaraTextClientActor split budgets: 15s ack phase, 60s turn event phase, runtime updateBudgets").
+slice(2, "ZARA/1 v2 hello negotiation for turn_event_wait_ms with strict v1 backwards compatibility on both ends").
+slice(3, "Desktop remote budgets as managed Prolog facts, Connections settings page, daemon client transport wiring").
+slice(4, "Android remote budgets in the Prolog workspace store with Connection settings and session wiring").
+slice(5, "Full repository gate, Android APK deployment to the wireless ADB device, live server turn verification").
+
+task(actor_split_budgets, 1,
+    'Turn event stream receives use the turn budget; hello/capability/accept/voice acks use the request budget; updateBudgets applies and validates',
+    'cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
+done(actor_split_budgets, 292e4982,
+    'focused ZaraTextClientActorTurnBudgetTest 5/5 green then full ai.zara.app.runtime package green (BUILD SUCCESSFUL) at 292e4982; slow-delta test proves a 400ms silent stream survives a 120ms ack budget').
+
+task(protocol_v2_negotiation, 2,
+    'Client hello advertises versions [1,2] plus turn_event_wait_ms; gateway negotiates version, echoes clamped wait, v1 stays extension-free; Kotlin codecs reject the field on v1',
+    'nix develop -c python -m pytest -q t/test_zmq_transport.py and cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
+done(protocol_v2_negotiation, e8ecbc54,
+    't/test_zmq_transport.py 21 passed (5 negotiation tests: v2 echo, clamp to MAX_TURN_EVENT_WAIT_MS, invalid ignored, v2 absent, v1 extension-free) plus 167 protocol battery tests passed; Kotlin codec/voice/actor negotiation suites green in the runtime package at e8ecbc54').
+
+task(desktop_budget_facts, 3,
+    'kb/config.pl packaged defaults; managed fact kinds remote_request_timeout/remote_turn_wait with bounds; Connections page spins load and save them; daemon client carries TransportConfig request_timeout',
+    'nix develop -c python -m pytest -q t/test_remote_budget_settings.py t/test_desktop_launch_surface.py t/test_prolog_studio.py t/test_desktop_settings_window.py').
+done(desktop_budget_facts, 740b2816,
+    '35 tests passed across the four files at 740b2816: swipl-verified kb defaults, managed-fact round trip with bounds, window load/save, and TransportConfig(request_timeout=25.0) from facts').
+
+task(android_budget_workspace, 4,
+    'RemoteBudgetSettings workspace store parse/render round trip; session applies budgets to the actor at startup and on update; Connection UI edits them; docs and changelog updated',
+    'cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
+done(android_budget_workspace, ea2e6ed6,
+    'runtime package 163 tests green at ea2e6ed6 including RemoteBudgetSettingsTest round trip, malformed-source rejection, and the slow-turn stream proof (deltas reach the UI listener before completion); StockZaraServerInteropTest now asserts negotiatedTurnEventBudgetMillis==60000 against the real stock server').
+
+task(full_gate_and_device, 5,
+    'Repository-wide gate green at the final head; app-debug.apk built through the android gate and installed over wireless ADB on SM-G991U1; a live text turn against the running zara-server completes with streaming deltas',
+    'nix develop -c bash scripts/test-all.sh').
