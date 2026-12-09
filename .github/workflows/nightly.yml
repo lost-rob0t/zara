@@ -127,12 +127,8 @@ jobs:
 
       - name: Upload test artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
-        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
-        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
-        env:
-          GITHUB_SERVER_URL: https://github.com
         with:
           name: regression-artifacts
           path: artifacts/
@@ -381,12 +377,8 @@ jobs:
 
       - name: Upload Android parity diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
-        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
-        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
-        env:
-          GITHUB_SERVER_URL: https://github.com
         with:
           name: android-semantic-parity-diagnostics
           path: android/app/build/reports/semantic-parity/
@@ -509,12 +501,8 @@ jobs:
 
       - name: Upload Android UI evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
-        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
-        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
-        env:
-          GITHUB_SERVER_URL: https://github.com
         with:
           name: android-ui-evidence
           path: android/app/build/reports/device/
@@ -529,12 +517,8 @@ jobs:
 
       - name: Upload unverified Android test APKs
         if: always() && steps.android_build.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
-        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
-        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
-        env:
-          GITHUB_SERVER_URL: https://github.com
         with:
           name: android-test-unverified-${{ github.event.pull_request.head.sha || github.sha }}
           path: artifacts/android-test/
@@ -560,12 +544,8 @@ jobs:
 
       - name: Upload exact-SHA phone debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
-        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
-        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
-        env:
-          GITHUB_SERVER_URL: https://github.com
         with:
           name: zara-android-debug-${{ github.event.pull_request.head.sha || github.sha }}
           path: artifacts/android-debug/
@@ -573,12 +553,8 @@ jobs:
 
       - name: Upload Code Editor debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
-        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
-        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
-        env:
-          GITHUB_SERVER_URL: https://github.com
         with:
           name: zara-code-editor-debug-${{ github.event.pull_request.head.sha || github.sha }}
           path: android/code-editor/build/outputs/apk/debug/code-editor-debug.apk
@@ -586,12 +562,8 @@ jobs:
 
       - name: Upload LLM Serve debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
-        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
-        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
-        env:
-          GITHUB_SERVER_URL: https://github.com
         with:
           name: zara-llm-serve-debug-${{ github.event.pull_request.head.sha || github.sha }}
           path: android/llm-serve/build/outputs/apk/debug/llm-serve-debug.apk
@@ -599,12 +571,8 @@ jobs:
 
       - name: Upload Wear debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
-        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
-        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
-        env:
-          GITHUB_SERVER_URL: https://github.com
         with:
           name: zara-wear-debug-${{ github.event.pull_request.head.sha || github.sha }}
           path: android/wear-app/build/outputs/apk/debug/wear-app-debug.apk

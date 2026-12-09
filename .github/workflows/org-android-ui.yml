@@ -140,12 +140,8 @@ jobs:
 
       - name: Upload Org Android UI evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
-        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
-        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
-        env:
-          GITHUB_SERVER_URL: https://github.com
         with:
           name: org-android-ui-evidence-${{ github.event.pull_request.head.sha }}
           path: android/org-app/build/reports/device/

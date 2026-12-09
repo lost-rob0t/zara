@@ -238,28 +238,58 @@ def test_ci_artifact_steps_upload_on_forgejo() -> None:
     # upload-artifact@v4 / download-artifact@v4 (@actions/artifact v2) abort
     # with GHESNotSupportedError on every non-github.com host before even
     # contacting the server: the client's isGhes() reads GITHUB_SERVER_URL.
-    # The Forgejo instance serves the artifact v4 API, so every artifact step
-    # presents github.com to that client-side check for the step itself; the
-    # runner-injected ACTIONS_RESULTS_URL still targets the instance, and the
-    # step-scoped override is a no-op on the GitHub gate host. The steps stay
-    # on the upstream @v4 slugs that both gate hosts resolve (data.forgejo.org
-    # mirrors actions/upload-artifact and actions/download-artifact) and stay
-    # continue-on-error so a transient transport failure can never veto a
-    # green run.
+    # The Forgejo instance serves the artifact v4 API (probe run 504: manual
+    # client upload exit 0), but act_runner does not propagate user step env
+    # into JS-action processes (probe run 508: a run: step override is
+    # honored while a JS action still sees the runner's own URL), so no env
+    # override can neutralize the check in real artifact steps. The artifact
+    # steps therefore use the vendored Gitea-compatible v4 fork as local
+    # actions: local paths resolve on both gate hosts without mirroring, and
+    # the fork drops the GHES abort. Steps stay continue-on-error so a
+    # transient transport failure can never veto a green run.
+    upload_action = ROOT / ".github" / "actions" / "gitea-upload-artifact"
+    download_action = ROOT / ".github" / "actions" / "gitea-download-artifact"
+    for action in (upload_action, download_action):
+        assert (action / "action.yml").is_file(), f"{action} must be vendored"
+        assert (action / "dist" / "index.js").is_file(), f"{action} must carry its compiled bundle"
+        assert (action / "LICENSE").is_file(), f"{action} must keep the upstream license"
+        assert (action / "README.md").is_file(), f"{action} must document its provenance"
+    for label, action in (
+        ("gitea-upload-artifact", upload_action),
+        ("gitea-download-artifact", download_action),
+    ):
+        bundle = (action / "dist" / "index.js").read_text(encoding="utf-8", errors="replace")
+        assert re.search(r"function isGhes\(\)\s*\{\s*return false;", bundle), (
+            f"the vendored {label} bundle must patch isGhes() to permit non-github hosts"
+        )
+        assert "CreateArtifact" in bundle, f"the vendored {label} bundle must be the real v4 twirp client"
     for workflow_path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
         doc = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
         for job_name, job in (doc.get("jobs") or {}).items():
-            for step in job.get("steps") or []:
+            steps = job.get("steps") or []
+            checked_out = False
+            for step in steps:
                 uses = str(step.get("uses", ""))
+                if "actions/checkout@" in uses:
+                    checked_out = True
                 if "upload-artifact" not in uses and "download-artifact" not in uses:
                     continue
                 label = f"{workflow_path.name}:{job_name}: {uses}"
-                assert uses in ("actions/upload-artifact@v4", "actions/download-artifact@v4"), (
-                    f"{label}: must stay on the upstream @v4 slug both gate hosts resolve"
+                assert uses in (
+                    "./.github/actions/gitea-upload-artifact",
+                    "./.github/actions/gitea-download-artifact",
+                ), (
+                    f"{label}: must use the vendored Forgejo-compatible fork; "
+                    "upstream @v4 aborts on Forgejo and a step env override "
+                    "never reaches JS-action processes"
                 )
-                assert step.get("env", {}).get("GITHUB_SERVER_URL") == "https://github.com", (
-                    f"{label}: must neutralize the @actions/artifact GHES abort with "
-                    "env GITHUB_SERVER_URL: https://github.com"
+                assert checked_out, (
+                    f"{label}: local actions only resolve after actions/checkout "
+                    "runs earlier in the job"
+                )
+                assert "GITHUB_SERVER_URL" not in (step.get("env") or {}), (
+                    f"{label}: the env override is dead (act_runner drops step "
+                    "env for JS actions); do not resurrect it"
                 )
                 assert step.get("continue-on-error") is True, (
                     f"{label}: must stay continue-on-error; a diagnostic upload "
