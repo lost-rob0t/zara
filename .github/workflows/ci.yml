@@ -283,3 +283,33 @@ jobs:
           name: integration-artifacts
           path: artifacts/
           if-no-files-found: warn
+
+  notify-discord:
+    name: publish result to discord
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs: [fast-gates, pytest, integration-scripts]
+    steps:
+      - name: Publish run result to Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          NEED_RESULTS: fast-gates=${{ needs.fast-gates.result }} pytest=${{ needs.pytest.result }} integration-scripts=${{ needs.integration-scripts.result }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "notify-discord: no DISCORD_WEBHOOK_URL secret configured; skipping"
+            exit 0
+          fi
+          verdict="PASS"; icon="✅"
+          for pair in $NEED_RESULTS; do
+            case "${pair##*=}" in
+              success|skipped) ;;
+              *) verdict="FAIL"; icon="❌" ;;
+            esac
+          done
+          payload="$(jq -n --arg content "${icon} zara ${GITHUB_WORKFLOW}: ${verdict} on ${GITHUB_REF_NAME} @ ${GITHUB_SHA:0:10} (${NEED_RESULTS}) ${GITHUB_RUN_URL}" '{content: $content, allowed_mentions: {parse: []}}')"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary "$payload" "$DISCORD_WEBHOOK_URL")"
+          echo "notify-discord: delivery HTTP ${code}"
+          case "$code" in 20*) exit 0 ;; *) exit 1 ;; esac

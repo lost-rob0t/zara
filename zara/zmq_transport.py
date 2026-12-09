@@ -206,6 +206,11 @@ def _message_id() -> str:
     return uuid.uuid4().hex
 
 
+# Server-side ceiling for the ZARA/1 v2 turn_event_wait_ms negotiation. The
+# ack may clamp the client's offer down to this ceiling; it never raises it.
+MAX_TURN_EVENT_WAIT_MS = 600_000
+
+
 def _now_ns() -> int:
     return time.time_ns()
 
@@ -1092,6 +1097,7 @@ class ZaraZmqGateway:
                 ),
             )
             return
+        negotiated_version = 2 if 2 in versions else 1
 
         selected_audio_output = None
         if "audio_output_formats" in body:
@@ -1158,11 +1164,15 @@ class ZaraZmqGateway:
             )
             return
         response_body = {
-            "version": 1,
+            "version": negotiated_version,
             "max_payload_frames": self._limits.max_payload_frames,
             "max_payload_frame_bytes": self._limits.max_payload_frame_bytes,
             "max_payload_bytes": self._limits.max_payload_bytes,
         }
+        if negotiated_version >= 2:
+            offered_wait = body.get("turn_event_wait_ms")
+            if type(offered_wait) is int and offered_wait > 0:
+                response_body["turn_event_wait_ms"] = min(offered_wait, MAX_TURN_EVENT_WAIT_MS)
         if selected_audio_output is not None:
             response_body["audio_output_format"] = selected_audio_output
         self._send(

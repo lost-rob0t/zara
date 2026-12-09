@@ -106,6 +106,7 @@ def create_daemon_client(
     endpoint: Optional[str] = None,
     *,
     config: Optional[ZaraConfig] = None,
+    transport: Optional["TransportConfig"] = None,
     **kwargs,
 ) -> "ZmqZaraClient":
     """Construct the canonical configured ZARA/1 client."""
@@ -120,6 +121,8 @@ def create_daemon_client(
     curve_client = curve_client_config(config)
     if curve_client is not None:
         kwargs["curve_client"] = curve_client
+    if transport is not None:
+        kwargs["config"] = transport
 
     return ZmqZaraClient(
         resolve_daemon_endpoint(config, explicit=endpoint),

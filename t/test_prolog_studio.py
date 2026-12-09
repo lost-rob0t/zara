@@ -32,6 +32,8 @@ def test_fact_store_round_trips_every_loader_supported_fact_and_preserves_manual
         store.add("llm_endpoint", {"value": "http://127.0.0.1:11434/api/chat"}),
         store.add("todo_destination", {"value": "~/notes/todo.org"}),
         store.add("todo_context_mode", {"value": "infer_with_llm"}),
+        store.add("remote_request_timeout", {"value": 20_000}),
+        store.add("remote_turn_wait", {"value": 90_000}),
         store.add("verb_intent", {"phrase": "summon studio", "intent": "open", "arity": 1}),
     ]
 

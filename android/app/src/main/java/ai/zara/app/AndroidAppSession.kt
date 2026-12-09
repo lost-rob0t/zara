@@ -37,6 +37,7 @@ import ai.zara.app.runtime.AssistantRole
 import ai.zara.app.runtime.AudioOutputFormat
 import ai.zara.app.runtime.ClientStateStore
 import ai.zara.app.runtime.ConnectedTextSession
+import ai.zara.app.runtime.RemoteBudgetSettings
 import ai.zara.app.runtime.EnrollmentReadiness
 import ai.zara.app.runtime.JeroMqTextDealerFactory
 import ai.zara.app.runtime.LocalQueryResult
@@ -198,6 +199,15 @@ class AndroidAppSession(context: Context) : AutoCloseable {
             audioOutputFormats = listOf(AudioOutputFormat.pcmS16leMono(24_000)),
             deviceCapabilities = deviceActionHandler::availableCapabilities,
             deviceActionHandler = deviceActionHandler,
+        )
+        val storedBudgets = RemoteBudgetSettings.fromWorkspace(prologWorkspace) ?: RemoteBudgetSettings.DEFAULTS
+        actor.updateBudgets(storedBudgets.requestTimeoutMillis, storedBudgets.turnWaitMillis)
+        diagnostics.record(
+            "remote_budgets.applied",
+            mapOf(
+                "request_timeout_ms" to storedBudgets.requestTimeoutMillis,
+                "turn_wait_ms" to storedBudgets.turnWaitMillis,
+            ),
         )
         controller = AndroidTextSessionController(initial, actor)
         controller.setConnectionLossListener { code, reason ->
@@ -747,6 +757,22 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         }
         enrollment.replaceServerPinZ85(publicKeyZ85.trim())
         controller.serverTrustChanged()
+    }
+
+    fun remoteBudgetSettings(): RemoteBudgetSettings =
+        RemoteBudgetSettings.fromWorkspace(prologWorkspace) ?: RemoteBudgetSettings.DEFAULTS
+
+    fun updateRemoteBudgetSettings(requestTimeoutMillis: Int, turnWaitMillis: Int): RemoteBudgetSettings {
+        val settings = RemoteBudgetSettings(requestTimeoutMillis, turnWaitMillis).saveTo(prologWorkspace)
+        actor.updateBudgets(settings.requestTimeoutMillis, settings.turnWaitMillis)
+        diagnostics.record(
+            "remote_budgets.updated",
+            mapOf(
+                "request_timeout_ms" to settings.requestTimeoutMillis,
+                "turn_wait_ms" to settings.turnWaitMillis,
+            ),
+        )
+        return settings
     }
 
     fun connect(endpoint: String): CompletableFuture<ConnectedTextSession> {

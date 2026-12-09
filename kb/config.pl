@@ -26,7 +26,9 @@
         llm_model/1,                % model name/ID
         llm_endpoint/1,             % API endpoint URL
         reply_format/1,             % org (default) | markdown
-        file_repository/2           % named absolute Git worktree path
+        file_repository/2,          % named absolute Git worktree path
+        remote_request_timeout_ms/1, % ZARA/1 handshake/acknowledgement wait
+        remote_turn_wait_ms/1       % ZARA/1 per-receive turn event stream wait
     ]).
 
 :- discontiguous kb_config:todo_destination/1.
@@ -50,6 +52,8 @@
 :- dynamic llm_endpoint/1.
 :- dynamic reply_format/1.
 :- dynamic file_repository/2.
+:- dynamic remote_request_timeout_ms/1.
+:- dynamic remote_turn_wait_ms/1.
 
 % ============================================================
 % ZARATHUSTRA DEFAULT CONFIGURATION
@@ -131,6 +135,16 @@ search_engine("https://search.brave.com/search?q=~w").
 %   wake_word("hey computer").
 %
 % With no explicit facts, wake words are derived from project_name/1.
+
+% ---- Remote Client Budgets ----
+% How long a ZARA/1 client waits for handshake/acknowledgement replies and
+% for each receive inside the open-ended turn event stream. Slow LLM turns
+% are normal; the turn stream budget must comfortably exceed the longest
+% silent generation window. Desktop overrides belong in the managed fact
+% block of ~/.config/zarathushtra/config.pl; Android mirrors these defaults
+% in its Prolog workspace store.
+remote_request_timeout_ms(15000).
+remote_turn_wait_ms(60000).
 
 % ---- LLM Provider Configuration ----
 
