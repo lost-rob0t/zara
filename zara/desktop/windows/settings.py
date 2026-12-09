@@ -51,6 +51,12 @@ from zara.client_enrollment import ClientEnrollmentError, ClientEnrollmentStore
 from zara.config import ZaraConfig
 from zara.desktop.inspector import QueryConsoleController
 from zara.desktop.preferences import SettingsDocument, SettingsValidationError
+from zara.desktop.prolog_studio import (
+    PACKAGED_REMOTE_BUDGETS_MS,
+    PrologStudioError,
+    read_remote_budgets,
+    write_remote_budgets,
+)
 from zara.desktop.windows.pairing_host import (
     list_paired_devices as default_device_lister,
     set_device_nickname as default_device_renamer,
@@ -111,6 +117,8 @@ _FACT_LABELS = {
     "llm_endpoint": "LLM endpoint",
     "todo_destination": "TODO destination",
     "todo_context_mode": "TODO context mode",
+    "remote_request_timeout": "Remote ack wait",
+    "remote_turn_wait": "Remote turn stream wait",
     "verb_intent": "Intent mapping",
 }
 
@@ -263,6 +271,11 @@ class FactEditorDialog(QDialog):
                 except ValueError as error:
                     raise PrologStudioError(f"command could not be parsed: {error}") from error
                 name = "argv"
+            elif name == "value" and self.fact_kind in {"remote_request_timeout", "remote_turn_wait"}:
+                try:
+                    value = int(value)
+                except ValueError as error:
+                    raise PrologStudioError("budget must be an integer millisecond value") from error
             values[name] = value
         return values
 
@@ -306,6 +319,8 @@ class FactEditorDialog(QDialog):
             )
         elif kind in {"llm_model", "llm_endpoint", "todo_destination"}:
             self._line("value", _FACT_LABELS[kind])
+        elif kind in {"remote_request_timeout", "remote_turn_wait"}:
+            self._line("value", _FACT_LABELS[kind], "milliseconds")
         elif kind == "todo_context_mode":
             self._choice(
                 "value",
@@ -680,6 +695,31 @@ class SettingsWindow(QWidget):
         form.addRow("Devices", self.device_list)
         form.addRow("", device_actions)
         form.addRow("", self.device_status)
+
+        self.remote_request_budget_spin = QSpinBox()
+        self.remote_request_budget_spin.setRange(1_000, 600_000)
+        self.remote_request_budget_spin.setSingleStep(500)
+        self.remote_request_budget_spin.setSuffix(" ms")
+        self.remote_turn_budget_spin = QSpinBox()
+        self.remote_turn_budget_spin.setRange(5_000, 3_600_000)
+        self.remote_turn_budget_spin.setSingleStep(1_000)
+        self.remote_turn_budget_spin.setSuffix(" ms")
+        packaged_request_ms, packaged_turn_ms = PACKAGED_REMOTE_BUDGETS_MS
+        request_ms, turn_ms = read_remote_budgets(self.user_prolog_config)
+        self.remote_request_budget_spin.setValue(
+            max(1_000, min(request_ms, self.remote_request_budget_spin.maximum()))
+        )
+        self.remote_turn_budget_spin.setValue(
+            max(5_000, min(turn_ms, self.remote_turn_budget_spin.maximum()))
+        )
+        budgets_hint = QLabel(
+            "ZARA/1 wait budgets stored as Prolog facts. Clients apply them on their next connect."
+        )
+        budgets_hint.setObjectName("zaraSettingsHint")
+        budgets_hint.setWordWrap(True)
+        form.addRow("Ack wait budget", self.remote_request_budget_spin)
+        form.addRow("Turn stream wait", self.remote_turn_budget_spin)
+        form.addRow("", budgets_hint)
         self._refresh_pairing_status()
         self._refresh_paired_devices()
         return page
@@ -1122,6 +1162,15 @@ class SettingsWindow(QWidget):
             self.document.update(values)
         except (OSError, SettingsValidationError) as error:
             self.feedback_label.setText(f"Settings were not saved: {error}")
+            return
+        try:
+            write_remote_budgets(
+                self.user_prolog_config,
+                request_timeout_ms=self.remote_request_budget_spin.value(),
+                turn_wait_ms=self.remote_turn_budget_spin.value(),
+            )
+        except (OSError, PrologStudioError) as error:
+            self.feedback_label.setText(f"Remote budgets were not saved: {error}")
             return
         self.config_editor.setPlainText(self.config.config_file.read_text(encoding="utf-8"))
         self.feedback_label.setText("Settings saved. Restart Zara to apply runtime changes.")
