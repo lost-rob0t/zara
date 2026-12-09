@@ -723,3 +723,42 @@ done(android_failure_ceilings, 697a7a5a,
 done(android_isolation_full_gate, 697a7a5a,
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
+% ---- Milestone: ZARA-028 PR #408 review fixes (2026-12-08) ----
+% Provenance: Forgejo PR #408 review verdict FIX (comment 21715). Three
+% MAJOR findings on the merged zara028_phrase_tts_2026_12 milestone plus
+% four small hardening items from the same review. Append-only round on
+% top of the closed milestone; each fix is red/green test-driven and
+% machine-observed via prolog-verify (run journal in .prolog/runs/).
+milestone(zara028_review_fixes_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Review fixes: engine-None settlement, non-blocking speaker sentinel, sibling session isolation, bridge hardening").
+
+task(review_engine_none_settlement, 1,
+    '_synthesize_phrase queues _END even when the engine factory yields None, so the failed turn publishes AudioOutputFinished instead of wedging _publish_in_order forever',
+    'nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py').
+task(review_speaker_sentinel_nonblocking, 1,
+    'PcmStreamSpeaker.finish/close queue the writer sentinel via put_nowait with drop-oldest-on-Full retry so a full bounded queue cannot freeze the ZMQ dispatch thread',
+    'nix develop -c pytest -q t/test_wake_speaker.py').
+task(review_sibling_session_isolation, 1,
+    'TTSEngine reference-counts the cached qwen3 stream client and tears it down only after the last active stream ends, so one phrase error or cancellation cannot close the session under a pipelined sibling',
+    'nix develop -c pytest -q t/test_qwen_openai_client.py t/test_tts_provider_recovery.py').
+task(review_bridge_hardening, 1,
+    'reset_engine disposes the outgoing engine on the bridge loop, wait_for_idle treats non-empty chunk_queues as busy, phrase_backlog >= pipeline_depth - 1 is validated at construction, and the six [tts] knobs are documented in the default config template',
+    'nix develop -c python -m pytest t/ -k "tts or wake_daemon or streaming" -q').
+task(review_full_gate, 1,
+    'full battery green at the review-fix head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(review_engine_none_settlement, '42abcb76',
+    'red first: transient-bootstrap test asserted no AudioOutputFinished for the failed turn (assert False); green at 42abcb76: prolog-verify observed nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py - 0 exit').
+done(review_speaker_sentinel_nonblocking, '42abcb76',
+    'red first: finish/close on a full queue kept their thread alive past a 2s join (blocking put); green at 42abcb76: prolog-verify observed nix develop -c pytest -q t/test_wake_speaker.py - 0 exit').
+done(review_sibling_session_isolation, '42abcb76',
+    'red first: engine uncached (None) the shared client while the sibling stream was still active; green at 42abcb76: prolog-verify observed nix develop -c pytest -q t/test_qwen_openai_client.py t/test_tts_provider_recovery.py - 0 exit; close-mid-stream refcount drift follow-up landed at f016cf04 with its own red/green (test_engine_close_mid_stream_keeps_error_teardown_working).').
+done(review_bridge_hardening, '42abcb76',
+    'red first: reset_engine never called close (threading.Event wait timed out), wait_for_idle returned in ~30us with a pending chunk queue, phrase_backlog=1/pipeline_depth=3 constructed without error; green at 42abcb76: prolog-verify observed nix develop -c python -m pytest t/ -k "tts or wake_daemon or streaming" - 136 passed 2 skipped, 0 exit').
+done(review_full_gate, 'f016cf04',
+    'prolog-verify observed nix develop -c bash scripts/test-all.sh at f016cf04, the exact review-fix head this close documents: exit 0, all phases green, run journal in .prolog/runs/9021a3c140b945c281d88467593f1875/').
+milestone_done(zara028_review_fixes_2026_12).
