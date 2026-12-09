@@ -8,6 +8,7 @@ term lines to <project>/ledger.pl for durable persistence.
 from __future__ import annotations
 
 import itertools
+import logging
 import pathlib
 
 import pytest
@@ -37,6 +38,26 @@ def kb(tmp_path: pathlib.Path) -> ProjectKB:
     project = tmp_path / f"proj{next(_PROJECT_SEQ)}"
     project.mkdir()
     return ProjectKB(get_engine(), project)
+
+
+def test_list_queries_report_truncation_past_the_cap(kb: ProjectKB) -> None:
+    """Row caps surface instead of hiding records (review r4847644997).
+
+    Every list query caps at 256 rows; results carry an explicit
+    ``truncated`` flag so callers never mistake a capped page for the
+    whole ledger.
+    """
+
+    for index in range(260):
+        kb.record_task(f"cap_task_{index}", "feature", f"Task {index}")
+    rows = kb.tasks()
+    assert len(rows) == 256
+    assert rows.truncated is True
+    assert rows[0].id == "cap_task_0"
+
+    ideas = kb.ideas()
+    assert ideas.truncated is False
+    assert isinstance(ideas, list)
 
 
 def test_persistence_roundtrip(tmp_path: pathlib.Path) -> None:
@@ -138,6 +159,59 @@ def test_degraded_load_facade(tmp_path: pathlib.Path) -> None:
     assert facts[0].args == ["cold"]
     rows_again = {row.file: row.status for row in kb.load()}
     assert rows_again["good.pl"] == "ok", "reload must stay idempotent"
+
+
+def test_legacy_master_ledger_history_survives_upgrade(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A master-era ledger loads through the facade (review 21716).
+
+    Master wrote ``claim/6``; the claim/7 loader used to degrade the
+    whole file to error while ``ProjectKB.__init__`` discarded the load
+    report, so persisted history silently vanished from the active KB on
+    upgrade. The migrated claim must surface with its worktree held.
+    """
+
+    project = tmp_path / "legacy_upgrade"
+    project.mkdir()
+    (project / "ledger.pl").write_text(
+        "task_created('up_scope', 'upgrade_task', feature, "
+        "\"Claimed on master\", '2026-12-01T00:00:00Z').\n"
+        "promote_next('up_scope', 'upgrade_task', '2026-12-01T00:00:01Z').\n"
+        "claim('up_scope', 'upgrade_task', 'wt-up', 'agent-7', '0deadbee', "
+        "'2026-12-01T00:00:02Z').\n",
+        encoding="utf-8",
+    )
+    kb = ProjectKB(get_engine(), project, scope="up_scope")
+    task = kb.task("upgrade_task")
+    assert task is not None, "legacy history must load through the facade"
+    assert task.state == "strt"
+    assert task.worktree == "wt-up"
+    assert task.agent_id == "agent-7"
+
+
+def test_errored_load_files_log_a_warning(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Per-file load errors surface in the log (review 21716).
+
+    ``ProjectKB.__init__`` discards the load report, so a file that
+    degrades to error on load was invisible: persisted history vanished
+    without a trace. Each errored file must log a warning.
+    """
+
+    project = tmp_path / "warn_upgrade"
+    (project / "kb").mkdir(parents=True)
+    (project / "kb" / "broken.pl").write_text(
+        "idea('warn_scope', 'broken',\n", encoding="utf-8"
+    )
+    with caplog.at_level(logging.WARNING, logger="zara.project_kb"):
+        ProjectKB(get_engine(), project)
+    messages = [record.getMessage() for record in caplog.records]
+    assert any(
+        "[ProjectKB]" in message and "broken.pl" in message
+        for message in messages
+    ), f"no load-error warning for broken.pl: {messages}"
 
 
 def test_conflicts_facade(kb: ProjectKB) -> None:

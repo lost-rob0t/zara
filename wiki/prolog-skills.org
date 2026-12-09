@@ -152,6 +152,17 @@ The same skill name in a higher-precedence root shadows lower roots
 (shadowing is logged). An ambiguous implementation (org + markdown fences
 for one name) fails discovery.
 
+* Trust gate for repository skill content
+
+Consulting a skill executes its Prolog directives, and roots 1 and 4
+are repository content. By default the wiring drops every skill root
+inside the selected repository, so starting Zara inside an untrusted
+checkout cannot run that checkout's skills at all. Set
+=skills.trust_project_skills = true= to consult them (all four roots).
+Any root inside the selected repository is dropped unless trusted,
+wherever it was configured — only roots that live outside the
+repository are unaffected.
+
 * Configuration
 
 #+begin_src toml
@@ -159,6 +170,7 @@ for one name) fails discovery.
 enabled = true
 prolog_enabled = true            # master + prolog switches, both default on
 prolog_search_paths = []         # extra skill roots (additive fallbacks)
+trust_project_skills = false     # consult repo .zara/skills + skills/runtime
 #+end_src
 
 The tool pair is registered by =ToolRegistry.load_builtin_tools= only when

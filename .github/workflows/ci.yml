@@ -53,11 +53,14 @@ jobs:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          rm -rf "$ARTIFACT_DIR"
+          mkdir -p "$ARTIFACT_DIR"
           actual="$(git rev-parse HEAD)"
           test "$actual" = "$SOURCE_SHA" || {
             echo "checkout/source mismatch: expected=$SOURCE_SHA actual=$actual" >&2
             exit 1
           }
+          echo "step=exact_source ok" >> "$ARTIFACT_DIR/steps.log"
 
       - name: Check whitespace errors
         shell: bash
@@ -69,6 +72,8 @@ jobs:
           else
             git diff --check HEAD^..HEAD
           fi
+          mkdir -p "$ARTIFACT_DIR"
+          echo "step=whitespace ok" >> "$ARTIFACT_DIR/steps.log"
 
       - name: Install SWI-Prolog
         run: |
@@ -144,7 +149,11 @@ jobs:
           }
 
       - name: Install Nix
-        run: bash scripts/install-nix-portable.sh
+        run: |
+          set -o pipefail
+          mkdir -p "$ARTIFACT_DIR"
+          bash scripts/install-nix-portable.sh 2>&1 | tee "$ARTIFACT_DIR/install-nix.log"
+          echo "step=install_nix ok" >> "$ARTIFACT_DIR/steps.log"
 
       - name: Run fast regression phases
         run: |
@@ -162,6 +171,23 @@ jobs:
           {
             echo "fast-gates job failed at head ${GITHUB_SHA} (run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT})"
             echo
+            if [[ -f "$ARTIFACT_DIR/install-nix.log" ]]; then
+              echo "Install Nix log tail:"
+              echo '```'
+              tail -c 2500 "$ARTIFACT_DIR/install-nix.log" || true
+              echo '```'
+              echo
+            else
+              echo "No install-nix.log captured: the job failed before or during the Install Nix step (checkout, exact-source, or whitespace check)."
+              echo
+            fi
+            if [[ -f "$ARTIFACT_DIR/steps.log" ]]; then
+              echo "Completed pre-install steps (first missing marker names the failing step):"
+              echo '```'
+              cat "$ARTIFACT_DIR/steps.log" || true
+              echo '```'
+              echo
+            fi
             echo "Runner ceilings:"
             echo '```'
             nproc || true
