@@ -345,3 +345,39 @@ android_latest_budget(single_fixture_interop, daemon_512m_one_worker).
 % assignments are invisible to gradle, which then honors
 % android/gradle.properties (-Xmx2g) and dies at the 2 GiB wall.
 android_latest_budget(transport, exported_env_var_not_shell_assignment).
+
+% Verified 2026-12-09 (run 572 full job log, head e569929d): the exported
+% sizing DOES reach the daemon - its daemonOpts show -Xmx1g - yet the wall
+% still killed it seconds into :org-core:compileDebugKotlin |
+% :app:checkDebugDuplicateClasses (memory.peak 2151993344). Runs 509-572
+% share the signature. Local MemoryMax=2G cgroup repro attribution: the
+% GRADLE_OPTS -D kotlin.compiler.execution.strategy=in-process flag never
+% reaches the Kotlin Gradle plugin (PropertiesProvider reads
+% gradle.properties, not client system properties), so every CI run
+% spawned an UNBOUNDED Kotlin compile daemon beside the gradle daemon -
+% three JVMs at the wall: client ~140m, gradle daemon ~1.3g, Kotlin
+% daemon ramping to its gradle.properties -Xmx1536m sizing. Heap tunings
+% could never fix a second-JVM problem. The pinned gradlew launcher
+% parses GRADLE_OPTS through xargs -n1 + sed escaping + eval: quoted
+% values survive as one argument; its DEFAULT_JVM_OPTS caps the client
+% JVM at -Xmx64m. Measured sizings under MemoryMax=2G (warm cache,
+% forced recompilation): in-process Kotlin in a single compile+assemble
+% invocation dies (daemon RSS 1966m); a 384m Kotlin daemon beside a 768m
+% gradle daemon dies at the dex phase (2187m aggregate, idle-JVM RSS
+% never shrinks); the shipped split fits at ~1.6 GiB peak - compile-only
+% invocation then assemble-only invocation, in-process Kotlin via
+% gradle.properties, 1g SerialGC daemon, one worker. Idle Kotlin daemons
+% park their RSS through the whole build, so killing or sizing them
+% mid-build is not viable; separating compile and assemble in time is.
+android_latest_oom_kill_condition(aggregate_anon_footprint_exceeds_two_gib, verified_run(572)).
+android_latest_oom_kill_condition(unbounded_kotlin_daemon_beside_gradle_daemon, reproduced_local_memory_max_2g).
+android_latest_oom_fix_iter4(in_process_kotlin_via_gradle_properties, android_gradle_properties).
+android_latest_oom_fix_iter4(compile_then_assemble_phase_split, scripts_test_android).
+android_latest_oom_fix_iter4(daemon_serial_gc_one_worker_all_phases, scripts_test_android).
+android_latest_budget(compile_phase, daemon_1g_serial_gc_one_worker).
+android_latest_budget(assembly_phase, daemon_1g_serial_gc_one_worker).
+android_latest_budget(fixture_free_tests, daemon_768m_serial_gc_one_worker).
+android_latest_budget(single_fixture_interop, daemon_512m_serial_gc_one_worker).
+android_latest_budget(gradle_client_jvm, launcher_default_xmx64m_not_sized).
+android_latest_budget(jvmargs_quoting, single_quoted_multiflag_value_survives_launcher_parsing).
+android_latest_memory_repro(systemd_run_memory_max_2g_local, conservative_forced_recompile_before_ci).

@@ -38,15 +38,62 @@ chmod 600 "$adversary_keystore"
 export ZARA_ANDROID_ADVERSARY_KEYSTORE="$adversary_keystore"
 
 gradle_log="$(mktemp)"
-# Phase A assembles every APK before a single fixture exists. The
-# runner's job container has a hard 2 GiB cgroup (measured by run 479:
-# memory.max 2147483648 with memory.peak at the wall); a 1536m daemon
-# plus workers crossed it during Kotlin compilation with nothing else
-# resident (runs 444/454/461/474/479), so every phase below is sized
-# to the measured budget and Kotlin compilation stays in-process so no
-# second JVM exists. Phase A: 1g daemon, two workers for the
-# compile-heavy assembly.
-export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx1g -Dorg.gradle.workers.max=2 -Dkotlin.compiler.execution.strategy=in-process"
+# Phases A0/A1 assemble every APK before a single fixture exists, split
+# so the Kotlin compiler and the APK pipeline never hold their memory at
+# the same time. The runner's job container has a hard 2 GiB cgroup
+# (measured by run 479: memory.max 2147483648 with memory.peak at the
+# wall) and the failure reports for runs 435-572 share one kill
+# signature: the gradle daemon dies at :org-core:compileDebugKotlin with
+# memory.peak at the wall, in every daemon-heap era (1536m, 2g, 1g).
+# Run 572's full job log shows the exported -Xmx1g reaching the daemon,
+# which disproved heap sizing as the binding constraint; a local 2 GiB
+# cgroup repro then attributed the real composition: the
+# `-Dkotlin.compiler.execution.strategy=in-process` flag in GRADLE_OPTS
+# never reaches the Kotlin Gradle plugin (it reads gradle.properties,
+# not client system properties), so an UNBOUNDED Kotlin compile daemon
+# (gradle.properties kotlin.daemon.jvmargs=-Xmx1536m) spawned beside the
+# gradle daemon and crossed the cgroup at the first Kotlin compile.
+# Kotlin now compiles in-process via gradle.properties, and phase A0
+# compiles every module while phase A1 assembles the APKs from
+# up-to-date compile outputs: each single-use daemon exits before the
+# next starts, so compile residency and assemble residency never
+# overlap. A local MemoryMax=2G repro of the exact phase sequence
+# peaks at ~1.6 GiB with the app fleet fully recompiled. Every phase
+# below is sized to the measured budget: 1g SerialGC daemon (SerialGC
+# avoids G1's remembered-set native overhead), one worker so two build
+# tasks never run concurrently, no second JVM at any point.
+export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx1g -XX:+UseSerialGC' -Dorg.gradle.workers.max=1"
+if ! gradle --no-daemon \
+  :app:compileDebugKotlin \
+  :shared-ui:compileDebugKotlin \
+  :editor-core:compileDebugKotlin \
+  :code-editor:compileDebugKotlin \
+  :termux-bridge:compileDebugKotlin \
+  :llm-serve:compileDebugKotlin \
+  :org-core:compileDebugKotlin \
+  :org-storage:compileDebugKotlin \
+  :org-sync-core:compileDebugKotlin \
+  :org-surfaces:compileDebugKotlin \
+  :org-app:compileDebugKotlin \
+  :org-editor:compileDebugKotlin \
+  :org-todo:compileDebugKotlin \
+  :org-reminder:compileDebugKotlin \
+  :org-timer:compileDebugKotlin \
+  :org-roam:compileDebugKotlin \
+  :org-graph:compileDebugKotlin \
+  :org-home:compileDebugKotlin \
+  :wear-app:compileDebugKotlin \
+  :wear-voice:compileDebugKotlin 2>&1 | tee "$gradle_log"; then
+  diagnostics_dir="app/build/reports/semantic-parity"
+  mkdir -p "$diagnostics_dir"
+  tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
+  echo "android fleet Kotlin compile gate failed" >&2
+  exit 1
+fi
+rm -f "$gradle_log"
+
+gradle_log="$(mktemp)"
+export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx1g -XX:+UseSerialGC' -Dorg.gradle.workers.max=1"
 if ! gradle --no-daemon \
   :app:assembleDebug \
   :code-editor:assembleDebug \
@@ -75,9 +122,9 @@ gradle_log="$(mktemp)"
 # Phase B1 runs every module's unit tests fixture-free: without the
 # fixture env vars the two :app interop classes self-skip via
 # assumeTrue and run for real in phases B2/B3. Every compile task is
-# up-to-date from phase A. 768m daemon, one worker: a single test JVM
-# at a time inside the 2 GiB cgroup.
-export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx768m -Dorg.gradle.workers.max=1 -Dkotlin.compiler.execution.strategy=in-process"
+# up-to-date from phases A0/A1. 768m SerialGC daemon, one worker: a
+# single test JVM at a time inside the 2 GiB cgroup.
+export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx768m -XX:+UseSerialGC' -Dorg.gradle.workers.max=1"
 if ! gradle --no-daemon \
   :app:testDebugUnitTest \
   :shared-ui:testDebugUnitTest \
@@ -152,8 +199,8 @@ export ZARA_STOCK_FIXTURE="$interop_fixture"
 
 gradle_log="$(mktemp)"
 # Phase B2 runs the stock-server interop class against its live
-# fixture: 512m daemon, one worker, a single fixture resident.
-export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx512m -Dorg.gradle.workers.max=1 -Dkotlin.compiler.execution.strategy=in-process"
+# fixture: 512m SerialGC daemon, one worker, a single fixture resident.
+export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC' -Dorg.gradle.workers.max=1"
 if ! gradle --no-daemon \
   :app:testDebugUnitTest --tests "ai.zara.app.runtime.StockZaraServerInteropTest" 2>&1 | tee "$gradle_log"; then
   diagnostics_dir="app/build/reports/semantic-parity"
@@ -211,8 +258,8 @@ export ZARA_RECOVERY_FIXTURE="$recovery_fixture"
 
 gradle_log="$(mktemp)"
 # Phase B3 runs the remote-recovery interop class against its live
-# fixture: 512m daemon, one worker, a single fixture resident.
-export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx512m -Dorg.gradle.workers.max=1 -Dkotlin.compiler.execution.strategy=in-process"
+# fixture: 512m SerialGC daemon, one worker, a single fixture resident.
+export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC' -Dorg.gradle.workers.max=1"
 if ! gradle --no-daemon \
   :app:testDebugUnitTest --tests "ai.zara.app.runtime.RemoteRecoveryInteropTest" 2>&1 | tee "$gradle_log"; then
   diagnostics_dir="app/build/reports/semantic-parity"

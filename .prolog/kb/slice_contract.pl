@@ -652,16 +652,16 @@ task(android_oom_full_gate, 3,
 
 % Slice 1+2 gates: 66 contract/diagnostics/release/fleet/llm-serve
 % contract tests green at d5c045b0 (prolog-verify observed).
-done(android_gate_phase_split, d5c045b0,
+done(android_gate_phase_split, 'd5c045b0',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py').
-done(kotlin_inprocess_ci, d5c045b0,
+done(kotlin_inprocess_ci, 'd5c045b0',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
 
 % Slice 3 stage-1 full gate at d5c045b0: 4040 passed, sole failure the
 % then-deliberately-open contract itself (phases 1-9 PASS; fail-fast
 % stops before phase 11). Stage-2 exact-head full gate runs at the
 % merge candidate (PR CI) plus a local fully-green run at the close head.
-done(android_oom_full_gate, d5c045b0,
+done(android_oom_full_gate, 'd5c045b0',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_oom_2026_12).
 
@@ -1235,7 +1235,7 @@ done(actor_split_budgets, '292e4982',
 task(protocol_v2_negotiation, 2,
     'Client hello advertises versions [1,2] plus turn_event_wait_ms; gateway negotiates version, echoes clamped wait, v1 stays extension-free; Kotlin codecs reject the field on v1',
     'nix develop -c python -m pytest -q t/test_zmq_transport.py and cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
-done(protocol_v2_negotiation, e8ecbc54,
+done(protocol_v2_negotiation, 'e8ecbc54',
     't/test_zmq_transport.py 21 passed (5 negotiation tests: v2 echo, clamp to MAX_TURN_EVENT_WAIT_MS, invalid ignored, v2 absent, v1 extension-free) plus 167 protocol battery tests passed; Kotlin codec/voice/actor negotiation suites green in the runtime package at e8ecbc54').
 
 task(desktop_budget_facts, 3,
@@ -1247,7 +1247,7 @@ done(desktop_budget_facts, '740b2816',
 task(android_budget_workspace, 4,
     'RemoteBudgetSettings workspace store parse/render round trip; session applies budgets to the actor at startup and on update; Connection UI edits them; docs and changelog updated',
     'cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
-done(android_budget_workspace, ea2e6ed6,
+done(android_budget_workspace, 'ea2e6ed6',
     'runtime package 163 tests green at ea2e6ed6 including RemoteBudgetSettingsTest round trip, malformed-source rejection, and the slow-turn stream proof (deltas reach the UI listener before completion); StockZaraServerInteropTest now asserts negotiatedTurnEventBudgetMillis==60000 against the real stock server').
 
 task(full_gate_and_device, 5,
@@ -1266,10 +1266,61 @@ milestone_done(remote_transport_selfheal_2026_12).
 % remain 15s/60s. Supersedes the slice-1-era assumption that only the ack
 % budget was pinned in interop tests.
 superseded_task(actor_split_budgets, actor_split_budgets).
-done(actor_split_budgets, c535ce01,
+done(actor_split_budgets, 'c535ce01',
     'RemoteRecoveryInteropTest matrix actor pins requestTimeoutMillis=5000 AND turnEventTimeoutMillis=5000 so the CLOSE arm classifies TRANSPORT_TIMEOUT within its 20s deadline; android gate rerun launched at c535ce01').
 done(full_gate_and_device, '96994dfb',
     'final head 96994dfb: scripts/test-android.sh full gate green (semantic parity, native builds, unit tests, stock-server interop 1/1 with the v2 negotiation assertion negotiatedTurnEventBudgetMillis==60000 against the real gateway, recovery matrix 2/2 with CLOSE-classified TRANSPORT_TIMEOUT and version-mismatch probe at version 99, all 15 APKs built and installability-checked); repository-wide test-all.sh at 41d7ce5a was 4185 passed with only the then-open contract failing, and the post-close contract test is 4/4 green; app-debug.apk deployed over wireless ADB (pm path ai.zara.app verified) — the on-device UI turn awaits the user unlocking the keyguard').
 
 % Milestone remains closed; the revision entries record the recovery-matrix
 % budget pin and the fixture version probe move.
+
+% ---- Milestone: android-latest aggregate footprint fit (2026-12-09) ----
+% Provenance: Forgejo issue 383 self-reports, android-latest runs 509-572
+% (all master pushes on 2026-12-09) failed the same OOM kill after the
+% runner_budget_2026_12 and android_latest_compile_isolation_2026_12
+% sizing landed. Run 572's full job log showed daemonOpts=-Xmx1g, so the
+% exported heap DID reach the daemon and heap sizing was never the
+% binding constraint. A local MemoryMax=2G cgroup repro attributed the
+% real consumer: the GRADLE_OPTS -D in-process flag never reaches the
+% Kotlin Gradle plugin, so an unbounded Kotlin compile daemon
+% (gradle.properties kotlin.daemon.jvmargs=-Xmx1536m) spawned beside the
+% gradle daemon and crossed the 2 GiB wall at the first Kotlin compile.
+% The kill was reproduced locally, two insufficient sizings (in-process
+% in a single compile+assemble invocation; a 384m Kotlin daemon beside a
+% 768m gradle daemon) were reproduced dying, and the shipped split was
+% reproduced fitting (~1.6 GiB peak) before CI.
+milestone(android_latest_footprint_fit_2026_12, [
+    slice(1), slice(2)
+]).
+
+slice(1, "Compile Kotlin in-process via gradle.properties (the channel the plugin actually reads) and split phase A into compile-only then assemble-only gradle invocations so compile and assemble residency never overlap; SerialGC + one worker everywhere").
+slice(2, "Local MemoryMax=2G cgroup repro of the updated gate fits, contract tests pin the 5-phase sizing, full repository gate green at the final head").
+
+task(kotlin_strategy_channel, 1,
+    'android/gradle.properties sets kotlin.compiler.execution.strategy=in-process and drops the dead kotlin.daemon.jvmargs; scripts/test-android.sh carries no kotlin.* GRADLE_OPTS flag; contract tests pin the channel switch',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
+task(phase_split_sizing, 1,
+    'scripts/test-android.sh runs a compile-only phase then an assemble-only phase (1g SerialGC daemon, one worker each) before any fixture exists; B phases keep 768m/512m SerialGC one-worker sizing',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py').
+task(capped_repro_fit, 2,
+    'the exact updated scripts/test-android.sh gate completes inside a local MemoryMax=2147483648 systemd-run scope (the runner condition), conservative because it forces real recompilation',
+    'systemd-run --user --scope -p MemoryMax=2147483648 nix develop ./android -c bash scripts/test-android.sh').
+task(footprint_full_gate, 2,
+    'Full repository gate green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Gates: focused gate families 51 passed and the MemoryMax=2G scoped gate
+% completed (memory peak 1.5G, all 15 APKs gate ok) at 28f5407f; the
+% stage-1 full battery at 28f5407f was 4222 passed with the sole failure
+% the then-deliberately-open ledger contract itself.
+done(kotlin_strategy_channel, '28f5407f',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py exited 0 (green after the expected RED against master e569929d where the new sizing test failed on unquoted jvmargs, workers.max=2, no SerialGC); machine-observed via prolog-verify in .prolog/runs/').
+done(phase_split_sizing, '28f5407f',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py t/test_discord_notify_workflow.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py exited 0 (51 passed) at 28f5407f; five gradle phases pinned: compile-only, assemble-only, 768m tests, 512m x2 interop, SerialGC one worker everywhere').
+done(capped_repro_fit, '28f5407f',
+    'systemd-run --user --scope -p MemoryMax=2147483648 -p MemorySwapMax=0 nix develop ./android -c bash scripts/test-android.sh completed: android/wear/code/termux/llm-serve/org-fleet gate ok with all 15 APKs, systemd reported 1.5G memory peak over 2m34s; the pre-fix sizing died under the same scope in 35-47s; twice-run (second via prolog-verify observe)').
+done(footprint_full_gate, '28f5407f',
+    'nix develop -c bash scripts/test-all.sh at 28f5407f: 4222 passed, sole failure the then-deliberately-open ledger contract itself (1 failed, 8 subtests passed); the post-close full gate runs at the final head').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(android_latest_footprint_fit_2026_12).
