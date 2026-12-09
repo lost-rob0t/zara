@@ -2,7 +2,7 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-09T23:36:22Z — 209 issues (122 open, 87 closed)
+synced: forgejo nsaspy/zara 2026-12-09T23:54:02Z — 221 issues (133 open, 88 closed)
 
 Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' falls into list_todos [p0, rank 9, bug]
 > bug: clear-all-todos intent falls into list_todos
@@ -28,6 +28,8 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 | 15 | #437 | Multi-provider 6/8 — model selection for subagent, task, and remote spawns | - | Multi-provider 6/8 — model selection for subagent, task, and remote spawns |
 | 16 | #438 | Multi-provider 7/8 — make Prolog the config authority for provider/model config | - | Multi-provider 7/8 — make Prolog the config authority for provider/model config |
 | 17 | #439 | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) | - | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) |
+| 18 | #453 | deep research plugin — multi-source, multi-step research runs with citations | - | deep research plugin — multi-source, multi-step research runs with citations (needs design) |
+| 19 | #455 | [EPIC] Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools | - | epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design) |
 
 ## update issues (`update`)
 
@@ -107,6 +109,9 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 | 44 | #399 | [EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement | - | EPIC container: daemon/ZMQ/multi-user/voice (older twin #127) |
 | 45 | #441 | bug: desktop chat Org rendering incomplete — tables render as plain text, src blocks have no syntax highlighting | bug | bug: chat Org rendering incomplete — tables plain text, src blocks unhighlighted, per-block fixtures missing |
 | 46 | #442 | bug: retrying a message injects a duplicate message into the agent context instead of replaying the turn | bug | bug: retry injects a duplicate message into the agent context instead of replaying the turn |
+| 47 | #448 | bug: agent toolset has no bash/shell tool — no command execution at all | bug | bug: agent toolset has no bash/shell tool — no command execution at all |
+| 48 | #454 | bug: Plugins settings page — "Plugin runtime state is unavailable: AttributeError" with the real error swallowed | bug | bug: Plugins settings page — "Plugin runtime state is unavailable: AttributeError" with the real error swallowed |
+| 49 | #457 | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop | bug | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop |
 
 ## P2 backlog (`p2`)
 
@@ -152,6 +157,12 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 | 38 | #443 | bug: code-block Copy button does not copy — and should be a clipboard icon | bug | bug: code-block Copy button does not copy; restyle as clipboard icon |
 | 39 | #444 | enhancement: desktop chat layout — center-justified full-width assistant output, no scrollbars, bubble only for chat-tool sends | - | enhancement: chat layout — center-justified full-width assistant output, no scrollbars, bubble only for chat-tool sends |
 | 40 | #446 | bug: assistant self-references as "Zara" in chat responses — prompts inject the name | bug | bug: assistant self-references as "Zara" in responses — default prompts inject the name |
+| 41 | #447 | enhancement: split chat history into dedicated Search (icon, Ctrl-F) and History (toggle) buttons; fix literal-text history button | - | enhancement: split chat history into Search (icon, Ctrl-F) and History (toggle) buttons; fix literal-text search |
+| 42 | #449 | enhancement: merge the Assistant and Connections menus | - | enhancement: merge the Assistant and Connections menus |
+| 43 | #450 | enhancement: skills menu in the desktop showing global and project-level skills | - | enhancement: skills menu in the desktop showing global and project-level skills |
+| 44 | #451 | enhancement: more actions on the context + button — load a skill, add project, etc. | - | enhancement: more actions on the context + button — load a skill, add project, etc. |
+| 45 | #452 | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) | - | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) |
+| 46 | #458 | Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist | - | enhancement: Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist |
 
 ## Working on now (`working`)
 
@@ -173,11 +184,11 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 
 | column | cards |
 |--------|-------|
-| triage | 17 |
+| triage | 19 |
 | update | 5 |
 | p0 | 13 |
-| p1 | 46 |
-| p2 | 40 |
+| p1 | 49 |
+| p2 | 46 |
 | working | 0 |
 | validate | 1 |
 | finished | 0 |

@@ -239,6 +239,27 @@ kiban_card(437, triage, 15, 'Multi-provider 6/8 — model selection for subagent
 kiban_card(438, triage, 16, 'Multi-provider 7/8 — make Prolog the config authority for provider/model config').
 kiban_card(439, triage, 17, 'Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity)').
 
+% ---- cards (desktop chat + tooling triage 2026-12-09, issues #447-#458) --------
+% Second desktop chat + tooling triage wave, filed as Forgejo #447-#458.
+% #456 closed as duplicate of #364 — no card.
+
+% p1 (46 cards + 3)
+kiban_card(448, p1, 47, 'bug: agent toolset has no bash/shell tool — no command execution at all').
+kiban_card(454, p1, 48, 'bug: Plugins settings page — "Plugin runtime state is unavailable: AttributeError" with the real error swallowed').
+kiban_card(457, p1, 49, 'bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop').
+
+% p2 (40 cards + 6)
+kiban_card(447, p2, 41, 'enhancement: split chat history into Search (icon, Ctrl-F) and History (toggle) buttons; fix literal-text search').
+kiban_card(449, p2, 42, 'enhancement: merge the Assistant and Connections menus').
+kiban_card(450, p2, 43, 'enhancement: skills menu in the desktop showing global and project-level skills').
+kiban_card(451, p2, 44, 'enhancement: more actions on the context + button — load a skill, add project, etc.').
+kiban_card(452, p2, 45, 'enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin)').
+kiban_card(458, p2, 46, 'enhancement: Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist').
+
+% triage (17 cards + 2)
+kiban_card(453, triage, 18, 'deep research plugin — multi-source, multi-step research runs with citations (needs design)').
+kiban_card(455, triage, 19, 'epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design)').
+
 % ---- effective board view (kiban_move/5 replay) --------------------------------
 
 % The current position of a card is its authored position replayed through
