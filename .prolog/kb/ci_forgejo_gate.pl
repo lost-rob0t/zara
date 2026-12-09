@@ -279,6 +279,57 @@ android_latest_oom_kill_condition(compile_beside_resident_fixtures, verified_run
 android_latest_oom_fix_iter2(assemble_before_fixtures_start, scripts_test_android).
 android_latest_oom_fix_iter2(failure_report_carries_ceilings, android_latest_report_step).
 
+% --- Prolog CI planner (2026-12-09, branch feat/ci-prolog-planner) ------------
+% Run 497 (PR 419 head db4b3a39, 2026-12-08) spent the whole zara-gate
+% lock slot on a KB-only commit: +10 lines in
+% .prolog/kb/agent_tool_domains.pl re-ran fast-gates, all six pytest
+% shards and the security battery. Measured on that run: 8 jobs, summed
+% compute 31:19, wall span 8:56 (warm runner store; cold-store runs of
+% the same battery historically take 30-90+ min per shard).
+run497_kb_only_commit_recomputed_everything(db4b3a39, eight_jobs_compute_31m19s_wall_8m56s).
+
+% The planner: kb/ci_policy.pl facts (surface domains x gate
+% requirements) + modules/ci_planner.pl pure logic, consulted by the
+% ci.yml plan job through the swipl CLI. Protocol: rows
+% row(Gate,bool) printed as KEY=true/false; exit 0 on success; throw or
+% unparseable output -> the job writes all-true outputs and a
+% planner-fallback-full-battery summary (fail closed).
+ci_planner_protocol(swipl_cli, rows_projected_to_job_outputs).
+ci_plan_job_fallback(all_gates_true, planner_error_or_unparseable_output).
+
+% Gate semantics pinned by t/test_ci_planner_contract.py:
+% KB/.zara/.prolog surfaces -> prolog_gates only (module load, resolver
+% corpus, planner + prolog contract pytest); python surfaces -> full
+% battery (the focused prolog tests run inside the shards, so no
+% separate prolog job for them); docs -> no gate job; unknown surfaces
+% and empty diffs -> every gate. Tiering is a workflow concern: the
+% pytest shards and security scripts run only on master pushes because
+% agents run the full battery pre-push via the hook.
+ci_planner_gate_semantics(knowledge_surfaces_prolog_gates_only).
+ci_planner_gate_semantics(python_surfaces_full_battery).
+ci_planner_gate_semantics(docs_no_gate).
+ci_planner_gate_semantics(unknown_or_empty_fails_closed).
+ci_planner_tier_rule(pytest_and_security_merge_only).
+
+% Measured alternative for the run-497 change: the planner selects
+% prolog_gates only; scripts/test-prolog-gates.sh (nix develop) ran
+% 12s warm locally; the plan job itself is nix-free (apt swipl + git).
+prolog_gate_script_wall_warm(seconds(12), scripts_test_prolog_gates).
+plan_job_off_nix(apt_swi_prolog_nox).
+
+% --- PR 426 live measurement (2026-12-09, run 541, head 1bc79860) ------------
+% First planner-driven run on the forgejo instance. Job shape exactly as
+% designed: prolog CI plan (nix-free, 1:21) -> fast regression phases
+% (2:43) + prolog phase gates (0:29); the pytest shards and the security
+% battery were merge-only skips (absent). Old-style comparison points:
+% run 497 (8 jobs, 31:19 compute, 8:56 wall, KB-only commit), run 516
+% (29:08), run 519 (25:46). The planner tier cut this CI-touching diff to
+% 4:33 summed compute (6.9x less than 497); a KB-only diff runs just plan
+% + prolog gates (~1:50 compute, no python suite at all).
+planner_run_measured(run_541, pr_426, head_1bc79860, three_jobs_compute_4m33s_wall_4m07s).
+planner_speedup_vs_run497(compute_6_9x_less, kb_only_would_be_compute_1m50s).
+merge_tier_skips_observed(pytest_shards_absent, security_scripts_absent, run_541).
+
 % Measured 2026-12-09 (run 479 ceilings dump, head db55b8db): the
 % ubuntu-latest job container is cgroup-capped at exactly 2 GiB —
 % memory.max 2147483648, memory.peak 2151587840. The host has 48 GB;

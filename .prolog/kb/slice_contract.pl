@@ -975,6 +975,55 @@ done(android_isolation_full_gate, '697a7a5a',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
 
+% --- Milestone: prolog-driven CI planning (2026-12-09) ------------------------
+% Provenance: Forgejo run 497 (PR 419, head db4b3a39, 2026-12-08) spent the
+% whole zara-gate lock slot on a KB-only commit: +10 lines in
+% .prolog/kb/agent_tool_domains.pl re-ran fast-gates, all six pytest shards
+% and the security-script battery. Operator direction: agents already own
+% the full battery pre-push (hook), so CI plans its own gates from the
+% changed-surface set (kb/ci_policy.pl facts, modules/ci_planner.pl pure
+% planner), keeps nix on every test job, and runs the heavy tier only at
+% merge (master push). Tiering stays in workflow if-conditions, not prolog.
+milestone(ci_planner_2026_12, [slice(1), slice(2), slice(3)]).
+
+slice(1, "Surface->gate policy facts + pure planner behind a swipl CLI contract test, fail-closed on unknown/empty").
+slice(2, "ci.yml: plan job consults the planner; fast-gates/prolog-gates planned on PR+master; pytest shards + security scripts merge-only").
+slice(3, "Measured CI speedup evidence vs run-497-class runs; docs, durable KB promotion, ledger close at the final head").
+
+task(ci_policy_kb, 1,
+    'kb/ci_policy.pl surface-domain and gate facts + modules/ci_planner.pl pure planner (ci_plan/2, ci_plan_from_file/2, path_domain/2) with fail-closed unknown/empty handling, pinned by t/test_ci_planner_contract.py',
+    'nix develop -c python -m pytest -q t/test_ci_planner_contract.py').
+task(planned_ci_workflow, 2,
+    'ci.yml plan job consults the planner with an all-true fallback, gates fast-gates/prolog-gates on PR+master and pytest+security-scripts on master merges only, carries the whitespace check, prolog-gates runs via nix develop + phases.sh, nightly untouched',
+    'nix develop -c python -m pytest -q t/test_ci_planner_contract.py t/test_ci_tiering_contract.py').
+task(ci_speedup_evidence, 3,
+    'Measured gate wall times vs run-497-class CI recorded in the durable KB and wiki; the PR run demonstrates the plan live',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1+2 gates: focused contract suites green at f1a10bf4/1f744115
+% (t/test_ci_planner_contract.py 24 + t/test_ci_tiering_contract.py 12,
+% prolog-verify observed; RED-first proven on the planner before the
+% policy KB existed).
+done(ci_policy_kb, f1a10bf4,
+    'nix develop -c python -m pytest -q t/test_ci_planner_contract.py green (24 passed) at that tree; fail-closed unknown/empty, KB/.zara/.prolog -> prolog gates only, python -> full battery, docs -> none; planner verdict for the run-497 commit db4b3a39 is prolog_gates=true only').
+done(planned_ci_workflow, '1f744115',
+    'focused contract suites green (36 passed: planner 24 + tiering 12) at that tree; plan job fail-closed fallback + merge-only heavy tier + nix on every test job pinned; scripts/test-prolog-gates.sh end-to-end 12s warm (phases 1-2 PASS, phase 3 red only on the then-open contract)').
+done(ci_speedup_evidence, '1f744115',
+    'run 497 measured: 8 jobs, summed compute 31:19, wall 8:56 for a KB-only commit; planner-selected alternative measured: prolog gate script 12s warm local, plan job nix-free; stage-2 exact-head battery at the close head via prolog-verify, PR CI demonstrates the plan live').
+
+% Milestone close (2026-12-09). Stage-2 exact-head battery runs at this
+% close head; PR CI provides the second live measurement.
+milestone_done(ci_planner_2026_12).
+
+% Stage-2 provenance correction: the exact-head battery ran green at
+% ab1e68b8 (13/13 phases, ALL PHASES PASSED, prolog-verify observed;
+% focused suites 24+12+4 green in the same tree). The sole earlier
+% failure was the stale heavy-instance pin in
+% t/test_cross_platform_evidence_gate.py, updated to the planner-tier
+% job structure in the same commit.
+done(ci_speedup_evidence, ab1e68b8,
+    'nix develop -c bash scripts/test-all.sh exited 0 (13/13 phases, ALL PHASES PASSED, 4172 pytest tests) at ab1e68b8, prolog-verify observed; prolog-verify check passed over all five claimed gates at that head; run 497 comparison recorded in ci_forgejo_gate.pl').
+
 % --- Milestone: agent tool-domain review remediation (2026-12-08) -------------
 % PR #419 review (forgejo comment 21718): two MAJOR bypasses on the new
 % web_fetch guard surface — redirect-following defeated the SSRF guard, and
