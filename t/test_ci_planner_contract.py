@@ -156,6 +156,10 @@ def test_tooling_and_packaging_changes_require_the_full_battery() -> None:
     assert _plan(["setup.py", "MANIFEST.in"]) == FULL_BATTERY
 
 
+def test_ci_infra_change_requires_the_full_battery() -> None:
+    assert _plan([".github/workflows/ci.yml"]) == FULL_BATTERY
+
+
 def test_docs_only_change_requires_no_gate_job() -> None:
     assert _plan(["wiki/ci-test-tiering.org", "CHANGELOG.md", "rage/500-note.org"]) == NO_GATES
 

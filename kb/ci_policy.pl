@@ -103,6 +103,7 @@ ci_gate(packaging, security_scripts).
 
 ci_gate(ci_infra, fast_gates).
 ci_gate(ci_infra, python_suite).
+ci_gate(ci_infra, security_scripts).
 
 ci_gate(android, fast_gates).
 ci_gate(android, python_suite).
