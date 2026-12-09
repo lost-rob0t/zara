@@ -235,6 +235,33 @@ def test_ci_defines_the_plan_job_with_gate_outputs() -> None:
     assert "summary:" in plan
 
 
+def test_every_artifact_referencing_job_defines_the_artifact_dir_env() -> None:
+    """$ARTIFACT_DIR must exist wherever a step uses it (run 586).
+
+    The plan job's preinstall steps reference $ARTIFACT_DIR under
+    ``set -euo pipefail``; with no job-level env the shell dies on the
+    first use with ``ARTIFACT_DIR: unbound variable`` in seconds
+    (Forgejo run 586, job 18088).
+    """
+
+    import yaml
+
+    jobs = yaml.safe_load(CI.read_text(encoding="utf-8"))["jobs"]
+    for job_name, job in jobs.items():
+        uses_artifact_dir = any(
+            "$ARTIFACT_DIR" in str(step.get("run") or "")
+            for step in job.get("steps") or []
+        )
+        if not uses_artifact_dir:
+            continue
+        env = job.get("env") or {}
+        assert env.get("ARTIFACT_DIR") == "${{ github.workspace }}/artifacts", (
+            f"{job_name} references $ARTIFACT_DIR in its steps but does not "
+            "define the job-level env ARTIFACT_DIR: "
+            "${{ github.workspace }}/artifacts"
+        )
+
+
 def test_plan_job_is_fail_closed_without_nix() -> None:
     plan = _job(CI.read_text(encoding="utf-8"), "plan")
     assert "planner-fallback-full-battery" in plan, (
