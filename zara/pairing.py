@@ -877,9 +877,6 @@ def _pairing_announcement(
         return [
             "Pair a remote device without a URI - run this on the device:",
             f"  zara pair-client --server {contact} --code {code}",
-            "Or enter these in Zara Android > Settings > Connection:",
-            f"  Server: {contact}",
-            f"  Code:   {code}",
         ]
     if mode == "desktop":
         return [
