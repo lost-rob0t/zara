@@ -50,6 +50,8 @@ class TTSEngine:
         self.config = config or {}
         self.qwen3_client = None
         self._qwen3_stream_client = None
+        self._qwen3_stream_refs = 0
+        self._qwen3_stream_dirty = False
         tts_config = self.config.get("tts", {}) or {}
         self.total_timeout = float(tts_config.get("total_timeout", 30.0))
         self.connect_timeout = float(tts_config.get("connect_timeout", 5.0))
@@ -333,8 +335,11 @@ class TTSEngine:
     async def _stream_qwen3(self, text: str) -> AsyncIterator[StreamChunk]:
         """Stream s16le 24 kHz mono PCM chunks from the OpenAI-compatible
         server as they are generated. The streaming client is cached so a
-        turn's phrases reuse one HTTP session; the client is closed when
-        the consumer stops early, including cancellation."""
+        turn's phrases reuse one HTTP session; with pipelined synthesis
+        multiple phrases stream concurrently on that session, so it is
+        reference-counted and only torn down after the last active phrase
+        ends — one phrase's error or cancellation must not close the
+        session underneath a sibling that is still streaming."""
         if self._qwen3_stream_client is None:
             self._qwen3_stream_client = Qwen3TTSClient(
                 self.qwen3_url,
@@ -343,6 +348,7 @@ class TTSEngine:
                 read_timeout=self.read_timeout,
             )
         client = self._qwen3_stream_client
+        self._qwen3_stream_refs += 1
         first = True
         completed = False
         try:
@@ -374,10 +380,14 @@ class TTSEngine:
                 error=str(error),
             )
         finally:
+            self._qwen3_stream_refs -= 1
             if not completed:
+                self._qwen3_stream_dirty = True
+            if self._qwen3_stream_refs == 0 and self._qwen3_stream_dirty:
                 await client.close()
                 if self._qwen3_stream_client is client:
                     self._qwen3_stream_client = None
+                self._qwen3_stream_dirty = False
 
     async def _synthesize_local(self, text: str) -> tuple[bytes, str]:
         if self.local_engine == "piper":
@@ -530,6 +540,8 @@ class TTSEngine:
         if self._qwen3_stream_client:
             await self._qwen3_stream_client.close()
             self._qwen3_stream_client = None
+        self._qwen3_stream_refs = 0
+        self._qwen3_stream_dirty = False
         if self.provider == "11labs":
             from . import elevenlabs
 

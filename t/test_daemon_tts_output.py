@@ -656,3 +656,8 @@ async def test_bridge_records_first_phrase_to_first_audio_durations():
     assert len(bridge.first_audio_samples) == 1
     sample = bridge.first_audio_samples[0]
     assert 0.0 <= sample < 5.0
+
+
+def test_bridge_rejects_pipeline_depth_exceeding_phrase_backlog():
+    with pytest.raises(ValueError):
+        build_bridge(ScriptedStreamEngine(), phrase_backlog=1, pipeline_depth=3)

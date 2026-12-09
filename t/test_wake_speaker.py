@@ -267,6 +267,11 @@ def test_bounded_queue_drops_newest_and_counts():
     assert speaker._queue.qsize() == 2
 
     sink.release.set()
+    deadline = time.monotonic() + 2.0
+    while speaker._queue.qsize() > 0 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert speaker._queue.qsize() == 0
+
     speaker.finish(turn_id="turn-bq")
     speaker.close()
 
@@ -355,3 +360,40 @@ def test_wake_speaker_factory_applies_bounded_playback_config():
     assert defaults._chunk_queue_blocks == 256
     assert defaults._prebuffer_blocks == 1
     assert defaults._prebuffer_timeout == 0.25
+
+
+def _speaker_with_full_queue(chunk_queue_blocks: int = 2) -> PcmStreamSpeaker:
+    sink = BlockingSinkStream()
+    speaker = build_speaker_with_sink(sink, chunk_queue_blocks=chunk_queue_blocks)
+    speaker._ensure_writer = lambda: None
+    speaker._drained.set()
+    speaker.start(format={"sample_rate": 24000}, turn_id="turn-full")
+    speaker.chunk(b"\x01\x00" * 8, turn_id="turn-full")
+    speaker.chunk(b"\x02\x00" * 8, turn_id="turn-full")
+    assert speaker._queue.qsize() == chunk_queue_blocks
+    return speaker
+
+
+def test_finish_on_full_queue_does_not_block_and_sentinel_lands():
+    speaker = _speaker_with_full_queue()
+
+    finisher = threading.Thread(
+        target=speaker.finish, kwargs={"turn_id": "turn-full"}, daemon=True
+    )
+    finisher.start()
+    finisher.join(timeout=2.0)
+
+    assert not finisher.is_alive()
+    blocks = list(speaker._queue.queue)
+    assert blocks[-1] is None
+
+
+def test_close_on_full_queue_does_not_block_and_sentinel_lands():
+    speaker = _speaker_with_full_queue()
+
+    closer = threading.Thread(target=speaker.close, daemon=True)
+    closer.start()
+    closer.join(timeout=2.0)
+
+    assert not closer.is_alive()
+    assert list(speaker._queue.queue)[-1] is None

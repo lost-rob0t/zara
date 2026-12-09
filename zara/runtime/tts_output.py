@@ -78,11 +78,19 @@ class TtsOutputBridge:
         self._poll_interval = poll_interval
         self._phrase_backlog = max(1, int(phrase_backlog))
         self._pipeline_depth = max(1, int(pipeline_depth))
+        if self._phrase_backlog < self._pipeline_depth - 1:
+            raise ValueError(
+                "phrase_backlog must be >= pipeline_depth - 1 so every "
+                "synthesis worker can receive the end-of-input sentinel: "
+                f"phrase_backlog={self._phrase_backlog}, "
+                f"pipeline_depth={self._pipeline_depth}"
+            )
         self.first_audio_samples: deque[float] = deque(maxlen=512)
         self._turns: dict[str, _TurnAudio] = {}
         self._tasks: set[asyncio.Task] = set()
         self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._mp3_warned = False
 
     def _get_engine(self, state: _TurnAudio):
@@ -109,8 +117,37 @@ class TtsOutputBridge:
 
         Provider switches (voice profile changes) write fresh config;
         rebuilding here is what makes the switch apply to live turns.
+        The outgoing engine is disposed instead of silently dropped so
+        its provider session does not leak per voice switch.
         """
+        engine = self._engine
         self._engine = None
+        if engine is not None:
+            self._dispose_engine(engine)
+
+    def _dispose_engine(self, engine) -> None:
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                asyncio.run_coroutine_threadsafe(
+                    self._close_engine(engine), loop
+                )
+                return
+            except RuntimeError:
+                pass
+        try:
+            asyncio.run(self._close_engine(engine))
+        except Exception:
+            logger.warning("TTS engine disposal failed", exc_info=True)
+
+    async def _close_engine(self, engine) -> None:
+        close = getattr(engine, "close", None)
+        if close is None:
+            return
+        try:
+            await close()
+        except Exception:
+            logger.warning("TTS engine disposal failed", exc_info=True)
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -132,20 +169,26 @@ class TtsOutputBridge:
         asyncio.run(self._main())
 
     async def _main(self) -> None:
-        while not self._stop_event.is_set():
-            drained = False
-            for envelope in _drain(self._subscription, limit=32):
-                drained = True
-                try:
-                    await self.handle_event(envelope.event)
-                except Exception:
-                    logger.warning(
-                        "TTS output bridge failed to handle %s",
-                        type(envelope.event).__name__,
-                        exc_info=True,
-                    )
-            await self._wait_for_tasks(timeout=self._poll_interval if not drained else 0)
-        await self.cancel_all(reason="bridge stopped")
+        self._loop = asyncio.get_running_loop()
+        try:
+            while not self._stop_event.is_set():
+                drained = False
+                for envelope in _drain(self._subscription, limit=32):
+                    drained = True
+                    try:
+                        await self.handle_event(envelope.event)
+                    except Exception:
+                        logger.warning(
+                            "TTS output bridge failed to handle %s",
+                            type(envelope.event).__name__,
+                            exc_info=True,
+                        )
+                await self._wait_for_tasks(
+                    timeout=self._poll_interval if not drained else 0
+                )
+            await self.cancel_all(reason="bridge stopped")
+        finally:
+            self._loop = None
 
     async def _wait_for_tasks(self, timeout: float) -> None:
         if not self._tasks:
@@ -172,7 +215,11 @@ class TtsOutputBridge:
                     state
                     for state in list(self._turns.values())
                     if not state.cancelled
-                    and (not state.queue.empty() or state.inflight > 0)
+                    and (
+                        not state.queue.empty()
+                        or state.inflight > 0
+                        or bool(state.chunk_queues)
+                    )
                 ]
                 if not busy:
                     return
@@ -356,10 +403,10 @@ class TtsOutputBridge:
     async def _synthesize_phrase(
         self, state: _TurnAudio, phrase: str, chunks: asyncio.Queue
     ) -> None:
-        engine = self._get_engine(state)
-        if engine is None:
-            return
         try:
+            engine = self._get_engine(state)
+            if engine is None:
+                return
             stream = engine.synthesize_stream(phrase)
             async for chunk in stream:
                 if state.cancelled:

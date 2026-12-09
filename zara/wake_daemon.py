@@ -284,11 +284,22 @@ class PcmStreamSpeaker:
             return
         self.chunks_played += 1
 
+    def _queue_sentinel(self) -> None:
+        while True:
+            try:
+                self._queue.put_nowait(None)
+                return
+            except queue.Full:
+                try:
+                    self._queue.get_nowait()
+                except queue.Empty:
+                    continue
+
     def finish(self, *, turn_id=None, **kwargs) -> None:
         if turn_id is not None:
             self._active_turns.discard(str(turn_id))
             self.finished_turns.append(str(turn_id))
-        self._queue.put(None)
+        self._queue_sentinel()
         self._drained.wait(timeout=5.0)
         callback = self.on_playback_finished
         if callback is not None:
@@ -316,7 +327,7 @@ class PcmStreamSpeaker:
 
     def close(self) -> None:
         self._stop.set()
-        self._queue.put(None)
+        self._queue_sentinel()
         writer = self._writer
         if writer is not None:
             writer.join(timeout=2.0)
