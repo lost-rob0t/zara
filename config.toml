@@ -1,0 +1,17 @@
+# Repository-local Zara configuration.
+#
+# Opt-in config for development daemons: start them against this file
+# (config path argument / init_config("config.toml") from the repo root) so
+# bare relative search paths resolve against the repository. The default
+# user config lives at ~/.config/zarathushtra/config.toml and is untouched.
+
+[modules]
+# Module/plugin search paths.
+# "~" expands to the home directory; bare relative paths resolve against
+# the directory containing this config file, so the repository's own
+# .zara/plugins loads wherever the daemon was started from.
+search_paths = [
+    "~/.zarathushtra/plugins",
+    "~/.zarathushtra/modules",
+    ".zara/plugins",
+]
