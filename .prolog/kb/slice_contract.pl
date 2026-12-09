@@ -748,3 +748,37 @@ done(android_failure_ceilings, '697a7a5a',
 done(android_isolation_full_gate, '697a7a5a',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
+
+% ---- Milestone: review 21716 fix round (2026-12-08 evening) ----
+% Provenance: bot-review verdict FIX on Forgejo PR #411
+% (issuecomment-21716) over the already-pushed review-fix round.
+% fastgates_stale_log_reset was mistakenly appended to the already-closed
+% fastgates_artifact_dir_2026_12 milestone, where open_task/3 cannot see
+% it (only the active milestone is enforced); superseded here.
+milestone(review_fix_round_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Review 21716: stale-log reset, legacy claim migration, load-error surfacing, changelog, trust-contract reword, contract tightening, fail-closed registry").
+superseded_task(fastgates_stale_log_reset, review_stale_log_reset).
+task(review_stale_log_reset, 1,
+    'First fast-gates shell step resets $ARTIFACT_DIR so a reused workspace cannot feed the failure report a prior run install-nix.log/test-fast.log (review 21716 finding 1, second half)',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py').
+task(review_legacy_claim_migration, 1,
+    'Master-era ledgers (claim/6, timestamped claim_released/4) migrate on load to occurrence 0 and stay as active as master left them instead of degrading the file to error (review 21716 finding 2)',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+task(review_kb_load_warnings, 1,
+    'ProjectKB.load logs a warning per errored ledger file instead of silently discarding the load report (review 21716 finding 3)',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py').
+task(review_changelog_entries, 1,
+    'CHANGELOG Unreleased covers 3397d672 (nixbld recipe, install-failure reporting) and the claim/7 migration; the skills entry states the accurate trust contract (review 21716 findings 4+5)',
+    'nix develop -c bash scripts/test-all.sh').
+task(review_trust_gate_doc_reword, 1,
+    'config comment and wiki say roots inside the selected repository are dropped unless trusted, wherever configured (review 21716 finding 5)',
+    'nix develop -c python -m pytest -q t/test_config.py t/test_skill_wiring.py').
+task(review_contract_done_tightening, 1,
+    'Todo-contract completion check requires done(/3 records on task lines only; mutation check proves it detects a closed milestone with undeclivered work that the substring check waved through (review 21716 finding 6)',
+    'nix develop -c python -m pytest -q t/test_prolog_todo_contract.py').
+task(review_registry_fail_closed, 1,
+    'OSError on skill-root resolve counts as inside-repo and drops the root (review 21716 finding 7)',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py').
