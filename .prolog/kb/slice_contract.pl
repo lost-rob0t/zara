@@ -674,3 +674,28 @@ done(android_failure_ceilings, 697a7a5a,
 done(android_isolation_full_gate, 697a7a5a,
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
+
+% --- Milestone: prolog-driven CI planning (2026-12-09) ------------------------
+% Provenance: Forgejo run 497 (PR 419, head db4b3a39, 2026-12-08) spent the
+% whole zara-gate lock slot on a KB-only commit: +10 lines in
+% .prolog/kb/agent_tool_domains.pl re-ran fast-gates, all six pytest shards
+% and the security-script battery. Operator direction: agents already own
+% the full battery pre-push (hook), so CI plans its own gates from the
+% changed-surface set (kb/ci_policy.pl facts, modules/ci_planner.pl pure
+% planner), keeps nix on every test job, and runs the heavy tier only at
+% merge (master push). Tiering stays in workflow if-conditions, not prolog.
+milestone(ci_planner_2026_12, [slice(1), slice(2), slice(3)]).
+
+slice(1, "Surface->gate policy facts + pure planner behind a swipl CLI contract test, fail-closed on unknown/empty").
+slice(2, "ci.yml: plan job consults the planner; fast-gates/prolog-gates planned on PR+master; pytest shards + security scripts merge-only").
+slice(3, "Measured CI speedup evidence vs run-497-class runs; docs, durable KB promotion, ledger close at the final head").
+
+task(ci_policy_kb, 1,
+    'kb/ci_policy.pl surface-domain and gate facts + modules/ci_planner.pl pure planner (ci_plan/2, ci_plan_from_file/2, path_domain/2) with fail-closed unknown/empty handling, pinned by t/test_ci_planner_contract.py',
+    'nix develop -c python -m pytest -q t/test_ci_planner_contract.py').
+task(planned_ci_workflow, 2,
+    'ci.yml plan job consults the planner with an all-true fallback, gates fast-gates/prolog-gates on PR+master and pytest+security-scripts on master merges only, carries the whitespace check, prolog-gates runs via nix develop + phases.sh, nightly untouched',
+    'nix develop -c python -m pytest -q t/test_ci_planner_contract.py t/test_ci_tiering_contract.py').
+task(ci_speedup_evidence, 3,
+    'Measured gate wall times vs run-497-class CI recorded in the durable KB and wiki; the PR run demonstrates the plan live',
+    'nix develop -c bash scripts/test-all.sh').
