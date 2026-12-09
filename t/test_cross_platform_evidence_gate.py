@@ -308,12 +308,32 @@ def test_ci_runs_one_heavy_instance_per_change() -> None:
     # event with different concurrency groups, which duplicated every
     # suite and self-contended the shared runner (the transient test-job
     # failures of 2026-11-28). Branch CI is covered by the PR run; master
-    # keeps direct push runs. The push tier has exactly three gated jobs:
-    # fast-gates, pytest, integration-scripts.
+    # keeps direct push runs. The planner tier (plan, fast-gates,
+    # prolog-gates) is gated to PR||master; the heavy jobs (pytest
+    # shards, daemon-lifecycle security scripts) are merge-only on top of
+    # the planner's selection.
     workflow = WORKFLOW.read_text(encoding="utf-8")
-    assert workflow.count(
-        "if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'"
-    ) == 3
+    pr_or_master = (
+        "github.event_name == 'pull_request' || github.ref == 'refs/heads/master'"
+    )
+    merge_only = "github.event_name == 'push' && github.ref == 'refs/heads/master'"
+    for job in ("plan", "fast-gates", "prolog-gates"):
+        assert pr_or_master in _job_block(workflow, job), (
+            f"{job} must stay gated to PR runs and master pushes"
+        )
+    for job in ("pytest", "integration-scripts"):
+        block = _job_block(workflow, job)
+        assert merge_only in block, f"{job} must run only when a merge lands on master"
+        assert pr_or_master not in block, (
+            f"{job} must not run per-PR iteration anymore"
+        )
+
+
+def _job_block(workflow: str, name: str) -> str:
+    start = workflow.index(f"\n  {name}:")
+    rest = workflow[start + len(f"\n  {name}:"):]
+    nxt = re.search(r"\n  [A-Za-z][\w-]*:", rest)
+    return rest[: nxt.start()] if nxt else rest
 
 
 def test_ci_jobs_fit_runner_time_budget() -> None:
