@@ -286,6 +286,18 @@ _STATE_ROLES = {
     "error": "danger",
 }
 
+_STATE_ANNOUNCEMENTS = {
+    "starting": "Zara is starting",
+    "idle": "Zara is idle",
+    "ready": "Zara is ready",
+    "listening": "Zara is listening",
+    "thinking": "Zara is thinking",
+    "tool-running": "Zara is running a tool",
+    "needs-input": "Zara needs your input",
+    "disconnected": "Zara is disconnected",
+    "error": "Zara hit an error",
+}
+
 
 def required_icon_names() -> tuple[str, ...]:
     return _REQUIRED
@@ -297,6 +309,11 @@ def glyph_for_state(state: str) -> str:
 
 def role_for_state(state: str) -> str:
     return _STATE_ROLES[state]
+
+
+def announcement_for_state(state: str) -> str:
+    """Screen-reader announcement for one runtime state glyph."""
+    return _STATE_ANNOUNCEMENTS[state]
 
 
 def paint_glyph(name: str, color, size: int = ICON_SIZE,

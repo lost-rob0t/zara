@@ -31,7 +31,14 @@ from zara.desktop.chat_widgets import ChatComposer, ComposerActionButton, Messag
 from zara.desktop.conversation import ConversationService, ConversationUpdate
 from zara.desktop.file_access import FILE_ACCESS_MODE_ITEMS, FileAccessControl
 from zara.desktop.qt_bridge import QtRuntimeBridge
-from zara.desktop.icons import SpinnerIcon, glyph_for_state, icon, make_icon_button, role_for_state
+from zara.desktop.icons import (
+    SpinnerIcon,
+    announcement_for_state,
+    glyph_for_state,
+    icon,
+    make_icon_button,
+    role_for_state,
+)
 from zara.desktop.state import DesktopStatus, INITIAL_STATUS
 from zara.desktop.theme import refresh_dynamic_style
 from zara.runtime.commands import CancelTurn, SubmitTurn
@@ -501,6 +508,10 @@ class QuickCopilotWindow(QWidget):
         self.runtime_status_label.setProperty("runtimeState", state_value)
         glyph = glyph_for_state(state_value)
         role = role_for_state(state_value)
+        self.runtime_status_label.setAccessibleName(
+            announcement_for_state(state_value)
+        )
+        self.runtime_status_label.setAccessibleDescription(status.detail)
         if self.runtime_status_spinner is None:
             self.runtime_status_spinner = SpinnerIcon(
                 self.runtime_status_label, glyph=glyph, role=role

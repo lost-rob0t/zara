@@ -2,9 +2,10 @@
 
 Covers: painter icon factory determinism, icon-only header/message
 buttons with preserved accessibility, icon-based runtime status with
-animated in-progress states, the flat message-action style (no black
-line), the activity chip click-to-toggle, and the once-only inspector
-hint with an explicit dismiss button.
+animated in-progress states and per-state screen-reader announcements,
+the flat message-action style (no black line), the activity chip
+click-to-toggle, and the once-only inspector hint with an explicit
+dismiss button.
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QSettings, QSize
+from PySide6.QtCore import QObject, QSettings, QSize, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPushButton
@@ -25,6 +26,7 @@ from zara.database import DatabaseManager
 from zara.desktop.conversation import ConversationService, ConversationStore
 from zara.desktop.icons import (
     SpinnerIcon,
+    announcement_for_state,
     glyph_for_state,
     icon,
     paint_glyph,
@@ -33,7 +35,7 @@ from zara.desktop.icons import (
 )
 from zara.desktop.state import DesktopRuntimeState, DesktopStatus
 from zara.desktop.theme import desktop_stylesheet
-from zara.desktop.windows import CopilotPresentation, CopilotWindow
+from zara.desktop.windows import CopilotPresentation, CopilotWindow, FullChatWindow
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -51,27 +53,54 @@ def app() -> QApplication:
     return result
 
 
-class FakeBridge:
+class FakeBridge(QObject):
+    runtime_event = Signal(object)
+    command_completed = Signal(object)
+    command_failed = Signal(str, str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.commands: list = []
+
     def submit(self, command):
         import concurrent.futures
 
         future: concurrent.futures.Future = concurrent.futures.Future()
         future.set_result(None)
+        self.commands.append(command)
         return future
 
 
-def make_window(tmp_path, settings=None):
-    qt_app = app()
-    service = ConversationService(
-        ConversationStore(DatabaseManager(tmp_path / "icon-chrome.db"))
-    )
-    window = CopilotWindow(FakeBridge(), service, settings=settings)  # type: ignore[arg-type]
-    qt_app.processEvents()
-    yield window
+_created_windows: list[CopilotWindow] = []
+
+
+@pytest.fixture(autouse=True)
+def dispose_created_windows():
+    yield
+    for window in _created_windows:
+        dispose_window(window)
+    _created_windows.clear()
+
+
+def dispose_window(window: CopilotWindow) -> None:
     window.prepare_for_quit()
     window.close()
     window.deleteLater()
     app().processEvents()
+
+
+def make_window(tmp_path, settings=None):
+    if settings is None:
+        settings = QSettings(
+            str(tmp_path / "ui" / "chrome.ini"), QSettings.Format.IniFormat
+        )
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "icon-chrome.db"))
+    )
+    window = CopilotWindow(FakeBridge(), service, settings=settings)  # type: ignore[arg-type]
+    _created_windows.append(window)
+    app().processEvents()
+    return window
 
 
 def sample_message(service, window, *, role="assistant"):
@@ -138,13 +167,14 @@ def test_state_mapping_is_total_and_role_bound():
         glyph = glyph_for_state(state.value)
         assert glyph, state
         assert role_for_state(state.value), state
+        assert announcement_for_state(state.value), state
 
 
 # -- header chrome: icon-only buttons -----------------------------------
 
 
 def test_header_action_buttons_are_icon_only(tmp_path):
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     for name in (
         "new_chat_button",
         "expand_button",
@@ -159,7 +189,7 @@ def test_header_action_buttons_are_icon_only(tmp_path):
 
 
 def test_copilot_header_buttons_are_icon_only(tmp_path):
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     for name in ("inspector_button", "sidebar_new_chat_button", "rename_button"):
         button = getattr(window, name)
         assert button.text() == "", (name, button.text())
@@ -168,7 +198,7 @@ def test_copilot_header_buttons_are_icon_only(tmp_path):
 
 
 def test_gated_object_names_survive_the_icon_conversion(tmp_path):
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     expected = {
         "new_chat_button": "zaraSecondaryAction",
         "expand_button": "zaraSecondaryAction",
@@ -186,7 +216,7 @@ def test_gated_object_names_survive_the_icon_conversion(tmp_path):
 
 
 def test_copy_and_regenerate_are_icon_only(tmp_path):
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     sample_message(window.conversations, window)
     from zara.desktop.conversation.models import MessageRole
 
@@ -222,7 +252,7 @@ def test_message_action_style_is_flat_no_black_line(tmp_path):
 
 
 def test_runtime_status_is_icon_based_without_state_text(tmp_path):
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     window.set_status(
         DesktopStatus(DesktopRuntimeState.STARTING, "Starting Zara runtime…")
     )
@@ -232,7 +262,7 @@ def test_runtime_status_is_icon_based_without_state_text(tmp_path):
 
 
 def test_runtime_status_spinner_runs_only_for_in_progress_states(tmp_path):
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     assert isinstance(window.runtime_status_spinner, SpinnerIcon)
     window.set_status(DesktopStatus(DesktopRuntimeState.STARTING))
     assert window.runtime_status_spinner.running
@@ -243,7 +273,7 @@ def test_runtime_status_spinner_runs_only_for_in_progress_states(tmp_path):
 
 
 def test_runtime_status_icon_reflects_the_state(tmp_path):
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     window.set_status(DesktopStatus(DesktopRuntimeState.DISCONNECTED))
     assert glyph_for_state("disconnected") == "plug"
     assert role_for_state("disconnected") == "text_muted"
@@ -252,11 +282,58 @@ def test_runtime_status_icon_reflects_the_state(tmp_path):
     assert role_for_state("error") == "danger"
 
 
+def test_runtime_status_announces_every_state_to_screen_readers(tmp_path):
+    """The glyph dropped the visible state text; the accessible name restores it."""
+    window = make_window(tmp_path)
+    announcements = {
+        DesktopRuntimeState.STARTING: "Zara is starting",
+        DesktopRuntimeState.IDLE: "Zara is idle",
+        DesktopRuntimeState.LISTENING: "Zara is listening",
+        DesktopRuntimeState.THINKING: "Zara is thinking",
+        DesktopRuntimeState.TOOL_RUNNING: "Zara is running a tool",
+        DesktopRuntimeState.NEEDS_INPUT: "Zara needs your input",
+        DesktopRuntimeState.READY: "Zara is ready",
+        DesktopRuntimeState.DISCONNECTED: "Zara is disconnected",
+        DesktopRuntimeState.ERROR: "Zara hit an error",
+    }
+    assert set(announcements) == set(DesktopRuntimeState)
+    for state, announcement in announcements.items():
+        window.set_status(DesktopStatus(state, "provider detail"))
+        assert window.runtime_status_label.accessibleName() == announcement, state
+        assert (
+            window.runtime_status_label.accessibleDescription() == "provider detail"
+        ), state
+
+
+def test_full_chat_runtime_status_announces_every_state(tmp_path):
+    """The full chat surface mirrors the Copilot's per-state announcements."""
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "chat-a11y.db"))
+    )
+    window = FullChatWindow(FakeBridge(), service)  # type: ignore[arg-type]
+    try:
+        for state in DesktopRuntimeState:
+            window.set_status(DesktopStatus(state, "provider detail"))
+            assert (
+                window.runtime_status_label.accessibleName()
+                == announcement_for_state(state.value)
+            ), state
+            assert (
+                window.runtime_status_label.accessibleDescription()
+                == "provider detail"
+            ), state
+    finally:
+        window.prepare_for_quit()
+        window.close()
+        window.deleteLater()
+        app().processEvents()
+
+
 # -- activity chip toggle -----------------------------------------------
 
 
 def test_expand_toggle_is_a_clickable_icon_toggle(tmp_path):
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     sample_message(window.conversations, window, role="tool")
     from zara.desktop.conversation.models import MessageRole
 
@@ -277,7 +354,7 @@ def test_expand_toggle_is_a_clickable_icon_toggle(tmp_path):
 
 def test_inspector_hint_has_dismiss_button_and_stays_dismissed(tmp_path, monkeypatch):
     settings = QSettings(str(tmp_path / "ui" / "chrome.ini"), QSettings.Format.IniFormat)
-    window = next(make_window(tmp_path, settings=settings))
+    window = make_window(tmp_path, settings=settings)
     assert not window.inspector_hint.isHidden()
     assert hasattr(window, "inspector_hint_dismiss")
     QTest.mouseClick(
@@ -287,7 +364,7 @@ def test_inspector_hint_has_dismiss_button_and_stays_dismissed(tmp_path, monkeyp
     assert not window.inspector_hint.isVisible()
     assert settings.value("desktop/copilot/inspector-hint-shown") in (True, "true", 1)
 
-    window2 = next(make_window(tmp_path, settings=settings))
+    window2 = make_window(tmp_path, settings=settings)
     assert not window2.inspector_hint.isVisible()
 
 
@@ -299,7 +376,7 @@ def test_message_actions_render_below_bubble_right_aligned(tmp_path):
     from PySide6.QtCore import QPoint
     from zara.desktop.conversation.models import MessageRole
 
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     window.resize(700, 520)
     sample_message(window.conversations, window)
     window.show()
@@ -356,7 +433,7 @@ def test_icon_buttons_have_no_outline_boxes(tmp_path):
     assert button.text() == ""
     assert not button.icon().isNull()
 
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     for name in (
         "new_chat_button",
         "expand_button",
@@ -375,7 +452,7 @@ def test_inspector_hint_dismiss_is_a_close_icon(tmp_path):
 
     close = make_icon("close")
     assert not close.isNull()
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     dismiss = window.inspector_hint_dismiss
     assert dismiss.text() == ""
     assert not dismiss.icon().isNull()
@@ -388,7 +465,7 @@ def test_expanded_history_panel_docks_into_body_not_over_header(tmp_path):
     """Expanded sidebar is a real docked column, not a 30px sliver at (0,0)."""
     from PySide6.QtCore import QPoint
 
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     window.resize(1440, 900)
     window.set_presentation(CopilotPresentation.EXPANDED)
     window.show()
@@ -421,7 +498,7 @@ def test_expanded_history_panel_docks_into_body_not_over_header(tmp_path):
 
 def test_expanded_refuses_to_shrink_below_the_three_column_floor(tmp_path):
     """Small windows never starve the stream: expanded clamps minimum width."""
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     window.set_presentation(CopilotPresentation.EXPANDED)
     assert window.minimumWidth() >= 1000, "expanded must fit sidebar+stream+drawer"
     window.set_presentation(CopilotPresentation.COMPACT)
@@ -430,7 +507,7 @@ def test_expanded_refuses_to_shrink_below_the_three_column_floor(tmp_path):
 
 def test_sidebar_new_chat_is_a_compact_header_button_not_a_slab(tmp_path):
     """The + joins the header row at button scale, not a full-width accent bar."""
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     button = window.sidebar_new_chat_button
     assert button.maximumWidth() <= 60, f"slab regression: {button.maximumWidth()}px wide"
     assert button.maximumHeight() <= 60
@@ -443,7 +520,7 @@ def test_composer_attach_button_is_vertically_centered(tmp_path):
     """The + sits on the composer's y-center, not pinned to the bottom."""
     from PySide6.QtCore import QPoint
 
-    window = next(make_window(tmp_path))
+    window = make_window(tmp_path)
     window.resize(680, 460)
     window.composer.setFixedHeight(80)  # multi-line: bottom-pinning shows
     window.show()
