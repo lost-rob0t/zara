@@ -794,7 +794,6 @@ milestone_done(forgejo_discord_2026_12).
 % Stage-2 full gate: the parent session runs
 % nix develop -c bash scripts/test-all.sh at this final head before
 % push (precedent: the avesta and android-latest closure comments).
-||||||| parent of 41d7ce5a (chore(contract): open remote_transport_selfheal_2026_12 milestone with slices 1-4 delivered)
 
 % ---- Milestone: remote transport self-heal (2026-12) ----
 % Android diagnostics diag-56fba289402eb8f1 (2026-12-09T04:25Z, app 0.4.0-alpha
