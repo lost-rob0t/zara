@@ -217,3 +217,15 @@ regression_test(android_gate_memory_contract, 't/test_android_gate_memory_contra
 android_latest_oom_kill_condition(compile_beside_resident_fixtures, verified_run(454)).
 android_latest_oom_fix_iter2(assemble_before_fixtures_start, scripts_test_android).
 android_latest_oom_fix_iter2(failure_report_carries_ceilings, android_latest_report_step).
+
+% Measured 2026-12-09 (run 479 ceilings dump, head db55b8db): the
+% ubuntu-latest job container is cgroup-capped at exactly 2 GiB —
+% memory.max 2147483648, memory.peak 2151587840. The host has 48 GB;
+% the cap is per-container on the remote runner. Phase A (assembly,
+% zero fixtures) alone crossed it with a 1536m daemon. Both local
+% runners (arh-host-runner, arh-repo-runner) were inactive; android
+% jobs run on the remote 2 GiB runner.
+runner_container_memory_ceiling(two_gib, verified_run(479)).
+android_latest_budget(assembly, daemon_1g_workers_2).
+android_latest_budget(fixture_free_tests, daemon_768m_one_worker).
+android_latest_budget(single_fixture_interop, daemon_512m_one_worker).
