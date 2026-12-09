@@ -147,45 +147,44 @@ kiban_card(194, p1, 42, 'EPIC container: Samsung system-assistant + SmartThings'
 kiban_card(321, p1, 43, 'EPIC container: Android UI/UX overhaul (children #316-#320 carded above)').
 kiban_card(399, p1, 44, 'EPIC container: daemon/ZMQ/multi-user/voice (older twin #127)').
 
-% p2 (38 cards)
-kiban_card(400, p2, 1, 'ZARA-028: phrase-sized TTS streaming into persistent low-latency player').
-kiban_card(401, p2, 2, 'ZARA-029: optimize warm startup / voice critical path').
-kiban_card(402, p2, 3, 'ZARA-030: full-duplex soak, interruption, latency release gate').
-kiban_card(332, p2, 4, 'MACHINE-SPIRIT 1/8: extraction boundary + pinned Prolog-RLM runtime').
-kiban_card(331, p2, 5, 'MACHINE-SPIRIT 2/8: pure symbolic task state machine').
-kiban_card(330, p2, 6, 'MACHINE-SPIRIT 3/8: planning/graph executive on rlm_plan+rlm_graph').
-kiban_card(329, p2, 7, 'MACHINE-SPIRIT 4/8: capability bridge through canonical tools').
-kiban_card(328, p2, 8, 'MACHINE-SPIRIT 5/8: TaskRunner executor + one-store persistence').
-kiban_card(327, p2, 9, 'MACHINE-SPIRIT 6/8: symbolic context/evidence workspace').
-kiban_card(326, p2, 10, 'MACHINE-SPIRIT 7/8: adversarial/property/chaos harness').
-kiban_card(325, p2, 11, 'MACHINE-SPIRIT 8/8: finite v0 acceptance + extraction proof').
-kiban_card(176, p2, 12, 'P2: Android local/degraded Prolog behavior without server duplication').
-kiban_card(175, p2, 13, 'P2: Android mic/wake/manual activation + streamed playback').
-kiban_card(177, p2, 14, 'P2: programmable commands Linux/Android parity').
-kiban_card(178, p2, 15, 'P2 release gate: adversarial Android lifecycle/parity matrix').
-kiban_card(179, p2, 16, 'P2 human release gate: real-device Android with embedded Prolog + voice').
-kiban_card(345, p2, 17, 'EPIC container: cognitive kernel — intent OS, voice parity, autonomy').
-kiban_card(347, p2, 18, 'EPIC container: offline-first standalone Android (symbolics + on-device LLM)').
-kiban_card(338, p2, 19, 'kernel epic: epistemic memory (evidence, contradictions, TMS)').
-kiban_card(337, p2, 20, 'kernel epic: action escrow (proof-gated side effects)').
-kiban_card(336, p2, 21, 'kernel epic: model-independent identity + graceful degradation').
-kiban_card(335, p2, 22, 'kernel epic: behavior debugger (causal explanations, replay)').
-kiban_card(343, p2, 23, 'kernel epic: causal effect journal + cross-capability undo').
-kiban_card(342, p2, 24, 'kernel epic: branchable reality (hypothetical world state)').
-kiban_card(341, p2, 25, 'kernel epic: conversational policy programming → verified Prolog').
-kiban_card(340, p2, 26, 'kernel epic: speculative intent branching').
-kiban_card(339, p2, 27, 'kernel epic: privacy-preserving ambient perception').
-kiban_card(220, p2, 28, 'EPIC container: selectable post-STT normalization backends (local S1-mini)').
-kiban_card(182, p2, 29, 'P2: container model/cache/plugin policy + Compose deployment').
-kiban_card(91, p2, 30, 'P2 desktop: command palette + capability registry').
-kiban_card(92, p2, 31, 'P2 desktop: settings + sanitized diagnostics').
-kiban_card(93, p2, 32, 'P2 desktop: advanced Prolog reasoning inspector').
-kiban_card(94, p2, 33, 'P2 desktop: unify Zarathushtra Pets with event stream + tray').
-kiban_card(95, p2, 34, 'P3 desktop packaging + platform lifecycle (lowest tier)').
-kiban_card(56, p2, 35, 'local recall visual-context intent + client adapter').
-kiban_card(396, p2, 36, 'multi-provider support (owner typo providor)').
-kiban_card(228, p2, 37, 'P2: flake consumes/configures zara-plugins').
-kiban_card(229, p2, 38, 'P2: plugin download/install from zara-plugins registry').
+% p2 (37 cards)
+kiban_card(401, p2, 1, 'ZARA-029: optimize warm startup / voice critical path').
+kiban_card(402, p2, 2, 'ZARA-030: full-duplex soak, interruption, latency release gate').
+kiban_card(332, p2, 3, 'MACHINE-SPIRIT 1/8: extraction boundary + pinned Prolog-RLM runtime').
+kiban_card(331, p2, 4, 'MACHINE-SPIRIT 2/8: pure symbolic task state machine').
+kiban_card(330, p2, 5, 'MACHINE-SPIRIT 3/8: planning/graph executive on rlm_plan+rlm_graph').
+kiban_card(329, p2, 6, 'MACHINE-SPIRIT 4/8: capability bridge through canonical tools').
+kiban_card(328, p2, 7, 'MACHINE-SPIRIT 5/8: TaskRunner executor + one-store persistence').
+kiban_card(327, p2, 8, 'MACHINE-SPIRIT 6/8: symbolic context/evidence workspace').
+kiban_card(326, p2, 9, 'MACHINE-SPIRIT 7/8: adversarial/property/chaos harness').
+kiban_card(325, p2, 10, 'MACHINE-SPIRIT 8/8: finite v0 acceptance + extraction proof').
+kiban_card(176, p2, 11, 'P2: Android local/degraded Prolog behavior without server duplication').
+kiban_card(175, p2, 12, 'P2: Android mic/wake/manual activation + streamed playback').
+kiban_card(177, p2, 13, 'P2: programmable commands Linux/Android parity').
+kiban_card(178, p2, 14, 'P2 release gate: adversarial Android lifecycle/parity matrix').
+kiban_card(179, p2, 15, 'P2 human release gate: real-device Android with embedded Prolog + voice').
+kiban_card(345, p2, 16, 'EPIC container: cognitive kernel — intent OS, voice parity, autonomy').
+kiban_card(347, p2, 17, 'EPIC container: offline-first standalone Android (symbolics + on-device LLM)').
+kiban_card(338, p2, 18, 'kernel epic: epistemic memory (evidence, contradictions, TMS)').
+kiban_card(337, p2, 19, 'kernel epic: action escrow (proof-gated side effects)').
+kiban_card(336, p2, 20, 'kernel epic: model-independent identity + graceful degradation').
+kiban_card(335, p2, 21, 'kernel epic: behavior debugger (causal explanations, replay)').
+kiban_card(343, p2, 22, 'kernel epic: causal effect journal + cross-capability undo').
+kiban_card(342, p2, 23, 'kernel epic: branchable reality (hypothetical world state)').
+kiban_card(341, p2, 24, 'kernel epic: conversational policy programming → verified Prolog').
+kiban_card(340, p2, 25, 'kernel epic: speculative intent branching').
+kiban_card(339, p2, 26, 'kernel epic: privacy-preserving ambient perception').
+kiban_card(220, p2, 27, 'EPIC container: selectable post-STT normalization backends (local S1-mini)').
+kiban_card(182, p2, 28, 'P2: container model/cache/plugin policy + Compose deployment').
+kiban_card(91, p2, 29, 'P2 desktop: command palette + capability registry').
+kiban_card(92, p2, 30, 'P2 desktop: settings + sanitized diagnostics').
+kiban_card(93, p2, 31, 'P2 desktop: advanced Prolog reasoning inspector').
+kiban_card(94, p2, 32, 'P2 desktop: unify Zarathushtra Pets with event stream + tray').
+kiban_card(95, p2, 33, 'P3 desktop packaging + platform lifecycle (lowest tier)').
+kiban_card(56, p2, 34, 'local recall visual-context intent + client adapter').
+kiban_card(396, p2, 35, 'multi-provider support (owner typo providor)').
+kiban_card(228, p2, 36, 'P2: flake consumes/configures zara-plugins').
+kiban_card(229, p2, 37, 'P2: plugin download/install from zara-plugins registry').
 
 % update (5 cards)
 kiban_card(215, update, 1, 'parked remotely: P1 release gate transcript normalization (re-triage after #122/#216)').
@@ -210,6 +209,35 @@ kiban_card(360, validate, 1, 'epic unified native Copilot — parked in remote v
 % working (0 cards), finished (0 cards) — populated by kiban_move/5 records
 % as work starts: append a move and kiban_current_card/4 derives the new
 % position without rewriting any authored card above.
+
+% ---- cards (desktop chat triage 2026-12-09, issues #440-#446) ------------------
+% Operator-reported desktop chat defects, filed as Forgejo #440-#446.
+% Slice plan (milestone desktop_chat_render_2026_12, ledgered when picked up):
+%   slice 1 org rendering (#441), slice 2 turn integrity (#440, #442),
+%   slice 3 layout + code-block UX + fork + prompt persona (#444, #443, #445, #446).
+
+% p0 (12 cards + 1)
+kiban_card(440, p0, 13, 'bug: desktop chat turn breaks on tool calls — stream stops, reply never sends, generating never clears').
+
+% p1 (44 cards + 2)
+kiban_card(441, p1, 45, 'bug: chat Org rendering incomplete — tables plain text, src blocks unhighlighted, per-block fixtures missing').
+kiban_card(442, p1, 46, 'bug: retry injects a duplicate message into the agent context instead of replaying the turn').
+
+% p2 (37 cards + 3; stale #400 card removed — issue closed upstream)
+kiban_card(443, p2, 38, 'bug: code-block Copy button does not copy; restyle as clipboard icon').
+kiban_card(444, p2, 39, 'enhancement: chat layout — center-justified full-width assistant output, no scrollbars, bubble only for chat-tool sends').
+kiban_card(446, p2, 40, 'bug: assistant self-references as "Zara" in responses — default prompts inject the name').
+
+% triage (8 cards + 9; #445 plus untriaged Multi-provider series #432-#439)
+kiban_card(445, triage, 9, 'enhancement: fork-chat button on user messages to branch the conversation from that point').
+kiban_card(432, triage, 10, 'Multi-provider 1/8 — Prolog model catalog KB (kb/models.pl) with runtime assertz API').
+kiban_card(433, triage, 11, 'Multi-provider 2/8 — fetch live model catalogs from providers into the KB').
+kiban_card(434, triage, 12, 'Multi-provider 3/8 — model scores in Prolog + weekly benchmark poller').
+kiban_card(435, triage, 13, 'Multi-provider 4/8 — runtime model selection without restart (daemon)').
+kiban_card(436, triage, 14, 'Multi-provider 5/8 — symbolic task-tier routing, per-task model roles, usage tracker').
+kiban_card(437, triage, 15, 'Multi-provider 6/8 — model selection for subagent, task, and remote spawns').
+kiban_card(438, triage, 16, 'Multi-provider 7/8 — make Prolog the config authority for provider/model config').
+kiban_card(439, triage, 17, 'Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity)').
 
 % ---- effective board view (kiban_move/5 replay) --------------------------------
 

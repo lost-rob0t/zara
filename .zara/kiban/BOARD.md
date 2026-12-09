@@ -2,7 +2,7 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-09T00:26:37Z — 194 issues (108 open, 86 closed)
+synced: forgejo nsaspy/zara 2026-12-09T23:36:22Z — 209 issues (122 open, 87 closed)
 
 Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' falls into list_todos [p0, rank 9, bug]
 > bug: clear-all-todos intent falls into list_todos
@@ -19,6 +19,15 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 | 6 | #134 | P0 release gate — prove Zara daemon can replace the core ChatGPT Voice workflow safely | - | possible duplicate of #403 (voice release gate older thread) — confirm then close |
 | 7 | #223 | Security: guest/public principals and tool capability isolation for service-plugin turns | - | security scoping needed: guest/public principals + tool capability isolation |
 | 8 | #397 | project KB | - | vague (project KB) — needs owner intent |
+| 9 | #445 | enhancement: fork-chat button on user messages to branch the conversation from that point | - | enhancement: fork-chat button on user messages to branch the conversation from that point |
+| 10 | #432 | Multi-provider 1/8 — Prolog model catalog KB (kb/models.pl) with runtime assertz API | - | Multi-provider 1/8 — Prolog model catalog KB (kb/models.pl) with runtime assertz API |
+| 11 | #433 | Multi-provider 2/8 — fetch live model catalogs from providers into the KB | - | Multi-provider 2/8 — fetch live model catalogs from providers into the KB |
+| 12 | #434 | Multi-provider 3/8 — model scores in Prolog + weekly benchmark poller | - | Multi-provider 3/8 — model scores in Prolog + weekly benchmark poller |
+| 13 | #435 | Multi-provider 4/8 — runtime model selection without restart (daemon) | - | Multi-provider 4/8 — runtime model selection without restart (daemon) |
+| 14 | #436 | Multi-provider 5/8 — symbolic task-tier routing, per-task model roles, usage tracker | - | Multi-provider 5/8 — symbolic task-tier routing, per-task model roles, usage tracker |
+| 15 | #437 | Multi-provider 6/8 — model selection for subagent, task, and remote spawns | - | Multi-provider 6/8 — model selection for subagent, task, and remote spawns |
+| 16 | #438 | Multi-provider 7/8 — make Prolog the config authority for provider/model config | - | Multi-provider 7/8 — make Prolog the config authority for provider/model config |
+| 17 | #439 | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) | - | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) |
 
 ## update issues (`update`)
 
@@ -46,6 +55,7 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 | 10 | #415 | bug: desktop Qt suite intermittently hangs (eventFilter/theme) and once segfaulted the pytest phase under the full battery | bug | bug: desktop Qt suite intermittently hangs / once segfaulted pytest phase |
 | 11 | #416 | pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads) | bug | bug: pyswip teardown — prolog-rlm async threads survive interpreter exit |
 | 12 | #392 | Fix nightly ci | bug | bug: nightly CI broken (heavy battery tier) |
+| 13 | #440 | bug: desktop chat turn breaks on tool calls — stream stops, reply never sends, generating spinner never clears | bug | bug: desktop chat turn breaks on tool calls — stream stops, reply never sends, generating never clears |
 
 ## P1 backlog (`p1`)
 
@@ -95,49 +105,53 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 | 42 | #194 | EPIC — Samsung Galaxy system-assistant, native application integrations, and SmartThings | - | EPIC container: Samsung system-assistant + SmartThings |
 | 43 | #321 | [EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes | - | EPIC container: Android UI/UX overhaul (children #316-#320 carded above) |
 | 44 | #399 | [EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement | - | EPIC container: daemon/ZMQ/multi-user/voice (older twin #127) |
+| 45 | #441 | bug: desktop chat Org rendering incomplete — tables render as plain text, src blocks have no syntax highlighting | bug | bug: chat Org rendering incomplete — tables plain text, src blocks unhighlighted, per-block fixtures missing |
+| 46 | #442 | bug: retrying a message injects a duplicate message into the agent context instead of replaying the turn | bug | bug: retry injects a duplicate message into the agent context instead of replaying the turn |
 
 ## P2 backlog (`p2`)
 
 | # | issue | title | bug | reason |
 |---|-------|-------|-----|--------|
-| 1 | #400 | [P2] ZARA-028 — Stream phrase-sized TTS into a persistent low-latency audio player | - | ZARA-028: phrase-sized TTS streaming into persistent low-latency player |
-| 2 | #401 | [P2] ZARA-029 — Optimize warm startup and remove avoidable work from the voice critical path | - | ZARA-029: optimize warm startup / voice critical path |
-| 3 | #402 | [P2] ZARA-030 — Add the full-duplex soak, interruption, and latency release gate | - | ZARA-030: full-duplex soak, interruption, latency release gate |
-| 4 | #332 | [MACHINE-SPIRIT 1/8] Extraction boundary + pinned Prolog-RLM runtime | - | MACHINE-SPIRIT 1/8: extraction boundary + pinned Prolog-RLM runtime |
-| 5 | #331 | [MACHINE-SPIRIT 2/8] Pure symbolic task state machine + finite step protocol | - | MACHINE-SPIRIT 2/8: pure symbolic task state machine |
-| 6 | #330 | [MACHINE-SPIRIT 3/8] Validated planning/graph executive on rlm_plan + rlm_graph | - | MACHINE-SPIRIT 3/8: planning/graph executive on rlm_plan+rlm_graph |
-| 7 | #329 | [MACHINE-SPIRIT 4/8] Zara capability bridge — Prolog executes task effects through canonical tools | - | MACHINE-SPIRIT 4/8: capability bridge through canonical tools |
-| 8 | #328 | [MACHINE-SPIRIT 5/8] TaskRunner executor strategy + one-store persistence/resume | - | MACHINE-SPIRIT 5/8: TaskRunner executor + one-store persistence |
-| 9 | #327 | [MACHINE-SPIRIT 6/8] Symbolic context/evidence workspace — the bounded brain | - | MACHINE-SPIRIT 6/8: symbolic context/evidence workspace |
-| 10 | #326 | [MACHINE-SPIRIT 7/8] Adversarial, property, and chaos acceptance harness | - | MACHINE-SPIRIT 7/8: adversarial/property/chaos harness |
-| 11 | #325 | [MACHINE-SPIRIT 8/8] Finite v0 acceptance, benchmark, and extraction proof | - | MACHINE-SPIRIT 8/8: finite v0 acceptance + extraction proof |
-| 12 | #176 | P2 — define Android local/degraded Prolog behavior without duplicating the server assistant | - | P2: Android local/degraded Prolog behavior without server duplication |
-| 13 | #175 | P2 — implement Android microphone/wake/manual activation, streamed playback and cross-process barge-in | - | P2: Android mic/wake/manual activation + streamed playback |
-| 14 | #177 | P2 — prove programmable user commands have Linux/Android semantic parity and provider-specific execution | - | P2: programmable commands Linux/Android parity |
-| 15 | #178 | P2 release gate — adversarial Android lifecycle, security, resource and cross-platform parity matrix | - | P2 release gate: adversarial Android lifecycle/parity matrix |
-| 16 | #179 | P2 human release gate — prove Zara Android on a real device with embedded Prolog, live voice and typed actions | - | P2 human release gate: real-device Android with embedded Prolog + voice |
-| 17 | #345 | [EPIC] Zara Cognitive Kernel — intent OS, frontier voice parity, and verifiable autonomy | - | EPIC container: cognitive kernel — intent OS, voice parity, autonomy |
-| 18 | #347 | [EPIC] Offline-first standalone Android Zara: pure symbolics + optional on-device LLM | - | EPIC container: offline-first standalone Android (symbolics + on-device LLM) |
-| 19 | #338 | [EPIC] Epistemic memory — evidence classes, provenance, contradictions, and truth maintenance | - | kernel epic: epistemic memory (evidence, contradictions, TMS) |
-| 20 | #337 | [EPIC] Action escrow — proof-gated autonomous side effects | - | kernel epic: action escrow (proof-gated side effects) |
-| 21 | #336 | [EPIC] Model-independent Zara identity and graceful intelligence degradation | - | kernel epic: model-independent identity + graceful degradation |
-| 22 | #335 | [EPIC] Behavior debugger — causal explanations, conversational policy patches, and replay | - | kernel epic: behavior debugger (causal explanations, replay) |
-| 23 | #343 | [EPIC] Universal causal effect journal and cross-capability undo | - | kernel epic: causal effect journal + cross-capability undo |
-| 24 | #342 | [EPIC] Branchable reality — hypothetical world state with selective merge | - | kernel epic: branchable reality (hypothetical world state) |
-| 25 | #341 | [EPIC] Conversational policy programming — compile spoken rules to verified Prolog policy | - | kernel epic: conversational policy programming → verified Prolog |
-| 26 | #340 | [EPIC] Speculative intent branching — defer clarification with bounded hypothesis actors | - | kernel epic: speculative intent branching |
-| 27 | #339 | [EPIC] Privacy-preserving ambient perception — ephemeral sensory input to symbolic world facts | - | kernel epic: privacy-preserving ambient perception |
-| 28 | #220 | [EPIC] Selectable post-STT transcript normalization backends, including local S1-mini | - | EPIC container: selectable post-STT normalization backends (local S1-mini) |
-| 29 | #182 | P2 — define container model/cache/plugin policy and maintained Docker/Podman/Compose deployment examples | - | P2: container model/cache/plugin policy + Compose deployment |
-| 30 | #91 | P2 — add an extensible command palette and desktop capability registry | - | P2 desktop: command palette + capability registry |
-| 31 | #92 | P2 — add desktop settings and sanitized diagnostics | - | P2 desktop: settings + sanitized diagnostics |
-| 32 | #93 | P2 — add an advanced Prolog reasoning inspector | - | P2 desktop: advanced Prolog reasoning inspector |
-| 33 | #94 | P2 — unify Zarathushtra Pets with the desktop event stream and tray | - | P2 desktop: unify Zarathushtra Pets with event stream + tray |
-| 34 | #95 | P3 — package Zara Desktop and harden platform lifecycle behavior | - | P3 desktop packaging + platform lifecycle (lowest tier) |
-| 35 | #56 | Add Local Recall visual-context intent and client adapter | - | local recall visual-context intent + client adapter |
-| 36 | #396 | Zara Multi providor support | - | multi-provider support (owner typo providor) |
-| 37 | #228 | P2 — let the Zara flake consume and configure zara-plugins | - | P2: flake consumes/configures zara-plugins |
-| 38 | #229 | P2 — implement plugin download and installation from the zara-plugins registry | - | P2: plugin download/install from zara-plugins registry |
+| 1 | #401 | [P2] ZARA-029 — Optimize warm startup and remove avoidable work from the voice critical path | - | ZARA-029: optimize warm startup / voice critical path |
+| 2 | #402 | [P2] ZARA-030 — Add the full-duplex soak, interruption, and latency release gate | - | ZARA-030: full-duplex soak, interruption, latency release gate |
+| 3 | #332 | [MACHINE-SPIRIT 1/8] Extraction boundary + pinned Prolog-RLM runtime | - | MACHINE-SPIRIT 1/8: extraction boundary + pinned Prolog-RLM runtime |
+| 4 | #331 | [MACHINE-SPIRIT 2/8] Pure symbolic task state machine + finite step protocol | - | MACHINE-SPIRIT 2/8: pure symbolic task state machine |
+| 5 | #330 | [MACHINE-SPIRIT 3/8] Validated planning/graph executive on rlm_plan + rlm_graph | - | MACHINE-SPIRIT 3/8: planning/graph executive on rlm_plan+rlm_graph |
+| 6 | #329 | [MACHINE-SPIRIT 4/8] Zara capability bridge — Prolog executes task effects through canonical tools | - | MACHINE-SPIRIT 4/8: capability bridge through canonical tools |
+| 7 | #328 | [MACHINE-SPIRIT 5/8] TaskRunner executor strategy + one-store persistence/resume | - | MACHINE-SPIRIT 5/8: TaskRunner executor + one-store persistence |
+| 8 | #327 | [MACHINE-SPIRIT 6/8] Symbolic context/evidence workspace — the bounded brain | - | MACHINE-SPIRIT 6/8: symbolic context/evidence workspace |
+| 9 | #326 | [MACHINE-SPIRIT 7/8] Adversarial, property, and chaos acceptance harness | - | MACHINE-SPIRIT 7/8: adversarial/property/chaos harness |
+| 10 | #325 | [MACHINE-SPIRIT 8/8] Finite v0 acceptance, benchmark, and extraction proof | - | MACHINE-SPIRIT 8/8: finite v0 acceptance + extraction proof |
+| 11 | #176 | P2 — define Android local/degraded Prolog behavior without duplicating the server assistant | - | P2: Android local/degraded Prolog behavior without server duplication |
+| 12 | #175 | P2 — implement Android microphone/wake/manual activation, streamed playback and cross-process barge-in | - | P2: Android mic/wake/manual activation + streamed playback |
+| 13 | #177 | P2 — prove programmable user commands have Linux/Android semantic parity and provider-specific execution | - | P2: programmable commands Linux/Android parity |
+| 14 | #178 | P2 release gate — adversarial Android lifecycle, security, resource and cross-platform parity matrix | - | P2 release gate: adversarial Android lifecycle/parity matrix |
+| 15 | #179 | P2 human release gate — prove Zara Android on a real device with embedded Prolog, live voice and typed actions | - | P2 human release gate: real-device Android with embedded Prolog + voice |
+| 16 | #345 | [EPIC] Zara Cognitive Kernel — intent OS, frontier voice parity, and verifiable autonomy | - | EPIC container: cognitive kernel — intent OS, voice parity, autonomy |
+| 17 | #347 | [EPIC] Offline-first standalone Android Zara: pure symbolics + optional on-device LLM | - | EPIC container: offline-first standalone Android (symbolics + on-device LLM) |
+| 18 | #338 | [EPIC] Epistemic memory — evidence classes, provenance, contradictions, and truth maintenance | - | kernel epic: epistemic memory (evidence, contradictions, TMS) |
+| 19 | #337 | [EPIC] Action escrow — proof-gated autonomous side effects | - | kernel epic: action escrow (proof-gated side effects) |
+| 20 | #336 | [EPIC] Model-independent Zara identity and graceful intelligence degradation | - | kernel epic: model-independent identity + graceful degradation |
+| 21 | #335 | [EPIC] Behavior debugger — causal explanations, conversational policy patches, and replay | - | kernel epic: behavior debugger (causal explanations, replay) |
+| 22 | #343 | [EPIC] Universal causal effect journal and cross-capability undo | - | kernel epic: causal effect journal + cross-capability undo |
+| 23 | #342 | [EPIC] Branchable reality — hypothetical world state with selective merge | - | kernel epic: branchable reality (hypothetical world state) |
+| 24 | #341 | [EPIC] Conversational policy programming — compile spoken rules to verified Prolog policy | - | kernel epic: conversational policy programming → verified Prolog |
+| 25 | #340 | [EPIC] Speculative intent branching — defer clarification with bounded hypothesis actors | - | kernel epic: speculative intent branching |
+| 26 | #339 | [EPIC] Privacy-preserving ambient perception — ephemeral sensory input to symbolic world facts | - | kernel epic: privacy-preserving ambient perception |
+| 27 | #220 | [EPIC] Selectable post-STT transcript normalization backends, including local S1-mini | - | EPIC container: selectable post-STT normalization backends (local S1-mini) |
+| 28 | #182 | P2 — define container model/cache/plugin policy and maintained Docker/Podman/Compose deployment examples | - | P2: container model/cache/plugin policy + Compose deployment |
+| 29 | #91 | P2 — add an extensible command palette and desktop capability registry | - | P2 desktop: command palette + capability registry |
+| 30 | #92 | P2 — add desktop settings and sanitized diagnostics | - | P2 desktop: settings + sanitized diagnostics |
+| 31 | #93 | P2 — add an advanced Prolog reasoning inspector | - | P2 desktop: advanced Prolog reasoning inspector |
+| 32 | #94 | P2 — unify Zarathushtra Pets with the desktop event stream and tray | - | P2 desktop: unify Zarathushtra Pets with event stream + tray |
+| 33 | #95 | P3 — package Zara Desktop and harden platform lifecycle behavior | - | P3 desktop packaging + platform lifecycle (lowest tier) |
+| 34 | #56 | Add Local Recall visual-context intent and client adapter | - | local recall visual-context intent + client adapter |
+| 35 | #396 | [EPIC] Zara multi-provider support: Prolog-owned model catalog, scoring, and runtime selection | - | multi-provider support (owner typo providor) |
+| 36 | #228 | P2 — let the Zara flake consume and configure zara-plugins | - | P2: flake consumes/configures zara-plugins |
+| 37 | #229 | P2 — implement plugin download and installation from the zara-plugins registry | - | P2: plugin download/install from zara-plugins registry |
+| 38 | #443 | bug: code-block Copy button does not copy — and should be a clipboard icon | bug | bug: code-block Copy button does not copy; restyle as clipboard icon |
+| 39 | #444 | enhancement: desktop chat layout — center-justified full-width assistant output, no scrollbars, bubble only for chat-tool sends | - | enhancement: chat layout — center-justified full-width assistant output, no scrollbars, bubble only for chat-tool sends |
+| 40 | #446 | bug: assistant self-references as "Zara" in chat responses — prompts inject the name | bug | bug: assistant self-references as "Zara" in responses — default prompts inject the name |
 
 ## Working on now (`working`)
 
@@ -159,11 +173,11 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 
 | column | cards |
 |--------|-------|
-| triage | 8 |
+| triage | 17 |
 | update | 5 |
-| p0 | 12 |
-| p1 | 44 |
-| p2 | 38 |
+| p0 | 13 |
+| p1 | 46 |
+| p2 | 40 |
 | working | 0 |
 | validate | 1 |
 | finished | 0 |
