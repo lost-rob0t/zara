@@ -239,7 +239,6 @@ def test_copilot_submits_directly_when_only_the_receipt_is_stale(tmp_path) -> No
             )
         )
         window.sync_from_shared_state()
-        assert not service.has_pending_request(conversation_id) or True  # receipt lag
         assert service.get_state(conversation_id).active_turn_id is None
 
         window.composer.setPlainText("follow-up")
