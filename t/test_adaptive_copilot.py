@@ -249,7 +249,9 @@ def test_compact_and_expanded_geometry_are_saved_and_restored_independently(tmp_
     qt_app, _, _, window = make_window(tmp_path, settings=settings)
     try:
         compact = QRect(24, 28, 520, 360)
-        expanded = QRect(42, 46, 720, 520)
+        # Expanded windows live above the 1040px three-column floor, and the
+        # saved geometry must be one the floor and the screen both honor.
+        expanded = QRect(12, 46, 1040, 520)
 
         window.setGeometry(compact)
         window.set_presentation(CopilotPresentation.EXPANDED)
@@ -295,7 +297,7 @@ def test_expanded_history_is_a_summoned_palette_overlay(tmp_path):
         message_rect = window_rect(window.message_scroll)
         composer_rect = window_rect(window.composer_shell)
 
-        assert palette_rect.width() == 360
+        assert palette_rect.width() == 300, "the docked sidebar stays a lean 300px column"
         # Floats above the stream instead of stealing viewport width.
         assert palette_rect.top() <= message_rect.bottom()
         assert palette_rect.bottom() >= message_rect.top()

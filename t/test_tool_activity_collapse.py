@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QSize, Signal
 from PySide6.QtWidgets import QApplication
 
 from zara.database import DatabaseManager
@@ -156,10 +156,15 @@ def test_full_chat_expand_thoughts_button_expands_and_collapses_all(tmp_path):
         tool_widgets = [w for w in window.message_widgets.values() if w.expand_toggle.isVisibleTo(w)]
         assert len(tool_widgets) == 3
 
-        assert window.thoughts_button.text() == "Expand thoughts"
+        assert window.thoughts_button.text() == ""
+        assert not window.thoughts_button.icon().isNull()
+        collapsed_icon = window.thoughts_button.icon().pixmap(QSize(16, 16)).toImage()
         window.thoughts_button.click()
         qt_app.processEvents()
-        assert window.thoughts_button.text() == "Collapse thoughts"
+        assert window.thoughts_button.text() == ""
+        assert window.thoughts_button.accessibleName() == "Collapse all tool activity"
+        expanded_icon = window.thoughts_button.icon().pixmap(QSize(16, 16)).toImage()
+        assert expanded_icon != collapsed_icon, "the chevron must repaint per state"
         assert all(w.content_widget.isVisibleTo(w) for w in tool_widgets)
 
         # Manual on-the-fly override wins over the global mode.
@@ -170,7 +175,9 @@ def test_full_chat_expand_thoughts_button_expands_and_collapses_all(tmp_path):
 
         window.thoughts_button.click()
         qt_app.processEvents()
-        assert window.thoughts_button.text() == "Expand thoughts"
+        assert window.thoughts_button.text() == ""
+        assert window.thoughts_button.accessibleName() == "Expand all tool activity"
+        assert window.thoughts_button.icon().pixmap(QSize(16, 16)).toImage() == collapsed_icon
         assert all(not w.content_widget.isVisibleTo(w) for w in tool_widgets)
     finally:
         dispose(window)
@@ -208,28 +215,36 @@ def test_quick_copilot_has_the_same_thoughts_toggle(tmp_path):
         dispose(window)
 
 
-def test_thoughts_button_text_adapts_to_header_width(tmp_path):
+def test_thoughts_button_stays_an_unclippable_glyph_across_header_widths(tmp_path):
     qt_app, _bridge, _service, window = make_window(QuickCopilotWindow, tmp_path)
     try:
         window.resize(680, 460)
         window.show()
         qt_app.processEvents()
-        assert window.thoughts_button.text() == "Thoughts", (
-            "narrow header must use the short thoughts label so it stops clipping"
+        assert window.thoughts_button.text() == "", (
+            "the glyph-only toggle cannot clip, narrow or wide"
         )
+        assert not window.thoughts_button.icon().isNull()
+        narrow_icon = window.thoughts_button.icon().pixmap(QSize(16, 16)).toImage()
+        assert window.thoughts_button.accessibleName() == "Expand all tool activity"
 
         window.resize(940, 460)
         qt_app.processEvents()
-        assert window.thoughts_button.text() == "Expand thoughts"
+        assert window.thoughts_button.text() == ""
+        assert window.thoughts_button.icon().pixmap(QSize(16, 16)).toImage() == narrow_icon, (
+            "width changes must not flip the collapsed chevron"
+        )
 
         window.thoughts_button.click()
         qt_app.processEvents()
-        assert window.thoughts_button.text() == "Collapse thoughts"
+        assert window.thoughts_button.text() == ""
+        assert window.thoughts_button.icon().pixmap(QSize(16, 16)).toImage() != narrow_icon
 
         window.resize(680, 460)
         qt_app.processEvents()
-        assert window.thoughts_button.text() == "Thoughts"
+        assert window.thoughts_button.text() == ""
         assert window.thoughts_button.accessibleName() == "Collapse all tool activity"
+        assert window.thoughts_button.toolTip() == "Collapse thoughts"
     finally:
         dispose(window)
 
@@ -247,6 +262,8 @@ def test_new_tool_activity_follows_current_global_mode(tmp_path):
         assert widgets["run-b"].content_widget.isVisibleTo(widgets["run-b"]), (
             "new tool activity should follow the current global expansion mode"
         )
-        assert window.thoughts_button.text() == "Collapse thoughts"
+        assert window.thoughts_button.text() == ""
+        assert not window.thoughts_button.icon().isNull()
+        assert window.thoughts_button.accessibleName() == "Collapse all tool activity"
     finally:
         dispose(window)

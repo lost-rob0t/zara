@@ -36,7 +36,8 @@ single_instance_gate('pull_request || refs/heads/master').
 
 % Slow-runner timing-window family: three distinct, remotely-verified
 % constraints, each widened only on remote failure evidence, none weakening
-% an assertion (deadlocks stay bounded by faulthandler_timeout=15).
+% an assertion (deadlocks stay bounded by faulthandler_timeout, 180-300s on
+% CI pytest phases since 2026-12-08; per-test watchdogs still bound hangs).
 timing_window(zara1_protocol_outer_wall, '120s -> 900s', commit('2369b998'), verified_run(232, phase_7_pass)).
 timing_window(zara1_tool_approvals_outer_wall, '120s -> 900s', commit('2369b998'), verified_run(232, phase_8_pass)).
 timing_window(production_host_lifecycle, 'start/shutdown/join 5s -> 60s', commit('7c7c732d'), verified_run(232, phase_8_pass)).
@@ -217,3 +218,19 @@ regression_test(android_gate_memory_contract, 't/test_android_gate_memory_contra
 android_latest_oom_kill_condition(compile_beside_resident_fixtures, verified_run(454)).
 android_latest_oom_fix_iter2(assemble_before_fixtures_start, scripts_test_android).
 android_latest_oom_fix_iter2(failure_report_carries_ceilings, android_latest_report_step).
+
+% Measured 2026-12-09 (run 479 ceilings dump, head db55b8db): the
+% ubuntu-latest job container is cgroup-capped at exactly 2 GiB —
+% memory.max 2147483648, memory.peak 2151587840. The host has 48 GB;
+% the cap is per-container on the remote runner. Phase A (assembly,
+% zero fixtures) alone crossed it with a 1536m daemon. Both local
+% runners (arh-host-runner, arh-repo-runner) were inactive; android
+% jobs run on the remote 2 GiB runner.
+runner_container_memory_ceiling(two_gib, verified_run(479)).
+android_latest_budget(assembly, daemon_1g_workers_2).
+android_latest_budget(fixture_free_tests, daemon_768m_one_worker).
+android_latest_budget(single_fixture_interop, daemon_512m_one_worker).
+% Run 511 lesson: sizing must be EXPORTED. Plain shell GRADLE_OPTS
+% assignments are invisible to gradle, which then honors
+% android/gradle.properties (-Xmx2g) and dies at the 2 GiB wall.
+android_latest_budget(transport, exported_env_var_not_shell_assignment).
