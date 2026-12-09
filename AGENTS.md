@@ -101,7 +101,7 @@ Python coverage is a monotonic repository contract with statement and branch cov
 - Always run the full test suite after any code, configuration, test, or documentation change.
 - Inspect changed-code coverage gaps and add meaningful tests before considering implementation complete.
 - Do not consider work complete unless every local test passes.
-- Pull requests and pushes to `master` must pass the Forgejo CI (`git.starintel.actor/nsaspy/zara`, `.forgejo/workflows/`) test job; the GitHub mirror (`.github/workflows/`) provides secondary evidence where it runs.
+- Pull requests and pushes to `master` must pass the Forgejo CI (`git.starintel.actor/nsaspy/zara`) test job; workflow definitions live in `.github/workflows/` and are executed by both Forgejo Actions and GitHub Actions (the GitHub runs provide secondary evidence where configured).
 - After pushing or opening a pull request, verify the CI test job passes for the exact candidate SHA; do not report the change as complete while CI is pending or failing.
 
 ## Lint / Formatting
