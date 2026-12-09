@@ -172,7 +172,8 @@ idea_issue(893, "Start service plugins before registering configuration-derived 
 % Roadmap order: phase(N, OrderedIssueIds). Rank = N*100 + index.
 phase(0, [17]).                                    % regression: always first
 phase(1, [134, 139]).                              % daemon: blocked by the voice chain (below)
-phase(2, [28, 29, 30, 31, 51]).                    % duplex voice + release gate + contextphase(3, [124, 216, 217, 218, 219, 220, 122]).     % model + normalization chain
+phase(2, [28, 29, 30, 31, 51]).                    % duplex voice + release gate + context
+phase(3, [124, 216, 217, 218, 219, 220, 122]).     % model + normalization chain
 phase(4, [149, 180, 181, 182, 183]).               % container distribution
 phase(5, [154, 155, 156, 157, 158, 159, 160, 161]).% semantic intents
 phase(6, [162, 163, 164, 165, 166, 167, 168, 169]).% programmable commands
