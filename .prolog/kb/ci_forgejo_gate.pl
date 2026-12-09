@@ -206,3 +206,31 @@ android_latest_oom_kill_site(gradle_combined_phase, org_core_compile_kotlin).
 android_latest_oom_fix(fixture_teardown_before_assembly, scripts_test_android).
 android_latest_oom_fix(kotlin_in_process_ci, android_latest_gradle_opts).
 regression_test(android_gate_memory_contract, 't/test_android_gate_memory_contract.py').
+
+% Verified 2026-12-08: fast-gates failure reports (PR #411, runs
+% 449/451/453) came back EMPTY on issue #383 because the "Report failure
+% summary" step only greps $ARTIFACT_DIR/test-fast.log; a death in
+% checkout, exact-source, whitespace, or Install Nix leaves no log at
+% all. Fix: Install Nix tees to artifacts/install-nix.log and the report
+% includes its tail (or names the pre-install death); pinned by
+% t/test_ci_action_ref_portability.py::test_fast_gates_capture_the_install_log.
+fast_gates_report_gap(report_step_only_read_test_fast_log, pre_test_fast_deaths_invisible).
+fast_gates_report_fix(install_log_tee_plus_report_tail, 'ci.yml @ 3397d672').
+
+% Verified 2026-12-08: the single-user install path previously only
+% emptied build-users-group; the operator's container recipe also needs
+% the nixbld group to exist with the invoking user as a member. The
+% script now provisions both (guarded, best-effort) before install;
+% pinned by test_single_user_install_provisions_the_build_group.
+single_user_install_recipe(groupadd_system_nixbld_plus_gpasswd_a, 'scripts/install-nix-portable.sh @ 3397d672').
+
+% Verified 2026-12-08: releases.nixos.org publishes install.sha256 as a
+% BARE digest (no "hash  filename" line), so sha256sum -c needs the
+% standard line rebuilt before verifying the pinned installer.
+nix_installer_checksum(bare_digest_format, rebuild_line_before_sha256sum_c).
+
+% Forgejo v17 fact (reconfirmed): no job-log/rerun API (404); verdicts
+% come from /api/v1/repos/nsaspy/zara/commits/<head>/status plus #383
+% report comments - so report completeness is the only failure evidence
+% channel for pre-test-fast step deaths.
+forgejo_ci_evidence_channels([commit_status_api, issue_383_report_comments]).
