@@ -1021,8 +1021,12 @@ class ZaraConfig:
             return None
 
         expanded = os.path.expanduser(os.path.expandvars(str(prompt_value)))
+        prompt_path = Path(expanded)
+        if "\n" in expanded or "\r" in expanded or len(expanded) > 512:
+            # Inline prompt text, not a filesystem path: probing it as one
+            # crashes on path-length limits instead of falling through.
+            return str(prompt_value)
         try:
-            prompt_path = Path(expanded)
             if not prompt_path.is_absolute():
                 candidate = self.config_dir / expanded
                 if candidate.exists():

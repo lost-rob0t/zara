@@ -19,12 +19,14 @@ class Handler(BaseHTTPRequestHandler):
     authorizations = []
     configured = False
     supports_documents = True
+    supports_streaming = True
+    streaming_script = []
 
     def log_message(self, *_args):
         pass
 
     def do_GET(self):
-        body = {"runtimes": [{"id": "prolog-rlm", "protocol": "ZARA-RUNTIME/1", "available": True, "installed": True, "health": "ready", "supports_cancel": True, "supports_host_tools": self.configured, "supports_context_documents": self.supports_documents}]}
+        body = {"runtimes": [{"id": "prolog-rlm", "protocol": "ZARA-RUNTIME/1", "available": True, "installed": True, "health": "ready", "supports_cancel": True, "supports_host_tools": self.configured, "supports_context_documents": self.supports_documents, "supports_streaming": self.supports_streaming}]}
         self.reply(body)
 
     def do_POST(self):
@@ -36,8 +38,15 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"protocol": "ZARA-RUNTIME/1", "status": "configured", "generation": payload["generation"]})
         elif self.path.endswith("cancel"):
             self.reply({"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": payload["request_id"], "status": "cancel_requested"})
+        elif self.path.endswith("events"):
+            script = type(self).streaming_script
+            response = script.pop(0) if script else {"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": payload.get("request_id"), "status": "failed", "error": {"kind": "runtime_error", "message": "script exhausted"}}
+            self.reply(response)
         else:
-            self.reply({"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": payload["request_id"], "status": "completed", "text": "from prolog"})
+            if payload.get("stream"):
+                self.reply({"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": payload["request_id"], "status": "streaming"})
+            else:
+                self.reply({"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": payload["request_id"], "status": "completed", "text": "from prolog"})
 
     def reply(self, value):
         body = json.dumps(value).encode()
@@ -54,6 +63,8 @@ def sidecar():
     Handler.authorizations = []
     Handler.configured = False
     Handler.supports_documents = True
+    Handler.supports_streaming = False
+    Handler.streaming_script = []
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -618,3 +629,357 @@ def test_daemon_rlm_backend_owns_uploaded_context(sidecar, tmp_path):
     assert backend.principal_id == "user:alice"
     assert backend._attachment_store.principal == principal
     assert backend.revoke_text_context(context_id, conversation_id="conv-daemon") is True
+
+
+def _fake_engine(rows=None):
+    class FakeEngine:
+        def __init__(self):
+            self.queries = []
+
+        def query_all(self, goal, max_solutions=1):
+            self.queries.append((goal, max_solutions))
+            return rows or []
+
+    return FakeEngine()
+
+
+class _FakeMemory:
+    def __init__(self):
+        self.bound = []
+        self.sessions = []
+        self.messages = []
+        self.summarised = []
+        self._counter = 0
+
+    def bind_principal(self, principal):
+        self.bound.append(principal)
+        self.principal = principal
+        self.principal_id = principal.principal_id
+
+    def start_session(self):
+        self._counter += 1
+        session = f"session-{self._counter}"
+        self.sessions.append(session)
+        return session
+
+    def add_message(self, session, role, text):
+        self.messages.append((session, role, text))
+
+    def summarise_session(self, session):
+        self.summarised.append(session)
+
+
+def test_query_prolog_delegates_to_bound_engine(sidecar):
+    from zara.runtime.backend import UnsupportedRuntimeCommand
+
+    async def run():
+        engine = _fake_engine([{"Goal": "ok"}])
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice", prolog_engine=engine)
+        await backend.start()
+        try:
+            solutions = await backend.query_prolog("kb_config:x(Y)", 3)
+        finally:
+            await backend.stop()
+        return engine, solutions
+
+    engine, solutions = asyncio.run(run())
+    assert solutions == ({"Goal": "ok"},)
+    assert engine.queries == [("kb_config:x(Y)", 3)]
+
+
+def test_query_prolog_without_engine_is_typed_refusal(sidecar):
+    from zara.runtime.backend import UnsupportedRuntimeCommand
+
+    backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+    with pytest.raises(UnsupportedRuntimeCommand):
+        asyncio.run(backend.query_prolog("x(Y)", 1))
+
+
+def test_memory_provider_binds_and_persists_non_task_turns(sidecar):
+    async def run():
+        memory = _FakeMemory()
+        from zara.principals import PrincipalContext
+
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice", principal=PrincipalContext(principal_id="user:alice", kind="runtime-backend"))
+        await backend.start()
+        try:
+            await backend.bind_memory_provider(memory)
+            await backend.submit_turn("remember this", turn_id="turn-mem-1")
+            await backend.submit_turn(
+                "task turn", turn_id="turn-mem-2", conversation_history=[],
+                system_context="task",
+            )
+            await backend.stop()
+        except BaseException:
+            await backend.stop()
+            raise
+        return memory
+
+    memory = asyncio.run(run())
+    assert len(memory.bound) == 1
+    assert memory.sessions == ["session-1"]
+    persisted = [(role, text) for _, role, text in memory.messages]
+    assert persisted == [("user", "remember this"), ("assistant", "from prolog")]
+    assert memory.summarised == ["session-1"]
+
+
+def test_memory_provider_principal_mismatch_rejected(sidecar):
+    from zara.principals import PrincipalContext
+
+    backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+    other = PrincipalContext(principal_id="user:other", kind="runtime-backend")
+    memory = _FakeMemory()
+    memory.bind_principal(other)
+    with pytest.raises(ValueError, match="principal"):
+        asyncio.run(backend.bind_memory_provider(memory))
+
+
+def test_customization_diagnostics_reports_prolog_backend(sidecar):
+    backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+    diagnostics = backend.customization_diagnostics()
+    assert diagnostics.hooks_enabled is False
+    assert diagnostics.configured_backend == "prolog_rlm"
+    assert diagnostics.backend_known is True
+    assert diagnostics.override_conflict is False
+    assert any(item.name == "prolog_rlm" for item in diagnostics.backends)
+
+
+def test_daemon_factory_passes_prolog_engine(sidecar, tmp_path):
+    from zara.config import ZaraConfig
+    from zara.principals import PrincipalContext
+    from zara.runtime.bridge import RuntimeEventBus
+    from zara.server_core import RuntimeSupervisor
+
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        '[agent]\nbackend = "prolog_rlm"\n'
+        f'prolog_rlm_endpoint = "{sidecar}"\n'
+    )
+
+    class Prolog:
+        def get_wake_words(self):
+            return []
+
+        def query_all(self, query, *args, **kwargs):
+            if query == "wake_words:enabled(Word)":
+                return []
+            return [{"Result": "ok"}]
+
+        def query_once(self, query):
+            return None
+
+    supervisor = RuntimeSupervisor(config=ZaraConfig(str(config_file)), prolog_factory=lambda _: Prolog())
+    host = supervisor._build_default_host(PrincipalContext("user:alice"), RuntimeEventBus())
+    backend = host._backend_factory()
+    solutions = asyncio.run(backend.query_prolog("kb_config:file_repository(A, P)", 5))
+    assert solutions == ({"Result": "ok"},)
+
+
+def test_file_access_policy_surface(sidecar):
+    from zara.agent.tools.file_access import FileAccessMode, FileAccessPolicy
+
+    policy = FileAccessPolicy(default_mode="sandbox", guest_ceiling="readonly")
+    backend = PrologRLMRuntimeBackend(
+        sidecar, principal_id="user:alice", file_access_policy=policy
+    )
+    assert backend.file_access_policy is policy
+    assert policy.effective_mode("conv-fap").value == "sandbox"
+    assert isinstance(policy.set_mode("conv-fap", "readonly", expected_revision=policy.revision("conv-fap"), actor="test"), FileAccessMode)
+    assert policy.effective_mode("conv-fap").value == "readonly"
+
+
+def test_file_access_policy_type_checked(sidecar):
+    with pytest.raises(TypeError, match="FileAccessPolicy"):
+        PrologRLMRuntimeBackend(
+            sidecar, principal_id="user:alice", file_access_policy={"mode": "full"}
+        )
+
+
+def test_read_callback_binds_conversation_scope(tmp_path):
+    from zara.agent.tools.file_access import current_file_access_conversation
+    from zara.agent.tools.file_tools import FileTooling, FileToolingConfig
+    from zara.runtime.host_read_callback import HostReadCallbackServer
+
+    (tmp_path / "note.txt").write_text("hello")
+    seen = []
+    tooling = FileTooling(FileToolingConfig(
+        base_dir=tmp_path,
+        mode_provider=lambda: (seen.append(current_file_access_conversation()) or "sandbox"),
+    ))
+    callback = HostReadCallbackServer(tooling, token="tok", generation=7)
+    lease = TurnCapabilityLease("req-scope")
+    callback.register_turn("req-scope", lease, conversation_id="conv-scope")
+    reply = callback._handle({
+        "protocol": "ZARA-HOST-TOOL/1",
+        "request_id": "req-scope",
+        "tool_call_id": "tc-1",
+        "generation": 7,
+        "name": "file_read",
+        "args": {"path": "note.txt"},
+    }, "Bearer tok")
+    assert reply["status"] == "ok", reply
+    assert seen == ["conv-scope"]
+    callback.unregister_turn("req-scope")
+    assert callback._handle({
+        "protocol": "ZARA-HOST-TOOL/1",
+        "request_id": "req-scope",
+        "tool_call_id": "tc-2",
+        "generation": 7,
+        "name": "file_read",
+        "args": {"path": "note.txt"},
+    }, "Bearer tok")["status"] == "denied"
+
+
+def test_daemon_factory_builds_file_access_policy(sidecar, tmp_path, monkeypatch):
+    from zara.agent.tools.file_access import FileAccessPolicy
+    from zara.config import ZaraConfig
+    from zara.principals import PrincipalContext
+    from zara.runtime.bridge import RuntimeEventBus
+    from zara.server_core import RuntimeSupervisor
+
+    repository = tmp_path / "repository"
+    repository.mkdir()
+    subprocess.run(["git", "init", "-q", str(repository)], check=True)
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        '[agent]\nbackend = "prolog_rlm"\n'
+        f'prolog_rlm_endpoint = "{sidecar}"\n'
+        '[tools]\nfile_tools = true\n'
+        '[file_tools]\nrepository = "work"\nmode = "sandbox"\n'
+    )
+
+    class Prolog:
+        def get_wake_words(self):
+            return []
+
+        def query_all(self, query, *args, **kwargs):
+            if query == "kb_config:file_repository(Alias, Path)":
+                return [{"Alias": "work", "Path": str(repository)}]
+            if query == "file_skill_resolver:resolved_tool(Skill, Tool)":
+                return [{"Skill": "read", "Tool": "read_file"}]
+            return []
+
+    supervisor = RuntimeSupervisor(config=ZaraConfig(str(config_file)), prolog_factory=lambda _: Prolog())
+    monkeypatch.setenv("ZARA_RUNTIME_HOST_TOKEN", "test-secret")
+    host = supervisor._build_default_host(PrincipalContext("user:alice"), RuntimeEventBus())
+    backend = host._backend_factory()
+    policy = backend.file_access_policy
+    assert isinstance(policy, FileAccessPolicy)
+    assert policy.effective_mode("any-chat").value == "sandbox"
+    assert backend._read_tooling is not None
+    assert backend._read_tooling._mode_provider == policy.scoped_mode
+
+
+class RecordingPublisher:
+    def __init__(self):
+        self.events = []
+
+    def __call__(self, event):
+        self.events.append(event)
+
+
+def _completed_events_script(request_id):
+    return [
+        {"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": request_id, "status": "pending", "events": [
+            {"seq": 1, "type": "started"},
+            {"seq": 2, "type": "delta", "text": "hel"},
+            {"seq": 3, "type": "delta", "text": "lo"},
+        ]},
+        {"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": request_id, "status": "completed", "events": [], "reply": {
+            "protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": request_id,
+            "status": "completed", "text": "hello",
+        }},
+    ]
+
+
+def test_streaming_turn_publishes_deltas(sidecar):
+    Handler.supports_streaming = True
+    Handler.streaming_script = _completed_events_script("turn-stream-1")
+
+    async def run():
+        publisher = RecordingPublisher()
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+        backend.bind_event_publisher(publisher)
+        await backend.start()
+        try:
+            return await backend.submit_turn("say hi", turn_id="turn-stream-1"), publisher
+        finally:
+            await backend.stop()
+
+    result, publisher = asyncio.run(run())
+    assert result.response == "hello"
+    generate_requests = [payload for path, payload in Handler.requests if path.endswith("generate")]
+    assert generate_requests[-1]["stream"] is True
+    events_poll = [payload for path, payload in Handler.requests if path.endswith("events")]
+    assert events_poll[0] == {"protocol": "ZARA-RUNTIME/1", "request_id": "turn-stream-1", "after": 0}
+    assert events_poll[1]["after"] == 3
+    kinds = [(type(event).__name__, getattr(event, "text", None)) for event in publisher.events]
+    assert kinds == [
+        ("AssistantStarted", None),
+        ("AssistantDelta", "hel"),
+        ("AssistantDelta", "lo"),
+        ("AssistantComplete", "hello"),
+    ]
+
+
+def test_streaming_failure_raises_without_completion(sidecar):
+    Handler.supports_streaming = True
+    Handler.streaming_script = [
+        {"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": "turn-stream-2", "status": "failed", "events": [], "reply": {
+            "protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": "turn-stream-2",
+            "status": "failed", "error": {"kind": "runtime_error", "message": "Prolog-RLM did not complete the request"},
+        }},
+    ]
+
+    publisher = RecordingPublisher()
+
+    async def run():
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+        backend.bind_event_publisher(publisher)
+        await backend.start()
+        try:
+            await backend.submit_turn("say hi", turn_id="turn-stream-2")
+        finally:
+            await backend.stop()
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(run())
+    assert publisher.events == []
+
+
+def test_buffered_fallback_when_streaming_unsupported(sidecar):
+    Handler.supports_streaming = False
+
+    async def run():
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+        await backend.start()
+        try:
+            return await backend.submit_turn("plain", turn_id="turn-buf-1")
+        finally:
+            await backend.stop()
+
+    result = asyncio.run(run())
+    assert result.response == "from prolog"
+    generate_requests = [payload for path, payload in Handler.requests if path.endswith("generate")]
+    assert "stream" not in generate_requests[-1]
+
+
+def test_streaming_identity_mismatch_is_rejected(sidecar):
+    Handler.supports_streaming = True
+    Handler.streaming_script = [
+        {"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": "other-id", "status": "completed", "events": [], "reply": {
+            "protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": "other-id",
+            "status": "completed", "text": "hi",
+        }},
+    ]
+
+    async def run():
+        backend = PrologRLMRuntimeBackend(sidecar, principal_id="user:alice")
+        await backend.start()
+        try:
+            await backend.submit_turn("say hi", turn_id="turn-stream-3")
+        finally:
+            await backend.stop()
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(run())

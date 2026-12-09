@@ -6,11 +6,12 @@ import hmac
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Sequence
+from typing import Any, Optional, Sequence
 
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, ValidationError
 
+from zara.agent.tools.file_access import bind_file_access_scope
 from zara.agent.tools.file_tools import FileReadArgs, FileTooling
 from zara.runtime.turn_context import TurnCapabilityLease
 
@@ -39,6 +40,7 @@ class HostReadCallbackServer:
         self._token = token
         self._generation = generation
         self._turns: dict[str, TurnCapabilityLease] = {}
+        self._conversations: dict[str, Optional[str]] = {}
         self._lock = threading.RLock()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -91,15 +93,18 @@ class HostReadCallbackServer:
             return {"type": kind}
         raise ValueError("read tool arguments use an unsupported schema")
 
-    def register_turn(self, request_id: str, lease: TurnCapabilityLease) -> None:
+    def register_turn(self, request_id: str, lease: TurnCapabilityLease,
+                      conversation_id: Optional[str] = None) -> None:
         if not request_id or request_id != lease.turn_id:
             raise ValueError("request and turn capability must match")
         with self._lock, lease.registration():
             self._turns[request_id] = lease
+            self._conversations[request_id] = conversation_id
 
     def unregister_turn(self, request_id: str) -> None:
         with self._lock:
             self._turns.pop(request_id, None)
+            self._conversations.pop(request_id, None)
 
     def start(self) -> None:
         if self._server is not None:
@@ -140,6 +145,7 @@ class HostReadCallbackServer:
     def stop(self) -> None:
         with self._lock:
             self._turns.clear()
+            self._conversations.clear()
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()
@@ -194,8 +200,9 @@ class HostReadCallbackServer:
                 arguments = tool.args_schema.model_validate(supplied)
             except ValidationError:
                 return response
+        conversation_id = self._conversations.get(request_id)
         try:
-            with lease.registration():
+            with lease.registration(), bind_file_access_scope(conversation_id):
                 if name == "file_read":
                     value = self._tooling.read_file(arguments.path, arguments.max_lines)
                 else:
