@@ -77,6 +77,9 @@ class ZaraTextClientActor(
     @Volatile
     private var turnEventBudgetMillis = validatedBudget(turnEventTimeoutMillis, "turn event timeout")
 
+    @Volatile
+    private var negotiatedTurnEventBudgetMillis = turnEventBudgetMillis
+
     private var dealer: TextDealer? = null
     private var session: ConnectedTextSession? = null
     private val correlations = RequestCorrelations(limit = 256)
@@ -101,11 +104,20 @@ class ZaraTextClientActor(
     fun updateBudgets(requestTimeoutMillis: Int, turnEventTimeoutMillis: Int) {
         requestBudgetMillis = validatedBudget(requestTimeoutMillis, "request timeout")
         turnEventBudgetMillis = validatedBudget(turnEventTimeoutMillis, "turn event timeout")
+        negotiatedTurnEventBudgetMillis = turnEventBudgetMillis
     }
 
     private fun validatedBudget(value: Int, name: String): Int {
         require(value > 0) { "$name must be positive" }
         return value
+    }
+
+    private fun applyNegotiatedTurnEventBudget(serverAcknowledgement: Int?) {
+        negotiatedTurnEventBudgetMillis = when {
+            serverAcknowledgement == null -> turnEventBudgetMillis
+            serverAcknowledgement <= 0 -> turnEventBudgetMillis
+            else -> minOf(turnEventBudgetMillis, serverAcknowledgement)
+        }
     }
 
     fun setVoiceStreamObserver(observer: ((VoiceStreamEvent) -> Unit)?) {
@@ -140,10 +152,11 @@ class ZaraTextClientActor(
             correlations.clear()
             terminalDeviceActions.clear()
             session = null
+            negotiatedTurnEventBudgetMillis = turnEventBudgetMillis
             val requestId = nextRequestId()
             val active = requireNotNull(dealer)
             val helloSessionId = if (audioOutputFormats.isEmpty()) {
-                active.send(ZaraTextCodec.encodeHello(requestId, nextTimestamp()))
+                active.send(ZaraTextCodec.encodeHello(requestId, nextTimestamp(), turnEventBudgetMillis))
                 val response = receiveMessage(active, requestBudgetMillis)
                 if (response is TextServerMessage.ProtocolError) {
                     throw ZaraWireException(
@@ -159,6 +172,7 @@ class ZaraTextClientActor(
                         code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
                     )
                 if (hello.replyTo != requestId) throw ZaraWireException("hello reply correlation mismatch")
+                applyNegotiatedTurnEventBudget(hello.turnEventWaitMillis)
                 selectedAudioOutputFormat = null
                 hello.sessionId
             } else {
@@ -167,6 +181,7 @@ class ZaraTextClientActor(
                         requestId = requestId,
                         timestampNs = nextTimestamp(),
                         audioOutputFormats = audioOutputFormats,
+                        turnEventWaitMillis = turnEventBudgetMillis,
                     )
                 )
                 val helloFrames = active.receive(requestBudgetMillis)
@@ -176,6 +191,7 @@ class ZaraTextClientActor(
                 if (hello.audioOutputFormat !in audioOutputFormats) {
                     throw ZaraWireException("server selected an unoffered audio output format")
                 }
+                applyNegotiatedTurnEventBudget(hello.turnEventWaitMillis)
                 selectedAudioOutputFormat = hello.audioOutputFormat
                 hello.sessionId
             }
@@ -334,7 +350,7 @@ class ZaraTextClientActor(
             var assistantCompletion: TextTurnResult? = null
             val activityTracker = ai.zara.app.conversations.TurnActivityTracker()
             while (true) {
-                when (val event = receiveMessage(active, turnEventBudgetMillis)) {
+                when (val event = receiveMessage(active, negotiatedTurnEventBudgetMillis)) {
                     is TextServerMessage.Progress -> verifyEvent(
                         event.sessionId,
                         event.turnId,

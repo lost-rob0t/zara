@@ -108,6 +108,67 @@ class ZaraTextClientActorTurnBudgetTest {
         assertEquals(60_000, ZaraTextClientActor.DEFAULT_TURN_EVENT_TIMEOUT_MILLIS)
     }
 
+    @Test fun `server turn budget acknowledgement clamps the local turn budget`() {
+        val dealer = BudgetRecordingDealer(
+            listOf(
+                helloOk("session-1", "req-1", version = 2, turnEventWaitMillis = 2_000),
+                capabilityAck("caps-ok", "req-caps", "session-1"),
+                turnAccepted("accepted-1", "req-2", "session-1", "conversation-1", "turn-1"),
+                assistantDelta("delta-1", "session-1", "conversation-1", "turn-1", "hel"),
+                assistantCompleted("done-1", "session-1", "conversation-1", "turn-1", "hello"),
+                turnCompleted("turn-done-1", "session-1", "conversation-1", "turn-1"),
+            )
+        )
+        val client = client(dealer, requestTimeoutMillis = 1_234, turnEventTimeoutMillis = 5_678)
+
+        connectAndSubmit(client, "session-1")
+        assertEquals(
+            listOf(1_234, 1_234, 1_234, 2_000, 2_000, 2_000),
+            dealer.receiveBudgets,
+        )
+        client.close()
+    }
+
+    @Test fun `acknowledgement above the local budget keeps the local budget`() {
+        val dealer = BudgetRecordingDealer(
+            listOf(
+                helloOk("session-1", "req-1", version = 2, turnEventWaitMillis = 90_000),
+                capabilityAck("caps-ok", "req-caps", "session-1"),
+                turnAccepted("accepted-1", "req-2", "session-1", "conversation-1", "turn-1"),
+                assistantCompleted("done-1", "session-1", "conversation-1", "turn-1", "hello"),
+                turnCompleted("turn-done-1", "session-1", "conversation-1", "turn-1"),
+            )
+        )
+        val client = client(dealer, requestTimeoutMillis = 1_234, turnEventTimeoutMillis = 5_678)
+
+        connectAndSubmit(client, "session-1")
+        assertEquals(
+            listOf(1_234, 1_234, 1_234, 5_678, 5_678),
+            dealer.receiveBudgets,
+        )
+        client.close()
+    }
+
+    @Test fun `protocol one session keeps the local turn budget`() {
+        val dealer = BudgetRecordingDealer(
+            listOf(
+                helloOk("session-1", "req-1"),
+                capabilityAck("caps-ok", "req-caps", "session-1"),
+                turnAccepted("accepted-1", "req-2", "session-1", "conversation-1", "turn-1"),
+                assistantCompleted("done-1", "session-1", "conversation-1", "turn-1", "hello"),
+                turnCompleted("turn-done-1", "session-1", "conversation-1", "turn-1"),
+            )
+        )
+        val client = client(dealer, requestTimeoutMillis = 1_234, turnEventTimeoutMillis = 5_678)
+
+        connectAndSubmit(client, "session-1")
+        assertEquals(
+            listOf(1_234, 1_234, 1_234, 5_678, 5_678),
+            dealer.receiveBudgets,
+        )
+        client.close()
+    }
+
     private fun client(
         dealer: TextDealer,
         requestTimeoutMillis: Int = ZaraTextClientActor.DEFAULT_REQUEST_TIMEOUT_MILLIS,
@@ -130,13 +191,20 @@ class ZaraTextClientActorTurnBudgetTest {
         return client.submitText(4, sessionId, "conversation-1", "hello").get()
     }
 
-    private fun helloOk(sessionId: String, replyTo: String): List<ByteArray> =
-        frame(
+    private fun helloOk(
+        sessionId: String,
+        replyTo: String,
+        version: Int = 1,
+        turnEventWaitMillis: Int? = null,
+    ): List<ByteArray> {
+        val waitField = turnEventWaitMillis?.let { ",\"turn_event_wait_ms\":$it" } ?: ""
+        return frame(
             "{\"body\":{\"max_payload_bytes\":4194304,\"max_payload_frame_bytes\":1048576," +
-                "\"max_payload_frames\":16,\"version\":1},\"id\":\"hello-ok\"," +
+                "\"max_payload_frames\":16$waitField,\"version\":$version},\"id\":\"hello-ok\"," +
                 "\"payload_count\":0,\"reply_to\":\"$replyTo\",\"session_id\":\"$sessionId\"," +
                 "\"timestamp_ns\":2,\"type\":\"hello.ok\"}"
         )
+    }
 
     private fun capabilityAck(id: String, replyTo: String, sessionId: String): List<ByteArray> =
         frame(
