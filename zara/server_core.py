@@ -194,6 +194,7 @@ class RuntimeSupervisor:
 
         backend_name = str(config.get("agent", "backend", "langgraph")).strip().lower()
         if backend_name in {"prolog_rlm", "prolog-rlm"}:
+            from zara.context import ContextAttachmentStore
             from zara.runtime.prolog_rlm import PrologRLMRuntimeBackend
 
             endpoint = str(config.get("agent", "prolog_rlm_endpoint", "http://127.0.0.1:18765/zara-runtime/v1"))
@@ -222,6 +223,8 @@ class RuntimeSupervisor:
                 return PrologRLMRuntimeBackend(
                     endpoint,
                     principal_id=principal.principal_id,
+                    principal=principal,
+                    attachment_store=ContextAttachmentStore(principal=principal),
                     read_tooling=read_tooling,
                     host_token=os.environ.get("ZARA_RUNTIME_HOST_TOKEN") if read_tooling or effect_journal else None,
                     effect_journal=effect_journal,
