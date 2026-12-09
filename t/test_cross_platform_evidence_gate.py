@@ -263,6 +263,12 @@ def test_ci_artifact_steps_upload_on_forgejo() -> None:
             f"the vendored {label} bundle must patch isGhes() to permit non-github hosts"
         )
         assert "CreateArtifact" in bundle, f"the vendored {label} bundle must be the real v4 twirp client"
+        gitattributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+        assert f"{action.relative_to(ROOT)}/dist/index.js -diff" in gitattributes, (
+            f"{action.relative_to(ROOT)}/dist/index.js must be marked -diff in "
+            ".gitattributes: the generated bundle carries whitespace-only lines "
+            "that git diff --check rejects in CI's whitespace gate (run 523)"
+        )
     for workflow_path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
         doc = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
         for job_name, job in (doc.get("jobs") or {}).items():
