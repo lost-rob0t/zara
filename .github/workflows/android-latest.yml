@@ -21,15 +21,13 @@ jobs:
     timeout-minutes: 60
     env:
       ARTIFACT_DIR: ${{ github.workspace }}/artifacts
-      # The shared runner kills unbounded gradle daemons mid-build
-      # ("daemon disappeared unexpectedly", runs 388-454). The proven
-      # cap is org-android-ui's: a 1536m heap keeps every module build
-      # inside the container's memory even while nix cold-copies store
-      # paths in the same job. Kotlin compilation runs in-process so the
-      # compile daemon (a second ~1536m JVM) never exists on this
-      # runner; run 454 showed heap tuning alone is not enough, the
-      # gate also must never compile beside the resident fixtures.
-      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx1536m -Dorg.gradle.workers.max=2 -Dkotlin.compiler.execution.strategy=in-process
+      # Gradle memory is owned per-phase by scripts/test-android.sh:
+      # the runner's job container has a hard 2 GiB cgroup (measured by
+      # run 479's ceilings dump: memory.max 2147483648, memory.peak at
+      # the wall), so a single global heap cannot fit both the
+      # compile-heavy assembly phase and the fixture-hosting interop
+      # phases. Kotlin compilation stays in-process so no second JVM
+      # ever exists on this runner.
 
     steps:
       - name: Check out exact master SHA
