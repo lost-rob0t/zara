@@ -6,6 +6,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- Forgejo and GitHub Actions runs now publish pass/fail status to the operator's Discord channel: the ci, nightly, and android-latest workflows end in a `notify-discord` job that folds every needed job's result into one PASS/FAIL verdict (success/skipped count as pass) and posts it through the `DISCORD_WEBHOOK_URL` secret with mentions disabled, skipping silently when no secret is configured; repo events (pushes, PRs, issues, releases) flow through the Forgejo Discord webhook. See the Discord Announcements section in `AGENTS.md`.
 - Zara now ships a Prolog-native project ledger: projects get durable namespaced knowledge plus an IDEA/BUG/TODO/NEXT/STRT work lifecycle stored entirely as Prolog fact files. Bugs are weighted and outrank feature todos, starting a task requires a worktree claim (so an agent fleet can't double-claim), queue order is symbolic, and contradictory knowledge facts create explicit conflicts instead of silently overwriting. See `wiki/project-ledger.org`.
 
 ### Changed
