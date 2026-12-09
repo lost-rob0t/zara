@@ -852,7 +852,11 @@ class ZaraConfig:
         """
         Get module search paths with expansion.
 
-        Expands ~ and environment variables in paths.
+        Expands ~ and environment variables in paths. Bare relative paths
+        resolve against the directory holding the active config file (the
+        same rule as other config-relative filepaths), so a repository
+        config.toml can reference project-local directories like
+        ".zara/plugins" regardless of the daemon's working directory.
         Only returns existing directories.
 
         Returns:
@@ -866,6 +870,10 @@ class ZaraConfig:
             # Expand ~ and environment variables
             expanded = os.path.expanduser(os.path.expandvars(path_str))
             path = Path(expanded)
+
+            # Bare relative paths anchor at the config file's directory
+            if not path.is_absolute():
+                path = self.config_dir / path
 
             # Only include existing directories
             if path.exists() and path.is_dir():

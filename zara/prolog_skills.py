@@ -209,8 +209,16 @@ class PrologSkillRegistry:
         return self.discover()
 
     def catalog(self) -> list[SkillDescriptor]:
-        """Current descriptors from the Prolog contract, sorted by name."""
+        """Current descriptors from the Prolog contract, sorted by name.
 
+        A fresh registry that was never discovered reads its roots from
+        disk first, so catalog-only callers still observe the configured
+        skill roots (the tool registry discovers explicitly and keeps
+        using its already-loaded descriptors).
+        """
+
+        if not self._descriptors and self.roots:
+            return self.discover()
         if not self._descriptors:
             self._descriptors = {d.name: d for d in self._project_catalog()}
         return list(self._descriptors.values())
