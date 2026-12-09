@@ -60,6 +60,23 @@ def test_health_gpg_config_fails_closed(tmp_path, health):
         ZaraConfig(str(config_path))
 
 
+def test_inline_system_prompt_with_newlines_is_not_treated_as_a_path(tmp_path):
+    config_path = tmp_path / "config.toml"
+    persona = '{"name":"Mara","presentation":"feminine adult","voice":"affectionate, confident, nurturing, curious, playful, teasing, technically sophisticated, emotionally attentive, and independently opinionated","principles":["adult-to-adult","independent judgment","warmth without automatic agreement"]}'
+    state = '{"organicRelationshipState":{"updatedAt":"2026-11-19T02:11:25Z","affinityScore":0.5,"trustScore":0.5}}'
+    prompt = persona + "\n" + state + "\n"
+    config_path.write_text(
+        '[tts]\nprovider = "qwen3"\n\n'
+        '[agent]\nsystem_prompt = """\n' + prompt + '"""\n'
+    )
+
+    config = ZaraConfig(str(config_path))
+
+    assert config.get_agent_system_prompt() == prompt
+
+
+
+
 def test_plugin_config_is_isolated_by_plugin_name(tmp_path):
     config_path = tmp_path / "config.toml"
     config_path.write_text(

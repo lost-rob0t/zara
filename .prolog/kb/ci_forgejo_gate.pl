@@ -208,6 +208,66 @@ android_latest_oom_fix(fixture_teardown_before_assembly, scripts_test_android).
 android_latest_oom_fix(kotlin_in_process_ci, android_latest_gradle_opts).
 regression_test(android_gate_memory_contract, 't/test_android_gate_memory_contract.py').
 
+% Verified 2026-12-08: fast-gates failure reports (PR #411, runs
+% 449/451/453) came back EMPTY on issue #383 because the "Report failure
+% summary" step only greps $ARTIFACT_DIR/test-fast.log; a death in
+% checkout, exact-source, whitespace, or Install Nix leaves no log at
+% all. Fix: Install Nix tees to artifacts/install-nix.log and the report
+% includes its tail (or names the pre-install death); pinned by
+% t/test_ci_action_ref_portability.py::test_fast_gates_capture_the_install_log.
+fast_gates_report_gap(report_step_only_read_test_fast_log, pre_test_fast_deaths_invisible).
+fast_gates_report_fix(install_log_tee_plus_report_tail, 'ci.yml @ 3397d672').
+
+% Verified 2026-12-08: the single-user install path previously only
+% emptied build-users-group; the operator's container recipe also needs
+% the nixbld group to exist with the invoking user as a member. The
+% script now provisions both (guarded, best-effort) before install;
+% pinned by test_single_user_install_provisions_the_build_group.
+single_user_install_recipe(groupadd_system_nixbld_plus_gpasswd_a, 'scripts/install-nix-portable.sh @ 3397d672').
+
+% Verified 2026-12-08: releases.nixos.org publishes install.sha256 as a
+% BARE digest (no "hash  filename" line), so sha256sum -c needs the
+% standard line rebuilt before verifying the pinned installer.
+nix_installer_checksum(bare_digest_format, rebuild_line_before_sha256sum_c).
+
+% Forgejo v17 fact (reconfirmed): no job-log/rerun API (404); verdicts
+% come from /api/v1/repos/nsaspy/zara/commits/<head>/status plus #383
+% report comments - so report completeness is the only failure evidence
+% channel for pre-test-fast step deaths.
+forgejo_ci_evidence_channels([commit_status_api, issue_383_report_comments]).
+
+% Verified 2026-12-08 (review 21716 fix round): the fast-gates first shell
+% step resets $ARTIFACT_DIR (rm -rf before mkdir, before the Install Nix
+% tee), so a reused self-hosted workspace cannot feed the failure report a
+% prior run's install-nix.log or test-fast.log as this run's evidence.
+% Pinned by test_fast_gates_run_starts_from_a_fresh_artifact_dir.
+fast_gates_artifact_dir_reset(first_shell_step_rm_rf_before_mkdir, 'ci.yml @ 535e5c2f').
+
+% Verified 2026-12-08 (review 21716 finding 2): master-era ledgers carry
+% claim/6 and claim_released/4 with an ISO-timestamp last argument; the
+% claim/7 allowlist degraded such a file to error while ProjectKB.__init__
+% discarded the load report, silently dropping all history on upgrade.
+% The loader now migrates legacy terms as data: claim/6 -> occurrence 0,
+% a timestamped release cancels occurrence 0; new claims start at 1
+% (next_claim_occurrence/4 counts prior claims), so 0 never collides.
+% Pinned by test_legacy_master_ledger_loads_with_claims_as_left.
+legacy_claim_migration(claim6_to_occurrence0, 'modules/project_kb.pl @ 5e7e46b1').
+legacy_claim_migration(new_occurrences_start_at_1, next_claim_occurrence_count_plus_1).
+
+% Verified 2026-12-08: slice numbers are only unique inside their own
+% milestone. open_task/3 matches task(Id, Slice, ...) against the ACTIVE
+% milestone's slice list, so an orphaned task fact in a closed milestone
+% whose slice number collides with an active slice is counted as open and
+% can only be cleared by recording its done/3 (append-only; superseded_task/2
+% documents the move). Keep slice numbering collision-aware or expect this.
+slice_number_scope(per_milestone_only, open_task_matches_colliding_slices).
+
+% Verified 2026-12-08: unquoted digit-leading atoms (e.g. 697a7a5a) in
+% done/3 facts are a Prolog syntax error that swipl recovers from at load,
+% so the record silently vanishes from queries while the closed milestone
+% hides the loss. Always quote commit SHAs in ledger facts.
+ledger_atom_quoting(quote_commit_shas, digit_leading_atoms_fail_parse_silently).
+
 % Verified 2026-12-08 (run 454, head 9ba20a5b): the phase-split +
 % in-process-Kotlin mitigation did NOT clear the kill. Phase 1's unit
 % tests still compile every module (testDebugUnitTest), so the daemon

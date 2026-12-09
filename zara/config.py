@@ -287,6 +287,12 @@ search_paths = []
 # additive fallbacks after the project and global roots.
 prolog_enabled = true
 prolog_search_paths = []
+# Repo skill roots (<repo>/.zara/skills and <repo>/skills/runtime) are
+# repository content: consulting them executes Prolog directives as Zara's
+# user. Keep this false unless you trust the selected repository; roots
+# inside the selected repository are dropped unless trusted, wherever
+# they were configured.
+trust_project_skills = false
 
 [memory]
 # Long-term memory settings
@@ -1015,8 +1021,12 @@ class ZaraConfig:
             return None
 
         expanded = os.path.expanduser(os.path.expandvars(str(prompt_value)))
+        prompt_path = Path(expanded)
+        if "\n" in expanded or "\r" in expanded or len(expanded) > 512:
+            # Inline prompt text, not a filesystem path: probing it as one
+            # crashes on path-length limits instead of falling through.
+            return str(prompt_value)
         try:
-            prompt_path = Path(expanded)
             if not prompt_path.is_absolute():
                 candidate = self.config_dir / expanded
                 if candidate.exists():
