@@ -857,3 +857,8 @@ milestone_done(remote_transport_selfheal_2026_12).
 superseded_task(actor_split_budgets, actor_split_budgets).
 done(actor_split_budgets, c535ce01,
     'RemoteRecoveryInteropTest matrix actor pins requestTimeoutMillis=5000 AND turnEventTimeoutMillis=5000 so the CLOSE arm classifies TRANSPORT_TIMEOUT within its 20s deadline; android gate rerun launched at c535ce01').
+done(full_gate_and_device, 96994dfb,
+    'final head 96994dfb: scripts/test-android.sh full gate green (semantic parity, native builds, unit tests, stock-server interop 1/1 with the v2 negotiation assertion negotiatedTurnEventBudgetMillis==60000 against the real gateway, recovery matrix 2/2 with CLOSE-classified TRANSPORT_TIMEOUT and version-mismatch probe at version 99, all 15 APKs built and installability-checked); repository-wide test-all.sh at 41d7ce5a was 4185 passed with only the then-open contract failing, and the post-close contract test is 4/4 green; app-debug.apk deployed over wireless ADB (pm path ai.zara.app verified) — the on-device UI turn awaits the user unlocking the keyguard').
+
+% Milestone remains closed; the revision entries record the recovery-matrix
+% budget pin and the fixture version probe move.
