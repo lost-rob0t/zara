@@ -140,7 +140,7 @@ jobs:
 
       - name: Upload Org Android UI evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: org-android-ui-evidence-${{ github.event.pull_request.head.sha }}

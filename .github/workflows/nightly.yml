@@ -127,7 +127,7 @@ jobs:
 
       - name: Upload test artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: regression-artifacts
@@ -377,7 +377,7 @@ jobs:
 
       - name: Upload Android parity diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: android-semantic-parity-diagnostics
@@ -501,7 +501,7 @@ jobs:
 
       - name: Upload Android UI evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: android-ui-evidence
@@ -517,7 +517,7 @@ jobs:
 
       - name: Upload unverified Android test APKs
         if: always() && steps.android_build.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: android-test-unverified-${{ github.event.pull_request.head.sha || github.sha }}
@@ -544,7 +544,7 @@ jobs:
 
       - name: Upload exact-SHA phone debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: zara-android-debug-${{ github.event.pull_request.head.sha || github.sha }}
@@ -553,7 +553,7 @@ jobs:
 
       - name: Upload Code Editor debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: zara-code-editor-debug-${{ github.event.pull_request.head.sha || github.sha }}
@@ -562,7 +562,7 @@ jobs:
 
       - name: Upload LLM Serve debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: zara-llm-serve-debug-${{ github.event.pull_request.head.sha || github.sha }}
@@ -571,7 +571,7 @@ jobs:
 
       - name: Upload Wear debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: zara-wear-debug-${{ github.event.pull_request.head.sha || github.sha }}

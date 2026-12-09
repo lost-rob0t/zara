@@ -31,8 +31,14 @@ FACT_TYPES = (
     "llm_endpoint",
     "todo_destination",
     "todo_context_mode",
+    "remote_request_timeout",
+    "remote_turn_wait",
     "verb_intent",
 )
+
+REQUEST_TIMEOUT_RANGE_MS = (1_000, 600_000)
+TURN_WAIT_RANGE_MS = (5_000, 3_600_000)
+PACKAGED_REMOTE_BUDGETS_MS = (15_000, 60_000)
 
 _BEGIN = "% BEGIN ZARA MANAGED FACTS"
 _END = "% END ZARA MANAGED FACTS"
@@ -90,6 +96,15 @@ def _argv(value: Any, label: str = "command") -> list[str]:
     return list(value)
 
 
+def _budget_ms(value: Any, bounds: tuple[int, int]) -> int:
+    low, high = bounds
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise PrologStudioError("budget must be an integer millisecond value")
+    if not low <= value <= high:
+        raise PrologStudioError(f"budget must be between {low} and {high} milliseconds")
+    return value
+
+
 def _normalized_fields(kind: str, fields: Mapping[str, Any]) -> dict[str, Any]:
     if kind not in FACT_TYPES:
         raise PrologStudioError(f"unsupported fact type {kind!r}")
@@ -110,6 +125,10 @@ def _normalized_fields(kind: str, fields: Mapping[str, Any]) -> dict[str, Any]:
         return {"value": value}
     if kind in {"llm_model", "llm_endpoint", "todo_destination"}:
         return {"value": _string(fields.get("value"), kind.replace("_", " "))}
+    if kind == "remote_request_timeout":
+        return {"value": _budget_ms(fields.get("value"), REQUEST_TIMEOUT_RANGE_MS)}
+    if kind == "remote_turn_wait":
+        return {"value": _budget_ms(fields.get("value"), TURN_WAIT_RANGE_MS)}
     if kind == "todo_context_mode":
         value = _atom(fields.get("value"), "TODO context mode")
         if value not in {"infer", "infer_with_llm", "llm_only"}:
@@ -146,6 +165,10 @@ def _render_fact(fact: ManagedFact) -> str:
         return f"{kind}({fields['value']})."
     if kind in {"llm_model", "llm_endpoint", "todo_destination"}:
         return f"{kind}({_prolog_string(fields['value'])})."
+    if kind == "remote_request_timeout":
+        return f"remote_request_timeout_ms({fields['value']})."
+    if kind == "remote_turn_wait":
+        return f"remote_turn_wait_ms({fields['value']})."
     return f"verb_intent({fields['phrase']}, {fields['intent']}, {fields['arity']})."
 
 
@@ -405,13 +428,51 @@ class PrologHighlighter(QSyntaxHighlighter):
                 self.setFormat(result.capturedStart(), result.capturedLength(), text_format)
 
 
+def read_remote_budgets(path: Path) -> tuple[int, int]:
+    """Resolve the user's managed remote budgets, falling back to packaged defaults."""
+    request_default, turn_default = PACKAGED_REMOTE_BUDGETS_MS
+    request = request_default
+    turn = turn_default
+    try:
+        facts = ManagedFactStore(Path(path)).list()
+    except (OSError, PrologStudioError):
+        return request_default, turn_default
+    for fact in facts:
+        if fact.kind == "remote_request_timeout":
+            request = fact.fields["value"]
+        elif fact.kind == "remote_turn_wait":
+            turn = fact.fields["value"]
+    return request, turn
+
+
+def write_remote_budgets(path: Path, *, request_timeout_ms: int, turn_wait_ms: int) -> None:
+    """Persist the remote budgets as managed facts, replacing previous values."""
+    store = ManagedFactStore(Path(path))
+    replacements = {
+        "remote_request_timeout": {"value": _budget_ms(request_timeout_ms, REQUEST_TIMEOUT_RANGE_MS)},
+        "remote_turn_wait": {"value": _budget_ms(turn_wait_ms, TURN_WAIT_RANGE_MS)},
+    }
+    facts = store.list()
+    for kind, fields in replacements.items():
+        existing = [fact for fact in facts if fact.kind == kind]
+        if existing:
+            store.update(existing[0].id, kind, fields)
+            for stale in existing[1:]:
+                store.delete(stale.id)
+        else:
+            store.add(kind, fields)
+
+
 __all__ = [
     "FACT_TYPES",
     "ManagedFact",
     "ManagedFactStore",
+    "PACKAGED_REMOTE_BUDGETS_MS",
     "PrologHighlighter",
     "PrologSource",
     "PrologSourceRepository",
     "PrologStudioError",
+    "read_remote_budgets",
     "validate_prolog_file",
+    "write_remote_budgets",
 ]

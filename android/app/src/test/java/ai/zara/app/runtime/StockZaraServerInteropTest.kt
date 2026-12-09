@@ -36,6 +36,7 @@ class StockZaraServerInteropTest {
                 generation = 1,
             ).get(5, TimeUnit.SECONDS)
             assertTrue(session.sessionId.isNotBlank())
+            assertEquals(60_000, actor.negotiatedTurnEventBudgetMillis())
 
             val result = actor.submitText(
                 generation = 1,

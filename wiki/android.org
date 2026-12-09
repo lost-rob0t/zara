@@ -201,6 +201,14 @@ shows =server_hello_timeout= for a hello timeout and
 =capability_negotiation_timeout= for a later capability timeout. These labels
 contain no credentials or raw exception messages.
 
+Settings → Connection also exposes the *remote budgets*: the acknowledgement
+wait (default 15000 ms) and the per-receive turn event stream wait (default
+60000 ms). They persist as Prolog facts (=remote_request_timeout_ms/1=,
+=remote_turn_wait_ms/1=) in the device workspace file =zz-remote-budgets.pl=
+and apply on the next connect; the ZARA/1 v2 hello negotiation clamps the
+client's offer to the server ceiling. Slow LLM turns therefore stream
+assistant text live instead of tearing the session down and looping.
+
 Issue #173 remains reopened because the full client acceptance is larger than the merged auth primitives. Remaining/continuing work includes complete authenticated connect/hello behavior, reconnect, durable session/conversation continuity, stale-session rejection, and ordinary typed turn/event integration across lifecycle changes.
 
 * Runtime state
