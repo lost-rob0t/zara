@@ -28,6 +28,7 @@ import ai.zara.app.samsunghealth.HealthPrologExport
 import ai.zara.app.samsunghealth.OpenPgpHealthExporter
 import ai.zara.app.samsunghealth.SamsungHealthUiController
 import ai.zara.app.samsunghealth.SamsungHealthUiState
+import ai.zara.app.runtime.RemoteBudgetSettings
 import ai.zara.app.runtime.RuntimeMode
 import ai.zara.app.runtime.RuntimeState
 import ai.zara.app.runtime.ServerConnection
@@ -250,6 +251,7 @@ class MainActivity : ComponentActivity() {
         var localServerState by mutableStateOf(appSession.localServerState())
         var cloudModelState by mutableStateOf(appSession.cloudModelState())
         var cloudModelBusy by mutableStateOf(false)
+        var remoteBudgets by mutableStateOf(appSession.remoteBudgetSettings())
         var prologSources by mutableStateOf(appSession.prologSources())
         var prologQueryResult by mutableStateOf<ai.zara.app.runtime.LocalQueryResult?>(null)
         var updateState by mutableStateOf(updateManager.state())
@@ -730,6 +732,15 @@ class MainActivity : ComponentActivity() {
                             operationError = error?.let(UiOperationFailure::summarize)
                             if (state != null) cloudModelState = state
                         }
+                    }
+                },
+                remoteBudgets = remoteBudgets,
+                onSaveRemoteBudgets = { requestMillis, turnMillis ->
+                    operationError = null
+                    try {
+                        remoteBudgets = appSession.updateRemoteBudgetSettings(requestMillis, turnMillis)
+                    } catch (error: Exception) {
+                        operationError = UiOperationFailure.summarize(error)
                     }
                 },
                 onCreateIdentity = {

@@ -46,12 +46,15 @@ class ZaraTextClientActorTurnBudgetTest {
                 turnAccepted("accepted-1", "req-2", "session-1", "conversation-1", "turn-1"),
             ),
             delayed = listOf(
-                assistantDelta("delta-1", "session-1", "conversation-1", "turn-1", "hello"),
+                assistantDelta("delta-1", "session-1", "conversation-1", "turn-1", "hel"),
+                assistantDelta("delta-2", "session-1", "conversation-1", "turn-1", "hello"),
                 assistantCompleted("done-1", "session-1", "conversation-1", "turn-1", "hello"),
                 turnCompleted("turn-done-1", "session-1", "conversation-1", "turn-1"),
             ),
         )
         val client = client(dealer, requestTimeoutMillis = 120, turnEventTimeoutMillis = 4_000)
+        val streamed = java.util.concurrent.CopyOnWriteArrayList<String>()
+        client.setTurnStreamListener { text, _ -> streamed += text }
 
         val started = System.nanoTime()
         val result = connectAndSubmit(client, "session-1")
@@ -59,6 +62,7 @@ class ZaraTextClientActorTurnBudgetTest {
         assertEquals(TextTurnResult("conversation-1", "turn-1", "hello", true), result)
         assertTrue("turn should outlive the request budget", elapsedMillis >= 400)
         assertTrue("turn should finish inside the turn budget", elapsedMillis < 4_000)
+        assertEquals(listOf("hel", "helhello"), streamed)
         client.close()
     }
 

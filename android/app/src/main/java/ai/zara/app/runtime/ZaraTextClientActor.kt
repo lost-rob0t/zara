@@ -120,6 +120,9 @@ class ZaraTextClientActor(
         }
     }
 
+    /** Budget the current session negotiated for turn event stream waits. */
+    fun negotiatedTurnEventBudgetMillis(): Int = negotiatedTurnEventBudgetMillis
+
     fun setVoiceStreamObserver(observer: ((VoiceStreamEvent) -> Unit)?) {
         voiceStreamObserver = observer
     }

@@ -117,13 +117,19 @@ zara-server --security-dir /path/private \
 ```
 
 On the phone, Settings → **Connection** holds identity, endpoint, server
-pin, and Connect in one place. Rules that matter:
+pin, remote budgets, and Connect in one place. Rules that matter:
 
 - A changed server key **fails closed**. "Change trusted server key"
   requires you to paste the explicit replacement key and drops the old
   session.
 - "Enrollment ready" on the phone means local identity + pin only — not
   server-side authorization, and not a live connection.
+- "Remote budgets" control how long the phone waits for ZARA/1
+  acknowledgements (default 15000 ms) and how long the turn event stream
+  may stay silent between events (default 60000 ms). Both are stored as
+  Prolog facts in the device workspace (`zz-remote-budgets.pl`) and apply
+  on the next connect. Slow LLM turns stream assistant text live instead
+  of timing out.
 - Remote failure degrades to local capability instead of killing the app.
 - Reconnect restores the persisted session (`session.restore.*`) and stale
   frames from previous generations are fenced, recorded, and dropped.
