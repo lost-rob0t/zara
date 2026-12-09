@@ -44,12 +44,13 @@ jobs:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          rm -rf "$ARTIFACT_DIR"
+          mkdir -p "$ARTIFACT_DIR"
           actual="$(git rev-parse HEAD)"
           test "$actual" = "$SOURCE_SHA" || {
             echo "checkout/source mismatch: expected=$SOURCE_SHA actual=$actual" >&2
             exit 1
           }
-          mkdir -p "$ARTIFACT_DIR"
           echo "step=exact_source ok" >> "$ARTIFACT_DIR/steps.log"
 
       - name: Check whitespace errors

@@ -176,6 +176,33 @@ def test_fast_gates_install_step_creates_the_artifact_dir() -> None:
     )
 
 
+def test_fast_gates_run_starts_from_a_fresh_artifact_dir() -> None:
+    """A run must not inherit the previous run's evidence (review 21716).
+
+    On a reused self-hosted workspace a stale prior-run install-nix.log
+    or test-fast.log masquerades as this run's evidence in the failure
+    report, so the first shell step resets the artifact dir before
+    anything in that step can fail — and before the Install Nix tee.
+    """
+
+    steps = _fast_gates_steps()
+    names = [name for name, _ in steps]
+    first_name, first_run = next((name, run) for name, run in steps if run)
+    assert first_name == "Verify exact source checkout", (
+        "the artifact-dir reset must be the first shell step"
+    )
+    assert 'rm -rf "$ARTIFACT_DIR"' in first_run, (
+        "the first shell step must reset the artifact dir: stale prior-run "
+        "logs masquerade as this run's evidence in the failure report"
+    )
+    assert first_run.index('rm -rf "$ARTIFACT_DIR"') < first_run.index(
+        'mkdir -p "$ARTIFACT_DIR"'
+    ), "the reset must precede the (re)creation of the artifact dir"
+    assert names.index("Install Nix") > 0, (
+        "the reset must happen in a step before the Install Nix tee"
+    )
+
+
 def test_fast_gates_preinstall_steps_leave_progress_markers() -> None:
     """Completed pre-install steps leave markers the report can print.
 
