@@ -86,7 +86,7 @@ kiban_next_report(Repo, Report) :-
     ;   kiban_pick_report(Issue, Report) ).
 
 kiban_pick_report(Issue, Report) :-
-    (   catch(user:forgejo_issue(Issue, _, Title, _), _, fail) -> true
+    (   catch(user:kiban_issue(Issue, _, Title, _), _, fail) -> true
     ;   Title = '(unmirrored)' ),
     (   user:kiban_current_card(Issue, Column, Rank, Reason) -> true
     ;   Column = uncarded, Rank = 0, Reason = '' ),

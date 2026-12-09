@@ -50,7 +50,7 @@ render_board :-
 
 render_header :-
     issues_synced(Source, Repo, Stamp, Total),
-    findall(I, forgejo_issue(I, open, _, _), OpenIssues),
+    findall(I, kiban_issue(I, open, _, _), OpenIssues),
     length(OpenIssues, OpenCount),
     ClosedCount is Total - OpenCount,
     kiban_board(_, _, RemoteUrl),
@@ -78,7 +78,7 @@ kiban_pick(Issue, Column, Rank, Title, BugMark, Reason) :-
     kiban_md_escape(Reason0, Reason).
 
 kiban_title(Issue, Title) :-
-    (   catch(forgejo_issue(Issue, _, Title0, _), _, fail) -> true
+    (   catch(kiban_issue(Issue, _, Title0, _), _, fail) -> true
     ;   Title0 = '(unmirrored)' ),
     kiban_md_escape(Title0, Title).
 

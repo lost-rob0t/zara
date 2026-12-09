@@ -73,6 +73,10 @@ class KibanInitArgs(BaseModel):
 
 def _load_kiban_state(engine: Any) -> Optional[str]:
     """Consult board+mirror, or return an actionable error string."""
+    # Deliberately re-consults on every tool call instead of caching a
+    # first consult: triage appends kiban_move/5 records and the mirror is
+    # re-imported mid-session, and SWI consult replaces the predicates from
+    # these files so the tools always see fresh board state.
     if not BOARD_PATH.is_file():
         return f"kiban board missing at {BOARD_PATH} — run {INIT_HINT}"
     if not ISSUES_PATH.is_file():
@@ -88,7 +92,7 @@ def _query_next(engine: Any) -> str:
     if row is None or str(row.get("Issue")) == "none":
         return "kiban backlog empty"
     issue = row["Issue"]
-    title_row = engine.query_once(f"forgejo_issue({issue}, _, Title, _)")
+    title_row = engine.query_once(f"kiban_issue({issue}, _, Title, _)")
     title = str(title_row["Title"]) if title_row else "(unmirrored)"
     card = engine.query_once(f"kiban_current_card({issue}, Column, Rank, Reason)")
     if card is None:

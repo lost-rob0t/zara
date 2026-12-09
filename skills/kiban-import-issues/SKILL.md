@@ -7,7 +7,7 @@ description: "Regenerate the kiban issue mirror (.zara/kiban/issues.pl) from for
 
 `.zara/kiban/issues.pl` is GENERATED — never hand-edit it; regenerate it
 instead. It is the only issue-truth surface for the kiban board
-(`forgejo_issue/4` facts plus the `issues_synced/4` provenance line).
+(`kiban_issue/4` facts plus the `issues_synced/4` provenance line).
 
 ## Usage
 

@@ -171,7 +171,7 @@ def render_mirror(source: str, repo: str, stamp: str, issues: list[tuple[int, st
     ]
     for index, state, title, labels in sorted(issues, key=lambda issue: issue[0], reverse=True):
         label_terms = "[" + ", ".join(render_label(label) for label in labels) + "]"
-        lines.append(f"forgejo_issue({index}, {state}, {quote_atom(title)}, {label_terms}).")
+        lines.append(f"kiban_issue({index}, {state}, {quote_atom(title)}, {label_terms}).")
     return "\n".join(lines) + "\n"
 
 

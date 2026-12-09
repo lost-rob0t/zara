@@ -67,7 +67,7 @@ class TestIssueMirror:
     def test_provenance_count_matches_facts(self) -> None:
         result = _swipl(
             "issues_synced(_Src, _Repo, _Stamp, Count), "
-            "findall(I, forgejo_issue(I, _, _, _), Issues), "
+            "findall(I, kiban_issue(I, _, _, _), Issues), "
             "length(Issues, N), sort(Issues, Unique), length(Unique, N), "
             "( Count =:= N -> halt(0) ; "
             "format('provenance says ~w issues, file carries ~w~n', [Count, N]), halt(1) )"
@@ -76,9 +76,9 @@ class TestIssueMirror:
 
     def test_indexes_unique_and_states_valid(self) -> None:
         result = _swipl(
-            "findall(I, forgejo_issue(I, _, _, _), All), sort(All, Unique), "
+            "findall(I, kiban_issue(I, _, _, _), All), sort(All, Unique), "
             "length(All, N), length(Unique, N), "
-            "forall(forgejo_issue(_, S, _, _), member(S, [open, closed])), "
+            "forall(kiban_issue(_, S, _, _), member(S, [open, closed])), "
             "halt(0)"
         )
         assert result.returncode == 0, result.stdout + result.stderr
@@ -100,7 +100,7 @@ class TestBoardStructure:
             "findall(C-I-R, kiban_card(I, C, R, _), Cards), "
             "sort(Cards, Keyed), length(Cards, N), length(Keyed, N), "
             "forall(member(C-I-R, Cards), (kiban_column(_, C, _), integer(R), R >= 1, "
-            "catch(forgejo_issue(I, open, _, _), _, fail))), "
+            "catch(kiban_issue(I, open, _, _), _, fail))), "
             "halt(0)"
         )
         assert result.returncode == 0, result.stdout + result.stderr
@@ -115,12 +115,12 @@ class TestBoardStructure:
 
     def test_triage_coverage_complete(self) -> None:
         result = _swipl(
-            "findall(I, forgejo_issue(I, open, _, _), Open), length(Open, NOpen), "
+            "findall(I, kiban_issue(I, open, _, _), Open), length(Open, NOpen), "
             "findall(I, kiban_card(I, _, _, _), Carded0), sort(Carded0, Carded), "
             "length(Carded, NCarded), "
             "(   NOpen =:= NCarded, forall(member(I, Open), kiban_card(I, _, _, _)) "
             "->  halt(0) ; "
-            "    findall(M, (forgejo_issue(M, open, _, _), \\+ kiban_card(M, _, _, _)), Missing), "
+            "    findall(M, (kiban_issue(M, open, _, _), \\+ kiban_card(M, _, _, _)), Missing), "
             "    findall(E, (kiban_card(E, _, _, _), \\+ member(E, Open)), Extra), "
             "    format('uncarded open issues: ~w~ncarded but not open: ~w~n', [Missing, Extra]), "
             "    halt(1) )"
@@ -274,6 +274,36 @@ class TestMoveReplaySemantics:
         report = module.KibanNextTool(engine=engine).invoke({})
         assert "[working" in report, report
         assert f"[{column}" not in report.split("reason:")[0], report
+
+
+@pytest.mark.skipif(not ISSUES.exists(), reason="issue mirror missing")
+@pytest.mark.skipif(not BOARD.exists(), reason="kiban board missing")
+class TestMirrorPredicateNamespacing:
+    """The generated mirror must not collide with the backlog (PR #424 MAJOR-C).
+
+    ``planning/backlog.pl`` owns ``forgejo_issue/2`` (migrated-id mapping).
+    The kiban mirror therefore uses ``kiban_issue/4`` — same numbers, no
+    shared functor.
+    """
+
+    def test_mirror_defines_kiban_issue_not_forgejo_issue_4(self) -> None:
+        result = _swipl(
+            "kiban_issue(418, open, _, _), "
+            "\\+ current_predicate(forgejo_issue/4), halt(0)"
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_coexists_with_backlog_forgejo_issue_2(self) -> None:
+        backlog = REPO_ROOT / "planning" / "backlog.pl"
+        if not backlog.is_file():
+            pytest.skip("planning/backlog.pl missing")
+        result = _swipl(
+            "forgejo_issue(399, 127), "  # backlog migrated-id mapping survives
+            "kiban_issue(399, open, _, _), "  # kiban mirror resolves the same issue
+            "\\+ current_predicate(forgejo_issue/4), halt(0)",
+            files=(backlog, ISSUES, BOARD),
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.skipif(not ISSUES.exists(), reason="issue mirror missing")

@@ -1,9 +1,10 @@
 % Internal kiban board — the canonical triage surface for nsaspy/zara.
 %
 % The kiban triage system ships as the .zara/plugins/kiban plugin; this file
-% is the plugin's board state. State lives under .zara/kiban/ because .zara/
+% is the plugin's board state. State lives under .zara/ because .zara/
 % is becoming the unified agent-state root (.zara/skills, .zara/plugins,
-% expert packs); .prolog/ migrates under .zara/ in a later slice.
+% expert packs); moving .prolog/ under .zara/ is a separate future slice
+% (none scheduled) and does not affect this board.
 %
 % The remote Forgejo board projects/1 ("Bug Squash Run") is a stale mirror:
 % Forgejo 17.0.2 exposes no project API (all /api/v1 project endpoints 404),
@@ -258,7 +259,7 @@ kiban_current_card(Issue, Column, Rank, Reason) :-
 % ---- selection (bugs first) ----
 
 kiban_issue_labels(Issue, Labels) :-
-    (   catch(forgejo_issue(Issue, _, _, Labels0), _, fail) -> true ; Labels0 = [] ),
+    (   catch(kiban_issue(Issue, _, _, Labels0), _, fail) -> true ; Labels0 = [] ),
     (   kiban_card_labels(Issue, Extra) -> append(Labels0, Extra, Labels) ; Labels = Labels0 ).
 
 kiban_is_bug(Issue) :-

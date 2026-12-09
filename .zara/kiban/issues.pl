@@ -2,197 +2,197 @@
 % Command: python3 .zara/plugins/kiban/import_issues.py --source forgejo --repo nsaspy/zara
 % Regenerate: python3 .zara/plugins/kiban/import_issues.py --source forgejo --repo nsaspy/zara
 issues_synced(forgejo, 'nsaspy/zara', '2026-12-09T00:26:37Z', 194).
-forgejo_issue(418, open, 'prolog-rlm migration: move intent resolution onto prolog-rlm', [enhancement]).
-forgejo_issue(417, open, 'prolog-rlm migration: bind skill execution to the ZARA-RUNTIME/1 sidecar', [enhancement]).
-forgejo_issue(416, open, 'pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads)', [bug]).
-forgejo_issue(415, open, 'bug: desktop Qt suite intermittently hangs (eventFilter/theme) and once segfaulted the pytest phase under the full battery', [bug]).
-forgejo_issue(414, open, 'Install the coverage harness AGENTS.md promises (scripts/test-coverage.sh, coverage-baseline.json, pytest-cov)', [enhancement]).
-forgejo_issue(403, open, 'P0 release gate — prove Zara daemon can replace the core ChatGPT Voice workflow safely', []).
-forgejo_issue(402, open, '[P2] ZARA-030 — Add the full-duplex soak, interruption, and latency release gate', []).
-forgejo_issue(401, open, '[P2] ZARA-029 — Optimize warm startup and remove avoidable work from the voice critical path', []).
-forgejo_issue(400, open, '[P2] ZARA-028 — Stream phrase-sized TTS into a persistent low-latency audio player', []).
-forgejo_issue(399, open, '[EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement', []).
-forgejo_issue(397, open, 'project KB', []).
-forgejo_issue(396, open, 'Zara Multi providor support', []).
-forgejo_issue(393, closed, '[P1][Plugins] Implement plugin catalog, permissions, configuration, and health surface (desktop + Android)', []).
-forgejo_issue(392, open, 'Fix nightly ci', [bug]).
-forgejo_issue(391, open, 'Move Zara Android to new repo nsaspy/zara-droid', [enhancement]).
-forgejo_issue(383, closed, 'ci: CI / test job red repo-wide (master + all PRs); needs runner log access and phase-5 sharding', []).
-forgejo_issue(366, closed, '[data] LLM bench matrix run 2026-11-26: ling-3.0-tiny is the cheapest usable model', []).
-forgejo_issue(364, open, 'No clear/delete-all-todos intent: \'clear all todos\' falls into list_todos', []).
-forgejo_issue(363, closed, 'Intent resolver hijacks conversational turns into list_todos (desktop \'stuck on only outputing todo tasks\')', []).
-forgejo_issue(360, open, 'EPIC — Unified native Copilot, voice-chat continuity, and visual CI', []).
-forgejo_issue(359, open, 'P0 — collapse Quick/Full Chat into one adaptive Copilot and add screenshot CI', []).
-forgejo_issue(358, open, 'P1 — make voice conversation mode create durable chats and auto-finalize title/summary', []).
-forgejo_issue(357, closed, 'P1 — add true tray toggle and local `zara --toggle-desktop` control IPC', []).
-forgejo_issue(356, closed, 'P0 — bounded edit-distance normalization for registered command targets (#122 deterministic slice)', []).
-forgejo_issue(355, closed, 'P0 regression — production zara-server must expose opt-in authenticated CURVE/ZAP listener for Android #173', []).
-forgejo_issue(354, closed, 'P0 — accept valid dash-prefixed Z85 CURVE keys in zara-server security CLI', []).
-forgejo_issue(353, closed, 'Plugin API: let service plugins require canonical approval for dangerous tools', []).
-forgejo_issue(352, open, 'Plugin API: propagate canonical cancellation to running service tools', []).
-forgejo_issue(351, open, 'PluginRuntime: canonical capability lookup/invocation for plugin composition', []).
-forgejo_issue(350, closed, 'ZARA/1 device actions: define bounded replay horizon for at-most-once semantics', []).
-forgejo_issue(349, closed, 'P1 — make stock ZARA/1 Android interop gate deterministic and diagnosable', []).
-forgejo_issue(348, closed, 'Dictation: route GGML whisper.cpp models to Vulkan without changing internal device compatibility', []).
-forgejo_issue(347, open, '[EPIC] Offline-first standalone Android Zara: pure symbolics + optional on-device LLM', []).
-forgejo_issue(346, open, '[WORKER] Core+Android — mobile usability, offline/runtime integration and hardening loop', []).
-forgejo_issue(345, open, '[EPIC] Zara Cognitive Kernel — intent OS, frontier voice parity, and verifiable autonomy', []).
-forgejo_issue(344, open, '[EPIC] Conversational transactions — provisional intent, correction, validation, and commit', []).
-forgejo_issue(343, open, '[EPIC] Universal causal effect journal and cross-capability undo', []).
-forgejo_issue(342, open, '[EPIC] Branchable reality — hypothetical world state with selective merge', []).
-forgejo_issue(341, open, '[EPIC] Conversational policy programming — compile spoken rules to verified Prolog policy', []).
-forgejo_issue(340, open, '[EPIC] Speculative intent branching — defer clarification with bounded hypothesis actors', []).
-forgejo_issue(339, open, '[EPIC] Privacy-preserving ambient perception — ephemeral sensory input to symbolic world facts', []).
-forgejo_issue(338, open, '[EPIC] Epistemic memory — evidence classes, provenance, contradictions, and truth maintenance', []).
-forgejo_issue(337, open, '[EPIC] Action escrow — proof-gated autonomous side effects', []).
-forgejo_issue(336, open, '[EPIC] Model-independent Zara identity and graceful intelligence degradation', []).
-forgejo_issue(335, open, '[EPIC] Behavior debugger — causal explanations, conversational policy patches, and replay', []).
-forgejo_issue(334, closed, '[EPIC] Cognitive actor society — specialized symbolic actors, arbitration, and measurable uncertainty', []).
-forgejo_issue(333, closed, '[MACHINE-SPIRIT] EPIC — finite symbolic task executive, extraction-ready for Prolog-RLM', []).
-forgejo_issue(332, open, '[MACHINE-SPIRIT 1/8] Extraction boundary + pinned Prolog-RLM runtime', []).
-forgejo_issue(331, open, '[MACHINE-SPIRIT 2/8] Pure symbolic task state machine + finite step protocol', []).
-forgejo_issue(330, open, '[MACHINE-SPIRIT 3/8] Validated planning/graph executive on rlm_plan + rlm_graph', []).
-forgejo_issue(329, open, '[MACHINE-SPIRIT 4/8] Zara capability bridge — Prolog executes task effects through canonical tools', []).
-forgejo_issue(328, open, '[MACHINE-SPIRIT 5/8] TaskRunner executor strategy + one-store persistence/resume', []).
-forgejo_issue(327, open, '[MACHINE-SPIRIT 6/8] Symbolic context/evidence workspace — the bounded brain', []).
-forgejo_issue(326, open, '[MACHINE-SPIRIT 7/8] Adversarial, property, and chaos acceptance harness', []).
-forgejo_issue(325, open, '[MACHINE-SPIRIT 8/8] Finite v0 acceptance, benchmark, and extraction proof', []).
-forgejo_issue(324, open, '[WORKER] Frontier Research — capability discovery, mobile/voice/model research loop', []).
-forgejo_issue(323, open, '[WORKER] Cross-Repo Reviewer — exact-head code review, regression and architecture audit', []).
-forgejo_issue(322, open, '[WORKER-FLEET] Zara v2 — staggered research/review/implementation roster and test gates', []).
-forgejo_issue(321, open, '[EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes', []).
-forgejo_issue(320, open, '[P0][Android UI] Build semantic design system, full-height drawer, and screenshot harness', []).
-forgejo_issue(319, open, '[P0][Android Chat] Implement symbolic empty state, active conversation, and compact composer', []).
-forgejo_issue(318, open, '[P0][Android Logic] Add first-class Logic browser and Prolog source/runtime inspection', []).
-forgejo_issue(317, open, '[P1][Android Projects] Implement persistent project contexts and project-scoped chat', []).
-forgejo_issue(316, open, '[P1][Android Scheduled] Implement scheduled-task list, inspection, and safe controls', []).
-forgejo_issue(315, open, '[P1][Android Plugins] Implement plugin catalog, permissions, configuration, and health surface', []).
-forgejo_issue(314, open, '[P1][Android Themes] Ship six semantic-token themes with preview selector and reduced glow', []).
-forgejo_issue(313, open, '[P1][Android Runtime] Unify Voice, Remote, and Diagnostics around explicit local/offline/degraded state', []).
-forgejo_issue(312, open, 'Plugin lifecycle needs an explicit unavailable/disabled startup state', []).
-forgejo_issue(231, closed, 'P1 regression: route-backpressure test asserts invalid cross-route ordering', []).
-forgejo_issue(230, closed, 'P1 regression — finish Prolog config recovery: Brave default and remove dead RLM knobs', []).
-forgejo_issue(229, open, 'P2 — implement plugin download and installation from the zara-plugins registry', [enhancement]).
-forgejo_issue(228, open, 'P2 — let the Zara flake consume and configure zara-plugins', [enhancement]).
-forgejo_issue(227, closed, 'P1 — migrate the zara wake listener onto the daemon ZARA/1 voice client with principal-scoped memory', []).
-forgejo_issue(226, closed, 'Allow disabling/replacing built-in todo intents and tools', []).
-forgejo_issue(225, closed, 'P0 blocker — voice agent turn crashes the wake listener: LatencyTrace is not msgpack serializable in the LangGraph checkpoint', []).
-forgejo_issue(224, closed, 'AMD GPU STT — --device rocm/amd/hip silently degrades to CPU and --device vulkan crashes under the default faster-whisper provider', []).
-forgejo_issue(223, open, 'Security: guest/public principals and tool capability isolation for service-plugin turns', []).
-forgejo_issue(222, closed, 'Emacs-grade hooks, advice and pluggable agent-loop / Prolog-runtime override system', []).
-forgejo_issue(220, open, '[EPIC] Selectable post-STT transcript normalization backends, including local S1-mini', []).
-forgejo_issue(219, closed, 'P1 — define provider-neutral transcript normalization contract and raw/normalized runtime semantics', []).
-forgejo_issue(218, closed, 'P1 — implement local S1-mini transcript normalizer backend', []).
-forgejo_issue(217, closed, 'P1 — add transcript-normalizer configuration, selection, status and diagnostics', []).
-forgejo_issue(216, open, 'P1 — wire transcript normalization into voice, dictation and semantic routing before #122', []).
-forgejo_issue(215, open, 'P1 release gate — prove transcript normalization preserves intent, privacy and voice latency', []).
-forgejo_issue(209, closed, 'P0 blocker — implement canonical resumable runtime tool approval lifecycle', []).
-forgejo_issue(206, open, 'P0 hardware release — real Samsung acceptance and exact downloadable Zara APK', []).
-forgejo_issue(205, open, 'P0 gate — adversarial Android and Samsung lifecycle/security integration matrix', []).
-forgejo_issue(204, open, 'P1 gate — prove Prolog-defined cross-component commands without APK rebuild', []).
-forgejo_issue(203, open, 'P1 — harden Samsung assistant background voice, audio and reconnect lifecycle', []).
-forgejo_issue(202, open, 'P1 — implement the server-side SmartThings OAuth, device and event provider', []).
-forgejo_issue(201, open, 'P1 — add a fail-closed Termux named-action adapter and result lifecycle', []).
-forgejo_issue(200, open, 'P1 — implement Android timer, alarm and dual-calendar capability adapters', []).
-forgejo_issue(199, open, 'P1 — add typed Android app, browser, YouTube and ChatGPT adapters', []).
-forgejo_issue(198, open, 'P1 — establish one hot-reloadable Prolog authority for Android semantics and providers', []).
-forgejo_issue(197, open, 'P1 — build the modern Compose Zara application shell on shared runtime state', []).
-forgejo_issue(196, closed, 'P1 — implement Android Assistant role and voice-interaction service surface', []).
-forgejo_issue(195, closed, 'P0 research gate — Samsung assistant role and Android integration architecture', []).
-forgejo_issue(194, open, 'EPIC — Samsung Galaxy system-assistant, native application integrations, and SmartThings', []).
-forgejo_issue(191, closed, 'P0 blocker — carry tool lifecycle and explicit approvals through authenticated `ZARA/1`', []).
-forgejo_issue(183, open, 'P1 release gate — prove container image secrets, listener policy, provenance, and capability placement', []).
-forgejo_issue(182, open, 'P2 — define container model/cache/plugin policy and maintained Docker/Podman/Compose deployment examples', []).
-forgejo_issue(181, open, 'P1 — add deterministic container lifecycle, readiness, persistence, restart, and upgrade integration gates', []).
-forgejo_issue(180, open, 'P1 — harden container state/config/key volumes, non-root execution, and read-only-root policy', []).
-forgejo_issue(179, open, 'P2 human release gate — prove Zara Android on a real device with embedded Prolog, live voice and typed actions', []).
-forgejo_issue(178, open, 'P2 release gate — adversarial Android lifecycle, security, resource and cross-platform parity matrix', []).
-forgejo_issue(177, open, 'P2 — prove programmable user commands have Linux/Android semantic parity and provider-specific execution', []).
-forgejo_issue(176, open, 'P2 — define Android local/degraded Prolog behavior without duplicating the server assistant', []).
-forgejo_issue(175, open, 'P2 — implement Android microphone/wake/manual activation, streamed playback and cross-process barge-in', []).
-forgejo_issue(174, closed, 'P2 — implement the closed Android device-capability registry and typed action adapters', []).
-forgejo_issue(173, closed, 'P2 — implement authenticated Android `ZARA/1` client enrollment, reconnect and session continuity', []).
-forgejo_issue(172, closed, 'P2 — extract and prove a portable shared Prolog semantic core on Linux and Android', []).
-forgejo_issue(171, closed, 'P2 — add the in-repo Android project skeleton with reproducible Gradle/SDK/NDK CI', []).
-forgejo_issue(170, closed, 'P2 — RAGE Android Prolog/ZeroMQ/NDK/WASM feasibility bakeoff and architecture decision', []).
-forgejo_issue(169, open, 'P1 human release gate — create and exercise new Zara commands by real voice on live hardware', []).
-forgejo_issue(168, open, 'P1 — check in the representative real speech corpus and run VAD/STT -> dialogue/capability regression tests', []).
-forgejo_issue(167, open, 'P1 — build `zara-record-voice-fixtures` with guided realistic timing and audio quality validation', []).
-forgejo_issue(166, open, 'P1 — define one declarative voice-fixture manifest for realistic command/dialogue recordings', []).
-forgejo_issue(165, closed, 'P1 — support parameterized user commands, collisions, revocation and atomic hot reload', []).
-forgejo_issue(164, closed, 'P1 — add voice/text command-authoring dialogue for create, inspect, edit, delete, dry-run and undo', []).
-forgejo_issue(163, closed, 'P1 — compile user-authored command definitions into validated `IntentFrame`/capability plans', []).
-forgejo_issue(162, closed, 'P1 — define versioned principal-scoped persistence for user-authored semantic commands', []).
-forgejo_issue(161, open, 'P1 release gate — adversarially prove semantic dialogue/provider/device routing across reconnect and concurrency', []).
-forgejo_issue(160, closed, 'P1 — make RuntimeHost own semantic command routing and remove duplicated LLM prompt authority', []).
-forgejo_issue(159, closed, 'P1 — extend `ZARA/1` with bounded client capability advertisement and typed device action lifecycle', []).
-forgejo_issue(158, closed, 'P1 — add server `api_service` providers and split semantic/server/device Prolog configuration', []).
-forgejo_issue(157, closed, 'P1 — add capability/provider reasoning and typed `ExecutionPlan` without reviving draft architecture blindly', []).
-forgejo_issue(156, closed, 'P1 — adapt Prolog resolution to `IntentFrame` and establish the canonical realistic command corpus', []).
-forgejo_issue(155, closed, 'P1 — implement typed slots and principal/conversation-scoped clarification dialogue', []).
-forgejo_issue(154, closed, 'P1 — RAGE research the post-client-split semantic intent architecture and freeze an `IntentFrame` contract', []).
-forgejo_issue(153, open, '[EPIC] Reproducible self-hosted `zara-server` container distribution and GHCR release path', []).
-forgejo_issue(152, open, '[EPIC] Native Android Zara client with embedded portable Prolog and typed device capabilities', []).
-forgejo_issue(151, open, '[EPIC] Principal-scoped programmable voice commands and real speech regression corpus', []).
-forgejo_issue(150, open, '[EPIC] Portable semantic intents, multi-turn slot dialogue, and capability/service routing', []).
-forgejo_issue(149, open, 'P1 — publish Nix-built `zara-server` OCI image to GHCR', []).
-forgejo_issue(139, closed, 'TASK: implement first-class Zara daemon via RAGE', []).
-forgejo_issue(134, open, 'P0 release gate — prove Zara daemon can replace the core ChatGPT Voice workflow safely', []).
-forgejo_issue(133, closed, 'P1 — migrate CLI and desktop surfaces onto the daemon client with reconnect and session continuity', []).
-forgejo_issue(132, closed, 'P0 — stream live voice over `ZARA/1` with client-owned audio devices and cross-process barge-in', []).
-forgejo_issue(131, closed, 'P0 — make conversations, context, and memory strictly principal-scoped for multi-user daemon operation', []).
-forgejo_issue(130, closed, 'P0 — add CURVE/ZAP authentication, authorization, key lifecycle, and daemon abuse controls', []).
-forgejo_issue(129, closed, 'P0 — implement `ZARA/1` ZeroMQ ROUTER/DEALER protocol and daemon client SDK', []).
-forgejo_issue(128, closed, 'P0 — add long-lived `zara-server` lifecycle and principal-aware runtime supervisor', []).
-forgejo_issue(127, open, '[EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement', []).
-forgejo_issue(124, closed, 'P0 — replace the minimal Prolog LLM wrapper with a full embedded async-capable client', []).
-forgejo_issue(123, closed, 'P1 — build an embedded Prolog RLM proof/repair harness for Zara routing', []).
-forgejo_issue(122, open, 'P0 — harden the bounded utterance rewriter on the current Prolog-RLM direct-mode path', []).
-forgejo_issue(101, closed, 'P1 bug — expose native desktop UI through Nix and canonical Zara launch paths', []).
-forgejo_issue(95, open, 'P3 — package Zara Desktop and harden platform lifecycle behavior', []).
-forgejo_issue(94, open, 'P2 — unify Zarathushtra Pets with the desktop event stream and tray', []).
-forgejo_issue(93, open, 'P2 — add an advanced Prolog reasoning inspector', []).
-forgejo_issue(92, open, 'P2 — add desktop settings and sanitized diagnostics', []).
-forgejo_issue(91, open, 'P2 — add an extensible command palette and desktop capability registry', []).
-forgejo_issue(90, open, 'P1 — integrate existing voice states and desktop notifications', []).
-forgejo_issue(89, open, 'P1 — render structured tool execution and user approvals in chat', []).
-forgejo_issue(88, open, 'P1 — add explicit desktop context attachments and permission UI', []).
-forgejo_issue(87, open, 'P1 — add Linux global shortcut backends for Wayland and X11', []).
-forgejo_issue(86, closed, 'P1 — build the Quick Copilot summon window and full-chat handoff', []).
-forgejo_issue(85, closed, 'P0 — add shared conversation models and full chat event rendering', []).
-forgejo_issue(84, closed, 'P0 — build the PySide6 desktop shell and canonical system tray', []).
-forgejo_issue(83, closed, 'P0 — add RuntimeHost and Qt-safe application command bridge', []).
-forgejo_issue(82, closed, 'P0 — promote a desktop-neutral runtime event contract', []).
-forgejo_issue(56, open, 'Add Local Recall visual-context intent and client adapter', []).
-forgejo_issue(51, open, '[P1] ZARA-031 — Build extensible context management and Python/Prolog skill files', []).
-forgejo_issue(31, open, '[P2] ZARA-030 — Add the full-duplex soak, interruption, and latency release gate', []).
-forgejo_issue(30, open, '[P2] ZARA-029 — Optimize warm startup and remove avoidable work from the voice critical path', []).
-forgejo_issue(29, open, '[P2] ZARA-028 — Stream phrase-sized TTS into a persistent low-latency audio player', []).
-forgejo_issue(28, closed, '[P2] ZARA-027 — Stream LLM and agent output with cancellation-safe text events', []).
-forgejo_issue(27, closed, '[P2] ZARA-026 — Implement true barge-in and cancel stale LLM/TTS work on user speech', []).
-forgejo_issue(26, closed, '[P2] ZARA-025 — Play a pre-generated immediate acknowledgement without blocking the turn', []).
-forgejo_issue(25, closed, '[P2] ZARA-024 — Replace fixed audio chunks with streaming VAD, incremental STT, and fast endpointing', []).
-forgejo_issue(24, closed, '[P2] ZARA-023 — Introduce an actor-style real-time turn coordinator with bounded mailboxes', []).
-forgejo_issue(23, closed, '[P2] ZARA-022 — Instrument end-to-end voice latency and define enforceable budgets', []).
-forgejo_issue(22, closed, '[P1] ZARA-021 — Establish the full deterministic regression and CI script gate', []).
-forgejo_issue(21, closed, '[P1] ZARA-020 — Reconcile all branches and remove divergent duplicate runtime implementations', []).
-forgejo_issue(20, closed, '[P1] ZARA-019 — Make Nix/package entrypoints and dependency metadata reproducible', []).
-forgejo_issue(19, closed, '[P1] ZARA-018 — Separate immediate acknowledgement from verified command results', []).
-forgejo_issue(18, closed, '[P1] ZARA-017 — Repair todo update, recurrence, validation, and scheduling semantics', []).
-forgejo_issue(17, closed, '[P1] ZARA-016 — Correct LLM provider protocols, authentication headers, timeouts, and session reuse', []).
-forgejo_issue(16, closed, '[P1] ZARA-015 — Make PrologEngine initialization, queries, and lifecycle fail explicitly', []).
-forgejo_issue(15, closed, '[P1] ZARA-014 — Bound the wake audio pipeline and make active/conversation timeouts effective', []).
-forgejo_issue(14, closed, '[P0] ZARA-013 — Confine agent file tools to explicit roots and block traversal/symlink escapes', []).
-forgejo_issue(13, closed, '[P0] ZARA-012 — Remove shell interpolation from alerts, search, app launch, and dictation control', []).
-forgejo_issue(12, closed, '[P1] ZARA-011 — Fix dictation phrase corruption, output ordering, and cleanup', []).
-forgejo_issue(11, closed, '[P1] ZARA-010 — Make every configured TTS provider produce playable audio or fail cleanly', []).
-forgejo_issue(10, closed, '[P1] ZARA-009 — Make memory startup fail open and keep transient context out of persisted history', []).
-forgejo_issue(9, closed, '[P0] ZARA-008 — Preserve valid multi-tool histories across conversation turns', []).
-forgejo_issue(8, closed, '[P0] ZARA-007 — Eliminate ambiguous intent precedence and decode Python skill terms correctly', []).
-forgejo_issue(7, closed, '[P0] ZARA-006 — Repair timer parsing, execution, and completion notifications', []).
-forgejo_issue(6, closed, '[P0] ZARA-005 — Fix dictation lifecycle state, stale PID handling, and self-stop recovery', []).
-forgejo_issue(5, closed, '[P0] ZARA-004 — Make Prolog user configuration load into the correct modules and actually override defaults', []).
-forgejo_issue(4, closed, '[P0] ZARA-003 — Stop Prolog command execution from reporting false success', []).
-forgejo_issue(3, closed, '[P0] ZARA-002 — Fix invalid default TOML and prove configuration overrides load', []).
-forgejo_issue(2, closed, '[P0] ZARA-001 — Restore the canonical wake entrypoint and make it importable', []).
-forgejo_issue(1, open, '[ORDER] ZARA-000 — Repository repair and real-time voice roadmap', []).
+kiban_issue(418, open, 'prolog-rlm migration: move intent resolution onto prolog-rlm', [enhancement]).
+kiban_issue(417, open, 'prolog-rlm migration: bind skill execution to the ZARA-RUNTIME/1 sidecar', [enhancement]).
+kiban_issue(416, open, 'pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads)', [bug]).
+kiban_issue(415, open, 'bug: desktop Qt suite intermittently hangs (eventFilter/theme) and once segfaulted the pytest phase under the full battery', [bug]).
+kiban_issue(414, open, 'Install the coverage harness AGENTS.md promises (scripts/test-coverage.sh, coverage-baseline.json, pytest-cov)', [enhancement]).
+kiban_issue(403, open, 'P0 release gate — prove Zara daemon can replace the core ChatGPT Voice workflow safely', []).
+kiban_issue(402, open, '[P2] ZARA-030 — Add the full-duplex soak, interruption, and latency release gate', []).
+kiban_issue(401, open, '[P2] ZARA-029 — Optimize warm startup and remove avoidable work from the voice critical path', []).
+kiban_issue(400, open, '[P2] ZARA-028 — Stream phrase-sized TTS into a persistent low-latency audio player', []).
+kiban_issue(399, open, '[EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement', []).
+kiban_issue(397, open, 'project KB', []).
+kiban_issue(396, open, 'Zara Multi providor support', []).
+kiban_issue(393, closed, '[P1][Plugins] Implement plugin catalog, permissions, configuration, and health surface (desktop + Android)', []).
+kiban_issue(392, open, 'Fix nightly ci', [bug]).
+kiban_issue(391, open, 'Move Zara Android to new repo nsaspy/zara-droid', [enhancement]).
+kiban_issue(383, closed, 'ci: CI / test job red repo-wide (master + all PRs); needs runner log access and phase-5 sharding', []).
+kiban_issue(366, closed, '[data] LLM bench matrix run 2026-11-26: ling-3.0-tiny is the cheapest usable model', []).
+kiban_issue(364, open, 'No clear/delete-all-todos intent: \'clear all todos\' falls into list_todos', []).
+kiban_issue(363, closed, 'Intent resolver hijacks conversational turns into list_todos (desktop \'stuck on only outputing todo tasks\')', []).
+kiban_issue(360, open, 'EPIC — Unified native Copilot, voice-chat continuity, and visual CI', []).
+kiban_issue(359, open, 'P0 — collapse Quick/Full Chat into one adaptive Copilot and add screenshot CI', []).
+kiban_issue(358, open, 'P1 — make voice conversation mode create durable chats and auto-finalize title/summary', []).
+kiban_issue(357, closed, 'P1 — add true tray toggle and local `zara --toggle-desktop` control IPC', []).
+kiban_issue(356, closed, 'P0 — bounded edit-distance normalization for registered command targets (#122 deterministic slice)', []).
+kiban_issue(355, closed, 'P0 regression — production zara-server must expose opt-in authenticated CURVE/ZAP listener for Android #173', []).
+kiban_issue(354, closed, 'P0 — accept valid dash-prefixed Z85 CURVE keys in zara-server security CLI', []).
+kiban_issue(353, closed, 'Plugin API: let service plugins require canonical approval for dangerous tools', []).
+kiban_issue(352, open, 'Plugin API: propagate canonical cancellation to running service tools', []).
+kiban_issue(351, open, 'PluginRuntime: canonical capability lookup/invocation for plugin composition', []).
+kiban_issue(350, closed, 'ZARA/1 device actions: define bounded replay horizon for at-most-once semantics', []).
+kiban_issue(349, closed, 'P1 — make stock ZARA/1 Android interop gate deterministic and diagnosable', []).
+kiban_issue(348, closed, 'Dictation: route GGML whisper.cpp models to Vulkan without changing internal device compatibility', []).
+kiban_issue(347, open, '[EPIC] Offline-first standalone Android Zara: pure symbolics + optional on-device LLM', []).
+kiban_issue(346, open, '[WORKER] Core+Android — mobile usability, offline/runtime integration and hardening loop', []).
+kiban_issue(345, open, '[EPIC] Zara Cognitive Kernel — intent OS, frontier voice parity, and verifiable autonomy', []).
+kiban_issue(344, open, '[EPIC] Conversational transactions — provisional intent, correction, validation, and commit', []).
+kiban_issue(343, open, '[EPIC] Universal causal effect journal and cross-capability undo', []).
+kiban_issue(342, open, '[EPIC] Branchable reality — hypothetical world state with selective merge', []).
+kiban_issue(341, open, '[EPIC] Conversational policy programming — compile spoken rules to verified Prolog policy', []).
+kiban_issue(340, open, '[EPIC] Speculative intent branching — defer clarification with bounded hypothesis actors', []).
+kiban_issue(339, open, '[EPIC] Privacy-preserving ambient perception — ephemeral sensory input to symbolic world facts', []).
+kiban_issue(338, open, '[EPIC] Epistemic memory — evidence classes, provenance, contradictions, and truth maintenance', []).
+kiban_issue(337, open, '[EPIC] Action escrow — proof-gated autonomous side effects', []).
+kiban_issue(336, open, '[EPIC] Model-independent Zara identity and graceful intelligence degradation', []).
+kiban_issue(335, open, '[EPIC] Behavior debugger — causal explanations, conversational policy patches, and replay', []).
+kiban_issue(334, closed, '[EPIC] Cognitive actor society — specialized symbolic actors, arbitration, and measurable uncertainty', []).
+kiban_issue(333, closed, '[MACHINE-SPIRIT] EPIC — finite symbolic task executive, extraction-ready for Prolog-RLM', []).
+kiban_issue(332, open, '[MACHINE-SPIRIT 1/8] Extraction boundary + pinned Prolog-RLM runtime', []).
+kiban_issue(331, open, '[MACHINE-SPIRIT 2/8] Pure symbolic task state machine + finite step protocol', []).
+kiban_issue(330, open, '[MACHINE-SPIRIT 3/8] Validated planning/graph executive on rlm_plan + rlm_graph', []).
+kiban_issue(329, open, '[MACHINE-SPIRIT 4/8] Zara capability bridge — Prolog executes task effects through canonical tools', []).
+kiban_issue(328, open, '[MACHINE-SPIRIT 5/8] TaskRunner executor strategy + one-store persistence/resume', []).
+kiban_issue(327, open, '[MACHINE-SPIRIT 6/8] Symbolic context/evidence workspace — the bounded brain', []).
+kiban_issue(326, open, '[MACHINE-SPIRIT 7/8] Adversarial, property, and chaos acceptance harness', []).
+kiban_issue(325, open, '[MACHINE-SPIRIT 8/8] Finite v0 acceptance, benchmark, and extraction proof', []).
+kiban_issue(324, open, '[WORKER] Frontier Research — capability discovery, mobile/voice/model research loop', []).
+kiban_issue(323, open, '[WORKER] Cross-Repo Reviewer — exact-head code review, regression and architecture audit', []).
+kiban_issue(322, open, '[WORKER-FLEET] Zara v2 — staggered research/review/implementation roster and test gates', []).
+kiban_issue(321, open, '[EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes', []).
+kiban_issue(320, open, '[P0][Android UI] Build semantic design system, full-height drawer, and screenshot harness', []).
+kiban_issue(319, open, '[P0][Android Chat] Implement symbolic empty state, active conversation, and compact composer', []).
+kiban_issue(318, open, '[P0][Android Logic] Add first-class Logic browser and Prolog source/runtime inspection', []).
+kiban_issue(317, open, '[P1][Android Projects] Implement persistent project contexts and project-scoped chat', []).
+kiban_issue(316, open, '[P1][Android Scheduled] Implement scheduled-task list, inspection, and safe controls', []).
+kiban_issue(315, open, '[P1][Android Plugins] Implement plugin catalog, permissions, configuration, and health surface', []).
+kiban_issue(314, open, '[P1][Android Themes] Ship six semantic-token themes with preview selector and reduced glow', []).
+kiban_issue(313, open, '[P1][Android Runtime] Unify Voice, Remote, and Diagnostics around explicit local/offline/degraded state', []).
+kiban_issue(312, open, 'Plugin lifecycle needs an explicit unavailable/disabled startup state', []).
+kiban_issue(231, closed, 'P1 regression: route-backpressure test asserts invalid cross-route ordering', []).
+kiban_issue(230, closed, 'P1 regression — finish Prolog config recovery: Brave default and remove dead RLM knobs', []).
+kiban_issue(229, open, 'P2 — implement plugin download and installation from the zara-plugins registry', [enhancement]).
+kiban_issue(228, open, 'P2 — let the Zara flake consume and configure zara-plugins', [enhancement]).
+kiban_issue(227, closed, 'P1 — migrate the zara wake listener onto the daemon ZARA/1 voice client with principal-scoped memory', []).
+kiban_issue(226, closed, 'Allow disabling/replacing built-in todo intents and tools', []).
+kiban_issue(225, closed, 'P0 blocker — voice agent turn crashes the wake listener: LatencyTrace is not msgpack serializable in the LangGraph checkpoint', []).
+kiban_issue(224, closed, 'AMD GPU STT — --device rocm/amd/hip silently degrades to CPU and --device vulkan crashes under the default faster-whisper provider', []).
+kiban_issue(223, open, 'Security: guest/public principals and tool capability isolation for service-plugin turns', []).
+kiban_issue(222, closed, 'Emacs-grade hooks, advice and pluggable agent-loop / Prolog-runtime override system', []).
+kiban_issue(220, open, '[EPIC] Selectable post-STT transcript normalization backends, including local S1-mini', []).
+kiban_issue(219, closed, 'P1 — define provider-neutral transcript normalization contract and raw/normalized runtime semantics', []).
+kiban_issue(218, closed, 'P1 — implement local S1-mini transcript normalizer backend', []).
+kiban_issue(217, closed, 'P1 — add transcript-normalizer configuration, selection, status and diagnostics', []).
+kiban_issue(216, open, 'P1 — wire transcript normalization into voice, dictation and semantic routing before #122', []).
+kiban_issue(215, open, 'P1 release gate — prove transcript normalization preserves intent, privacy and voice latency', []).
+kiban_issue(209, closed, 'P0 blocker — implement canonical resumable runtime tool approval lifecycle', []).
+kiban_issue(206, open, 'P0 hardware release — real Samsung acceptance and exact downloadable Zara APK', []).
+kiban_issue(205, open, 'P0 gate — adversarial Android and Samsung lifecycle/security integration matrix', []).
+kiban_issue(204, open, 'P1 gate — prove Prolog-defined cross-component commands without APK rebuild', []).
+kiban_issue(203, open, 'P1 — harden Samsung assistant background voice, audio and reconnect lifecycle', []).
+kiban_issue(202, open, 'P1 — implement the server-side SmartThings OAuth, device and event provider', []).
+kiban_issue(201, open, 'P1 — add a fail-closed Termux named-action adapter and result lifecycle', []).
+kiban_issue(200, open, 'P1 — implement Android timer, alarm and dual-calendar capability adapters', []).
+kiban_issue(199, open, 'P1 — add typed Android app, browser, YouTube and ChatGPT adapters', []).
+kiban_issue(198, open, 'P1 — establish one hot-reloadable Prolog authority for Android semantics and providers', []).
+kiban_issue(197, open, 'P1 — build the modern Compose Zara application shell on shared runtime state', []).
+kiban_issue(196, closed, 'P1 — implement Android Assistant role and voice-interaction service surface', []).
+kiban_issue(195, closed, 'P0 research gate — Samsung assistant role and Android integration architecture', []).
+kiban_issue(194, open, 'EPIC — Samsung Galaxy system-assistant, native application integrations, and SmartThings', []).
+kiban_issue(191, closed, 'P0 blocker — carry tool lifecycle and explicit approvals through authenticated `ZARA/1`', []).
+kiban_issue(183, open, 'P1 release gate — prove container image secrets, listener policy, provenance, and capability placement', []).
+kiban_issue(182, open, 'P2 — define container model/cache/plugin policy and maintained Docker/Podman/Compose deployment examples', []).
+kiban_issue(181, open, 'P1 — add deterministic container lifecycle, readiness, persistence, restart, and upgrade integration gates', []).
+kiban_issue(180, open, 'P1 — harden container state/config/key volumes, non-root execution, and read-only-root policy', []).
+kiban_issue(179, open, 'P2 human release gate — prove Zara Android on a real device with embedded Prolog, live voice and typed actions', []).
+kiban_issue(178, open, 'P2 release gate — adversarial Android lifecycle, security, resource and cross-platform parity matrix', []).
+kiban_issue(177, open, 'P2 — prove programmable user commands have Linux/Android semantic parity and provider-specific execution', []).
+kiban_issue(176, open, 'P2 — define Android local/degraded Prolog behavior without duplicating the server assistant', []).
+kiban_issue(175, open, 'P2 — implement Android microphone/wake/manual activation, streamed playback and cross-process barge-in', []).
+kiban_issue(174, closed, 'P2 — implement the closed Android device-capability registry and typed action adapters', []).
+kiban_issue(173, closed, 'P2 — implement authenticated Android `ZARA/1` client enrollment, reconnect and session continuity', []).
+kiban_issue(172, closed, 'P2 — extract and prove a portable shared Prolog semantic core on Linux and Android', []).
+kiban_issue(171, closed, 'P2 — add the in-repo Android project skeleton with reproducible Gradle/SDK/NDK CI', []).
+kiban_issue(170, closed, 'P2 — RAGE Android Prolog/ZeroMQ/NDK/WASM feasibility bakeoff and architecture decision', []).
+kiban_issue(169, open, 'P1 human release gate — create and exercise new Zara commands by real voice on live hardware', []).
+kiban_issue(168, open, 'P1 — check in the representative real speech corpus and run VAD/STT -> dialogue/capability regression tests', []).
+kiban_issue(167, open, 'P1 — build `zara-record-voice-fixtures` with guided realistic timing and audio quality validation', []).
+kiban_issue(166, open, 'P1 — define one declarative voice-fixture manifest for realistic command/dialogue recordings', []).
+kiban_issue(165, closed, 'P1 — support parameterized user commands, collisions, revocation and atomic hot reload', []).
+kiban_issue(164, closed, 'P1 — add voice/text command-authoring dialogue for create, inspect, edit, delete, dry-run and undo', []).
+kiban_issue(163, closed, 'P1 — compile user-authored command definitions into validated `IntentFrame`/capability plans', []).
+kiban_issue(162, closed, 'P1 — define versioned principal-scoped persistence for user-authored semantic commands', []).
+kiban_issue(161, open, 'P1 release gate — adversarially prove semantic dialogue/provider/device routing across reconnect and concurrency', []).
+kiban_issue(160, closed, 'P1 — make RuntimeHost own semantic command routing and remove duplicated LLM prompt authority', []).
+kiban_issue(159, closed, 'P1 — extend `ZARA/1` with bounded client capability advertisement and typed device action lifecycle', []).
+kiban_issue(158, closed, 'P1 — add server `api_service` providers and split semantic/server/device Prolog configuration', []).
+kiban_issue(157, closed, 'P1 — add capability/provider reasoning and typed `ExecutionPlan` without reviving draft architecture blindly', []).
+kiban_issue(156, closed, 'P1 — adapt Prolog resolution to `IntentFrame` and establish the canonical realistic command corpus', []).
+kiban_issue(155, closed, 'P1 — implement typed slots and principal/conversation-scoped clarification dialogue', []).
+kiban_issue(154, closed, 'P1 — RAGE research the post-client-split semantic intent architecture and freeze an `IntentFrame` contract', []).
+kiban_issue(153, open, '[EPIC] Reproducible self-hosted `zara-server` container distribution and GHCR release path', []).
+kiban_issue(152, open, '[EPIC] Native Android Zara client with embedded portable Prolog and typed device capabilities', []).
+kiban_issue(151, open, '[EPIC] Principal-scoped programmable voice commands and real speech regression corpus', []).
+kiban_issue(150, open, '[EPIC] Portable semantic intents, multi-turn slot dialogue, and capability/service routing', []).
+kiban_issue(149, open, 'P1 — publish Nix-built `zara-server` OCI image to GHCR', []).
+kiban_issue(139, closed, 'TASK: implement first-class Zara daemon via RAGE', []).
+kiban_issue(134, open, 'P0 release gate — prove Zara daemon can replace the core ChatGPT Voice workflow safely', []).
+kiban_issue(133, closed, 'P1 — migrate CLI and desktop surfaces onto the daemon client with reconnect and session continuity', []).
+kiban_issue(132, closed, 'P0 — stream live voice over `ZARA/1` with client-owned audio devices and cross-process barge-in', []).
+kiban_issue(131, closed, 'P0 — make conversations, context, and memory strictly principal-scoped for multi-user daemon operation', []).
+kiban_issue(130, closed, 'P0 — add CURVE/ZAP authentication, authorization, key lifecycle, and daemon abuse controls', []).
+kiban_issue(129, closed, 'P0 — implement `ZARA/1` ZeroMQ ROUTER/DEALER protocol and daemon client SDK', []).
+kiban_issue(128, closed, 'P0 — add long-lived `zara-server` lifecycle and principal-aware runtime supervisor', []).
+kiban_issue(127, open, '[EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement', []).
+kiban_issue(124, closed, 'P0 — replace the minimal Prolog LLM wrapper with a full embedded async-capable client', []).
+kiban_issue(123, closed, 'P1 — build an embedded Prolog RLM proof/repair harness for Zara routing', []).
+kiban_issue(122, open, 'P0 — harden the bounded utterance rewriter on the current Prolog-RLM direct-mode path', []).
+kiban_issue(101, closed, 'P1 bug — expose native desktop UI through Nix and canonical Zara launch paths', []).
+kiban_issue(95, open, 'P3 — package Zara Desktop and harden platform lifecycle behavior', []).
+kiban_issue(94, open, 'P2 — unify Zarathushtra Pets with the desktop event stream and tray', []).
+kiban_issue(93, open, 'P2 — add an advanced Prolog reasoning inspector', []).
+kiban_issue(92, open, 'P2 — add desktop settings and sanitized diagnostics', []).
+kiban_issue(91, open, 'P2 — add an extensible command palette and desktop capability registry', []).
+kiban_issue(90, open, 'P1 — integrate existing voice states and desktop notifications', []).
+kiban_issue(89, open, 'P1 — render structured tool execution and user approvals in chat', []).
+kiban_issue(88, open, 'P1 — add explicit desktop context attachments and permission UI', []).
+kiban_issue(87, open, 'P1 — add Linux global shortcut backends for Wayland and X11', []).
+kiban_issue(86, closed, 'P1 — build the Quick Copilot summon window and full-chat handoff', []).
+kiban_issue(85, closed, 'P0 — add shared conversation models and full chat event rendering', []).
+kiban_issue(84, closed, 'P0 — build the PySide6 desktop shell and canonical system tray', []).
+kiban_issue(83, closed, 'P0 — add RuntimeHost and Qt-safe application command bridge', []).
+kiban_issue(82, closed, 'P0 — promote a desktop-neutral runtime event contract', []).
+kiban_issue(56, open, 'Add Local Recall visual-context intent and client adapter', []).
+kiban_issue(51, open, '[P1] ZARA-031 — Build extensible context management and Python/Prolog skill files', []).
+kiban_issue(31, open, '[P2] ZARA-030 — Add the full-duplex soak, interruption, and latency release gate', []).
+kiban_issue(30, open, '[P2] ZARA-029 — Optimize warm startup and remove avoidable work from the voice critical path', []).
+kiban_issue(29, open, '[P2] ZARA-028 — Stream phrase-sized TTS into a persistent low-latency audio player', []).
+kiban_issue(28, closed, '[P2] ZARA-027 — Stream LLM and agent output with cancellation-safe text events', []).
+kiban_issue(27, closed, '[P2] ZARA-026 — Implement true barge-in and cancel stale LLM/TTS work on user speech', []).
+kiban_issue(26, closed, '[P2] ZARA-025 — Play a pre-generated immediate acknowledgement without blocking the turn', []).
+kiban_issue(25, closed, '[P2] ZARA-024 — Replace fixed audio chunks with streaming VAD, incremental STT, and fast endpointing', []).
+kiban_issue(24, closed, '[P2] ZARA-023 — Introduce an actor-style real-time turn coordinator with bounded mailboxes', []).
+kiban_issue(23, closed, '[P2] ZARA-022 — Instrument end-to-end voice latency and define enforceable budgets', []).
+kiban_issue(22, closed, '[P1] ZARA-021 — Establish the full deterministic regression and CI script gate', []).
+kiban_issue(21, closed, '[P1] ZARA-020 — Reconcile all branches and remove divergent duplicate runtime implementations', []).
+kiban_issue(20, closed, '[P1] ZARA-019 — Make Nix/package entrypoints and dependency metadata reproducible', []).
+kiban_issue(19, closed, '[P1] ZARA-018 — Separate immediate acknowledgement from verified command results', []).
+kiban_issue(18, closed, '[P1] ZARA-017 — Repair todo update, recurrence, validation, and scheduling semantics', []).
+kiban_issue(17, closed, '[P1] ZARA-016 — Correct LLM provider protocols, authentication headers, timeouts, and session reuse', []).
+kiban_issue(16, closed, '[P1] ZARA-015 — Make PrologEngine initialization, queries, and lifecycle fail explicitly', []).
+kiban_issue(15, closed, '[P1] ZARA-014 — Bound the wake audio pipeline and make active/conversation timeouts effective', []).
+kiban_issue(14, closed, '[P0] ZARA-013 — Confine agent file tools to explicit roots and block traversal/symlink escapes', []).
+kiban_issue(13, closed, '[P0] ZARA-012 — Remove shell interpolation from alerts, search, app launch, and dictation control', []).
+kiban_issue(12, closed, '[P1] ZARA-011 — Fix dictation phrase corruption, output ordering, and cleanup', []).
+kiban_issue(11, closed, '[P1] ZARA-010 — Make every configured TTS provider produce playable audio or fail cleanly', []).
+kiban_issue(10, closed, '[P1] ZARA-009 — Make memory startup fail open and keep transient context out of persisted history', []).
+kiban_issue(9, closed, '[P0] ZARA-008 — Preserve valid multi-tool histories across conversation turns', []).
+kiban_issue(8, closed, '[P0] ZARA-007 — Eliminate ambiguous intent precedence and decode Python skill terms correctly', []).
+kiban_issue(7, closed, '[P0] ZARA-006 — Repair timer parsing, execution, and completion notifications', []).
+kiban_issue(6, closed, '[P0] ZARA-005 — Fix dictation lifecycle state, stale PID handling, and self-stop recovery', []).
+kiban_issue(5, closed, '[P0] ZARA-004 — Make Prolog user configuration load into the correct modules and actually override defaults', []).
+kiban_issue(4, closed, '[P0] ZARA-003 — Stop Prolog command execution from reporting false success', []).
+kiban_issue(3, closed, '[P0] ZARA-002 — Fix invalid default TOML and prove configuration overrides load', []).
+kiban_issue(2, closed, '[P0] ZARA-001 — Restore the canonical wake entrypoint and make it importable', []).
+kiban_issue(1, open, '[ORDER] ZARA-000 — Repository repair and real-time voice roadmap', []).
