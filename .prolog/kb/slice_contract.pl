@@ -782,3 +782,29 @@ task(review_contract_done_tightening, 1,
 task(review_registry_fail_closed, 1,
     'OSError on skill-root resolve counts as inside-repo and drops the root (review 21716 finding 7)',
     'nix develop -c python -m pytest -q t/test_skill_wiring.py').
+
+% 2026-12-08: review_fix_round_2026_12 delivered. Gates are focused test
+% commands run green at each delivery commit and re-observed green
+% post-merge at 1300410a through prolog-verify observe (109 passed across
+% ci portability + ledger + facade + config + wiring). The full battery at
+% 1300410a was 1 failed / 4155 passed with the single failure being this
+% contract's own open-milestone gate; attempt 1 SIGSEGV'd in the Qt
+% copilot eventFilter under load-11 battery contention from other lanes,
+% the rerun completed the suite.
+done(fastgates_stale_log_reset, '535e5c2f',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 (10 passed at 535e5c2f; 109 passed post-merge at 1300410a via prolog-verify observe); red proof: no artifact-dir reset in the exact-source step').
+done(review_stale_log_reset, '535e5c2f',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 (10 passed; red proof: no rm -rf of $ARTIFACT_DIR before the Install Nix tee)').
+done(review_legacy_claim_migration, '5e7e46b1',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py exited 0 (19 passed; red proof: a master-era ledger degraded the whole file to error and the facade lost the claimed task)').
+done(review_kb_load_warnings, '5e7e46b1',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py exited 0 (11 passed; red proof: no warning logged for a file that degraded to error)').
+done(review_changelog_entries, '807f5ee0',
+    'nix develop -c bash scripts/test-all.sh at 1300410a: 1 failed / 4155 passed with the single failure being this contract own open-milestone gate (attempt 1 SIGSEGV in copilot eventFilter under load-11 battery contention from other lanes; rerun completed all phases)').
+done(review_trust_gate_doc_reword, '8fcf03fa',
+    'nix develop -c python -m pytest -q t/test_config.py t/test_skill_wiring.py exited 0 (73 passed at 8fcf03fa; re-observed green post-merge at 1300410a)').
+done(review_contract_done_tightening, '8fcf03fa',
+    'nix develop -c python -m pytest -q t/test_prolog_todo_contract.py exited 0 (4 passed at 8fcf03fa before this milestone was declared; mutation proof: old substring check waved through a closed milestone with undeclivered work, the tightened ^done( check rejects it); re-observed green after milestone closure at the merge tip').
+done(review_registry_fail_closed, '8fcf03fa',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py exited 0 (12 passed; red proof: an unresolvable root was kept as trusted before the polarity flip)').
+milestone_done(review_fix_round_2026_12).
