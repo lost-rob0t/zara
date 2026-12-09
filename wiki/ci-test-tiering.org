@@ -20,19 +20,31 @@ the release gate stays the final barrier.
 
 ** Tier 1 — push (ci.yml, every push and PR)
 
-Target: a green/red verdict in ~30 minutes cold.
+Target: a green/red verdict in minutes, scaled to the change.
 
-- =fast-gates= job: phases 1–6, 9, 12 of the battery (compile/import,
-  fixtures, Prolog load, resolver corpus, capability plans,
-  api_service, S1-mini, latency budgets) via a new
-  =scripts/test-fast.sh= that sources the shared phase library.
-- =pytest= matrix job: the suite *once*, sharded six ways with
-  =scripts/pytest-shard.py= (deterministic round-robin over sorted
-  test files; shards exactly partition the suite — no skips, no
-  double-runs). Six shards × ~20 minutes cold fits comfortably in the
-  ~3h per-job wall with room for stragglers.
-- =integration-scripts= job: the phase-11 security script battery
-  (config, process safety, file tools, daemon lifecycles).
+- =plan= job: the Prolog CI planner (=kb/ci_policy.pl= facts +
+  =modules/ci_planner.pl= logic) reads the changed paths and selects
+  only the gates the change can actually break. It fails closed: an
+  unknown surface or an unanswerable plan means every gate runs.
+  Tiering is a workflow concern — the planner always answers for a
+  merge; ci.yml decides what a PR may run.
+- =fast-gates= job (planned): phases 1–6, 9, 12 of the battery
+  (compile/import, fixtures, Prolog load, resolver corpus, capability
+  plans, api_service, S1-mini, latency budgets) via
+  =scripts/test-fast.sh=.
+- =prolog-gates= job (planned): the KB/.zara/.prolog net — prolog
+  module load, resolver corpus, and the planner + prolog contract
+  pytest files (=scripts/test-prolog-gates.sh=). This is what a
+  KB-only change runs instead of the sharded suite (run 497, PR 419
+  head db4b3a39: +10 KB lines used to re-run everything).
+- =pytest= matrix job: the suite once, sharded six ways — *merge-only*.
+  Runs when a merge lands on master and the planner selected it.
+  Agents already run the full battery pre-push via the hook, so a PR
+  re-running all six shards per iteration was queue waste, not rigor.
+- =integration-scripts= job: the phase-11 security battery —
+  *merge-only*, planner-selected like the shards.
+- whitespace and checkout verification always run in the =plan= job,
+  even for docs-only changes that select no gate at all.
 
 ** Tier 2 — nightly (nightly.yml, cron + manual dispatch)
 
@@ -103,7 +115,8 @@ push gate is green on CI, the hook's default command switches to
 full suite on every push anyway. This is a user-visible workflow
 change — confirm before flipping it.
 
-* Invariants (pinned by t/test_ci_tiering_contract.py)
+* Invariants (pinned by t/test_ci_tiering_contract.py and
+  t/test_ci_planner_contract.py)
 
 - shards exactly partition the suite; deterministic; validated args
 - ci.yml carries *no* heavy-gate markers (hash seeds, flake check,
@@ -113,6 +126,13 @@ change — confirm before flipping it.
 - =scripts/test-fast.sh= is a strict subset of =test-all.sh= by phase;
   =test-all.sh= stays the untouched single full command (ZARA-021)
 - every job in every workflow stays under the runner wall
+- the planner is total and fail-closed: every change set yields all
+  four gate flags; unknown surfaces and empty diffs select everything;
+  the plan job falls closed to the full battery when swipl fails
+- KB/.zara/.prolog surfaces select =prolog_gates= and never the python
+  suite; python surfaces select the full battery; docs select no gate
+- the pytest shards and the security battery carry merge-only
+  conditions; every test job runs inside =nix develop=
 
 * Rollout
 

@@ -89,6 +89,10 @@ def _domain(path: str) -> str:
     return result.stdout.strip()
 
 
+def _workflow_text() -> str:
+    return CI.read_text(encoding="utf-8")
+
+
 def _job(workflow: str, name: str) -> str:
     """The YAML text of one top-level job block."""
     marker = f"\n  {name}:\n"
@@ -248,8 +252,8 @@ def test_plan_job_carries_the_whitespace_gate() -> None:
     assert "git diff --check" not in fast
 
 
-def test_gate_jobs_are_planned_and_heavy_tier_is_merge_only() -> str:
-    workflow = CI.read_text(encoding="utf-8")
+def test_gate_jobs_are_planned_and_heavy_tier_is_merge_only() -> None:
+    workflow = _workflow_text()
     fast = _job(workflow, "fast-gates")
     prolog = _job(workflow, "prolog-gates")
     pytest_job = _job(workflow, "pytest")
@@ -268,11 +272,10 @@ def test_gate_jobs_are_planned_and_heavy_tier_is_merge_only() -> str:
     assert merge_only in pytest_job, "the pytest shards must run only at merge"
     assert merge_only in security, "the security battery must run only at merge"
     assert merge_only not in fast and merge_only not in prolog
-    return workflow
 
 
 def test_every_test_job_stays_on_nix() -> None:
-    workflow = test_gate_jobs_are_planned_and_heavy_tier_is_merge_only()
+    workflow = _workflow_text()
     for name in ("fast-gates", "prolog-gates", "pytest", "integration-scripts"):
         assert "install-nix-portable.sh" in _job(workflow, name), (
             f"{name} must run its tests inside nix develop"
