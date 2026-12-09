@@ -7,7 +7,7 @@ import time
 import pytest
 
 from zara.plugins import PluginState
-from zara.plugins.loader import load_plugin_module, load_plugins
+from zara.plugins.loader import iter_plugin_files, load_plugin_module, load_plugins
 from zara.runtime import bridge as runtime_bridge
 from zara.runtime import events
 from zara.runtime.backend import RuntimeBackend
@@ -365,3 +365,83 @@ def test_invalid_legacy_plugin_is_contained(tmp_path):
     )
 
     assert load_plugins(str(tmp_path)) == []
+
+
+# --- package-dir plugin entries ------------------------------------------------
+
+
+def _write_package_plugin(root, name):
+    package_dir = root / name
+    package_dir.mkdir()
+    (package_dir / "__init__.py").write_text(
+        "from langchain_core.tools import StructuredTool\n"
+        "\n"
+        "def echo(value: str) -> str:\n"
+        "    return value\n"
+        "\n"
+        "def register_tools(_prolog_engine):\n"
+        "    return [StructuredTool.from_function(\n"
+        "        echo,\n"
+        "        name='package_echo',\n"
+        "        description='Echo a value for package plugin tests.',\n"
+        "    )]\n"
+    )
+    return package_dir
+
+
+def test_iter_plugin_files_yields_package_directories(tmp_path):
+    package_dir = _write_package_plugin(tmp_path, "packaged")
+    (tmp_path / "solo.py").write_text("VALUE = 'solo'\n")
+    (tmp_path / "plain_dir").mkdir()
+
+    entries = list(iter_plugin_files((tmp_path,)))
+
+    assert entries == [package_dir.resolve(), (tmp_path / "solo.py").resolve()]
+
+
+def test_iter_plugin_files_skips_underscore_package_directories(tmp_path):
+    _write_package_plugin(tmp_path, "_private")
+    (tmp_path / "solo.py").write_text("VALUE = 'solo'\n")
+
+    assert list(iter_plugin_files((tmp_path,))) == [(tmp_path / "solo.py").resolve()]
+
+
+def test_iter_plugin_files_ignores_directory_without_init(tmp_path):
+    (tmp_path / "not_a_plugin").mkdir()
+    (tmp_path / "not_a_plugin" / "helper.py").write_text("VALUE = 'x'\n")
+
+    assert list(iter_plugin_files((tmp_path,))) == []
+
+
+def test_iter_plugin_files_order_is_deterministic_across_names(tmp_path):
+    for name in ("zeta_pack", "alpha_pack", "mid_pack"):
+        _write_package_plugin(tmp_path, name)
+    (tmp_path / "a_file.py").write_text("VALUE = 'a'\n")
+
+    first = list(iter_plugin_files((tmp_path,)))
+    second = list(iter_plugin_files((tmp_path,)))
+
+    assert [entry.name for entry in first] == [
+        "a_file.py",
+        "alpha_pack",
+        "mid_pack",
+        "zeta_pack",
+    ]
+    assert first == second
+
+
+def test_iter_plugin_files_dedupes_same_path_entries(tmp_path):
+    package_dir = _write_package_plugin(tmp_path, "packaged")
+    (tmp_path / "solo.py").write_text("VALUE = 'solo'\n")
+
+    entries = list(iter_plugin_files((tmp_path, str(tmp_path))))
+
+    assert entries.count(package_dir.resolve()) == 1
+
+
+def test_load_plugins_loads_package_dir_plugin(tmp_path):
+    _write_package_plugin(tmp_path, "packaged")
+
+    tools = load_plugins(str(tmp_path))
+
+    assert [tool.name for tool in tools] == ["package_echo"]

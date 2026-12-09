@@ -15,16 +15,26 @@ _MODULE_CACHE_LOCK = threading.RLock()
 
 
 def iter_plugin_files(paths: Iterable[Path | str]):
-    """Yield public Python plugin files in deterministic search-path order."""
+    """Yield public Python plugin entries in deterministic search-path order.
+
+    Entries are top-level ``*.py`` files and package directories (a
+    subdirectory containing ``__init__.py``); both skip ``_``-prefixed names
+    and dedupe resolved paths.
+    """
     seen = set()
     for raw_path in paths:
         plugin_path = Path(raw_path).expanduser()
         if not plugin_path.is_dir():
             continue
-        for file_path in sorted(plugin_path.glob("*.py")):
-            if file_path.name.startswith("_"):
+        for entry_path in sorted(plugin_path.glob("*")):
+            if entry_path.name.startswith("_"):
                 continue
-            resolved = file_path.resolve()
+            if entry_path.is_dir():
+                if not (entry_path / "__init__.py").is_file():
+                    continue
+            elif entry_path.suffix != ".py":
+                continue
+            resolved = entry_path.resolve()
             if resolved in seen:
                 continue
             seen.add(resolved)
@@ -68,7 +78,7 @@ def load_plugins(plugin_dir: str, prolog_engine=None) -> List[BaseTool]:
 
 
 def load_plugin_module(file_path: Path):
-    """Import one plugin file at most once in the current process."""
+    """Import one plugin file or package at most once in the current process."""
     resolved = file_path.expanduser().resolve()
     with _MODULE_CACHE_LOCK:
         cached = _MODULE_CACHE.get(resolved)
@@ -76,7 +86,14 @@ def load_plugin_module(file_path: Path):
             return cached
 
         module_name = resolved.stem
-        spec = importlib.util.spec_from_file_location(module_name, resolved)
+        spec_location = resolved
+        search_locations = None
+        if resolved.is_dir():
+            spec_location = resolved / "__init__.py"
+            search_locations = [str(resolved)]
+        spec = importlib.util.spec_from_file_location(
+            module_name, spec_location, submodule_search_locations=search_locations
+        )
         if spec is None or spec.loader is None:
             raise ImportError(f"Cannot load module from {resolved}")
 

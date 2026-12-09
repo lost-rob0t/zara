@@ -15,6 +15,7 @@
 :- ensure_loaded(prolog_rlm_sidecar).
 :- ensure_loaded(code_environment).
 :- ensure_loaded(plugin_catalog).
+:- ensure_loaded(kiban).
 :- ensure_loaded(slice_contract).
 :- ensure_loaded(expert_tools_surface).
 :- ensure_loaded(skill_system).
