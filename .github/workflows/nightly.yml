@@ -168,7 +168,7 @@ jobs:
         id: suite
         run: |
           set -o pipefail
-          nix develop -c python -m pytest -q -o faulthandler_timeout=15 t/ 2>&1 | tee "$ARTIFACT_DIR/deep-regression.log"
+          nix develop -c python -m pytest -q -o faulthandler_timeout=300 t/ 2>&1 | tee "$ARTIFACT_DIR/deep-regression.log"
 
       - name: Report failure summary
         if: failure()
