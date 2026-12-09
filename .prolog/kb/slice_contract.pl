@@ -361,6 +361,36 @@ done(registry_requires_approval_conversation_scoped, '3b24cbf8',
 
 milestone_done(android_docs_websearch_2026_11).
 
+% --- Lane: agent tool-domain scaffold (2026-12-08) -----------------------------
+% Operator direction: Zara's agent gains chat tools modeled on ChatGPT dots
+% (persistent named sub-agent chats with an ongoing responsibility, durable
+% threads, message-and-reply, activity view, on-screen chat) plus web and
+% search tool domains. This milestone scaffolds the tools/ domain layout and
+% the tool surfaces with injected hub/backend seams; the concrete chat hub is
+% the next milestone.
+milestone(agent_tools_scaffold_2026_12, [slice(1), slice(2), slice(3)]).
+
+slice(1, "Split builtin_tools.py into domain modules with builtin_tools as composition root").
+slice(2, "Dot-shaped chat tools plus web/search tool surfaces with injected seams").
+slice(3, "Registry wiring, wiki + changelog documentation").
+
+task(tools_domain_split, 1,
+    'core/memory/task/code_session tool builders live in domain modules; builtin_tools re-exports keep runtime/host.py, agent, and tests working',
+    'nix develop -c python -m pytest -q t/test_task_tools.py t/test_memory.py t/test_coding_skills.py t/test_todo_surface_toggle.py t/test_task_host_wiring.py').
+task(chat_web_search_surfaces, 2,
+    'chat_spawn/chat_send/chat_act/chat_read/chat_status/chat_list behind a ChatHub seam; web_fetch with SSRF guards and multi-URL batching; web_search behind a backend seam; all tested',
+    'nix develop -c python -m pytest -q t/test_chat_tools.py t/test_web_tools.py t/test_search_tools.py').
+task(scaffold_wiring_docs, 3,
+    '[web] config gate wired in registry; wiki/agent-chat-tools.org documents the dot model; CHANGELOG entry',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(tools_domain_split, 'caf73ca0', 'pytest t/test_task_tools.py t/test_memory.py t/test_coding_skills.py t/test_todo_surface_toggle.py t/test_task_host_wiring.py exited 0; 106 passed across the focused tool suites including chat/web/search at the same tree').
+done(chat_web_search_surfaces, 'caf73ca0', 'pytest t/test_chat_tools.py t/test_web_tools.py t/test_search_tools.py exited 0; 106 passed across the focused tool suites at that tree (chat surfaces, batched web_fetch with SSRF guards, search seam)').
+done(scaffold_wiring_docs, 'caf73ca0', 'nix develop -c bash scripts/test-all.sh exited 0 at the tree with the ledger closed (4051 passed including the contract gate; prolog-verify observe remains broken in the flake env per handoff — evidence is the exact command and exit code)').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(agent_tools_scaffold_2026_12).
+
 % ---- Milestone: Forgejo #400 / ZARA-028 phrase-sized streaming TTS (2026-12-08) ----
 % Provenance: rage/400-zara-028-phrase-tts.org iteration 1 (research/design/
 % adversarial review/decision gate) at RAGE start commit ad181fcb.
@@ -870,6 +900,42 @@ done(android_failure_ceilings, '697a7a5a',
 done(android_isolation_full_gate, '697a7a5a',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
+
+% --- Milestone: agent tool-domain review remediation (2026-12-08) -------------
+% PR #419 review (forgejo comment 21718): two MAJOR bypasses on the new
+% web_fetch guard surface — redirect-following defeated the SSRF guard, and
+% check-then-fetch DNS rebinding (TOCTOU) — plus four minors (stream response
+% leak, malformed [web] config crashing startup, unmarked batch truncation,
+% missing chat approval boundary) and the flagged missing coverage (redirects,
+% byte cap, timeout config passthrough, in-flight cancellation).
+milestone(agent_tools_review_fixes_2026_12, [slice(1), slice(2)]).
+
+slice(1, "Redirect refusal + validated-address pinning close both web_fetch guard bypasses").
+slice(2, "[web] config degrade, marked batch truncation, chat approval metadata, and the flagged coverage").
+
+task(web_fetch_redirect_guard, 1,
+    'web_fetch never follows redirects; a redirect is surfaced inline ([redirected to ...; blocked by SSRF guard]) and fetching the target is a new fully re-validated call',
+    'nix develop -c python -m pytest -q t/test_web_tools.py').
+task(web_fetch_address_pinning, 1,
+    'the fetch connects to the validated literal address (Host header on http; TLS SNI and certificate hostname on https) and performs no fetch-time DNS, closing the rebinding TOCTOU; injected fetcher seam takes (url, address)',
+    'nix develop -c python -m pytest -q t/test_web_tools.py').
+task(web_chat_minors_and_coverage, 2,
+    'malformed [web] config degrades to warning + no tools; batch truncation at MAX_TOTAL_CHARS carries an explicit marker; chat_spawn/chat_send/chat_act carry zara_requires_approval; redirect, byte-cap, timeout-passthrough, and in-flight-cancellation covered',
+    'nix develop -c python -m pytest -q t/test_chat_tools.py t/test_web_tools.py').
+task(review_fixes_full_gate, 2,
+    'full repository battery green at the remediation tip',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(web_fetch_redirect_guard, 'dfc2e8a3',
+    'red first at the pre-fix tree: a public URL answering 302 was followed to http://127.0.0.1:8080/admin and its body returned; after dfc2e8a3 pytest t/test_web_tools.py green with test_web_fetch_refuses_redirect_to_private_target (real local 302 redirector, private target asserted never fetched) and test_web_fetch_surfaces_redirect_target_inline').
+done(web_fetch_address_pinning, '0dff17b4',
+    'red first at dfc2e8a3: guard and fetch performed two DNS resolutions of the host and the tool returned ATTACKER-CONTENT-SERVED from a private rebinding server; after 0dff17b4 the rebinding end-to-end test asserts one resolution, attacker content absent, victim content served through the pinned literal address, plus pin-destination, Host-header, TLS-identity, and 2 MB byte-cap unit tests green').
+done(web_chat_minors_and_coverage, '416234d2',
+    'red first per minor (float() crash on malformed config; negative timeout silently building tools; unmarked truncation; chat tools carrying no metadata), all green after 416234d2: t/test_web_tools.py 33 passed incl. config degrade, truncation marker, timeout passthrough, in-flight call cancellation; t/test_chat_tools.py 23 passed incl. zara_requires_approval on chat_spawn/chat_send/chat_act and interrupt-during-in-flight-send').
+done(review_fixes_full_gate, '73e19563',
+    'nix develop -c bash scripts/test-all.sh exited 0 at the remediation tip 73e19563 (ALL PHASES PASSED; log /tmp/opencode/test-all-run419.log; prolog-verify observe remains broken in the flake env per handoff — evidence is the exact command and exit code); focused battery 155 passed across t/test_web_tools.py t/test_chat_tools.py t/test_search_tools.py t/test_task_tools.py t/test_memory.py t/test_coding_skills.py t/test_todo_surface_toggle.py t/test_task_host_wiring.py t/test_runtime_tool_approval.py t/test_zara1_tool_approvals.py; contract gate 4/4 on the union ledger').
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(agent_tools_review_fixes_2026_12).
 
 % ---- Milestone: review 21716 fix round (2026-12-08 evening) ----
 % Provenance: bot-review verdict FIX on Forgejo PR #411

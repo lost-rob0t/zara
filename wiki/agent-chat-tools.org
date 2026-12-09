@@ -1,0 +1,100 @@
+#+title: Agent Chat Tools (dots model)
+
+Zara's chat system mirrors ChatGPT dots (OpenAI's always-on agents, launched
+Sept 2026): the operator talks to Zara in one long-lived parent thread, and
+Zara can spawn *many* concurrent subagent chats from it — not a single dot.
+Each spawned chat is a persistent named thread with an ongoing
+responsibility, replies when messaged, keeps its transcript between turns,
+and exposes an activity view. Subagent chats render as normal chats in the
+operator's UIs.
+
+The tool surface lives in =zara/agent/tools/chat_tools.py= and drives a
+duck-typed hub seam; the web and search domains live in =web_tools.py= and
+=search_tools.py=. Builtin tool assembly stays in =builtin_tools.py= as the
+composition root over the domain modules.
+
+* Tools
+
+| Tool | Purpose |
+|------+---------|
+| =chat_spawn= | Create a subagent chat: a name plus an ongoing responsibility (not a one-off task). |
+| =chat_send= | Message a chat; the subagent replies back in the same durable thread. |
+| =chat_act= | Activity-view actions: =steer= (change direction), =context= (inject material), =interrupt= (cancel the in-flight turn), =pause=, =resume=, =stop=. |
+| =chat_read= | Read a bounded slice of a chat's transcript. |
+| =chat_status= | Inspect one chat's state, responsibility, and progress. |
+| =chat_list= | List every spawned chat: the cross-chat activity view. |
+
+Bounded limits: names 80 chars, responsibilities 4000 chars, messages 20000
+chars. Hub failures come back as readable tool results, never crashes.
+
+* Hub contract
+
+The tools drive a hub object exposing =spawn=, =send=, =act=, =read=,
+=status=, and =list_chats= (all async). Hub implementations own the durable
+threads and must make subagent chats *visible*:
+
+- chat ids are openable as normal conversations over the ZARA/1 protocol
+  (=conversation.open=) so the desktop and Android chat surfaces render them
+  like any other conversation;
+- turns are published on the daemon publish/subscribe channel so replies
+  stream into the UI;
+- the parent thread renders a compact sub-chat thread view from
+  hub-published chat metadata (id, name, responsibility, status, turns);
+- spawned chats share Zara's existing tool-approval policy — no second
+  approval channel. The boundary decision is made up front: the
+  state-changing tools (=chat_spawn=, =chat_send=, =chat_act=) carry
+  =zara_requires_approval= metadata now, before hub wiring lands, so the
+  existing ToolRegistry approval machinery already governs them; the
+  read-only views (=chat_read=, =chat_status=, =chat_list=) stay unguarded.
+
+* Web and search domains
+
+=web_fetch= ships behind =[web] enabled = true= in config.toml: one http(s)
+URL *or a batch of URLs* per call (up to 8, deduped, failures stay inline so
+one bad URL never fails the batch — batch known URLs together to save tool
+round trips), bounded plain text output, and fail-closed SSRF guards
+(http/https only, no embedded credentials, every resolved host address must
+be public).
+
+The guard surface, in detail:
+
+- *Redirects are never followed.* A redirect is a hop the guard has not
+  validated, so =web_fetch= reports it inline
+  (=redirected to <target>; blocked by SSRF guard=) and fetching the target
+  is an explicit new =web_fetch= call that goes through the full guard
+  again. A public URL that 302s to =http://127.0.0.1:<port>= or a
+  link-local metadata address is refused, not fetched.
+- *The fetch is pinned to the validated address.* The guard resolves the
+  host once; the default fetcher connects to that literal address —
+  hostname in the Host header, TLS SNI and certificate verification stay on
+  the hostname for https — and performs no DNS resolution of its own, so a
+  short-TTL rebinding record that passes the public-IP check cannot swap
+  the target at connect time (the check-then-fetch TOCTOU is closed, not
+  accepted as residual risk). Proxies are not honored: the connection is
+  direct to the validated address.
+- *Bounded output*: per-URL =max_chars= (200–20000) and a 2 MB response
+  byte cap; a batch whose combined text exceeds 20000 characters is cut
+  with an explicit truncation marker instead of silently dropping trailing
+  URL blocks.
+- *Config is fail-safe*: a malformed =[web]= section (bad
+  =timeout_seconds= type, non-positive timeout) logs a warning and
+  registers no web tools instead of crashing agent startup.
+
+=web_search= is scaffolded behind a backend seam
+(=async search(query, k) -> list of {title, url, snippet}=); production
+backend wiring follows with the chat hub.
+
+* Planned work — marked, not started
+
+The concrete hub and UI integration are planned milestones recorded in
+=.prolog/kb/agent_chats.pl=. When a planned milestone starts, promote it into
+=.prolog/kb/slice_contract.pl= so CI enforces completion:
+
+1. *Subagent chat hub*: durable threads over daemon conversation state, chat
+   ids openable as normal conversations, tools wired end-to-end with the
+   full action vocabulary, and a spawn limit for many concurrent chats.
+2. *Sub-chat UI*: subagent chats render as normal chats, and the parent
+   thread gains the compact sub-chat thread view.
+3. *Primary persistent chat*: Zara gets one persistent always-on chat of its
+   own (the one-primary-dot model) that carries context across sessions and
+   can work between conversations.

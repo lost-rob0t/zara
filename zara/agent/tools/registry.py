@@ -395,6 +395,7 @@ class ToolRegistry:
             expert_config=expert_config,
             code_session_manager=code_session_manager,
             skill_registry=skill_registry,
+            web_config=self.config.get_section("web") if self.config else None,
         )
         if file_skill_names is not None:
             all_tools = [

@@ -20,6 +20,9 @@
 :- ensure_loaded(expert_tools_surface).
 :- ensure_loaded(skill_system).
 :- ensure_loaded(coding_agents).
+:- ensure_loaded(agent_chats).
+:- ensure_loaded(agent_tool_domains).
+:- ensure_loaded(local_gates).
 :- ensure_loaded(ci_forgejo_gate).
 :- ensure_loaded(forgejo_ci_platform).
 :- ensure_loaded(pytest_isolation).
