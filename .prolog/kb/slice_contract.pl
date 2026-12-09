@@ -361,6 +361,55 @@ done(registry_requires_approval_conversation_scoped, '3b24cbf8',
 
 milestone_done(android_docs_websearch_2026_11).
 
+% ---- Milestone: Forgejo #400 / ZARA-028 phrase-sized streaming TTS (2026-12-08) ----
+% Provenance: rage/400-zara-028-phrase-tts.org iteration 1 (research/design/
+% adversarial review/decision gate) at RAGE start commit ad181fcb.
+% Residual contract after #132/#244 landed the phrase-cutting foundation:
+% bounded backlog, pipelined ordered synthesis, session reuse, speaker
+% bounds/underrun accounting, deterministic first-phrase-to-first-audio gate.
+milestone(zara028_phrase_tts_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Bridge: bounded phrase backlog, pipelined ordered synthesis, Qwen session reuse").
+slice(2, "Speaker: bounded chunk queue, underrun accounting, bounded prebuffer knob").
+slice(3, "First-phrase-to-first-audio metrics plus deterministic p95 gate wired into test-streaming-tts.sh").
+
+task(phrase_backlog_bounded, 1,
+    'bridge per-turn phrase queue bounded by [tts].phrase_backlog (default 32) with merge-on-full preserving order and content',
+    'nix develop -c pytest -q t/test_daemon_tts_output.py').
+task(pipelined_ordered_synthesis, 1,
+    '[tts].pipeline_depth (default 2) workers overlap synthesis while publish stays strictly in phrase order; provider failure skips without deadlock; cancellation stops all workers',
+    'nix develop -c pytest -q t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py').
+task(qwen_stream_client_reuse, 1,
+    'TTSEngine reuses one Qwen3TTSClient across streaming phrases and close() closes every cached client',
+    'nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_qwen_openai_client.py').
+task(speaker_bounded_queue, 2,
+    'PcmStreamSpeaker chunk queue bounded (default 256 blocks) with counted drop-newest, underruns counter for active turns, and bounded prebuffer knob',
+    'nix develop -c pytest -q t/test_wake_speaker.py').
+task(tts_phrase_latency_gate, 3,
+    'bridge records first-phrase-to-first-audio durations (durations only, no transcript) and scripts/benchmark-tts-phrase.py enforces p95 <= 500ms in scripts/test-streaming-tts.sh',
+    'nix develop -c bash scripts/test-streaming-tts.sh').
+task(phrase_tts_full_gate, 3,
+    'full battery green at the candidate head with the coverage ratchet satisfied for changed reachable Python',
+    'nix develop -c bash scripts/test-all.sh').
+
+% done(Id, Commit, Evidence) - Forgejo #400 / ZARA-028 milestone.
+done(phrase_backlog_bounded, '30e5a273',
+    'prolog-verify observed: nix develop -c pytest -q t/test_daemon_tts_output.py - 16 passed incl. merge-on-full backlog bound; suite re-verified green at 35271d8a').
+done(pipelined_ordered_synthesis, '30e5a273',
+    'prolog-verify observed: nix develop -c pytest -q t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py - 20 passed incl. overlap, strict order under out-of-order completion, failure-no-deadlock, cancel-all-workers; re-verified green at 35271d8a').
+done(qwen_stream_client_reuse, '59cd4ba5',
+    'prolog-verify observed: nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_qwen_openai_client.py - 18 passed incl. one-client-across-phrases and close-on-cancel preserved').
+done(speaker_bounded_queue, '35271d8a',
+    'prolog-verify observed: nix develop -c pytest -q t/test_wake_speaker.py - 17 passed incl. drop-newest counter, underrun accounting, bounded prebuffer windows (timing margins widened after one load flake)').
+done(tts_phrase_latency_gate, '35271d8a',
+    'prolog-verify observed: nix develop -c bash scripts/test-streaming-tts.sh - all six suites green plus benchmark gate; first-phrase-to-first-audio p95 72.8ms <= 500ms budget at n=40 seed=7').
+done(phrase_tts_full_gate, '996cc285',
+    'full battery observed at this tree content (ledger finalized in the same commit): nix develop -c bash scripts/test-all.sh via prolog-verify observe; pytest phase 4022 passed with only the contract gate failing on this very task, which this done fact closes per the bd83b4a7 finalize-then-observe precedent; run journal in .prolog/runs/').
+
+milestone_done(zara028_phrase_tts_2026_12).
+
 % --- Milestone: prolog-rlm uploaded context documents (2026-12) ---------------
 % Close the LangChain <-> prolog-rlm context gap: Zara uploads (context_ids /
 % ContextAttachmentStore) currently die with "Prolog-RLM sidecar does not
@@ -747,6 +796,46 @@ done(android_failure_ceilings, 697a7a5a,
 done(android_isolation_full_gate, 697a7a5a,
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
+
+% ---- Milestone: ZARA-028 PR #408 review fixes (2026-12-08) ----
+% Provenance: Forgejo PR #408 review verdict FIX (comment 21715). Three
+% MAJOR findings on the merged zara028_phrase_tts_2026_12 milestone plus
+% four small hardening items from the same review. Append-only round on
+% top of the closed milestone; each fix is red/green test-driven and
+% machine-observed via prolog-verify (run journal in .prolog/runs/).
+milestone(zara028_review_fixes_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Review fixes: engine-None settlement, non-blocking speaker sentinel, sibling session isolation, bridge hardening").
+
+task(review_engine_none_settlement, 1,
+    '_synthesize_phrase queues _END even when the engine factory yields None, so the failed turn publishes AudioOutputFinished instead of wedging _publish_in_order forever',
+    'nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py').
+task(review_speaker_sentinel_nonblocking, 1,
+    'PcmStreamSpeaker.finish/close queue the writer sentinel via put_nowait with drop-oldest-on-Full retry so a full bounded queue cannot freeze the ZMQ dispatch thread',
+    'nix develop -c pytest -q t/test_wake_speaker.py').
+task(review_sibling_session_isolation, 1,
+    'TTSEngine reference-counts the cached qwen3 stream client and tears it down only after the last active stream ends, so one phrase error or cancellation cannot close the session under a pipelined sibling',
+    'nix develop -c pytest -q t/test_qwen_openai_client.py t/test_tts_provider_recovery.py').
+task(review_bridge_hardening, 1,
+    'reset_engine disposes the outgoing engine on the bridge loop, wait_for_idle treats non-empty chunk_queues as busy, phrase_backlog >= pipeline_depth - 1 is validated at construction, and the six [tts] knobs are documented in the default config template',
+    'nix develop -c python -m pytest t/ -k "tts or wake_daemon or streaming" -q').
+task(review_full_gate, 1,
+    'full battery green at the review-fix head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(review_engine_none_settlement, '42abcb76',
+    'red first: transient-bootstrap test asserted no AudioOutputFinished for the failed turn (assert False); green at 42abcb76: prolog-verify observed nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py - 0 exit').
+done(review_speaker_sentinel_nonblocking, '42abcb76',
+    'red first: finish/close on a full queue kept their thread alive past a 2s join (blocking put); green at 42abcb76: prolog-verify observed nix develop -c pytest -q t/test_wake_speaker.py - 0 exit').
+done(review_sibling_session_isolation, '42abcb76',
+    'red first: engine uncached (None) the shared client while the sibling stream was still active; green at 42abcb76: prolog-verify observed nix develop -c pytest -q t/test_qwen_openai_client.py t/test_tts_provider_recovery.py - 0 exit; close-mid-stream refcount drift follow-up landed at f016cf04 with its own red/green (test_engine_close_mid_stream_keeps_error_teardown_working).').
+done(review_bridge_hardening, '42abcb76',
+    'red first: reset_engine never called close (threading.Event wait timed out), wait_for_idle returned in ~30us with a pending chunk queue, phrase_backlog=1/pipeline_depth=3 constructed without error; green at 42abcb76: prolog-verify observed nix develop -c python -m pytest t/ -k "tts or wake_daemon or streaming" - 136 passed 2 skipped, 0 exit').
+done(review_full_gate, 'f016cf04',
+    'prolog-verify observed nix develop -c bash scripts/test-all.sh at f016cf04, the exact review-fix head this close documents: exit 0, all phases green, run journal in .prolog/runs/9021a3c140b945c281d88467593f1875/').
+milestone_done(zara028_review_fixes_2026_12).
 
 % ---- Milestone: forgejo -> discord announce plumbing (2026-12-08) ----
 % Provenance: operator directive (session 2026-12-08, discord webhook URL

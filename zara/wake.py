@@ -95,6 +95,15 @@ def load_tts_config():
     }
 
 
+def build_pcm_speaker(tts_cfg: dict) -> PcmStreamSpeaker:
+    """Build the client playback speaker from the [tts] config section."""
+    return PcmStreamSpeaker(
+        chunk_queue_blocks=int(tts_cfg.get("speaker_queue_blocks", 256)),
+        prebuffer_blocks=int(tts_cfg.get("speaker_prebuffer_blocks", 1)),
+        prebuffer_timeout=float(tts_cfg.get("speaker_prebuffer_timeout", 0.25)),
+    )
+
+
 class WakeWordListener:
     def __init__(self, model="base.en", device="cpu", prolog_main_path=None, enable_tts=True):
         self.state = "PASSIVE"
@@ -207,7 +216,7 @@ class WakeWordListener:
         self._turn_finished = threading.Event()
         self._active_daemon_turn_id: Optional[str] = None
         self._active_stream_id: Optional[str] = None
-        self.speaker = PcmStreamSpeaker()
+        self.speaker = build_pcm_speaker(self.config.get_section("tts") or {})
         self.daemon = WakeDaemonClient(
             endpoint=endpoint,
             curve_client=curve_client,
