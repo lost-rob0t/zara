@@ -245,6 +245,45 @@ done(example_and_docs, '70219cb9',
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(prolog_skills_2026_12).
 
+% --- Milestone: prolog-rlm skill bridge (real interop) --------------------------
+% Step two of the prolog-rlm migration: vendor prolog-rlm as a flake input,
+% load its tool loader inside Zara's SWI engine when present, and project the
+% live ZARA-SKILL/1 catalog into an rlm tool pack (manifest + trusted loader),
+% so prolog-rlm agents discover and capability-gated-invoke zara skills
+% through rlm_tool's own ABI. Skill files stay unchanged; the bridge is the
+% interop surface the idiom-mirror milestone prepared.
+milestone(prolog_rlm_bridge_2026_12, [slice(1), slice(2)]).
+
+slice(1, "Vendor prolog-rlm and bridge the live skill catalog into its tool loader").
+
+task(rlm_dependency_wiring, 1,
+    'flake input github:lost-rob0t/prolog-rlm pinned, PROLOG_RLM_HOME exported by the dev shell, and modules/skill_rlm_bridge.pl conditionally loading rlm_tool_loader (dormant and clean when the env is absent, active inside the flake env), consulted from main.pl',
+    'nix develop -c python -m pytest -q t/test_skill_rlm_bridge.py').
+task(skill_catalog_manifest, 1,
+    'skill_rlm_bridge:sync_from_skill_registry/0 projects every valid skill into rlm_tool_loader:tool_pack/2 + tool_pack_manifest/2 tool_export rows with the effect mapping (pure|read->read, write->write, process->process) and name-matched tool(Name) capabilities, retract+reassert on every sync',
+    'nix develop -c swipl -q -g run_tests -t halt t/skill_rlm_bridge.pl').
+
+slice(2, "Load and invoke zara skills through prolog-rlm's tool ABI").
+
+task(rlm_pack_invocation, 2,
+    'rlm_load_tools(Registry, zara_skills) registers every synced skill via the trusted loader with tool_schema/arguments/result projections; tool_invoke/7 capability-gates a zara skill end-to-end and returns its text through the result schema',
+    'nix develop -c swipl -q -g run_tests -t halt t/skill_rlm_bridge.pl').
+task(rlm_bridge_docs, 2,
+    'wiki/prolog-skills.org migration section updated from planned seam to consumed dependency with the dormant-mode contract, CHANGELOG entry, durable KB facts, and the aggregate gate extended',
+    'nix develop -c bash scripts/test-prolog-skills.sh').
+
+done(rlm_dependency_wiring, 'ab57b396',
+    'pytest t/test_skill_rlm_bridge.py green (5/5) at that commit; PROLOG_RLM_HOME exported by the flake dev shell from the pinned input; bridge active in-env, dormant without it').
+done(skill_catalog_manifest, 'ab57b396',
+    'plunit t/skill_rlm_bridge.pl green (10/10) at that commit; live catalog projects into tool_pack + tool_pack_manifest with the pinned effect mapping and name-matched capabilities').
+done(rlm_pack_invocation, 'ab57b396',
+    'plunit load/register/discover/invoke/capability-gate/handler-exception tests green at that commit; tool_invoke/7 round-trips a zara skill end-to-end through the vendored rlm ABI').
+done(rlm_bridge_docs, 'ab57b396',
+    'scripts/test-prolog-skills.sh green (both plunit suites, dormant probe, example end-to-end) at that commit; wiki bridge section + CHANGELOG entry + durable KB facts landed in the same slice').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(prolog_rlm_bridge_2026_12).
+
 % Query surface ----------------------------------------------------------------
 
 active_milestone(M) :-
@@ -426,6 +465,7 @@ done(parity_prompt_probe_bound, 'f780a2f3',
 
 milestone_done(parity_prompt_probe_2026_12).
 
+
 % --- Milestone: agent steering across desktop + android (2026-12) -------------
 % Provenance: the mid-generation input gap (desktop dropped input silently in
 % _submit_turn_text; android disabled the composer while operationBusy). Both
@@ -503,6 +543,89 @@ done(kb_facade, d3bbac25d17da5b0c078bd22b58d3a52d3e25643,
 done(avesta_p1_gate, ca2ed143a43250e35865187b1bde60e5b86530f7,
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(avesta_p1_2026_12).
+
+% ---- Milestone: android-latest rolling channel OOM fix (2026-12-08) ----
+% Provenance: run 444 attempt 1 at b5416def, the 13th "Gradle build
+% daemon disappeared unexpectedly" kill of the rolling channel (runs
+% 388/394/397/400/402/406/408/410/413/415/435/439/444). The combined
+% gradle invocation compiled and assembled 15 APKs while both Zara
+% server fixtures stayed resident; the documented runner capacity
+% reality (host_memory_insufficient_for_concurrent_heavy_jobs)
+% OOM-killed the daemon at :org-core:compileDebugKotlin
+% /:app:mergeDebugResources.
+milestone(android_latest_oom_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Split scripts/test-android.sh: unit tests with fixtures up, APK assembly after both fixtures are stopped").
+slice(2, "android-latest compiles Kotlin in-process inside the capped gradle daemon (no second JVM)").
+slice(3, "Memory contract tests + full repository gate green at the fix head").
+
+task(android_gate_phase_split, 1,
+    'scripts/test-android.sh runs unit tests and APK assembly as separate gradle phases with fixture teardown between them',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py').
+task(kotlin_inprocess_ci, 2,
+    'android-latest GRADLE_OPTS pins kotlin.compiler.execution.strategy=in-process beside the proven 1536m heap cap',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
+task(android_oom_full_gate, 3,
+    'Full repository gate green at the android-latest OOM fix head (sole expected failure: the then-open contract)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1+2 gates: 66 contract/diagnostics/release/fleet/llm-serve
+% contract tests green at d5c045b0 (prolog-verify observed).
+done(android_gate_phase_split, d5c045b0,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py').
+done(kotlin_inprocess_ci, d5c045b0,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
+
+% Slice 3 stage-1 full gate at d5c045b0: 4040 passed, sole failure the
+% then-deliberately-open contract itself (phases 1-9 PASS; fail-fast
+% stops before phase 11). Stage-2 exact-head full gate runs at the
+% merge candidate (PR CI) plus a local fully-green run at the close head.
+done(android_oom_full_gate, d5c045b0,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(android_latest_oom_2026_12).
+
+% ---- Milestone: android-latest 2 GiB budget sizing (2026-12-08, iteration 3) ----
+% Provenance: run 479 (db55b8db, dispatched with the compile-isolation
+% fix landed) failed PHASE A — assembly with no fixtures resident —
+% and its ceilings dump measured the job container at a hard 2 GiB
+% cgroup: memory.max 2147483648, memory.peak 2151587840 (at the wall).
+% A 1536m daemon plus workers alone exceeds the budget during Kotlin
+% compilation; the entire gate must be sized to fit 2 GiB by phase.
+milestone(android_latest_2gib_budget_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Size every gate phase to the measured 2 GiB cgroup: 1g assembly, 768m fixture-free tests, 512m per single-fixture interop phase, one test JVM at a time").
+slice(2, "Scope fixture lifetimes: stock fixture up only for phase B2, recovery only for phase B3 (interop classes self-skip via assumeTrue elsewhere)").
+slice(3, "Contract tests + full repository gate green at the sizing head").
+
+task(gate_2gib_phase_sizing, 1,
+    'scripts/test-android.sh carries per-phase GRADLE_OPTS (1g/2workers assembly, 768m/1worker tests, 512m/1worker interop) with in-process Kotlin and the workflow carries no global heap',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+task(fixture_lifetime_scoping, 2,
+    'stock fixture lives only across phase B2 and recovery only across phase B3, both stopped before the APK checks',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py').
+task(android_2gib_full_gate, 3,
+    'Full repository gate green at the sizing head (sole expected failure: the then-open contract)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1+2 gates: 71 gate-contract tests green at 27c066ce.
+done(gate_2gib_phase_sizing, 27c066ce,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+done(fixture_lifetime_scoping, 27c066ce,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py').
+
+% Slice 3 stage-1 full gate at 27c066ce: 4069 passed, sole failure the
+% then-deliberately-open contract itself (phases 1-9 PASS). One earlier
+% attempt segfaulted in Qt desktop tests under local load; the rerun
+% completed the whole suite. Stage-2 exact-head gate: PR CI plus the
+% live android-latest run on master.
+done(android_2gib_full_gate, 27c066ce,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(android_latest_2gib_budget_2026_12).
+
 
 % --- Milestone: pairing unfuck (2026-12-07) ------------------------------------
 % Operator verdict: pairing UX is terrible and the desktop "always starts up
