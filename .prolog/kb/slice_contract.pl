@@ -714,3 +714,12 @@ done(ci_speedup_evidence, 1f744115,
 % Milestone close (2026-12-09). Stage-2 exact-head battery runs at this
 % close head; PR CI provides the second live measurement.
 milestone_done(ci_planner_2026_12).
+
+% Stage-2 provenance correction: the exact-head battery ran green at
+% ab1e68b8 (13/13 phases, ALL PHASES PASSED, prolog-verify observed;
+% focused suites 24+12+4 green in the same tree). The sole earlier
+% failure was the stale heavy-instance pin in
+% t/test_cross_platform_evidence_gate.py, updated to the planner-tier
+% job structure in the same commit.
+done(ci_speedup_evidence, ab1e68b8,
+    'nix develop -c bash scripts/test-all.sh exited 0 (13/13 phases, ALL PHASES PASSED, 4172 pytest tests) at ab1e68b8, prolog-verify observed; prolog-verify check passed over all five claimed gates at that head; run 497 comparison recorded in ci_forgejo_gate.pl').
