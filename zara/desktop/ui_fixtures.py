@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QApplication
 
 from zara.database import DatabaseManager
 from zara.desktop.conversation import ConversationService, ConversationStore
+from zara.desktop.state import DesktopRuntimeState, DesktopStatus
 from zara.desktop.prolog_studio import ManagedFactStore
 from zara.desktop.theme import apply_desktop_theme
 from zara.desktop.windows import CopilotPresentation, CopilotWindow
@@ -127,15 +128,19 @@ def _configure_fixture(state: str, window: CopilotWindow, service: ConversationS
                 text="The desktop now keeps one durable conversation",
             )
         )
-        window.runtime_status_label.setText("Thinking")
-        window.runtime_detail_label.setText("Streaming assistant response...")
+        window.set_status(
+            DesktopStatus(DesktopRuntimeState.THINKING,
+                          "Streaming assistant response...")
+        )
     elif state == "error":
         _add_user_messages(service, conversation_id, "Run the last request again.")
         window.command_error_label.setText("The runtime rejected this turn. Nothing was executed.")
         window.command_error_label.show()
     elif state == "disconnected":
-        window.runtime_status_label.setText("Disconnected")
-        window.runtime_detail_label.setText("Daemon unavailable; reconnecting.")
+        window.set_status(
+            DesktopStatus(DesktopRuntimeState.DISCONNECTED,
+                          "Daemon unavailable; reconnecting.")
+        )
     elif state == "tool-running":
         _add_user_messages(service, conversation_id, "Sync my calendar before the next meeting.")
         service.apply_event(
@@ -146,8 +151,10 @@ def _configure_fixture(state: str, window: CopilotWindow, service: ConversationS
                 tool_name="calendar.sync",
             )
         )
-        window.runtime_status_label.setText("Tool running")
-        window.runtime_detail_label.setText("calendar.sync is running")
+        window.set_status(
+            DesktopStatus(DesktopRuntimeState.TOOL_RUNNING,
+                          "calendar.sync is running")
+        )
     elif state == "tool-approval":
         _add_user_messages(service, conversation_id, "Apply the verified update.")
         service.apply_event(
@@ -162,11 +169,15 @@ def _configure_fixture(state: str, window: CopilotWindow, service: ConversationS
         window.runtime_status_label.setText("Approval required")
         window.runtime_detail_label.setText("A side effect is waiting for your approval.")
     elif state == "voice-listening":
-        window.runtime_status_label.setText("Listening")
-        window.runtime_detail_label.setText("Microphone active; waiting for speech")
+        window.set_status(
+            DesktopStatus(DesktopRuntimeState.LISTENING,
+                          "Microphone active; waiting for speech")
+        )
     elif state == "voice-partial":
-        window.runtime_status_label.setText("Listening")
-        window.runtime_detail_label.setText("Partial transcript: open roam daily…")
+        window.set_status(
+            DesktopStatus(DesktopRuntimeState.LISTENING,
+                          "Partial transcript: open roam daily…")
+        )
     elif state == "expanded":
         _add_user_messages(service, conversation_id, "Show this conversation in expanded mode.")
         window.set_presentation(CopilotPresentation.EXPANDED)
