@@ -17,8 +17,8 @@
     bug_weight/3,           % bug_weight(Scope, Id, Weight)
     promoted_from/4,        % promoted_from(Scope, TaskId, IdeaId, At)
     promote_next/3,         % promote_next(Scope, Id, At)
-    claim/6,                % claim(Scope, TaskId, Worktree, AgentId, Commit, At)
-    claim_released/4,       % claim_released(Scope, TaskId, Worktree, At)
+    claim/7,                % claim(Scope, TaskId, Worktree, AgentId, Commit, Occurrence, At)
+    claim_released/4,       % claim_released(Scope, TaskId, Worktree, ClaimOccurrence)
     completion/5,           % completion(Scope, TaskId, Commit, Evidence, At)
     task_canceled/3,        % task_canceled(Scope, Id, At)
     issue/5,                % issue(Scope, Id, TaskId, Text, At)
@@ -34,7 +34,7 @@
 :- dynamic bug_weight/3.
 :- dynamic promoted_from/4.
 :- dynamic promote_next/3.
-:- dynamic claim/6.
+:- dynamic claim/7.
 :- dynamic claim_released/4.
 :- dynamic completion/5.
 :- dynamic task_canceled/3.
@@ -50,7 +50,7 @@ clear_scope(Scope) :-
     retractall(bug_weight(Scope, _, _)),
     retractall(promoted_from(Scope, _, _, _)),
     retractall(promote_next(Scope, _, _)),
-    retractall(claim(Scope, _, _, _, _, _)),
+    retractall(claim(Scope, _, _, _, _, _, _)),
     retractall(claim_released(Scope, _, _, _)),
     retractall(completion(Scope, _, _, _, _)),
     retractall(task_canceled(Scope, _, _)),

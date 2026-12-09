@@ -151,9 +151,29 @@ render_line(Term, Line) :-
 % Derived state
 % ----------------------------------------------------------------------
 
+% A release cancels exactly the claim occurrence it names (review
+% r4847644989): claim/7 carries a per-(scope, task, worktree) occurrence
+% counter and claim_released/4 records that occurrence, so a release of
+% an earlier claim never deactivates a later reclaim of the same
+% worktree.
 active_claim(Scope, Id, Worktree, AgentId, Commit) :-
-    claim(Scope, Id, Worktree, AgentId, Commit, _),
-    \+ claim_released(Scope, Id, Worktree, _).
+    kb_project_kb:claim(Scope, Id, Worktree, AgentId, Commit, Occurrence, _),
+    \+ kb_project_kb:claim_released(Scope, Id, Worktree, Occurrence).
+
+% The one unreleased claim of a (scope, task, worktree) triple; start_task
+% guarantees uniqueness, the cut keeps release deterministic.
+active_claim_occurrence(Scope, Id, Worktree, Occurrence) :-
+    kb_project_kb:claim(Scope, Id, Worktree, _, _, Occurrence, _),
+    \+ kb_project_kb:claim_released(Scope, Id, Worktree, Occurrence),
+    !.
+
+next_claim_occurrence(Scope, Id, Worktree, Occurrence) :-
+    aggregate_all(
+        count,
+        kb_project_kb:claim(Scope, Id, Worktree, _, _, _, _),
+        Prior
+    ),
+    Occurrence is Prior + 1.
 
 % A claim on a terminal task is history: completing or canceling frees
 % the worktree slot.
@@ -323,13 +343,53 @@ read_facts_loop(Stream, Term) :-
     read_term(Stream, Next, [syntax_errors(fail)]),
     read_facts_loop(Stream, Next).
 
+% Loaded terms are data, never goals (review r4847554690): only the
+% declared fact functor/arities are accepted, duplicates are detected
+% with clause/2, and a file carrying any other term (builtins such as
+% halt/0, shell/1, assertz/1) degrades that whole file to error without
+% executing anything.
+allowed_fact_signature(idea, 4).
+allowed_fact_signature(task_created, 5).
+allowed_fact_signature(bug_weight, 3).
+allowed_fact_signature(promoted_from, 4).
+allowed_fact_signature(promote_next, 3).
+allowed_fact_signature(claim, 7).
+allowed_fact_signature(claim_released, 4).
+allowed_fact_signature(completion, 5).
+allowed_fact_signature(task_canceled, 3).
+allowed_fact_signature(issue, 5).
+allowed_fact_signature(branch, 4).
+allowed_fact_signature(kb_fact, 9).
+allowed_fact_signature(conflict, 5).
+allowed_fact_signature(fact_retracted, 3).
+
+allowed_fact_term(Term) :-
+    functor(Term, Name, Arity),
+    allowed_fact_signature(Name, Arity).
+
+% Ledgers written by master carried claim/6 and a claim_released/4 whose
+% last argument is an ISO timestamp (review 21716 finding 2). The claim/7
+% allowlist would degrade such a file to error and silently drop all
+% persisted history on upgrade, so legacy terms migrate on load: a legacy
+% claim becomes occurrence 0 and a legacy release cancels occurrence 0.
+% New claims start at occurrence 1 (next_claim_occurrence/4 counts prior
+% claims), so the migrated sentinel never collides with a live occurrence.
+legacy_fact_term(claim(Scope, Id, Worktree, Agent, Commit, Stamp),
+                 claim(Scope, Id, Worktree, Agent, Commit, 0, Stamp)).
+legacy_fact_term(claim_released(Scope, Id, Worktree, Stamp),
+                 claim_released(Scope, Id, Worktree, 0)) :-
+    \+ integer(Stamp).
+legacy_fact_term(Term, Term).
+
 load_facts_term(Term) :-
     ground(Term),
     Term \= (_:_),
     Term \= (_:-_),
-    (   kb_project_kb:Term
+    legacy_fact_term(Term, Fact),
+    allowed_fact_term(Fact),
+    (   clause(kb_project_kb:Fact, true)
     ->  true
-    ;   assertz(kb_project_kb:Term)
+    ;   assertz(kb_project_kb:Fact)
     ).
 
 % ----------------------------------------------------------------------
@@ -506,9 +566,10 @@ start_task(Scope, Id, Worktree, AgentId, Commit, ok, [Line]) :-
     kb_project_kb:promote_next(ScopeA, IdA, _),
     \+ active_claim(ScopeA, IdA, _, _, _),
     \+ open_claim(ScopeA, _, WorktreeA),
+    next_claim_occurrence(ScopeA, IdA, WorktreeA, Occurrence),
     now_iso(Now),
-    assertz(kb_project_kb:claim(ScopeA, IdA, WorktreeA, AgentA, CommitA, Now)),
-    render_line(claim(ScopeA, IdA, WorktreeA, AgentA, CommitA, Now), Line).
+    assertz(kb_project_kb:claim(ScopeA, IdA, WorktreeA, AgentA, CommitA, Occurrence, Now)),
+    render_line(claim(ScopeA, IdA, WorktreeA, AgentA, CommitA, Occurrence, Now), Line).
 
 release_claim(Scope, Id, Worktree, error, Reason) :-
     soft_atom(Scope, ScopeA),
@@ -528,9 +589,9 @@ release_claim(Scope, Id, Worktree, ok, [Line]) :-
     soft_atom(Id, IdA),
     soft_atom(Worktree, WorktreeA),
     active_claim(ScopeA, IdA, WorktreeA, _, _),
-    now_iso(Now),
-    assertz(kb_project_kb:claim_released(ScopeA, IdA, WorktreeA, Now)),
-    render_line(claim_released(ScopeA, IdA, WorktreeA, Now), Line).
+    active_claim_occurrence(ScopeA, IdA, WorktreeA, Occurrence),
+    assertz(kb_project_kb:claim_released(ScopeA, IdA, WorktreeA, Occurrence)),
+    render_line(claim_released(ScopeA, IdA, WorktreeA, Occurrence), Line).
 
 % ----------------------------------------------------------------------
 % Verbs — completion
