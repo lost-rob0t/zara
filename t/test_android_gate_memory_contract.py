@@ -30,7 +30,7 @@ GATE = REPO_ROOT / "scripts" / "test-android.sh"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "android-latest.yml"
 
 _PHASE = re.compile(
-    r'GRADLE_OPTS="(?P<opts>[^"]+)"\nif ! gradle --no-daemon \\\n(?P<body>.*?)\nfi\n',
+    r'export GRADLE_OPTS="(?P<opts>[^"]+)"\nif ! gradle --no-daemon \\\n(?P<body>.*?)\nfi\n',
     re.S,
 )
 
@@ -160,3 +160,18 @@ def test_android_workflow_carries_no_global_gradle_heap_and_keeps_ceilings() -> 
     assert "Runner ceilings:" in report
     assert "memory.max" in report
     assert "pids.max" in report
+
+
+def test_android_gate_exports_each_phase_gradle_opts_into_the_environment() -> None:
+    # Run 511 shipped the per-phase sizing as plain shell assignments,
+    # which gradle never sees: the daemon fell back to gradle.properties'
+    # -Xmx2g, peaked the 2 GiB cgroup, and was killed. Each phase's
+    # GRADLE_OPTS must be exported so the env var actually reaches the
+    # gradle client (the mechanism run 444 proved via the workflow env).
+    script = GATE.read_text(encoding="utf-8")
+    phases = _phases(script)
+    assert len(phases) == 4
+    # Every assignment is exported (the _PHASE regex only matches
+    # exported ones; this also forbids any bare re-assignment).
+    assert script.count('GRADLE_OPTS="') == len(phases)
+    assert 'export GRADLE_OPTS="' in script
