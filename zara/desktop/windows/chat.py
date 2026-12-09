@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -31,6 +31,14 @@ from zara.desktop.chat_widgets import (
 )
 from zara.desktop.conversation import ConversationService, ConversationUpdate, MessageRole
 from zara.desktop.qt_bridge import QtRuntimeBridge
+from zara.desktop.icons import (
+    SpinnerIcon,
+    announcement_for_state,
+    glyph_for_state,
+    icon,
+    make_icon_button,
+    role_for_state,
+)
 from zara.desktop.state import DesktopStatus, INITIAL_STATUS
 from zara.desktop.theme import refresh_dynamic_style
 from zara.runtime.commands import CancelTurn, CommandReceipt, SubmitTurn
@@ -74,12 +82,21 @@ class FullChatWindow(QWidget):
         self.search_edit.setPlaceholderText("Search chats")
         self.history_list = QListWidget()
         self.history_list.setObjectName("zaraConversationHistory")
-        self.new_chat_button = QPushButton("New chat")
+        self.new_chat_button = QPushButton()
         self.new_chat_button.setObjectName("zaraPrimaryAction")
-        self.rename_button = QPushButton("Rename")
+        self.new_chat_button.setAccessibleName("Start a new chat")
+        self.new_chat_button.setToolTip("Start a new chat")
+        self.rename_button = QPushButton()
         self.rename_button.setObjectName("zaraSecondaryAction")
-        self.settings_button = QPushButton("Settings")
+        self.rename_button.setAccessibleName("Rename conversation")
+        self.rename_button.setToolTip("Rename this conversation")
+        self.settings_button = QPushButton()
         self.settings_button.setObjectName("zaraSecondaryAction")
+        self.settings_button.setAccessibleName("Open settings")
+        self.settings_button.setToolTip("Settings")
+        make_icon_button(self.new_chat_button, "new-chat")
+        make_icon_button(self.rename_button, "rename")
+        make_icon_button(self.settings_button, "settings")
 
         sidebar_buttons = QHBoxLayout()
         sidebar_buttons.addWidget(self.new_chat_button)
@@ -107,6 +124,8 @@ class FullChatWindow(QWidget):
         self.provider_label.setObjectName("zaraProviderStatus")
         self.runtime_status_label = QLabel()
         self.runtime_status_label.setObjectName("zaraRuntimeStatus")
+        self.runtime_status_label.setMinimumWidth(18)
+        self.runtime_status_spinner: SpinnerIcon | None = None
         self.runtime_detail_label = QLabel()
         self.runtime_detail_label.setObjectName("zaraRuntimeDetail")
         self.runtime_detail_label.setWordWrap(True)
@@ -115,10 +134,17 @@ class FullChatWindow(QWidget):
         self.command_error_label.setWordWrap(True)
         self.command_error_label.hide()
 
-        self.restart_button = QPushButton("Restart Runtime")
-        self.diagnostics_button = QPushButton("Diagnostics")
-        self.thoughts_button = QPushButton("Expand thoughts")
+        self.restart_button = QPushButton()
+        self.restart_button.setAccessibleName("Restart runtime")
+        self.restart_button.setToolTip("Restart the Zara runtime")
+        self.diagnostics_button = QPushButton()
+        self.diagnostics_button.setAccessibleName("Runtime diagnostics")
+        self.diagnostics_button.setToolTip("Runtime diagnostics")
+        self.thoughts_button = QPushButton()
         self.thoughts_button.setObjectName("zaraThoughtsToggle")
+        make_icon_button(self.thoughts_button, "chevron-down")
+        make_icon_button(self.restart_button, "regenerate")
+        make_icon_button(self.diagnostics_button, "inspector")
         self.thoughts_button.setAccessibleName("Expand all tool activity")
         self.thoughts_button.setToolTip("Expand or collapse every tool call and thought")
         self.restart_button.setObjectName("zaraSecondaryAction")
@@ -251,11 +277,27 @@ class FullChatWindow(QWidget):
 
     def set_status(self, status: DesktopStatus) -> None:
         self._status = status
-        self.status_lamp.setProperty("runtimeState", status.state.value)
-        self.runtime_status_label.setProperty("runtimeState", status.state.value)
-        self.runtime_status_label.setText(status.state.value.replace("-", " ").title())
+        state_value = status.state.value
+        self.status_lamp.setProperty("runtimeState", state_value)
+        self.runtime_status_label.setProperty("runtimeState", state_value)
+        glyph = glyph_for_state(state_value)
+        role = role_for_state(state_value)
+        self.runtime_status_label.setAccessibleName(
+            announcement_for_state(state_value)
+        )
+        self.runtime_status_label.setAccessibleDescription(status.detail)
+        if self.runtime_status_spinner is None:
+            self.runtime_status_spinner = SpinnerIcon(
+                self.runtime_status_label, glyph=glyph, role=role
+            )
+        self.runtime_status_spinner._glyph = glyph
+        self.runtime_status_spinner._role = role
+        animated = state_value in {"starting", "thinking", "tool-running", "listening"}
+        self.runtime_status_spinner.set_running(animated)
+        if not animated:
+            self.runtime_status_label.setPixmap(icon(glyph, role).pixmap(QSize(16, 16)))
         self.runtime_detail_label.setText(status.detail or "Zara is ready.")
-        self.restart_button.setEnabled(status.state.value != "starting")
+        self.restart_button.setEnabled(state_value != "starting")
         refresh_dynamic_style(self.status_lamp)
         refresh_dynamic_style(self.runtime_status_label)
 
@@ -355,6 +397,10 @@ class FullChatWindow(QWidget):
 
     def regenerate_from_message(self, message_id: str) -> None:
         """Resubmit the latest user turn on explicit request from a reply."""
+        # Regenerate stays a no-op while the request's receipt is outstanding:
+        # resubmitting the same text then would duplicate the in-flight turn.
+        if self.conversations.has_pending_request(self.current_conversation_id):
+            return
         state = self.conversations.get_state(self.current_conversation_id)
         last_user = state.latest_message(role=MessageRole.USER)
         if last_user is None:
@@ -371,14 +417,21 @@ class FullChatWindow(QWidget):
 
     def _sync_thoughts_button(self) -> None:
         expanded = self._tool_activity_expanded
-        self.thoughts_button.setText("Collapse thoughts" if expanded else "Expand thoughts")
+        self.thoughts_button.setText("")
+        self.thoughts_button.setIcon(
+            icon("chevron-up" if expanded else "chevron-down")
+        )
         self.thoughts_button.setAccessibleName(
             "Collapse all tool activity" if expanded else "Expand all tool activity"
         )
 
     def _submit_turn_text(self, text: str) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
-        if state.active_turn_id or self.conversations.has_pending_request(self.current_conversation_id):
+        if state.active_turn_id:
+            # Steer only for a genuinely active turn. A stale submit receipt
+            # (has_pending_request) with no active turn means the runtime
+            # already finished the work and the host serializes the next
+            # turn; queueing here would strand the text mid-event lag.
             self._enqueue_steering(text)
             return
 
@@ -430,7 +483,7 @@ class FullChatWindow(QWidget):
         if getattr(self, "_steering_flushing", False):
             return
         state = self.conversations.get_state(self.current_conversation_id)
-        if state.active_turn_id or self.conversations.has_pending_request(self.current_conversation_id):
+        if state.active_turn_id:
             return
         entry = self.conversations.pop_steering(self.current_conversation_id)
         if entry is None:

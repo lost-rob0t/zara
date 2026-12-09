@@ -146,7 +146,7 @@ phase_s1_mini_normalizer() {
 
 # --- Full pytest suite -------------------------------------------------------
 phase_pytest() {
-  python -m pytest -q -o faulthandler_timeout=15 --junit-xml="$ARTIFACT_DIR/junit.xml" t/
+  python -m pytest -q -o faulthandler_timeout=300 --junit-xml="$ARTIFACT_DIR/junit.xml" t/
 }
 
 # --- Config/process/file-tool security scripts ------------------------------

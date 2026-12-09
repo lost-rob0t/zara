@@ -28,5 +28,19 @@ forgejo_job_logs_unavailable("v17.0.2", "log storage/reporting fault; rerun web 
 % failed across pushes and PRs; master head 7a81bbef itself failed CI/test).
 forgejo_test_job_red_platform_wide("master 7a81bbef red; causes included stale cli_client fakes and pyswip wake-word ordering - both fixed in PR 386").
 
+% 2026-12-07: a LOCAL desktop forgejo-runner (forgejo-runner-repo.service,
+% user systemd unit, name arh-repo-runner id 11) was registered on
+% git.starintel.actor carrying the ubuntu-latest:docker label that ci.yml
+% jobs request, so repo CI jobs could silently land on a shared desktop
+% host instead of the server-provided runners. Signature of a
+% desktop-runner job: spawn-heavy tests fail (fork-storm children stuck,
+% admin-socket recv timeouts, packaged-server SIGKILL rc=-9, sqlite locks
+% from killed processes) while the identical files pass on the host.
+% Victims rotate per scheduling, so it masquerades as flakiness; master
+% runs 415/416 and PR runs 412/414/423 all mixed red/green shards from
+% this. The operator ordered it killed: service stopped + disabled
+% 2026-12-07; reruns now go to the server runners only.
+rogue_local_runner(removed_2026_12_07, ubuntu_latest_label_stole_zara_jobs).
+
 % Merge automation recipe that worked end-to-end:
 forgejo_merge_recipe("POST pulls/{i}/merge {Do:merge} -> 200; then GET pulls/{i} verify merged:true + merge_commit_sha; then GET branches/master confirm head").

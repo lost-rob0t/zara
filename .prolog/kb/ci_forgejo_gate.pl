@@ -36,7 +36,8 @@ single_instance_gate('pull_request || refs/heads/master').
 
 % Slow-runner timing-window family: three distinct, remotely-verified
 % constraints, each widened only on remote failure evidence, none weakening
-% an assertion (deadlocks stay bounded by faulthandler_timeout=15).
+% an assertion (deadlocks stay bounded by faulthandler_timeout, 180-300s on
+% CI pytest phases since 2026-12-08; per-test watchdogs still bound hangs).
 timing_window(zara1_protocol_outer_wall, '120s -> 900s', commit('2369b998'), verified_run(232, phase_7_pass)).
 timing_window(zara1_tool_approvals_outer_wall, '120s -> 900s', commit('2369b998'), verified_run(232, phase_8_pass)).
 timing_window(production_host_lifecycle, 'start/shutdown/join 5s -> 60s', commit('7c7c732d'), verified_run(232, phase_8_pass)).
@@ -253,5 +254,17 @@ ci_planner_tier_rule(pytest_and_security_merge_only).
 % Measured alternative for the run-497 change: the planner selects
 % prolog_gates only; scripts/test-prolog-gates.sh (nix develop) ran
 % 12s warm locally; the plan job itself is nix-free (apt swipl + git).
-prolog_gate_script_wall_warm(12s, scripts_test_prolog_gates).
+prolog_gate_script_wall_warm(seconds(12), scripts_test_prolog_gates).
 plan_job_off_nix(apt_swi_prolog_nox).
+
+% Measured 2026-12-09 (run 479 ceilings dump, head db55b8db): the
+% ubuntu-latest job container is cgroup-capped at exactly 2 GiB —
+% memory.max 2147483648, memory.peak 2151587840. The host has 48 GB;
+% the cap is per-container on the remote runner. Phase A (assembly,
+% zero fixtures) alone crossed it with a 1536m daemon. Both local
+% runners (arh-host-runner, arh-repo-runner) were inactive; android
+% jobs run on the remote 2 GiB runner.
+runner_container_memory_ceiling(two_gib, verified_run(479)).
+android_latest_budget(assembly, daemon_1g_workers_2).
+android_latest_budget(fixture_free_tests, daemon_768m_one_worker).
+android_latest_budget(single_fixture_interop, daemon_512m_one_worker).
