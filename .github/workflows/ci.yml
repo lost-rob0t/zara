@@ -106,6 +106,19 @@ jobs:
               echo '```'
               echo
             fi
+            echo "Runner ceilings:"
+            echo '```'
+            nproc || true
+            free -m || true
+            df -h /tmp "$GITHUB_WORKSPACE" || true
+            cat /proc/loadavg || true
+            for ceiling in memory.max memory.peak pids.max pids.current cpu.max; do
+              value="$(cat "/sys/fs/cgroup/$ceiling" 2>/dev/null || true)"
+              echo "$ceiling: ${value:-unavailable}"
+            done
+            grep -E "nr_periods|nr_throttled|throttled_usec" /sys/fs/cgroup/cpu.stat 2>/dev/null || true
+            echo '```'
+            echo
             echo "Phase markers:"
             echo '```'
             grep -E "=== Phase|PASS:|FAIL:|ALL PHASES PASSED|SOME PHASES FAILED" "$ARTIFACT_DIR/test-fast.log" | tail -30 || true
@@ -186,7 +199,7 @@ jobs:
           files="$(python scripts/pytest-shard.py 6 "$SHARD")"
           echo "shard $SHARD files:"
           echo "$files" | tr ' ' '\n' | sed 's/^/  /'
-          nix develop -c bash -c "python -m pytest -q -o faulthandler_timeout=15 --junit-xml=\"$ARTIFACT_DIR/junit-$SHARD.xml\" $files" 2>&1 | tee "$ARTIFACT_DIR/pytest-shard-$SHARD.log"
+          nix develop -c bash -c "python -m pytest -q -o faulthandler_timeout=300 --junit-xml=\"$ARTIFACT_DIR/junit-$SHARD.xml\" $files" 2>&1 | tee "$ARTIFACT_DIR/pytest-shard-$SHARD.log"
 
       - name: Report failure summary
         if: failure()
@@ -296,3 +309,33 @@ jobs:
           name: integration-artifacts
           path: artifacts/
           if-no-files-found: warn
+
+  notify-discord:
+    name: publish result to discord
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs: [fast-gates, pytest, integration-scripts]
+    steps:
+      - name: Publish run result to Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          NEED_RESULTS: fast-gates=${{ needs.fast-gates.result }} pytest=${{ needs.pytest.result }} integration-scripts=${{ needs.integration-scripts.result }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "notify-discord: no DISCORD_WEBHOOK_URL secret configured; skipping"
+            exit 0
+          fi
+          verdict="PASS"; icon="✅"
+          for pair in $NEED_RESULTS; do
+            case "${pair##*=}" in
+              success|skipped) ;;
+              *) verdict="FAIL"; icon="❌" ;;
+            esac
+          done
+          payload="$(jq -n --arg content "${icon} zara ${GITHUB_WORKFLOW}: ${verdict} on ${GITHUB_REF_NAME} @ ${GITHUB_SHA:0:10} (${NEED_RESULTS}) ${GITHUB_RUN_URL}" '{content: $content, allowed_mentions: {parse: []}}')"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary "$payload" "$DISCORD_WEBHOOK_URL")"
+          echo "notify-discord: delivery HTTP ${code}"
+          case "$code" in 20*) exit 0 ;; *) exit 1 ;; esac

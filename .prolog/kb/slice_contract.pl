@@ -552,6 +552,39 @@ done(android_2gib_full_gate, 27c066ce,
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_2gib_budget_2026_12).
 
+% ---- Milestone: android-latest phase env export (2026-12-09, iteration 4) ----
+% Provenance: run 511 (07dce905, the 2 GiB-sized gate) failed phase A
+% with the daemon at -Xmx2g: the per-phase GRADLE_OPTS assignments were
+% plain shell variables, never exported, so gradle fell back to
+% android/gradle.properties (-Xmx2g), peaked the cgroup
+% (memory.peak 2157899776 vs memory.max 2147483648) and was killed at
+% :app:mergeDebugAssets. Mechanism precedent: run 444's workflow-env
+% GRADLE_OPTS reached the daemon as -Xmx1536m.
+milestone(android_latest_env_export_2026_12, [
+    slice(1), slice(2)
+]).
+
+slice(1, "Export each phase's GRADLE_OPTS so the sizing reaches gradle; contract pins the export").
+slice(2, "Contract tests + full repository gate green at the export head").
+
+task(gate_export_gradle_opts, 1,
+    'scripts/test-android.sh exports all four per-phase GRADLE_OPTS assignments; contracts parse the export form',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+task(android_export_full_gate, 2,
+    'Full repository gate green at the export head (sole expected failure: the then-open contract)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1 gate: 72 gate-contract tests green at 186432b2.
+done(gate_export_gradle_opts, 186432b2,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+
+% Slice 2 stage-1 full gate at 186432b2: 4070 passed, sole failure the
+% then-deliberately-open contract itself (phases 1-9 PASS). Stage-2
+% exact-head gates: PR CI plus the live android-latest run.
+done(android_export_full_gate, 186432b2,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(android_latest_env_export_2026_12).
+
 
 % --- Milestone: pairing unfuck (2026-12-07) ------------------------------------
 % Operator verdict: pairing UX is terrible and the desktop "always starts up
@@ -848,3 +881,50 @@ done(review_contract_done_tightening, '8fcf03fa',
 done(review_registry_fail_closed, '8fcf03fa',
     'nix develop -c python -m pytest -q t/test_skill_wiring.py exited 0 (12 passed; red proof: an unresolvable root was kept as trusted before the polarity flip)').
 milestone_done(review_fix_round_2026_12).
+
+% ---- Milestone: forgejo -> discord announce plumbing (2026-12-08) ----
+% Provenance: operator directive (session 2026-12-08, discord webhook URL
+% supplied out-of-band). Forgejo repo webhook (discord type, every event)
+% plus notify-discord publish jobs in ci/nightly/android-latest, plus the
+% global discord-notify skill in nsaspy/skills so agents announce big
+% tasks and progress. The webhook URL is a secret held outside git:
+% user-global discord-notify config file and the DISCORD_WEBHOOK_URL
+% Actions secrets on Forgejo and the GitHub mirror.
+milestone(forgejo_discord_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "notify-discord publish job in ci/nightly/android-latest workflows, contract-tested").
+slice(2, "Forgejo discord webhook (every event) + DISCORD_WEBHOOK_URL Actions secrets on Forgejo and the GitHub mirror, live delivery verified").
+slice(3, "Global discord-notify skill in nsaspy/skills + zara announce wiring (AGENTS.md, tasks.org, KB promotion)").
+
+task(notify_discord_jobs, 1,
+    'notify-discord always()-needs-all job with secret-guarded jq payload in ci.yml, nightly.yml, android-latest.yml; t/test_discord_notify_workflow.py green',
+    'nix develop -c python -m pytest -q t/test_discord_notify_workflow.py t/test_ci_tiering_contract.py t/test_cross_platform_evidence_gate.py').
+task(forgejo_hook_and_secrets, 2,
+    'Forgejo discord webhook active with send-everything events on nsaspy/zara; DISCORD_WEBHOOK_URL present as an Actions secret on Forgejo and GitHub lost-rob0t/zara; test delivery + direct post observed',
+    'bash -c "curl -s -o /dev/null -w \'%{http_code}\' -H \'Authorization: token $TEA_TOKEN\' https://git.starintel.actor/api/v1/repos/nsaspy/zara/hooks" (parent session; evidence recorded out-of-band)').
+task(discord_notify_skill, 3,
+    'nsaspy/skills main carries skills/discord-notify (SKILL.md + scripts/discord-notify) with its own tests and validators green, pushed to Forgejo origin',
+    'python3 -m pytest -q tests/test_discord_notify.py (skills repo checkout ~/Documents/AI/skills)').
+
+% Slice 1 gate: notify-discord contract suite green at fe12fd28
+% (prolog-verify observed). RED first for the right reason, then green
+% with the neighbor workflow-shape gates at the same tree.
+done(notify_discord_jobs, 'fe12fd28',
+    'nix develop -c python -m pytest -q t/test_discord_notify_workflow.py exited 1 RED before the workflow edits (3 failed: notify-discord job missing in all three workflows) and exited 0 GREEN at fe12fd28 (5 passed); nix develop -c python -m pytest -q t/test_ci_tiering_contract.py t/test_cross_platform_evidence_gate.py exited 0 at fe12fd28 (36 passed); prolog-verify observed').
+
+% Slice 2+3 evidence is out-of-band remote work: it ran in the parent
+% session with its own prolog-verify machine observation and is
+% recorded here as provenance against the slice-1 tree fe12fd28.
+done(forgejo_hook_and_secrets, 'fe12fd28',
+    'parent session 2026-12-08/09, machine-observed there: Forgejo v17.0.2 repo webhook id 51 on nsaspy/zara created via API (HTTP 201, GET-verified): type discord, active, branch_filter *, events resolved to the full repo-event set - the v17 API has no * wildcard (codeberg tag v17.0.2, routers/api/v1/utils/hook.go) and action_run/workflow_run events were deliberately excluded because notify-discord owns Actions publishing; exactly one discord webhook on the repo; Forgejo Actions secret DISCORD_WEBHOOK_URL PUT 201 and present in the secrets listing; GitHub mirror lost-rob0t/zara gh secret set succeeded and present in gh secret list; delivery verified: POST /repos/nsaspy/zara/hooks/51/tests HTTP 204 and direct Discord webhook post HTTP 204; read-only re-assertion script (hook state + both secrets + perms, jq -e assertions) all PASS').
+done(discord_notify_skill, 'fe12fd28',
+    'parent session: nsaspy/skills main pushed 96c718a..fc2f711 (add discord-notify skill: sanitized webhook announcements with init): skills/discord-notify SKILL.md + scripts/discord-notify (stdlib python3, init/send/status, sanitization contract), tests/test_discord_notify.py, flake.nix catalog entry, nix.yml pinned lists, README; gates in ~/Documents/AI/skills: RED first (collection error - script absent), then python3 -m pytest tests/test_discord_notify.py -q exited 0 (44 passed), bash scripts/validate-skills all skills valid, bash scripts/validate-support-scripts ok, full python3 -m pytest tests -q exited 0 (205 passed, 5 subtests); push verified via git ls-remote (main at fc2f711)').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(forgejo_discord_2026_12).
+
+% Stage-2 full gate: the parent session runs
+% nix develop -c bash scripts/test-all.sh at this final head before
+% push (precedent: the avesta and android-latest closure comments).

@@ -7,6 +7,7 @@ queued messages to the agent in order once the conversation goes idle.
 
 from __future__ import annotations
 
+import inspect
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -16,7 +17,6 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from zara.database import DatabaseManager
-from zara.desktop.chat_widgets import SteeringQueueBar
 from zara.desktop.conversation import ConversationService, ConversationStore
 from zara.desktop.theme import desktop_stylesheet
 from zara.desktop.windows import CopilotWindow
@@ -362,3 +362,12 @@ def test_stylesheet_styles_the_steering_queue_strip() -> None:
     stylesheet = desktop_stylesheet("outrun")
     assert "QFrame#zaraSteeringQueue" in stylesheet
     assert "QPushButton#zaraSteeringRemove" in stylesheet
+
+
+# -- Event filter regression guard --------------------------------------------
+
+
+def test_copilot_window_never_installs_an_application_event_filter() -> None:
+    """The app-wide steering filter segfaulted on concurrent widget teardown."""
+    init_source = inspect.getsource(CopilotWindow.__init__)
+    assert "installEventFilter" not in init_source

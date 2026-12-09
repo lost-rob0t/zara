@@ -168,7 +168,7 @@ jobs:
         id: suite
         run: |
           set -o pipefail
-          nix develop -c python -m pytest -q -o faulthandler_timeout=15 t/ 2>&1 | tee "$ARTIFACT_DIR/deep-regression.log"
+          nix develop -c python -m pytest -q -o faulthandler_timeout=300 t/ 2>&1 | tee "$ARTIFACT_DIR/deep-regression.log"
 
       - name: Report failure summary
         if: failure()
@@ -625,3 +625,33 @@ jobs:
             -g "(agentic_fleet_verify:verify -> halt(0); halt(1))" \
             -t "halt(1)"
           echo "AGENTIC-15 formal proof + exact-APK Android automation + dual-surface evidence passed."
+
+  notify-discord:
+    name: publish result to discord
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs: [flake-gates, package-gates, deep-regression, shared-mic, android, agentic-gate]
+    steps:
+      - name: Publish run result to Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          NEED_RESULTS: flake-gates=${{ needs.flake-gates.result }} package-gates=${{ needs.package-gates.result }} deep-regression=${{ needs.deep-regression.result }} shared-mic=${{ needs.shared-mic.result }} android=${{ needs.android.result }} agentic-gate=${{ needs.agentic-gate.result }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "notify-discord: no DISCORD_WEBHOOK_URL secret configured; skipping"
+            exit 0
+          fi
+          verdict="PASS"; icon="✅"
+          for pair in $NEED_RESULTS; do
+            case "${pair##*=}" in
+              success|skipped) ;;
+              *) verdict="FAIL"; icon="❌" ;;
+            esac
+          done
+          payload="$(jq -n --arg content "${icon} zara ${GITHUB_WORKFLOW}: ${verdict} on ${GITHUB_REF_NAME} @ ${GITHUB_SHA:0:10} (${NEED_RESULTS}) ${GITHUB_RUN_URL}" '{content: $content, allowed_mentions: {parse: []}}')"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary "$payload" "$DISCORD_WEBHOOK_URL")"
+          echo "notify-discord: delivery HTTP ${code}"
+          case "$code" in 20*) exit 0 ;; *) exit 1 ;; esac
