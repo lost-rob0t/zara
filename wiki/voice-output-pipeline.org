@@ -1,0 +1,45 @@
+#+title: Voice Output Pipeline (ZARA-028)
+
+* Architecture
+
+The daemon synthesizes; clients play (issue #132 composition). The daemon-side
+bridge =zara/runtime/tts_output.py= cuts streamed =AssistantDelta= text into
+phrases, synthesizes them, decodes provider audio to raw s16le mono PCM at the
+provider boundary, and publishes =AudioOutputStarted/Chunk/Finished= runtime
+events. The ZARA/1 gateway carries those events to voice-capable clients; the
+wake listener renders them through the persistent =PcmStreamSpeaker= pulse
+stream (=zara/wake_daemon.py=).
+
+* Bridge contracts (daemon side)
+
+- Bounded phrase backlog :: each turn's phrase queue is bounded
+  =[tts].phrase_backlog= (default 32). On overflow the incoming phrase is
+  merged into the last queued phrase: order and content are preserved, memory
+  is not.
+- Pipelined synthesis :: up to =[tts].pipeline_depth= (default 2) phrases
+  synthesize concurrently; publication is strictly in phrase order. A failed
+  phrase is logged and skipped; later phrases still publish.
+- Streaming client reuse :: the qwen3 streaming client is cached across
+  phrases (one HTTP session per turn); cancel, error, or abandonment close and
+  drop it.
+- Latency metric :: the bridge records first-phrase-to-first-audio durations
+  (seconds, durations only) in =TtsOutputBridge.first_audio_samples=.
+
+* Speaker contracts (client side)
+
+- Bounded playback queue :: chunks queue up to =[tts].speaker_queue_blocks=
+  (default 256 blocks). A stalled sink drops the newest chunk, counts it in
+  =chunks_dropped=, and warns rate-limited; already-queued audio keeps
+  continuity.
+- Underrun accounting :: the writer counts =underruns= whenever it starves
+  while a turn is active. The ZARA-030 soak gate consumes this counter.
+- Bounded prebuffer :: =[tts].speaker_prebuffer_blocks= (default 1, i.e. start
+  on first block) and =[tts].speaker_prebuffer_timeout= (default 0.25s) trade
+  a bounded start delay for underrun resilience.
+
+* Deterministic latency gate
+
+=scripts/benchmark-tts-phrase.py= drives the real bridge with seeded fake
+engines and enforces first-phrase-to-first-audio p95 <= 500ms via =--gate=.
+=scripts/test-streaming-tts.sh= runs the full suite set plus the gate.
+Provider TTFB and hardware soak evidence remain ZARA-030 (Forgejo #402).

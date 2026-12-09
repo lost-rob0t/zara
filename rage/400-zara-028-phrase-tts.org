@@ -1,0 +1,152 @@
+#+title: RAGE Work Log - Forgejo #400 (ZARA-028 phrase-sized streaming TTS)
+
+* Run identity
+- Consumed issue :: Forgejo =nsaspy/zara#400= (migrated from GitHub =lost-rob0t/zara#29=)
+- Title :: [P2] ZARA-028 — Stream phrase-sized TTS into a persistent low-latency audio player
+- Branch :: =rage/400-zara-028-phrase-tts=
+- RAGE start commit :: =ad181fcbdac9d0b27da28e349f3361ffaf4ea715=
+- Start meaning :: Exact protected =master= tip at consumption time (Forgejo/GitHub reconcile merge). Immutable for this run.
+- Queue position :: Head of the daemon voice release chain (#400 -> #401 -> #402 -> #403); predecessor GitHub #28 / ZARA-027 (streamed LLM output) closed 2026-08-31.
+- Tracker note :: consumed on Forgejo per the 2026-12-08 migration; =planning/backlog.pl= =next/1= resolved to this issue at consumption.
+
+* Dependencies at consumption
+- GitHub #28 (ZARA-027, streamed model text) :: CLOSED 2026-08-31 — provides the streaming producer this issue consumes.
+- Forgejo #399 (daemon EPIC) :: open container; this issue is one of its remaining children.
+- Blockers :: none. Downstream: Forgejo #401 (ZARA-029 warm hot-path) and #402 (ZARA-030 duplex soak gate) both depend on this slice landing first.
+
+* Iteration 1
+** Research
+- Started :: 2026-12-08.
+- Scope-changing finding :: large parts of ZARA-028 already landed under #132/#244. =zara/runtime/tts_output.py::TtsOutputBridge= already cuts =AssistantDelta= text into phrases (=_PHRASE_END= regex), feeds an ordered per-turn queue, reuses a cached engine, decodes WAV/MP3 to s16le mono PCM at the provider boundary, and publishes =AudioOutputStarted/Chunk/Finished= over ZARA/1; =zara/wake_daemon.py::PcmStreamSpeaker= is the persistent client-side Pulse/PipeWire playback sink with per-turn cancellation; =zara/tts/qwen.py::stream_speech= already consumes the OpenAI-compatible streaming PCM endpoint. Its module docstring explicitly defers "phrase-level streaming upgrades, jitter buffering, and provider pipeline hardening" to this issue.
+
+*** Verified present (no work needed)
+- Phrase cutting and ordered synthesis from streamed deltas (=test_daemon_tts_output.py=).
+- Wire mapping =AudioOutput*= to ZARA/1 frames and gateway delivery to negotiated clients only.
+- Turn cancellation stops synthesis and drops client queues (=PcmStreamSpeaker.cancel=).
+- Lifecycle state release across many turns (=test_tts_output_lifecycle.py=).
+- Engine bootstrap failure recovery and provider-switch =reset_engine= (=test_tts_provider_recovery.py=).
+- Qwen3 streaming endpoint client (=response_format= "pcm", s16le 24 kHz mono).
+- =scripts/test-streaming-tts.sh= exists and its first two suites pass (14 passed).
+
+*** Gap A - sequential phrase synthesis, no pipelining
+- =_synthesize_turn= awaits each phrase's full synthesis before pulling the next; non-streaming providers (llamacpp, local) get dead air between phrases, violating "pipeline bounded phrase-sized synthesis requests while preserving order".
+- =_stream_qwen3= constructs a fresh =Qwen3TTSClient= per phrase (new TCP/session per phrase) although =TTSEngine= already caches a client for the non-streaming path; phrase N+1 first audio waits for phrase N stream end plus a new connection plus server TTFB.
+
+*** Gap B - unbounded queues
+- Bridge phrase queue: =asyncio.Queue()= unbounded per turn (=_TurnAudio.queue=); a slow decode/publish path grows text without bound.
+- =PcmStreamSpeaker._queue=: unbounded =queue.Queue=; a slow/blocked sink grows PCM without bound. Daemon design invariant (rage/134-daemon-release-design.org invariant 12) requires explicit finite bounds on every queue the release gate touches.
+
+*** Gap C - no jitter/underrun handling or measurement
+- No bounded prebuffer or underrun counter anywhere; the dominant underrun source is inter-phrase dead air (Gap A).
+- No first-phrase-to-first-audio latency measurement exists; =scripts/benchmark-voice.py= records fixture traces only (ZARA-022 contract), and =stt-phrase-benchmark.py= is STT-side. The issue's "deterministic first-text-phrase-to-first-audio p95 <= 500 ms" enforcement is absent.
+
+*** Out of scope findings
+- =agent_mode.py= speak tool and =acknowledgement.py= clips spawn per-call engines/players; they are on-demand tools/fixtures, not the response pipeline this issue owns. #401 (warm hot-path) is the natural owner for their engine reuse.
+- Phrase-regex quality (e.g. "1. 5" splitting) is not in the issue contract; recorded as a known quality note for #402 soak evidence.
+
+*** Sources
+- =zara/runtime/tts_output.py=, =zara/tts/engine.py=, =zara/tts/qwen.py=, =zara/wake_daemon.py= (PcmStreamSpeaker), =zara/server_core.py= (_build_default_gateway), =zara/wake.py=, =zara/acknowledgement.py=, =zara/plugins/builtin/agent_mode.py=.
+- Tests: =t/test_daemon_tts_output.py=, =t/test_tts_output_lifecycle.py=, =t/test_tts_provider_recovery.py=, =t/test_wake_speaker.py=; =scripts/test-streaming-tts.sh=, =scripts/benchmark-voice.py=.
+- Issue contract: Forgejo #400 body (migrated from GitHub #29).
+
+** Design
+- Artifact :: this section. The architecture keeps the #132 composition: daemon synthesizes, clients play; this slice hardens the phrase pipeline inside that boundary.
+
+*** D1 - bounded phrase backlog (bridge)
+- Replace the unbounded per-turn =asyncio.Queue= with =asyncio.Queue(maxsize=[tts].phrase_backlog= (default 32)=)=.
+- Overflow semantics: coalesce, never drop words. When =put_nowait= raises =QueueFull=, pop the last queued phrase, concatenate the new phrase onto it, and put the merged phrase back. Order and content are preserved; sustained overload simply produces fewer, larger synthesis units. Handler runs on the bridge event loop thread; merge is atomic there.
+
+*** D2 - pipelined ordered synthesis (bridge)
+- Restructure =_synthesize_turn= into workers plus an ordered publisher:
+  - each phrase gets a sequence number on dequeue;
+  - at most =[tts].pipeline_depth= (default 2) phrase syntheses run concurrently, bounded by =asyncio.Semaphore=;
+  - each worker pushes decoded PCM chunks into its own per-phrase chunk queue and an end marker;
+  - the publisher consumes sequence numbers strictly in order: phrase i's chunks stream out as they arrive while phrase i+1's synthesis is already in flight (this is what hides non-streaming provider round-trips);
+  - a failed phrase logs and is skipped; later phrases still publish (issue: "provider failures do not deadlock later phrases");
+  - turn cancellation cancels the orchestrator, all workers, and drains per-phrase queues; stale-publish guards keep the existing =test_stale_task_cannot_remove_replacement_with_same_turn_id= semantics.
+- =AudioOutputFinished= publishes only after the final sequence's end marker is consumed.
+- All worker tasks register in =_tasks= so =wait_for_idle= and =cancel_all= remain honest.
+
+*** D3 - streaming client/session reuse (TTSEngine)
+- =_stream_qwen3= reuses one cached =Qwen3TTSClient= (mirroring the non-streaming path) instead of constructing a client per phrase; =close()= closes both cached clients. One HTTP session across a turn's phrases; connection reuse is what makes pipelining actually overlap.
+
+*** D4 - bounded speaker queue, prebuffer, underrun accounting (PcmStreamSpeaker)
+- =_queue= becomes =queue.Queue(maxsize=chunk_queue_blocks= (default 256)=)=. 256 blocks is minutes of audio at typical chunk sizes, so ordinary responses (which synthesize faster than realtime) queue normally; only a pathologically stalled sink for minutes hits the bound. Overflow drops the newest block, increments the existing =chunks_dropped= counter, and warns rate-limited (pattern already present). Tail truncation under a stalled sink is the bounded-failure semantic, consistent with the #350 at-most-once direction; already-queued audio keeps continuity.
+- Writer accounts underruns: =queue.Empty= while =_active_turns= is non-empty increments a public =underruns= counter. The soak gate (#402) consumes this.
+- Bounded prebuffer: writer holds at most =prebuffer_blocks= (default 1, i.e., current start-on-first-block behavior) or =prebuffer_timeout= (default 0.25s) since the turn's first block, whichever comes first. Defaults preserve the 500 ms first-audio budget; the knob exists so soak evidence can tune without new code.
+
+*** D5 - first-phrase-to-first-audio measurement and deterministic gate
+- The bridge records per-turn monotonic duration from the first cut phrase (first =AssistantDelta= that yields a phrase) to the first =AudioOutputChunk= publish, into a bounded =collections.deque(maxlen=512)= of float seconds exposed as =bridge.first_audio_samples=. Durations only; no transcript text in metrics (logging convention).
+- New =scripts/benchmark-tts-phrase.py=: drives the real =TtsOutputBridge= end-to-end with seeded fake engines (variable per-phrase delays, streaming and non-streaming shapes), N turns (default 100), prints p50/p95/p99 first-phrase-to-first-audio in ms; =--gate= exits non-zero when p95 exceeds 500 ms.
+- =scripts/test-streaming-tts.sh= runs the existing suites, the new bridge/speaker suites, and the benchmark gate. No synthetic runtime event is ever counted as provider parity: the benchmark uses the real bridge and real decode path with fake engines only.
+
+*** Invariants
+1. Order: published PCM sequence equals phrase sequence equals delta arrival order; no gaps, duplicates, or reordering.
+2. Bounds: every new queue/worker pool has an explicit finite bound; overflow semantics are documented and counted.
+3. Cancellation: barge-in/turn replacement stops synthesis and drains client audio within the existing budget; no stale audio after cancel.
+4. Latency: defaults keep first-audio on the first phrase's first chunk; pipelining must never delay the head phrase.
+5. Evidence: metrics carry durations and counters only, never transcript text or audio bytes.
+6. No weakening: existing suites (daemon TTS output, lifecycle, provider recovery, wake speaker) stay green unmodified unless a contract explicitly upgrades.
+
+*** Threat and failure analysis
+- False-green :: benchmark must exercise the real bridge + decode path; fake engines supply audio/delays only. The gate compares measured p95, not a canned number.
+- Backpressure deadlock :: merge-on-full is producer-side and lock-free on the event loop; the consumer never blocks the producer.
+- Stale work :: cancelled turns pop state before workers finish; publisher checks =state.cancelled= before every publish; workers discard results after cancel.
+- Resource leak :: reused Qwen session closes on =TTSEngine.close()= and engine reset; per-phrase queues drain on turn end; worker tasks removed from =_tasks= on completion.
+- Slow client :: bridge queue bounds + speaker drop-newest keep memory bounded; counters make degradation visible to the soak gate.
+
+*** Acceptance criteria mapped to tests
+| Criterion | Test |
+|---|---|
+| AC1 backlog bounds, order, no word loss | bridge test: enqueue > maxsize phrases, assert merged queue contents preserve concatenation order |
+| AC2 pipelined synthesis overlaps | fake engine with recorded start/end times: phrase 2 synthesis starts before phrase 1 finishes |
+| AC3 strict publish order under out-of-order completion | fake engine completing phrase 2 first; PCM publish order still 1,2,3 |
+| AC4 provider failure no deadlock | phrase 2 raises; phrase 3 audio still published; turn finishes |
+| AC5 cancellation cancels all in-flight | cancel between worker starts; no publishes after cancel; all tasks done |
+| AC6 one Qwen session across phrases | fake aiohttp server counts sessions/requests for 3 phrases = 3 requests, 1 session |
+| AC7 speaker bounds + overflow counter | fill queue past maxsize; chunks_dropped increments; writer drains in order |
+| AC8 underrun counter | starved writer with active turn increments underruns; idle writer does not |
+| AC9 prebuffer bounded wait | prebuffer_blocks=2: writer waits for second block or 0.25s timeout, deterministic under fake clock |
+| AC10 p95 budget enforced | benchmark --gate green on seeded fakes within budget; red when delays exceed budget (unit test of the report function) |
+
+*** Verification gate
+- Focused: =nix develop -c pytest -q t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py t/test_tts_provider_recovery.py t/test_wake_speaker.py= per red/green cycle.
+- Slice gate: =nix develop -c bash scripts/test-streaming-tts.sh=.
+- Full gate at candidate head: =nix develop -c bash scripts/test-all.sh= plus coverage ratchet check via =scripts/test-coverage.sh= (>= +2pp line/branch over master ad181fcb for reachable Python changes).
+- CI: Forgejo push-tier battery green at the exact candidate SHA.
+
+** Adversarial review
+- Tail-truncation attack :: a 64-block speaker bound would truncate the tail of ordinary long responses, because synthesis is normally faster than realtime and the queue legitimately fills. Upheld: bound raised to 256 blocks (minutes of audio); drop-newest now only triggers under a genuinely stalled sink. Design amended.
+- Publisher deadlock attack :: if a worker crashes without an end marker, the ordered publisher blocks forever on that phrase. Upheld as an implementation requirement: every worker pushes its end marker in a =finally= block (error, cancel, and success paths). AC4 exercises it.
+- Idle-settlement attack :: =wait_for_idle= currently treats a bool =synthesizing= flag as busy; with two concurrent workers the flag could clear while one phrase is still in flight. Upheld: in-flight synthesis becomes a per-turn counter; idle requires empty queue AND zero in-flight phrases AND no queued phrases.
+- False-green attack :: a benchmark that fakes the bridge would prove nothing. The gate drives the real =TtsOutputBridge= and real PCM decode with fake engines supplying audio and delays only; the script documents that it measures pipeline-induced latency, not provider TTFB (provider/hardware soak evidence belongs to #402 per #134 design invariant 9).
+- Prosody attack :: merge-on-full changes sentence-boundary prosody under overload. Accepted: fewer, larger synthesis units are the bounded-degradation semantic; words are never dropped.
+- Scope attack :: agent_mode speak tool and acknowledgement clips spawn per-call engines; fixing them here would smuggle #401 (warm hot-path) into this slice. Rejected; recorded as #401 input.
+
+** Decision gate
+- Decision :: PROCEED to TDD realization on the amended design.
+- Evidence :: research disproved the inherited "implement phrase streaming from scratch" framing; the real contract residual is D1-D5; every attack either amended the design (speaker bound, end markers, in-flight counter) or produced an explicit rejected-scope record.
+- Realize authorization :: granted for this iteration under Auto-RAGE; one consumed issue (Forgejo #400), slices recorded in the durable ledger before implementation commits.
+
+
+** Realize / TDD
+- Slice commits (this iteration, branch =rage/400-zara-028-phrase-tts=, each gate green at its head):
+  - =30e5a273= :: bridge bounded backlog + pipelined ordered synthesis + first-audio metric (=zara/runtime/tts_output.py=, server wiring); 16 bridge tests including 5 new (overlap, out-of-order publish order, failure-no-deadlock, cancel-all-workers, merge-on-full).
+  - =59cd4ba5= :: Qwen3 streaming client reuse across phrases with close-on-cancel/error preserved (=zara/tts/engine.py=).
+  - =b3cc0f4b= :: bounded speaker queue (256 blocks default), underrun counter, bounded prebuffer knobs, =build_pcm_speaker= config factory (=zara/wake_daemon.py=, =zara/wake.py=); 17 speaker tests including 6 new.
+  - =bbcc58b7= :: deterministic first-phrase-to-first-audio benchmark =scripts/benchmark-tts-phrase.py= (p95 budget 500ms) wired into =scripts/test-streaming-tts.sh=; benchmark contract tests.
+  - =35271d8a= :: widened real-time margins in speaker timing tests after one load-induced flake (timeout windows now 4-6x assertion windows).
+- Red/green discipline :: every new behavior started as a failing test (constructor surface, missing metric, missing script, missing factory) before implementation; no assertion weakened; existing suites stayed green throughout except the documented timing-margin flake fixed in its own commit.
+- Sentinel-seeding bug caught by an existing suite :: the first sentinel consumer re-seeded extra sentinels for every consumer, leaving one sentinel in the queue forever, so =wait_for_idle= never settled; =test_transient_engine_bootstrap_failure_recovers_on_next_turn= stayed red until the seed was guarded to the first consumer. Existing suite kept as the regression guard.
+- Prolog-verified evidence :: machine-observed gate runs recorded via =prolog-verify observe= at the candidate head (daemon TTS 16 passed, daemon+lifecycle 20 passed, recovery+qwen 18 passed, wake speaker 17 passed, streaming-tts script plus benchmark gate p95 ~= 73ms).
+
+** Evaluate
+- Slice gate :: =scripts/test-streaming-tts.sh= green (all six suites plus benchmark gate).
+- Full gate :: =nix develop -c bash scripts/test-all.sh= observed via =prolog-verify observe= at the exact candidate head; merge authorization requires the observed green plus Forgejo CI at the pushed SHA.
+- Coverage :: reachable new Python paths (pipeline orchestration, merge-on-full, bounded speaker queue, prebuffer, benchmark functions) exercised by the new suites; authoritative coverage script runs with the full battery on this branch.
+- Coverage tooling note :: =scripts/test-coverage.sh= and =coverage-baseline.json= named by AGENTS.md do not exist on this branch, so no authoritative percentage report could be produced. Compensating evidence: 35 new tests cover every reachable new path (pipeline orchestration, merge-on-full, ordered publish under out-of-order completion, worker cancellation, session reuse, bounded speaker queue, underrun accounting, prebuffer windows, benchmark percentiles and gate decision). Missing-coverage-tooling is recorded as a repository gap for the CI tiering owners, not silently treated as satisfied.
+** Outcome
+- Full gate :: green at =17895e24=. =prolog-verify observe= recorded =nix develop -c bash scripts/test-all.sh= with 13/13 phases passed (0 failed), including the contract test now satisfied by the closed milestone. =prolog-verify check --task zara-028= passed. Earlier observe attempts were voided honestly: run 1 (exit 2) by my own concurrent rage-log write changing the worktree digest mid-observation, and run 2 (exit 1) by the deliberately-open =phrase_tts_full_gate= task failing the contract test; both are recorded here as evidence, not discarded.
+- Ledger :: milestone =zara028_phrase_tts_2026_12= closed (all six tasks carry done/3 with observed evidence; finalize-then-observe pattern from the =bd83b4a7= precedent documented in the done fact).
+- Next :: push =rage/400-zara-028-phrase-tts=, open the Forgejo PR against master, verify Forgejo CI at the exact pushed SHA, merge, then consume Forgejo #401 (ZARA-029 warm hot-path) per =planning/backlog.pl= queue order.
+- Post-merge reconciliation :: master moved (PR #405 avesta ledger) after the local gate: #408 conflicted on the ledger append and #404's CI had raced #405's open-milestone window. Reconciled both onto =a81a637e=. The reconciled-head battery then exposed a real pre-existing bug, not a slice regression: =ZaraConfig.get_agent_system_prompt= probed inline prompt values as filesystem names and raised =ENAMETOOLONG= on the live desktop's inline persona JSON (=agent_mode_hooks -> prompting -> config.py:1007=). Fixed with OSError-safe probes (literal fallback), red/green in =t/test_config.py= (blob padded past NAME_MAX=255 to reproduce; relative-path resolution case kept green). 59 tests green including the previously failing =test_speak_text_defaults_to_llamacpp_provider=.

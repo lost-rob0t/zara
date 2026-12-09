@@ -1,0 +1,7 @@
+# Vendored Forgejo-compatible artifact-action bundles are generated output
+# (ChristopherHX fork ncc bundles, vendored byte-exact — see
+# .github/actions/gitea-*-artifact/README.md). They contain whitespace-only
+# lines, so CI's `git diff --check` gate must not lint them; keep the
+# bundles byte-exact instead of reformatting them.
+.github/actions/gitea-upload-artifact/dist/index.js -diff
+.github/actions/gitea-download-artifact/dist/index.js -diff

@@ -8,6 +8,7 @@
 :- ensure_loaded(android_model_providers).
 :- ensure_loaded(android_pairing).
 :- ensure_loaded(android_automation_docs).
+:- ensure_loaded(remote_transport_selfheal).
 :- ensure_loaded(desktop_prolog_ide).
 :- ensure_loaded(desktop_selfmod_wave).
 :- ensure_loaded(desktop_pairing_host).

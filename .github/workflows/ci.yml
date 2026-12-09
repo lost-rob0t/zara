@@ -116,7 +116,7 @@ jobs:
 
       - name: Upload fast-gate artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: fast-gate-artifacts
@@ -217,7 +217,7 @@ jobs:
 
       - name: Upload shard artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: pytest-shard-${{ matrix.shard }}-artifacts
@@ -277,7 +277,7 @@ jobs:
 
       - name: Upload integration artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: integration-artifacts

@@ -46,7 +46,8 @@ class ZaraTextClientActor(
     private val dealerFactory: TextDealerFactory,
     private val requestIds: Iterator<String> = generateSequence { java.util.UUID.randomUUID().toString().replace("-", "") }.iterator(),
     private val timestamps: Iterator<Long> = generateSequence { System.nanoTime() }.iterator(),
-    private val requestTimeoutMillis: Int = 5_000,
+    requestTimeoutMillis: Int = DEFAULT_REQUEST_TIMEOUT_MILLIS,
+    turnEventTimeoutMillis: Int = DEFAULT_TURN_EVENT_TIMEOUT_MILLIS,
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "zara-android-text-client").apply { isDaemon = true }
     },
@@ -58,7 +59,26 @@ class ZaraTextClientActor(
     companion object {
         private const val MAX_INTERLEAVED_VOICE_EVENTS = 256
         private const val MAX_TERMINAL_DEVICE_ACTIONS = 256
+
+        /** Budget for hello, capability negotiation, turn acceptance, and voice acknowledgements. */
+        const val DEFAULT_REQUEST_TIMEOUT_MILLIS = 15_000
+
+        /**
+         * Budget for each wait inside the open-ended turn event stream. Slow LLM
+         * generations are normal; a silent stream window must not tear down a
+         * healthy session.
+         */
+        const val DEFAULT_TURN_EVENT_TIMEOUT_MILLIS = 60_000
     }
+
+    @Volatile
+    private var requestBudgetMillis = validatedBudget(requestTimeoutMillis, "request timeout")
+
+    @Volatile
+    private var turnEventBudgetMillis = validatedBudget(turnEventTimeoutMillis, "turn event timeout")
+
+    @Volatile
+    private var negotiatedTurnEventBudgetMillis = turnEventBudgetMillis
 
     private var dealer: TextDealer? = null
     private var session: ConnectedTextSession? = null
@@ -75,12 +95,33 @@ class ZaraTextClientActor(
     private var closed = false
 
     init {
-        require(requestTimeoutMillis > 0) { "request timeout must be positive" }
         require(audioOutputFormats.size <= 8) { "audio output offer exceeds format limit" }
         require(audioOutputFormats.distinct() == audioOutputFormats) {
             "audio output offer contains duplicates"
         }
     }
+
+    fun updateBudgets(requestTimeoutMillis: Int, turnEventTimeoutMillis: Int) {
+        requestBudgetMillis = validatedBudget(requestTimeoutMillis, "request timeout")
+        turnEventBudgetMillis = validatedBudget(turnEventTimeoutMillis, "turn event timeout")
+        negotiatedTurnEventBudgetMillis = turnEventBudgetMillis
+    }
+
+    private fun validatedBudget(value: Int, name: String): Int {
+        require(value > 0) { "$name must be positive" }
+        return value
+    }
+
+    private fun applyNegotiatedTurnEventBudget(serverAcknowledgement: Int?) {
+        negotiatedTurnEventBudgetMillis = when {
+            serverAcknowledgement == null -> turnEventBudgetMillis
+            serverAcknowledgement <= 0 -> turnEventBudgetMillis
+            else -> minOf(turnEventBudgetMillis, serverAcknowledgement)
+        }
+    }
+
+    /** Budget the current session negotiated for turn event stream waits. */
+    fun negotiatedTurnEventBudgetMillis(): Int = negotiatedTurnEventBudgetMillis
 
     fun setVoiceStreamObserver(observer: ((VoiceStreamEvent) -> Unit)?) {
         voiceStreamObserver = observer
@@ -114,11 +155,12 @@ class ZaraTextClientActor(
             correlations.clear()
             terminalDeviceActions.clear()
             session = null
+            negotiatedTurnEventBudgetMillis = turnEventBudgetMillis
             val requestId = nextRequestId()
             val active = requireNotNull(dealer)
             val helloSessionId = if (audioOutputFormats.isEmpty()) {
-                active.send(ZaraTextCodec.encodeHello(requestId, nextTimestamp()))
-                val response = receiveMessage(active)
+                active.send(ZaraTextCodec.encodeHello(requestId, nextTimestamp(), turnEventBudgetMillis))
+                val response = receiveMessage(active, requestBudgetMillis)
                 if (response is TextServerMessage.ProtocolError) {
                     throw ZaraWireException(
                         "hello failed: ${response.code}",
@@ -133,6 +175,7 @@ class ZaraTextClientActor(
                         code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
                     )
                 if (hello.replyTo != requestId) throw ZaraWireException("hello reply correlation mismatch")
+                applyNegotiatedTurnEventBudget(hello.turnEventWaitMillis)
                 selectedAudioOutputFormat = null
                 hello.sessionId
             } else {
@@ -141,15 +184,17 @@ class ZaraTextClientActor(
                         requestId = requestId,
                         timestampNs = nextTimestamp(),
                         audioOutputFormats = audioOutputFormats,
+                        turnEventWaitMillis = turnEventBudgetMillis,
                     )
                 )
-                val helloFrames = active.receive(requestTimeoutMillis)
+                val helloFrames = active.receive(requestBudgetMillis)
                     ?: throw TextRequestTimeoutException("ZARA/1 voice hello timed out")
                 val hello = ZaraVoiceHelloCodec.decodeHelloOk(helloFrames)
                 if (hello.replyTo != requestId) throw ZaraWireException("voice hello reply correlation mismatch")
                 if (hello.audioOutputFormat !in audioOutputFormats) {
                     throw ZaraWireException("server selected an unoffered audio output format")
                 }
+                applyNegotiatedTurnEventBudget(hello.turnEventWaitMillis)
                 selectedAudioOutputFormat = hello.audioOutputFormat
                 hello.sessionId
             }
@@ -167,7 +212,7 @@ class ZaraTextClientActor(
                     timestampNs = nextTimestamp(),
                 )
             )
-            val capabilityFrames = active.receive(requestTimeoutMillis)
+            val capabilityFrames = active.receive(requestBudgetMillis)
                 ?: throw TextRequestTimeoutException("ZARA/1 capability negotiation timed out")
             val capabilityAck = ZaraCapabilityCodec.decodeSnapshotOk(capabilityFrames)
             if (capabilityAck.replyTo != capabilityRequestId) {
@@ -223,7 +268,7 @@ class ZaraTextClientActor(
             ZaraTextCodec.encodePluginCatalog(requestId, current.sessionId, nextTimestamp())
         )
         while (true) {
-            when (val reply = receiveMessage(active)) {
+            when (val reply = receiveMessage(active, requestBudgetMillis)) {
                 is TextServerMessage.PluginCatalogCompleted -> {
                     if (reply.replyTo != requestId) {
                         throw ZaraWireException("plugin catalog reply correlation mismatch")
@@ -277,7 +322,7 @@ class ZaraTextClientActor(
                     timestampNs = nextTimestamp(),
                 )
             )
-            val first = receiveMessage(active)
+            val first = receiveMessage(active, requestBudgetMillis)
             if (first is TextServerMessage.ProtocolError) {
                 verifySession(first.sessionId, sessionId)
                 correlations.complete(requestId, generation, sessionId)
@@ -308,7 +353,7 @@ class ZaraTextClientActor(
             var assistantCompletion: TextTurnResult? = null
             val activityTracker = ai.zara.app.conversations.TurnActivityTracker()
             while (true) {
-                when (val event = receiveMessage(active)) {
+                when (val event = receiveMessage(active, negotiatedTurnEventBudgetMillis)) {
                     is TextServerMessage.Progress -> verifyEvent(
                         event.sessionId,
                         event.turnId,
@@ -610,7 +655,7 @@ class ZaraTextClientActor(
     private fun receiveVoiceReply(active: TextDealer): VoiceServerReply {
         var interleavedEvents = 0
         while (true) {
-            val frames = active.receive(requestTimeoutMillis)
+            val frames = active.receive(requestBudgetMillis)
                 ?: throw TextRequestTimeoutException("ZARA/1 voice acknowledgement timed out")
             if (handleDeviceServerMessage(active, frames)) continue
             val inbound = decodeVoiceInbound(frames)
@@ -758,9 +803,9 @@ class ZaraTextClientActor(
         connectionFailureObserver?.invoke(failure)
     }
 
-    private fun receiveMessage(active: TextDealer): TextServerMessage {
+    private fun receiveMessage(active: TextDealer, timeoutMillis: Int): TextServerMessage {
         while (true) {
-            val frames = active.receive(requestTimeoutMillis)
+            val frames = active.receive(timeoutMillis)
                 ?: throw TextRequestTimeoutException("ZARA/1 response timed out")
             try {
                 val voiceEvent = ai.zara.app.voice.ZaraVoiceStreamCodec.decode(frames)
