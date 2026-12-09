@@ -127,3 +127,11 @@
 - Decision :: #134 realization remains blocked by the open #28 -> #29 -> #30 -> #31 chain. Re-entering ADADR now would manufacture a false green against items 6/7/17. No new iteration is opened for #134 in this run.
 - Queue correction :: =planning/backlog.pl= now models =depends_on(134, 31)= and =depends_on(139, 134)=; =next/1= resolves to #28 (ZARA-027), the head of the release chain. #139's remaining substance is #134 itself and is therefore modeled as blocked by it.
 - Protocol note :: this assessment is recorded in the append-only log without modifying Iteration 1 or the rejected Iteration 2, per their Outcome authorization.
+
+* Forgejo tracker migration — 2026-12-08
+- Canonical tracker :: Forgejo =git.starintel.actor/nsaspy/zara=. GitHub remains a mirror and historical evidence only.
+- Migrated chain :: GH #127 -> Forgejo #399 (EPIC); GH #29 -> Forgejo #400 (ZARA-028 phrase TTS); GH #30 -> Forgejo #401 (ZARA-029 warm hot-path); GH #31 -> Forgejo #402 (ZARA-030 duplex soak gate); GH #134 -> Forgejo #403 (P0 release gate).
+- Chain status at migration :: GitHub #28 (ZARA-027 streamed LLM output) closed 2026-08-31. Remaining chain: #400 -> #401 -> #402 -> #403.
+- Queue model :: =planning/backlog.pl= now carries =forgejo_issue/2= mapping facts, the missing =issue(29)/issue(30)/issue(31)= facts, and the dependency edges =30<29=, =31<30=, =134<31=. =next/1= resolves to #29 (Forgejo #400); =blockers(134) = [31]=.
+- Note :: bare GitHub issue numbers inside the historical sections of this log and inside migrated Forgejo issue bodies refer to GitHub-era ids; the mapping table lives at the top of each migrated Forgejo issue.
+- Queue correction :: the 2026-08-29 iteration-3 entry above claims =planning/backlog.pl= models =depends_on(139, 134)=; it never did and must not. The file has no =issue(139, ...)= fact (#139 is closed and referenced only by =phase(1)= and =closed(139)=), so that edge would dangle. The modeled release-chain edges are exactly =depends_on(30, 29)=, =depends_on(31, 30)= and =depends_on(134, 31)=.

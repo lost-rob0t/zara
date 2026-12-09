@@ -101,7 +101,7 @@ Python coverage is a monotonic repository contract with statement and branch cov
 - Always run the full test suite after any code, configuration, test, or documentation change.
 - Inspect changed-code coverage gaps and add meaningful tests before considering implementation complete.
 - Do not consider work complete unless every local test passes.
-- Pull requests and pushes to `master` must pass the GitHub Actions `test` job.
+- Pull requests and pushes to `master` must pass the Forgejo CI (`git.starintel.actor/nsaspy/zara`) test job; workflow definitions live in `.github/workflows/` and are executed by both Forgejo Actions and GitHub Actions (the GitHub runs provide secondary evidence where configured).
 - After pushing or opening a pull request, verify the CI test job passes for the exact candidate SHA; do not report the change as complete while CI is pending or failing.
 
 ## Lint / Formatting
@@ -259,13 +259,13 @@ unmergeable: CI/CD queries it and fails while anything is open.
 
 ## RAGE Work Protocol
 
-When the user requests RAGE, use the repository's GitHub Issues as the work queue. Do not manufacture an implementation target from prose when an issue or epic already defines the work.
+When the user requests RAGE, use the repository's issue tracker as the work queue: **Forgejo at `git.starintel.actor/nsaspy/zara` (canonical, via `tea`)**. GitHub (`lost-rob0t/zara`) is a mirror: issues before the 2026-12-08 migration (GitHub-era ids) remain historical evidence there, and their live successors are the migrated Forgejo issues (see `forgejo_issue/2` in `planning/backlog.pl`). Do not manufacture an implementation target from prose when an issue or epic already defines the work.
 
 ### Issue consumer
 
 1. Read the relevant epic/roadmap issue and its open children.
 2. Select the first open issue whose declared dependencies are satisfied, honoring explicit priority/order. Regression blockers outrank later feature work when the roadmap says so.
-3. Record the consumed issue number and exact starting commit in `rage/<work-log>.org` before research, design, tests, or implementation commits.
+3. Record the consumed issue number (Forgejo id, plus the GitHub-era id when migrated) and exact starting commit in `rage/<work-log>.org` before research, design, tests, or implementation commits.
 4. One RAGE iteration works one consumed issue. An epic is a queue/container unless the epic explicitly says it is itself an atomic implementation issue.
 5. When an issue passes its gate and is merged/closed, consume the next eligible issue on the next iteration. Never silently skip an eligible blocking issue.
 
@@ -276,13 +276,13 @@ Every iteration is ordered and evidence-driven:
 1. **Research** — investigate deeply enough to challenge the issue's inherited design. Read current code and tests, relevant project history/issues, authoritative upstream documentation, known failure modes, and serious alternatives. Research must be capable of changing the plan.
 2. **Architecture / Design** — derive the implementation from the research. Record decisions, rejected alternatives, invariants, threat/failure analysis, migration/compatibility constraints, acceptance criteria, and the exact verification gate. Map every acceptance criterion to tests before implementation.
 3. **TDD / Generate / Implement** — write the next failing test first, prove the expected red result, implement the smallest coherent change, rerun to green, then refactor. Repeat behavior by behavior. Maximize meaningful branch/path/failure coverage for the consumed issue.
-4. **Evaluate** — run focused tests plus the repository's complete gate at the exact candidate head. Inspect changed-code coverage gaps and add useful tests for reachable behavior. GitHub Actions for an older SHA is stale evidence and cannot authorize merge.
+4. **Evaluate** — run focused tests plus the repository's complete gate at the exact candidate head. Inspect changed-code coverage gaps and add useful tests for reachable behavior. CI runs (Forgejo primary; GitHub mirror where configured) for an older SHA are stale evidence and cannot authorize merge.
 5. **Outcome** — if the gate passes, merge and record the merge SHA. If failures falsify the design or reveal that the attempt is structurally wrong, preserve the failure evidence in the Org log, discard the failed implementation attempt, and start a new RAGE iteration from research/design. Do not endlessly patch a disproven architecture until CI becomes green by exhaustion.
 
 ### Work log
 
 - Keep an append-only Org-mode log under `rage/`.
-- The log must state the exact immutable RAGE start commit and consumed GitHub issue.
+- The log must state the exact immutable RAGE start commit and consumed issue (Forgejo id; include the GitHub-era id for migrated issues).
 - Record iteration boundaries, research sources/findings, design decisions, planned tests, significant red/green evidence, implementation commits, coverage gaps addressed, gate commands/results, CI run/SHA, failures, discarded attempts, PR, and final merge SHA.
 - A retry gets a new iteration section. Failed work stays visible as evidence.
 
@@ -290,7 +290,7 @@ Every iteration is ordered and evidence-driven:
 
 - Zara-local reusable agent procedures belong under `skills/`.
 - Read the relevant local skill before executing that procedure.
-- The RAGE skill supplements this file; it does not override repository gates or GitHub issue ordering.
+- The RAGE skill supplements this file; it does not override repository gates or Forgejo issue ordering (GitHub-era ordering applies to migrated issues).
 - For Android versioning, release PRs, tags, APK publication, and release verification, use `$zara-android-release` from `skills/zara-android-release/SKILL.md`.
 
 ## Do Not Do
