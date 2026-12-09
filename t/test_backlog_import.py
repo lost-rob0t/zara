@@ -1,9 +1,11 @@
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = REPO / "scripts" / "import-backlog.py"
+BACKLOG_FILE = REPO / "planning" / "backlog.pl"
 
 sys.path.insert(0, str(SCRIPT.parent))
 
@@ -44,6 +46,8 @@ def test_parse_priority_from_title_prefix():
     assert mod.parse_priority("P2 — add the in-repo Android project skeleton") == 2
     assert mod.parse_priority("no prefix here") is None
     assert mod.parse_priority("P4 — future") is None
+    assert mod.parse_priority("[P2] ZARA-028 — Stream phrase-sized TTS") == 2
+    assert mod.parse_priority("[P0] release gate — prove Zara daemon") == 0
 
 
 def test_render_backlog_deterministic_and_complete():
@@ -74,6 +78,35 @@ def test_render_backlog_deterministic_and_complete():
     assert out == mod.render_backlog(list(reversed(issues)), list(reversed(phases)), "2026-08-30")
 
 
+def _phase_facts(text: str) -> dict[int, list[int]]:
+    phases = {}
+    for line in text.splitlines():
+        code = line.split("%", 1)[0].strip()
+        match = re.fullmatch(r"phase\((\d+),\s*\[([^\]]*)\]\)\.", code)
+        if match:
+            phases[int(match.group(1))] = [int(m) for m in re.findall(r"\d+", match.group(2))]
+    return phases
+
+
+def test_backlog_phase_facts_survive_line_comments():
+    text = BACKLOG_FILE.read_text()
+    phases = _phase_facts(text)
+    mentioned = {int(m) for m in re.findall(r"phase\((\d+),", text)}
+    assert mentioned <= set(phases), "phase(N, ...) appears in the file but is not a parsable fact"
+    assert phases[3] == [124, 216, 217, 218, 219, 220, 122]
+
+
+def test_backlog_file_phase3_is_queryable_in_prolog():
+    proc = subprocess.run(
+        ["swipl", "-q", "-s", "planning/backlog.pl",
+         "-g", "(phase(3, L) -> format(\"~w~n\", [L]) ; halt(1)), halt",
+         "-t", "halt(1)"],
+        capture_output=True, text=True, cwd=REPO, timeout=60,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "[124,216,217,218,219,220,122]"
+
+
 def test_render_backlog_loads_in_prolog():
     issues = [
         mod.GhIssue(171, 2, "P2 — skeleton", "", False),
@@ -96,3 +129,68 @@ def test_render_backlog_loads_in_prolog():
         assert "156" in proc.stdout
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def test_default_repo_is_forgejo():
+    assert mod.DEFAULT_REPO == "nsaspy/zara"
+    assert mod.FORGEJO_URL == "https://git.starintel.actor"
+
+
+def test_forgejo_null_pull_request_is_not_a_pr():
+    assert not mod.is_pull_request({"number": 122, "pull_request": None})
+    assert mod.is_pull_request({"number": 419, "pull_request": {"merged": False}})
+    assert not mod.is_pull_request({"number": 1})
+
+
+def test_render_backlog_header_is_forgejo_primary():
+    out = mod.render_backlog([], [], "2026-12-08")
+    assert "Forgejo issues remain authoritative" in out
+    assert "GitHub issues remain authoritative" not in out
+
+
+def test_parse_edges_reads_preserved_lines():
+    assert mod.parse_edges(
+        ["depends_on(134, 31).", "depends_on(169,134).", "% not an edge"]
+    ) == [(134, 31), (169, 134)]
+
+
+def test_parse_forgejo_mapping_reads_preserved_facts():
+    assert mod.parse_forgejo_mapping(
+        ["forgejo_issue(400, 29).", "forgejo_issue(403,134).", "% prose"]
+    ) == {400: 29, 403: 134}
+
+
+def test_translate_numbers_maps_canonical_and_drops_stale_twins():
+    fetched = [
+        mod.GhIssue(29, 2, "stale twin of ZARA-028", "", False),
+        mod.GhIssue(400, 2, "[P2] ZARA-028 — canonical", "", False),
+        mod.GhIssue(122, 0, "P0 — unnumbered native issue", "", False),
+    ]
+    translated = mod.translate_numbers(fetched, {400: 29})
+    assert [i.number for i in translated] == [29, 122]
+    assert translated[0].title == "[P2] ZARA-028 — canonical"
+
+
+def test_render_backlog_keeps_forgejo_facts_and_preserved_edges():
+    issues = [
+        mod.GhIssue(31, 2, "P2 — duplex gate", "", False),
+        mod.GhIssue(134, 0, "P0 — release gate", "", False),
+    ]
+    out = mod.render_backlog(
+        issues, ["phase(1, [134])."], "2026-12-08",
+        forgejo_issues=["forgejo_issue(403, 134).", "forgejo_issue(402, 31)."],
+        preserved_edges=[(134, 31), (169, 134)],
+    )
+    assert "forgejo_issue(402, 31)." in out
+    assert "forgejo_issue(403, 134)." in out
+    assert "depends_on(134, 31)." in out
+    assert "depends_on(169, 134)." in out
+
+
+def test_render_backlog_dedups_body_and_preserved_edges():
+    issues = [
+        mod.GhIssue(31, 2, "P2 — duplex gate", "", False),
+        mod.GhIssue(134, 0, "P0 — release gate", "Depends on: #31", False),
+    ]
+    out = mod.render_backlog(issues, [], "2026-12-08", preserved_edges=[(134, 31)])
+    assert out.count("depends_on(134, 31).") == 1
