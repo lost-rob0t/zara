@@ -90,7 +90,7 @@ def _query_next(engine: Any) -> str:
     issue = row["Issue"]
     title_row = engine.query_once(f"forgejo_issue({issue}, _, Title, _)")
     title = str(title_row["Title"]) if title_row else "(unmirrored)"
-    card = engine.query_once(f"kiban_card({issue}, Column, Rank, Reason)")
+    card = engine.query_once(f"kiban_current_card({issue}, Column, Rank, Reason)")
     if card is None:
         return f"next: #{issue} — {title} [uncarded]"
     column = str(card["Column"])

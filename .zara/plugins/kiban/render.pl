@@ -71,7 +71,7 @@ render_next :-
     format('Next (bug-first): (backlog empty)~n~n').
 
 kiban_pick(Issue, Column, Rank, Title, BugMark, Reason) :-
-    kiban_card(Issue, Column, Rank, Reason0),
+    kiban_current_card(Issue, Column, Rank, Reason0),
     kiban_title(Issue, Title0),
     (   kiban_is_bug(Issue) -> BugMark = ', bug' ; BugMark = '' ),
     kiban_md_escape(Title0, Title),
@@ -92,7 +92,7 @@ render_column(Column) :-
     nl.
 
 render_card_row(Column, Issue) :-
-    kiban_card(Issue, Column, Rank, Reason0),
+    kiban_current_card(Issue, Column, Rank, Reason0),
     kiban_title(Issue, Title),
     (   kiban_is_bug(Issue) -> BugMark = 'bug' ; BugMark = '-' ),
     kiban_md_escape(Reason0, Reason),

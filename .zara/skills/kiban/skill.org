@@ -111,7 +111,7 @@ kiban_next_report(Repo, Report) :-
 kiban_pick_report(Issue, Report) :-
     (   catch(user:forgejo_issue(Issue, _, Title, _), _, fail) -> true
     ;   Title = '(unmirrored)' ),
-    (   user:kiban_card(Issue, Column, Rank, Reason) -> true
+    (   user:kiban_current_card(Issue, Column, Rank, Reason) -> true
     ;   Column = uncarded, Rank = 0, Reason = '' ),
     (   user:kiban_is_bug(Issue) -> Bug = ', bug' ; Bug = '' ),
     format(string(Report), "next: #~w — ~a [~a, rank ~w~a]~nreason: ~a",

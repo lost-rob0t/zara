@@ -14,7 +14,13 @@
 % Rules (enforced by t/test_kiban_board.py):
 %   - Exactly one kiban_card/4 per open issue; ranks are 1..N contiguous per
 %     column. Card facts are append-only history: re-triage appends a
-%     kiban_move/5 record and never deletes cards.
+%     kiban_move/5 record and never deletes or rewrites cards.
+%   - The current position of a card is its authored position replayed
+%     through kiban_move/5 (kiban_current_card/4): the latest record for an
+%     issue decides its column, a displaced card ranks after the target
+%     column's authored cards, and a move back to the authored column
+%     restores the authored rank. kiban_order/2, kiban_select_next/1,
+%     render.pl and the tools read ONLY the effective view.
 %   - Columns mirror the remote project (remote board ids recorded in
 %     kiban_remote_column/2) plus two internal-only tiers (p1, p2).
 %   - Selection is bug-first: kiban_select_next/1 = resume working head,
@@ -200,7 +206,54 @@ kiban_card(397, triage, 8, 'vague (project KB) — needs owner intent').
 % validate (1 cards)
 kiban_card(360, validate, 1, 'epic unified native Copilot — parked in remote validate column pending closure evidence').
 
-% working (0 cards), finished (0 cards) — populated by kiban_move/5 records as work starts.
+% working (0 cards), finished (0 cards) — populated by kiban_move/5 records
+% as work starts: append a move and kiban_current_card/4 derives the new
+% position without rewriting any authored card above.
+
+% ---- effective board view (kiban_move/5 replay) --------------------------------
+
+% The current position of a card is its authored position replayed through
+% its moves: the latest kiban_move/5 for an issue decides its column, a
+% card displaced from its authored column ranks after that column's
+% authored cards (ordered by its move count, then issue number), and a
+% move back to the authored column restores the authored rank. The initial
+% uncategorized->p1 records above annotate cards already authored in p1,
+% so replay keeps their authored ranks.
+
+kiban_issue_moves(Issue, Moves) :-
+    findall(To, kiban_move(_, Issue, _, To, _), Moves).
+
+kiban_current_column(Issue, Authored, Column, Arrivals) :-
+    kiban_issue_moves(Issue, Moves),
+    (   Moves == []
+    ->  Column = Authored,
+        Arrivals = 0
+    ;   length(Moves, Arrivals),
+        last(Moves, Column) ).
+
+kiban_authored_count(Column, Count) :-
+    findall(R, kiban_card(_, Column, R, _), Rs),
+    length(Rs, Count).
+
+kiban_current_rank(_, Authored, AuthRank, Authored, _, AuthRank).
+kiban_current_rank(Issue, Authored, _, Column, Arrivals, Rank) :-
+    Column \== Authored,
+    findall(PeerArrivals-Peer,
+            (   kiban_current_column(Peer, PeerAuthored, Column, PeerArrivals),
+                kiban_card(Peer, PeerAuthored, _, _),
+                Peer \== Issue,
+                Column \== PeerAuthored ),
+            Peers),
+    kiban_authored_count(Column, Base),
+    sort([Arrivals-Issue|Peers], Ordered),
+    nth1(Position, Ordered, Arrivals-Issue),
+    Rank is Base + Position.
+
+% Effective card: the single view selection, rendering and the tools read.
+kiban_current_card(Issue, Column, Rank, Reason) :-
+    kiban_card(Issue, Authored, AuthRank, Reason),
+    kiban_current_column(Issue, Authored, Column, Arrivals),
+    kiban_current_rank(Issue, Authored, AuthRank, Column, Arrivals, Rank).
 
 % ---- selection (bugs first) ----
 
@@ -213,13 +266,13 @@ kiban_is_bug(Issue) :-
     memberchk(bug, Labels).
 
 kiban_order(Column, Ordered) :-
-    findall(R-Issue, kiban_card(Issue, Column, R, _), Pairs),
+    findall(R-Issue, kiban_current_card(Issue, Column, R, _), Pairs),
     sort(Pairs, Sorted),
     findall(Issue, member(_-Issue, Sorted), Ordered).
 
 kiban_bugs_first(Ordered) :-
     findall(W-R-Issue,
-            (   kiban_card(Issue, Column, R, _),
+            (   kiban_current_card(Issue, Column, R, _),
                 kiban_backlog_column(Column),
                 kiban_column_weight(Column, W),
                 kiban_is_bug(Issue)),

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -156,9 +157,123 @@ class TestBugFirstSelection:
     def test_select_next_skips_parked_columns(self) -> None:
         result = _swipl(
             "kiban_select_next(P), "
-            "\\+ (kiban_card(P, C, _, _), member(C, [update, finished, validate])), halt(0)"
+            "\\+ (kiban_current_card(P, C, _, _), member(C, [update, finished, validate])), halt(0)"
         )
         assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.skipif(not ISSUES.exists(), reason="issue mirror missing")
+@pytest.mark.skipif(not BOARD.exists(), reason="kiban board missing")
+class TestMoveReplaySemantics:
+    """A recorded kiban_move/5 must change the effective board (PR #424 MAJOR-A).
+
+    ``kiban_card/4`` is the authored board; the current position of a card is
+    its authored position replayed through its append-only ``kiban_move/5``
+    records. Selection, ordering, and the tools must read the effective view
+    (``kiban_current_card/4``), never the raw authored facts.
+    """
+
+    def _copy_state(self, tmp_path: Path) -> tuple[Path, Path]:
+        issues = tmp_path / "issues.pl"
+        board = tmp_path / "board.pl"
+        shutil.copyfile(ISSUES, issues)
+        shutil.copyfile(BOARD, board)
+        return issues, board
+
+    def _bug_pick_and_column(self, files: tuple[Path, ...]) -> tuple[str, str]:
+        probe = _swipl(
+            "kiban_select_bug(B), kiban_card(B, C, _, _), format('~w ~w', [B, C]), halt(0)",
+            files=files,
+        )
+        assert probe.returncode == 0, probe.stdout + probe.stderr
+        pick, column = probe.stdout.split()
+        return pick, column
+
+    def test_appended_move_moves_card_and_selection(self, tmp_path: Path) -> None:
+        issues, board = self._copy_state(tmp_path)
+        pick, column = self._bug_pick_and_column((issues, board))
+        assert pick != "none"
+        with board.open("a", encoding="utf-8") as handle:
+            handle.write(
+                f"kiban_move('2026-12-08T00:00:01Z', {pick}, {column}, working, "
+                f"'gate: move #{pick} to working').\n"
+            )
+        result = _swipl(
+            f"kiban_order(working, Working), Working == [{pick}], "
+            f"kiban_order({column}, Old), \\+ member({pick}, Old), "
+            f"kiban_current_card({pick}, working, _, _), "
+            f"kiban_select_next(P), P == {pick}, halt(0)",
+            files=(issues, board),
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_displaced_card_ranks_after_authored_cards(self, tmp_path: Path) -> None:
+        issues, board = self._copy_state(tmp_path)
+        pick, column = self._bug_pick_and_column((issues, board))
+        assert column != "p2"
+        with board.open("a", encoding="utf-8") as handle:
+            handle.write(
+                f"kiban_move('2026-12-08T00:00:01Z', {pick}, {column}, p2, "
+                f"'gate: move #{pick} onto p2').\n"
+            )
+        result = _swipl(
+            f"kiban_current_card({pick}, p2, Rank, _), "
+            "findall(R, kiban_card(_, p2, R, _), Rs), length(Rs, Base), "
+            "Rank is Base + 1, "
+            f"kiban_order(p2, Ordered), last(Ordered, {pick}), halt(0)",
+            files=(issues, board),
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_move_back_to_authored_column_restores_authored_rank(self, tmp_path: Path) -> None:
+        issues, board = self._copy_state(tmp_path)
+        probe = _swipl(
+            "kiban_card(I, p2, R, _), format('~w ~w', [I, R]), halt(0)",
+        )
+        assert probe.returncode == 0, probe.stdout + probe.stderr
+        issue, rank = probe.stdout.split()
+        with board.open("a", encoding="utf-8") as handle:
+            handle.write(
+                f"kiban_move('2026-12-08T00:00:01Z', {issue}, p2, working, 'gate: out').\n"
+                f"kiban_move('2026-12-08T00:00:02Z', {issue}, working, p2, 'gate: back').\n"
+            )
+        result = _swipl(
+            f"kiban_current_card({issue}, p2, {rank}, _), halt(0)",
+            files=(issues, board),
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_initial_annotation_moves_stay_on_authored_cards(self) -> None:
+        # The two initial uncategorized->p1 records annotate cards already
+        # authored in p1: replay must keep their authored positions.
+        result = _swipl(
+            "kiban_current_card(417, p1, 1, _), kiban_current_card(418, p1, 2, _), halt(0)",
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_plugin_reports_effective_column(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        plugin_init = REPO_ROOT / ".zara" / "plugins" / "kiban" / "__init__.py"
+        assert plugin_init.is_file(), "kiban plugin entry missing"
+        spec = importlib.util.spec_from_file_location("kiban_plugin_replay_test", plugin_init)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        from zara.prolog_engine import PrologEngine
+
+        issues, board = self._copy_state(tmp_path)
+        pick, column = self._bug_pick_and_column((issues, board))
+        with board.open("a", encoding="utf-8") as handle:
+            handle.write(
+                f"kiban_move('2026-12-08T00:00:01Z', {pick}, {column}, working, "
+                f"'gate: move #{pick} to working').\n"
+            )
+        monkeypatch.setattr(module, "ISSUES_PATH", issues)
+        monkeypatch.setattr(module, "BOARD_PATH", board)
+        engine = PrologEngine()
+        report = module.KibanNextTool(engine=engine).invoke({})
+        assert "[working" in report, report
+        assert f"[{column}" not in report.split("reason:")[0], report
 
 
 @pytest.mark.skipif(not ISSUES.exists(), reason="issue mirror missing")
