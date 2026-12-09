@@ -457,6 +457,71 @@ def test_load_deduplicates_declared_facts(tmp_path: pathlib.Path) -> None:
     assert len(rows) == 1
 
 
+def test_legacy_master_ledger_loads_with_claims_as_left(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Ledgers written by master survive the claim/7 upgrade (review 21716).
+
+    Master wrote ``claim/6`` and ``claim_released/4`` with an ISO
+    timestamp as the last argument. The claim/7 allowlist rejects those
+    shapes, which degrades the whole file to error and silently drops
+    all persisted history on upgrade. The loader migrates legacy terms
+    on load: a claim/6 maps to occurrence 0 and a timestamped
+    claim_released/4 releases occurrence 0, so every claim is exactly
+    as active as master left it and new occurrences never collide with
+    the migrated sentinel.
+    """
+
+    engine = get_engine()
+    project = tmp_path / "legacy"
+    (project / "kb").mkdir(parents=True)
+    (project / "kb" / "ledger.pl").write_text(
+        "idea('lg_scope', 'lg_i1', \"Legacy idea\", '2026-12-01T00:00:00Z').\n"
+        "task_created('lg_scope', 'lg_open', feature, \"Still claimed\", "
+        "'2026-12-01T00:00:01Z').\n"
+        "promote_next('lg_scope', 'lg_open', '2026-12-01T00:00:02Z').\n"
+        "claim('lg_scope', 'lg_open', 'wt-old', 'agent-7', '0deadbee', "
+        "'2026-12-01T00:00:03Z').\n"
+        "task_created('lg_scope', 'lg_gone', bug, \"Released pre-upgrade\", "
+        "'2026-12-01T00:00:04Z').\n"
+        "promote_next('lg_scope', 'lg_gone', '2026-12-01T00:00:05Z').\n"
+        "claim('lg_scope', 'lg_gone', 'wt-old', 'agent-7', '1deadbee', "
+        "'2026-12-01T00:00:06Z').\n"
+        "claim_released('lg_scope', 'lg_gone', 'wt-old', "
+        "'2026-12-01T00:00:07Z').\n",
+        encoding="utf-8",
+    )
+    result = engine.query_once(
+        f"project_kb:project_kb_load({_atom(str(project))}, Report)"
+    )
+    assert result is not None
+    report = {str(row["File"]): str(row["Status"]) for row in result["Report"]}
+    assert report["ledger.pl"] == "ok", (
+        "a master-era ledger must not degrade to error on load"
+    )
+    open_state = engine.query_once(
+        "project_kb:task_state('lg_scope', 'lg_open', State)"
+    )
+    assert open_state is not None and str(open_state["State"]) == "strt", (
+        "a claim master left active must load active"
+    )
+    gone_state = engine.query_once(
+        "project_kb:task_state('lg_scope', 'lg_gone', State)"
+    )
+    assert gone_state is not None and str(gone_state["State"]) == "next", (
+        "a claim master released must load released"
+    )
+    status, payload = call(
+        engine, "release_claim", ["'lg_scope'", "'lg_open'", "'wt-old'"]
+    )
+    assert status == "ok", payload
+    status, payload = call(
+        engine, "start_task",
+        ["'lg_scope'", "'lg_open'", "'wt-old'", "'agent-8'", "'2deadbee'"],
+    )
+    assert status == "ok", payload
+
+
 def test_load_missing_dir(tmp_path: pathlib.Path) -> None:
     engine = get_engine()
     missing = tmp_path / "nope"

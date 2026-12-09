@@ -367,14 +367,29 @@ allowed_fact_term(Term) :-
     functor(Term, Name, Arity),
     allowed_fact_signature(Name, Arity).
 
+% Ledgers written by master carried claim/6 and a claim_released/4 whose
+% last argument is an ISO timestamp (review 21716 finding 2). The claim/7
+% allowlist would degrade such a file to error and silently drop all
+% persisted history on upgrade, so legacy terms migrate on load: a legacy
+% claim becomes occurrence 0 and a legacy release cancels occurrence 0.
+% New claims start at occurrence 1 (next_claim_occurrence/4 counts prior
+% claims), so the migrated sentinel never collides with a live occurrence.
+legacy_fact_term(claim(Scope, Id, Worktree, Agent, Commit, Stamp),
+                 claim(Scope, Id, Worktree, Agent, Commit, 0, Stamp)).
+legacy_fact_term(claim_released(Scope, Id, Worktree, Stamp),
+                 claim_released(Scope, Id, Worktree, 0)) :-
+    \+ integer(Stamp).
+legacy_fact_term(Term, Term).
+
 load_facts_term(Term) :-
     ground(Term),
     Term \= (_:_),
     Term \= (_:-_),
-    allowed_fact_term(Term),
-    (   clause(kb_project_kb:Term, true)
+    legacy_fact_term(Term, Fact),
+    allowed_fact_term(Fact),
+    (   clause(kb_project_kb:Fact, true)
     ->  true
-    ;   assertz(kb_project_kb:Term)
+    ;   assertz(kb_project_kb:Fact)
     ).
 
 % ----------------------------------------------------------------------

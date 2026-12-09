@@ -178,6 +178,14 @@ class ProjectKB:
                     status=str(_decode(item["Status"])))
             for item in row["Report"]
         ]
+        for item in rows:
+            if item.status != "ok":
+                logger.warning(
+                    "[ProjectKB] ledger file %s failed to load (status=%s); "
+                    "its records are absent from the active KB",
+                    item.file,
+                    item.status,
+                )
         self.generation += 1
         return rows
 
