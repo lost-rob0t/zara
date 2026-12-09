@@ -257,6 +257,19 @@ ci_planner_tier_rule(pytest_and_security_merge_only).
 prolog_gate_script_wall_warm(seconds(12), scripts_test_prolog_gates).
 plan_job_off_nix(apt_swi_prolog_nox).
 
+% --- PR 426 live measurement (2026-12-09, run 541, head 1bc79860) ------------
+% First planner-driven run on the forgejo instance. Job shape exactly as
+% designed: prolog CI plan (nix-free, 1:21) -> fast regression phases
+% (2:43) + prolog phase gates (0:29); the pytest shards and the security
+% battery were merge-only skips (absent). Old-style comparison points:
+% run 497 (8 jobs, 31:19 compute, 8:56 wall, KB-only commit), run 516
+% (29:08), run 519 (25:46). The planner tier cut this CI-touching diff to
+% 4:33 summed compute (6.9x less than 497); a KB-only diff runs just plan
+% + prolog gates (~1:50 compute, no python suite at all).
+planner_run_measured(run_541, pr_426, head_1bc79860, three_jobs_compute_4m33s_wall_4m07s).
+planner_speedup_vs_run497(compute_6_9x_less, kb_only_would_be_compute_1m50s).
+merge_tier_skips_observed(pytest_shards_absent, security_scripts_absent, run_541).
+
 % Measured 2026-12-09 (run 479 ceilings dump, head db55b8db): the
 % ubuntu-latest job container is cgroup-capped at exactly 2 GiB —
 % memory.max 2147483648, memory.peak 2151587840. The host has 48 GB;
