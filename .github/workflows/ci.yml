@@ -432,7 +432,7 @@ jobs:
 
       - name: Upload prolog-gate artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: prolog-gate-artifacts
