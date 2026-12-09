@@ -1,6 +1,6 @@
 ---
 name: kiban-import-issues
-description: Regenerate the kiban issue mirror (.zara/kiban/issues.pl) from forgejo (tea) or github (gh) and verify it with --check.
+description: "Regenerate the kiban issue mirror (.zara/kiban/issues.pl) from forgejo (tea) or github (gh) and verify it with --check."
 ---
 
 # Kiban Issue Import

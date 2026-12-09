@@ -1,6 +1,6 @@
 ---
 name: kiban-triage
-description: Triage repository issues onto the internal kiban board (bug-first): query the KB through the prolog MCP, card new issues, render, and run the gate.
+description: "Triage repository issues onto the internal kiban board (bug-first): query the KB through the prolog MCP, card new issues, render, and run the gate."
 ---
 
 # Kiban Triage
