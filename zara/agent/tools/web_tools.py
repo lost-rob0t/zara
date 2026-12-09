@@ -7,14 +7,29 @@ deduped. Fail-closed guards: http/https only, no embedded credentials, and
 every resolved host address must be public (loopback, private, link-local,
 reserved, multicast, and unspecified ranges are refused).
 
+The fetch is pinned to the validated address: the guard resolves the host
+once, and the default fetcher connects to that literal address with the
+hostname kept in the Host header and — for https — in TLS SNI and
+certificate verification. The fetcher performs no DNS resolution of its
+own, so a check-then-fetch DNS rebinding cannot swap the target address
+after validation. Redirects are never followed: they would each need their
+own validation, so they are surfaced as text instead. No proxies are
+honored; the connection is direct to the validated address.
+
 Configuration lives under ``[web]`` in config.toml; the tool is registered
 only when ``[web].enabled`` is true. A fetcher/resolver may be injected for
-tests; production uses :mod:`requests` and :func:`socket.getaddrinfo`.
+tests; production uses :mod:`http.client` and :func:`socket.getaddrinfo`.
+A fetcher takes ``(url, address)`` — the target URL and the validated
+address to connect to — and returns ``(status, content_type, payload)``,
+or raises :class:`WebRedirectError` for a redirect hop.
 """
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
+import logging
+import math
 import socket
 from html.parser import HTMLParser
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -22,6 +37,8 @@ from urllib.parse import urljoin, urlsplit
 
 from langchain_core.tools import StructuredTool, tool
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 WEB_TOOL_NAMES = frozenset({"web_fetch"})
 
@@ -65,31 +82,58 @@ class WebFetchArgs(BaseModel):
     )
 
 
-def _default_fetcher(url: str, timeout: float) -> Tuple[int, str, bytes]:
-    import requests
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    """HTTPS connection pinned to a validated address.
 
-    with requests.get(
-        url,
-        headers={"User-Agent": USER_AGENT, "Accept": "text/*, application/json;q=0.9"},
-        timeout=timeout,
-        stream=True,
-        allow_redirects=False,
-    ) as response:
-        if 300 <= response.status_code < 400:
-            location = response.headers.get("Location") or ""
-            raise WebRedirectError(url, urljoin(url, location))
-        chunks: List[bytes] = []
-        remaining = MAX_RESPONSE_BYTES
-        for chunk in response.iter_content(chunk_size=65536):
-            if remaining <= 0:
-                break
-            chunks.append(chunk[:remaining])
-            remaining -= len(chunk)
-        return (
-            response.status_code,
-            response.headers.get("Content-Type", ""),
-            b"".join(chunks),
+    The TCP destination is the SSRF-checked address; TLS identity (SNI and
+    certificate hostname verification) stays on the URL's hostname, so the
+    address check cannot be dodged with short-TTL DNS and the connection
+    still proves the server owns the requested hostname.
+    """
+
+    def __init__(self, address: str, server_hostname: str, **kwargs: Any) -> None:
+        super().__init__(address, **kwargs)
+        self._server_hostname = server_hostname
+
+    def connect(self) -> None:
+        self.sock = socket.create_connection((self.host, self.port), self.timeout)
+        self.sock = self._context.wrap_socket(
+            self.sock, server_hostname=self._server_hostname
         )
+
+
+def _default_fetcher(url: str, timeout: float, address: str) -> Tuple[int, str, bytes]:
+    parts = urlsplit(url)
+    port = parts.port if parts.port is not None else (443 if parts.scheme == "https" else 80)
+    path = parts.path or "/"
+    if parts.query:
+        path = f"{path}?{parts.query}"
+    headers = {
+        "Host": parts.hostname,
+        "User-Agent": USER_AGENT,
+        "Accept": "text/*, application/json;q=0.9",
+        "Connection": "close",
+    }
+    if parts.scheme == "https":
+        connection: http.client.HTTPConnection = _PinnedHTTPSConnection(
+            address, server_hostname=parts.hostname, port=port, timeout=timeout
+        )
+    else:
+        connection = http.client.HTTPConnection(address, port, timeout=timeout)
+    try:
+        connection.request("GET", path, headers=headers)
+        response = connection.getresponse()
+        status = response.status
+        content_type = response.getheader("Content-Type") or ""
+        if 300 <= status < 400:
+            location = response.getheader("Location") or ""
+            raise WebRedirectError(url, urljoin(url, location))
+        payload = response.read(MAX_RESPONSE_BYTES + 1)
+    finally:
+        connection.close()
+    if len(payload) > MAX_RESPONSE_BYTES:
+        payload = payload[:MAX_RESPONSE_BYTES]
+    return status, content_type, payload
 
 
 def _resolve_host(host: str) -> Tuple[str, ...]:
@@ -97,19 +141,19 @@ def _resolve_host(host: str) -> Tuple[str, ...]:
     return tuple(sorted({str(info[4][0]) for info in infos}))
 
 
-def _check_url(url: str, resolver) -> Optional[str]:
+def _resolve_and_check(url: str, resolver) -> Tuple[Optional[str], Tuple[str, ...]]:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https"):
-        return f"Only http and https URLs are supported, not '{parts.scheme}'."
+        return f"Only http and https URLs are supported, not '{parts.scheme}'.", ()
     if "@" in parts.netloc:
-        return "URLs with embedded credentials are not supported."
+        return "URLs with embedded credentials are not supported.", ()
     host = parts.hostname
     if not host:
-        return "URL has no host."
+        return "URL has no host.", ()
     try:
         addresses = resolver(host)
     except OSError as error:
-        return f"Could not resolve host '{host}': {error}"
+        return f"Could not resolve host '{host}': {error}", ()
     for address in addresses:
         try:
             parsed = ipaddress.ip_address(address)
@@ -125,9 +169,10 @@ def _check_url(url: str, resolver) -> Optional[str]:
         ):
             return (
                 f"Refusing to fetch non-public address '{address}' for "
-                f"host '{host}'."
+                f"host '{host}'.",
+                (),
             )
-    return None
+    return None, tuple(addresses)
 
 
 class _TextExtractor(HTMLParser):
@@ -197,7 +242,7 @@ def build_web_tools(
     timeout = float(settings.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
     default_max_chars = int(settings.get("max_chars", DEFAULT_MAX_CHARS))
     resolve = resolver or _resolve_host
-    fetch = fetcher or (lambda url: _default_fetcher(url, timeout))
+    fetch = fetcher or (lambda url, address: _default_fetcher(url, timeout, address))
 
     @tool("web_fetch", args_schema=WebFetchArgs)
     def web_fetch(url: Union[str, List[str]], max_chars: int = default_max_chars) -> str:
@@ -230,11 +275,14 @@ def build_web_tools(
             )
 
         def fetch_one(target: str) -> str:
-            refusal = _check_url(target, resolve)
+            refusal, addresses = _resolve_and_check(target, resolve)
             if refusal is not None:
                 return refusal
+            if not addresses:
+                host = urlsplit(target).hostname
+                return f"Host '{host}' resolved to no usable address."
             try:
-                status, content_type, payload = fetch(target)
+                status, content_type, payload = fetch(target, addresses[0])
             except WebRedirectError as redirect:
                 location = redirect.location or "(no Location header)"
                 return f"[redirected to {location}; blocked by SSRF guard]"

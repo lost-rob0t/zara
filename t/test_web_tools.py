@@ -10,52 +10,85 @@ from zara.agent.tools import web_tools
 from zara.agent.tools.builtin_tools import get_builtin_tools
 from zara.agent.tools.web_tools import MAX_BATCH_URLS, MAX_RESPONSE_BYTES, build_web_tools
 
-REDIRECT_SOURCE = "https://public.example/start"
 REDIRECT_TARGET = "http://127.0.0.1:8080/admin"
+PUBLIC_PIN = "8.8.8.8"
 
 
-class _FakeResponse:
-    def __init__(self, status_code, headers, body=b""):
-        self.status_code = status_code
-        self.headers = headers
-        self._body = body
-
-    def iter_content(self, chunk_size):
-        yield self._body
-
-    def close(self):
+class _StubHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
         pass
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc_info):
-        self.close()
-        return False
-
-
-class _FollowingRequests:
-    """Emulates requests.get with the library's documented default: redirects are followed.
-
-    Following happens inside the library, so with the default the private hop
-    is fetched and its response returned without any further requests.get call;
-    ``allow_redirects=False`` suppresses the hop.
-    """
-
-    def __init__(self):
-        self.calls: list[str] = []
-
-    def __call__(self, url, headers=None, timeout=None, stream=False, allow_redirects=True):
-        self.calls.append(url)
-        if url == REDIRECT_SOURCE and allow_redirects:
-            self.calls.append(REDIRECT_TARGET)
-            return _FakeResponse(200, {"Content-Type": "text/plain"}, b"secret admin page")
-        if url == REDIRECT_SOURCE:
-            return _FakeResponse(302, {"Location": REDIRECT_TARGET})
-        return _FakeResponse(200, {"Content-Type": "text/plain"}, b"secret admin page")
+    def do_GET(self):
+        body = self.server.stub_body
+        if callable(body):
+            body = body(self)
+        self.send_response(200)
+        self.send_header("Content-Type", self.server.stub_content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
 
-def fake_fetcher(url):
+class _RedirectingHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.send_response(302)
+        self.send_header("Location", f"http://127.0.0.1:{self.server.private_port}/admin")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+@contextmanager
+def _local_server(body, content_type="text/plain", handler=_StubHandler):
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.stub_body = body
+    server.stub_content_type = content_type
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield server
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=5)
+
+
+@contextmanager
+def _dns_pinned_to_server(monkeypatch, host, server, public_ip=PUBLIC_PIN):
+    """Make `host` resolve to `public_ip` while connects to `public_ip` land on `server`."""
+    real_getaddrinfo = socket.getaddrinfo
+    real_create_connection = socket.create_connection
+
+    def pinned_getaddrinfo(candidate, port=None, *args, **kwargs):
+        if candidate == host:
+            return [
+                (
+                    socket.AF_INET,
+                    socket.SOCK_STREAM,
+                    6,
+                    "",
+                    (public_ip, port if port else 0),
+                )
+            ]
+        return real_getaddrinfo(candidate, port, *args, **kwargs)
+
+    def rerouting_create_connection(address, *args, **kwargs):
+        if address[0] == public_ip:
+            address = ("127.0.0.1", server.server_address[1])
+        return real_create_connection(address, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", pinned_getaddrinfo)
+    monkeypatch.setattr(socket, "create_connection", rerouting_create_connection)
+    yield
+
+
+REDIRECT_TARGET = "http://127.0.0.1:8080/admin"
+PUBLIC_PIN = "8.8.8.8"
+
+
+def fake_fetcher(url, address=None):
     return 200, "text/plain", f"body of {url}".encode()
 
 
@@ -100,7 +133,7 @@ def test_web_fetch_returns_bounded_text(tools):
 def test_web_fetch_bounds_output(tools):
     big = "x" * 5000
 
-    def big_fetcher(url):
+    def big_fetcher(url, address=None):
         return 200, "text/plain", big.encode()
 
     bounded = build_web_tools(
@@ -119,7 +152,7 @@ def test_web_fetch_strips_html():
         "<p>Hello   world</p></body></html>"
     )
 
-    def html_fetcher(url):
+    def html_fetcher(url, address=None):
         return 200, "text/html; charset=utf-8", html.encode()
 
     tools = build_web_tools(
@@ -155,7 +188,7 @@ def test_web_fetch_refuses_localhost():
 
 
 def test_web_fetch_reports_http_error(tools):
-    def failing_fetcher(url):
+    def failing_fetcher(url, address=None):
         return 404, "text/plain", b"missing"
 
     tools = build_web_tools(
@@ -166,7 +199,7 @@ def test_web_fetch_reports_http_error(tools):
 
 
 def test_web_fetch_maps_fetch_errors(tools):
-    def raising_fetcher(url):
+    def raising_fetcher(url, address=None):
         raise OSError("connection refused")
 
     tools = build_web_tools(
@@ -180,7 +213,7 @@ def test_web_fetch_maps_fetch_errors(tools):
 def test_web_fetch_empty_body(tools):
     tools = build_web_tools(
         {"enabled": True},
-        fetcher=lambda url: (200, "text/plain", b""),
+        fetcher=lambda url, address=None: (200, "text/plain", b""),
         resolver=public_resolver,
     )
     result = asyncio.run(by_name(tools, "web_fetch").ainvoke({"url": "https://zara.local/empty"}))
@@ -188,7 +221,7 @@ def test_web_fetch_empty_body(tools):
 
 
 def test_web_fetch_batch_returns_labeled_blocks():
-    def multi_fetcher(url):
+    def multi_fetcher(url, address=None):
         return 200, "text/plain", f"body of {url}".encode()
 
     tools = build_web_tools(
@@ -206,7 +239,7 @@ def test_web_fetch_batch_returns_labeled_blocks():
 
 
 def test_web_fetch_batch_reports_failures_inline():
-    def mixed_fetcher(url):
+    def mixed_fetcher(url, address=None):
         if "missing" in url:
             return 404, "text/plain", b"gone"
         return 200, "text/plain", f"body of {url}".encode()
@@ -226,7 +259,7 @@ def test_web_fetch_batch_reports_failures_inline():
 def test_web_fetch_batch_dedupes_urls():
     calls: list[str] = []
 
-    def counting_fetcher(url):
+    def counting_fetcher(url, address=None):
         calls.append(url)
         return 200, "text/plain", f"body of {url}".encode()
 
@@ -262,26 +295,164 @@ def test_web_fetch_tool_instructions_recommend_batching(tools):
 
 
 def test_web_fetch_refuses_redirect_to_private_target(monkeypatch):
-    fake = _FollowingRequests()
-    monkeypatch.setattr("requests.get", fake)
-    tools = build_web_tools({"enabled": True}, resolver=public_resolver)
-    result = asyncio.run(
-        by_name(tools, "web_fetch").ainvoke({"url": REDIRECT_SOURCE})
-    )
-    assert all("127.0.0.1" not in call for call in fake.calls)
-    assert "redirect" in result.lower()
-    assert "127.0.0.1:8080" in result
+    private_hits: list[str] = []
+
+    class _CountingPrivateHandler(_StubHandler):
+        def do_GET(self):
+            private_hits.append(self.path)
+            super().do_GET()
+
+    with _local_server(b"private admin page") as target, _local_server(
+        b"redirecting", handler=_RedirectingHandler
+    ) as redirector:
+        redirector.private_port = target.server_address[1]
+        with _dns_pinned_to_server(monkeypatch, "redirector.example", redirector):
+            tools = build_web_tools({"enabled": True})
+            result = asyncio.run(
+                by_name(tools, "web_fetch").ainvoke(
+                    {"url": f"http://redirector.example:{redirector.server_address[1]}/start"}
+                )
+            )
+    assert private_hits == []
+    assert f"redirected to http://127.0.0.1:{target.server_address[1]}/admin" in result
+    assert "blocked by ssrf guard" in result.lower()
 
 
 def test_web_fetch_surfaces_redirect_target_inline():
-    def redirecting_fetcher(url):
+    def redirecting_fetcher(url, address=None):
         raise web_tools.WebRedirectError(url, REDIRECT_TARGET)
 
     tools = build_web_tools(
         {"enabled": True}, fetcher=redirecting_fetcher, resolver=public_resolver
     )
     result = asyncio.run(
-        by_name(tools, "web_fetch").ainvoke({"url": REDIRECT_SOURCE})
+        by_name(tools, "web_fetch").ainvoke({"url": "https://public.example/start"})
     )
     assert f"redirected to {REDIRECT_TARGET}" in result
     assert "blocked by ssrf guard" in result.lower()
+
+
+def test_web_fetch_pins_resolved_address_against_dns_rebinding(monkeypatch):
+    with _local_server(b"victim content") as victim, _local_server(
+        b"ATTACKER-CONTENT-SERVED"
+    ) as attacker:
+        real_getaddrinfo = socket.getaddrinfo
+        real_create_connection = socket.create_connection
+        resolutions: list[str] = []
+
+        def rebinding_getaddrinfo(host, port=None, *args, **kwargs):
+            if host == "rebind.example":
+                resolutions.append(host)
+                if len(resolutions) == 1:
+                    return [
+                        (
+                            socket.AF_INET,
+                            socket.SOCK_STREAM,
+                            6,
+                            "",
+                            (PUBLIC_PIN, port if port else 0),
+                        )
+                    ]
+                return [
+                    (
+                        socket.AF_INET,
+                        socket.SOCK_STREAM,
+                        6,
+                        "",
+                        ("127.0.0.1", attacker.server_address[1]),
+                    )
+                ]
+            return real_getaddrinfo(host, port, *args, **kwargs)
+
+        def rerouting_create_connection(address, *args, **kwargs):
+            if address[0] == PUBLIC_PIN:
+                address = ("127.0.0.1", victim.server_address[1])
+            return real_create_connection(address, *args, **kwargs)
+
+        monkeypatch.setattr(socket, "getaddrinfo", rebinding_getaddrinfo)
+        monkeypatch.setattr(socket, "create_connection", rerouting_create_connection)
+
+        tools = build_web_tools({"enabled": True})
+        result = asyncio.run(
+            by_name(tools, "web_fetch").ainvoke(
+                {"url": f"http://rebind.example:{victim.server_address[1]}/"}
+            )
+        )
+        assert resolutions == ["rebind.example"]
+        assert "ATTACKER-CONTENT-SERVED" not in result
+        assert "victim content" in result
+
+
+def test_default_fetcher_connects_to_validated_address_without_dns(monkeypatch):
+    destinations: list = []
+    resolutions: list[str] = []
+    real_create_connection = socket.create_connection
+    real_getaddrinfo = socket.getaddrinfo
+
+    def recording_create_connection(address, *args, **kwargs):
+        destinations.append(tuple(address))
+        raise OSError("stop before any protocol exchange")
+
+    def recording_getaddrinfo(host, *args, **kwargs):
+        resolutions.append(host)
+        return real_getaddrinfo(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "create_connection", recording_create_connection)
+    monkeypatch.setattr(socket, "getaddrinfo", recording_getaddrinfo)
+    with pytest.raises(OSError):
+        web_tools._default_fetcher("http://rebind.example/", 1.0, "8.8.8.8")
+    assert destinations == [("8.8.8.8", 80)]
+    assert resolutions == []
+
+
+def test_default_fetcher_sends_hostname_host_header():
+    seen_host: list[str] = []
+
+    def recording_body(handler):
+        seen_host.append(handler.headers.get("Host"))
+        return b"hosted content"
+
+    with _local_server(recording_body) as server:
+        status, content_type, payload = web_tools._default_fetcher(
+            f"http://myhost.example:{server.server_address[1]}/",
+            1.0,
+            "127.0.0.1",
+        )
+    assert status == 200
+    assert payload == b"hosted content"
+    assert seen_host == ["myhost.example"]
+
+
+def test_pinned_https_connection_keeps_tls_identity_on_hostname(monkeypatch):
+    recorded: dict = {}
+    real_create_connection = socket.create_connection
+
+    def recording_create_connection(address, *args, **kwargs):
+        recorded["destination"] = tuple(address)
+        return real_create_connection(address, *args, **kwargs)
+
+    class _RecordingContext:
+        def wrap_socket(self, sock, server_hostname=None):
+            recorded["server_hostname"] = server_hostname
+            raise OSError("stop before the TLS handshake")
+
+    monkeypatch.setattr(socket, "create_connection", recording_create_connection)
+    connection = web_tools._PinnedHTTPSConnection(
+        "8.8.8.8", server_hostname="rebind.example", port=443
+    )
+    connection._context = _RecordingContext()
+    with pytest.raises(OSError):
+        connection.connect()
+    assert recorded["destination"] == ("8.8.8.8", 443)
+    assert recorded["server_hostname"] == "rebind.example"
+
+
+def test_default_fetcher_caps_response_at_max_response_bytes():
+    oversized = b"x" * (MAX_RESPONSE_BYTES + 500_000)
+    with _local_server(oversized) as server:
+        _status, _content_type, payload = web_tools._default_fetcher(
+            f"http://big.example:{server.server_address[1]}/",
+            5.0,
+            "127.0.0.1",
+        )
+    assert len(payload) == MAX_RESPONSE_BYTES
