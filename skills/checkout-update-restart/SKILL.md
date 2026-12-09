@@ -26,7 +26,11 @@ Wait a few seconds and confirm they are gone; escalate to `-9` only if a process
 
 ## 3. Restart from the updated checkout
 
-From the repository root, detached, each with its own log:
+From the repository root, **source the provider secrets first** — without them the server starts degraded (`Missing credentials ... OPENAI_API_KEY`) and every turn fails until a secrets-sourced restart:
+
+    set -a; source ~/.config/zarathushtra/secrets.env; set +a
+
+Then, detached, each with its own log:
 
     nohup nix develop -c python -m zara.server --shutdown-timeout 240 \
       --remote-endpoint tcp://0.0.0.0:6060 \
@@ -35,7 +39,7 @@ From the repository root, detached, each with its own log:
     nohup nix develop -c python -m zara.desktop.app \
       > /tmp/opencode/zara-desktop.log 2>&1 &
 
-Keep the exact server flags: the remote endpoint is how desktop clients and remotes reach this daemon, and the security directory is the owner-local credential store both surfaces share.
+Keep the exact server flags: the remote endpoint is how desktop clients and remotes reach this daemon, and the security directory is the owner-local credential store both surfaces share. Launch both surfaces from the repository root — a `nix develop` started from a non-flake directory dies immediately with "could not find a flake.nix".
 
 ## 4. Verify
 
