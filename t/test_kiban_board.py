@@ -368,6 +368,19 @@ class TestKibanPlugin:
         assert {"kiban_next", "kiban_status", "kiban_init"} <= names
         assert all(isinstance(tool, BaseTool) for tool in tools)
 
+    def test_kiban_init_requires_approval_and_reads_stay_open(self) -> None:
+        plugin_init = REPO_ROOT / ".zara" / "plugins" / "kiban" / "__init__.py"
+        assert plugin_init.is_file(), "kiban plugin entry missing"
+        spec = importlib.util.spec_from_file_location("kiban_plugin_approval_test", plugin_init)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        tools = {tool.name: tool for tool in module.register_tools(None)}
+        # kiban_init creates/force-overwrites board.pl — the write path needs
+        # canonical approval; kiban_next/kiban_status are read-only.
+        assert (tools["kiban_init"].metadata or {}).get("zara_requires_approval") is True
+        assert not (tools["kiban_next"].metadata or {}).get("zara_requires_approval", False)
+        assert not (tools["kiban_status"].metadata or {}).get("zara_requires_approval", False)
+
 
 if __name__ == "__main__":
     pytest.main([__file__])

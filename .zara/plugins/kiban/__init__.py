@@ -174,6 +174,9 @@ class KibanInitTool(BaseTool):
         "force is set."
     )
     args_schema: type[BaseModel] = KibanInitArgs
+    # Creates/force-overwrites board.pl, so it follows the canonical write
+    # path approval marker (code_environment/browser_bridge/android_adb).
+    metadata: dict = {"zara_requires_approval": True}
     engine: Any = None
 
     def _run(  # noqa: D401 - BaseTool contract
