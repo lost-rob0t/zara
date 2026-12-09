@@ -84,7 +84,10 @@ def drop_untrusted_project_skill_roots(roots: List[Path], repo_root: Path) -> Li
         try:
             inside_repo = root.resolve().is_relative_to(repo_resolved)
         except OSError:
-            inside_repo = False
+            # A resolve failure is unknown state for a security gate:
+            # fail closed and treat the root as inside the repository
+            # (review 21716 finding 7).
+            inside_repo = True
         if inside_repo:
             skipped.append(root)
         else:

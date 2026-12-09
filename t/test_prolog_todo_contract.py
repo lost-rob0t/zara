@@ -12,6 +12,7 @@ complete, then ``milestone_done/1``.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -75,7 +76,17 @@ def _milestone_done_only_after_completion(source: str) -> bool:
     """A closed milestone must not leave open tasks declared after the close."""
     done_index = source.find("milestone_done(")
     trailing = source[done_index:]
-    return "done(" in trailing or "task(" not in trailing
+    return _has_task_completion_record(trailing) or "task(" not in trailing
+
+
+def _has_task_completion_record(text: str) -> bool:
+    """done(/3 completion records on task lines only.
+
+    The check used to accept any "done(" substring and so was trivially
+    true: "done(" is a substring of "milestone_done(" (review 21716
+    finding 6). A completion record starts its own line.
+    """
+    return re.search(r"^done\(", text, re.MULTILINE) is not None
 
 
 def _swipl(program: str) -> subprocess.CompletedProcess[str]:

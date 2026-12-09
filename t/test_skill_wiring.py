@@ -158,6 +158,29 @@ def test_untrusted_repo_skill_roots_are_dropped_by_path(tmp_path):
     ) == [xdg_root, prefix_root]
 
 
+def test_unresolvable_skill_root_is_dropped_fail_closed(tmp_path):
+    """A resolve failure counts as inside-repo, not trusted (review 21716).
+
+    OSError during path resolution is unknown state; a security gate
+    fails closed, so the root is dropped instead of kept.
+    """
+
+    from zara.agent.tools.registry import drop_untrusted_project_skill_roots
+
+    class UnresolvableRoot:
+        def resolve(self):
+            raise OSError("resolve failed")
+
+        def __str__(self):
+            return "/unresolvable/skills"
+
+    outside = tmp_path / "home" / "xdg" / "skills"
+    repo = tmp_path / "repository"
+    assert drop_untrusted_project_skill_roots(
+        [UnresolvableRoot(), outside], repo
+    ) == [outside]
+
+
 def test_untrusted_bundled_runtime_skills_do_not_load(tmp_path, monkeypatch):
     """The repo-bundled runtime skills are repo content, so with the
     default config the real repository's skills/runtime never consults:

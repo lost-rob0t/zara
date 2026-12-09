@@ -159,7 +159,9 @@ are repository content. By default the wiring drops every skill root
 inside the selected repository, so starting Zara inside an untrusted
 checkout cannot run that checkout's skills at all. Set
 =skills.trust_project_skills = true= to consult them (all four roots).
-Roots 2 and 3 are operator-owned configuration and always load.
+Any root inside the selected repository is dropped unless trusted,
+wherever it was configured — only roots that live outside the
+repository are unaffected.
 
 * Configuration
 
