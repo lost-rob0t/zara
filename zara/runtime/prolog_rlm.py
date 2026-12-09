@@ -7,7 +7,9 @@ import http.client
 import json
 import re
 import secrets
-from typing import Optional
+import threading
+import time
+from typing import Any, Optional
 from urllib.parse import urlsplit
 
 from langchain_core.tools import BaseTool
@@ -20,7 +22,7 @@ from ..context import (
 )
 from ..principals import PrincipalContext
 from .backend import RuntimeBackend, RuntimeTurnResult, UnsupportedRuntimeCommand
-from .events import ToolWaitingForUser
+from .events import AssistantComplete, AssistantDelta, AssistantStarted, ToolWaitingForUser
 from .host_read_callback import HostReadCallbackServer
 from .host_effect_callback import HostEffectCallbackServer
 from .turn_context import current_turn_capability_lease
@@ -31,7 +33,9 @@ TOTAL_CONTEXT_LIMIT_CHARS = 262144
 
 
 class PrologRLMRuntimeBackend(RuntimeBackend):
-    def __init__(self, endpoint: str, *, principal_id: str, timeout: float = 120.0, read_tooling=None, host_token: Optional[str] = None, effect_journal=None, provider: Optional[dict] = None, principal=None, attachment_store: Optional[ContextAttachmentStore] = None) -> None:
+    _memory_binding_lock = threading.Lock()
+
+    def __init__(self, endpoint: str, *, principal_id: str, timeout: float = 120.0, read_tooling=None, host_token: Optional[str] = None, effect_journal=None, provider: Optional[dict] = None, principal=None, attachment_store: Optional[ContextAttachmentStore] = None, prolog_engine=None, file_access_policy=None) -> None:
         parsed = urlsplit(endpoint)
         if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path.rstrip("/") != "/zara-runtime/v1":
             raise ValueError("Prolog-RLM endpoint must use 127.0.0.1 and ZARA-RUNTIME/1 HTTP")
@@ -60,6 +64,16 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         self._attachment_store = attachment_store
         self._owns_attachment_store = False
         self._supports_context_documents = False
+        self._supports_streaming = False
+        self._prolog_engine = prolog_engine
+        if file_access_policy is not None:
+            from ..agent.tools.file_access import FileAccessPolicy
+
+            if not isinstance(file_access_policy, FileAccessPolicy):
+                raise TypeError("file_access_policy must be a FileAccessPolicy")
+        self._file_access_policy = file_access_policy
+        self._memory = None
+        self._memory_session = None
         self._timeout = timeout
         self._provider = _validated_provider(provider)
         self._started = False
@@ -92,6 +106,11 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
     @property
     def principal_id(self) -> str:
         return self._principal_id
+
+    @property
+    def file_access_policy(self):
+        """Per-chat file access policy when this backend owns one; else None."""
+        return self._file_access_policy
 
     def register_tools(self, tools) -> None:
         staged = tuple(tools)
@@ -134,6 +153,106 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
     def revoke_text_context(self, context_id: str, *, conversation_id: str) -> bool:
         return self._context_acquisition_store().revoke_conversation(
             context_id, conversation_id=conversation_id
+        )
+
+    async def query_prolog(
+        self,
+        goal: str,
+        max_solutions: int,
+    ) -> tuple[dict[str, Any], ...]:
+        engine = self._prolog_engine
+        if engine is None:
+            raise UnsupportedRuntimeCommand(
+                "the running Zara backend has no Prolog engine"
+            )
+        return tuple(engine.query_all(goal, max_solutions=max_solutions))
+
+    async def bind_memory_provider(self, provider) -> None:
+        bind = getattr(provider, "bind_principal", None)
+        if not callable(bind):
+            raise TypeError("memory provider must implement bind_principal")
+        cancelled = threading.Event()
+        try:
+            await asyncio.to_thread(
+                self._bind_memory_principal, provider, self._principal, cancelled
+            )
+        finally:
+            cancelled.set()
+        self._memory = provider
+        self._memory_session = None
+
+    @classmethod
+    def _bind_memory_principal(cls, provider, principal, cancelled) -> None:
+        if not cls._memory_binding_lock.acquire(timeout=1.0):
+            raise RuntimeError("memory provider binding is busy")
+        try:
+            if cancelled.is_set():
+                raise RuntimeError("memory provider binding was cancelled")
+            previous = getattr(provider, "principal", None)
+            previous_id = getattr(provider, "principal_id", None)
+            if (previous is not None and previous != principal) or (
+                previous_id is not None and previous_id != principal.principal_id
+            ):
+                raise ValueError("memory provider is already bound to another principal")
+            provider.bind_principal(principal)
+            if cancelled.is_set():
+                raise RuntimeError("memory provider binding was cancelled")
+            bound = getattr(provider, "principal", None)
+            if (
+                not isinstance(bound, PrincipalContext)
+                or bound != principal
+                or getattr(provider, "principal_id", None) != principal.principal_id
+            ):
+                raise ValueError("memory provider principal does not match runtime principal")
+        finally:
+            cls._memory_binding_lock.release()
+
+    async def _persist_turn(self, text: str, response: str) -> None:
+        memory = self._memory
+        if memory is None:
+            return
+        try:
+            if self._memory_session is None:
+                self._memory_session = await asyncio.to_thread(memory.start_session)
+            await asyncio.to_thread(memory.add_message, self._memory_session, "user", text)
+            if response:
+                await asyncio.to_thread(
+                    memory.add_message, self._memory_session, "assistant", response
+                )
+        except Exception:
+            logger.warning("Memory persistence failed for prolog-rlm turn", exc_info=True)
+
+    async def _rotate_memory_session(self) -> None:
+        memory = self._memory
+        if memory is None:
+            return
+        try:
+            session = self._memory_session
+            if session is not None:
+                await asyncio.to_thread(memory.summarise_session, session)
+            self._memory_session = None
+        except Exception:
+            logger.warning(
+                "Memory session rotation failed for prolog-rlm backend", exc_info=True
+            )
+
+    def customization_diagnostics(self):
+        from ..agent import CustomizationDiagnostic
+        from ..agent.loops import AgentLoopDiagnostic
+
+        return CustomizationDiagnostic(
+            hooks_enabled=False,
+            allow_override=False,
+            configured_backend="prolog_rlm",
+            backend_known=True,
+            backend_owner="core",
+            advice=(),
+            backends=(AgentLoopDiagnostic(
+                registration_id=1, name="prolog_rlm", owner="core",
+            ),),
+            override_winner_id=None,
+            override_winner_owner=None,
+            override_conflict=False,
         )
 
     def unregister_tools(self, names) -> None:
@@ -205,6 +324,7 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             if self._callback is not None and descriptor.get("supports_host_tools") is not True:
                 raise RuntimeError("Prolog-RLM host tools are unavailable")
             self._supports_context_documents = descriptor.get("supports_context_documents") is True
+            self._supports_streaming = descriptor.get("supports_streaming") is True
         except BaseException:
             if self._callback is not None:
                 self._callback.stop()
@@ -297,6 +417,7 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             finally:
                 store.finish_turn(lease)
         key = conversation_id or "default"
+        task_turn = conversation_history is not None or system_context is not None
         if conversation_history is None:
             entries = self._history.get(key, [])
         else:
@@ -317,14 +438,23 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
                 raise RuntimeError("Prolog-RLM sidecar does not support context documents")
             _validate_context_documents(documents, len(context))
             request["context_documents"] = documents
+        # Streaming turns cannot interleave the synchronous approval flow:
+        # effect tools keep the buffered transport.
+        use_streaming = self._supports_streaming and self._effect is None
+        if use_streaming:
+            request["stream"] = True
         if self._callback is not None:
-            self._callback.register_turn(turn_id, current_turn_capability_lease())
+            self._callback.register_turn(turn_id, current_turn_capability_lease(), conversation_id)
         if self._available_tools:
             request["host_tools"] = list(self._available_tools)
         try:
-            response = await asyncio.to_thread(self._request, "generate", request)
-            while response.get("status") == "approval_required":
-                response = await self._await_approval(response, turn_id, conversation_id)
+            if use_streaming:
+                answer = await self._submit_turn_streaming(request, turn_id, conversation_id)
+                response = {"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm", "request_id": turn_id, "status": "completed", "text": answer}
+            else:
+                response = await asyncio.to_thread(self._request, "generate", request)
+                while response.get("status") == "approval_required":
+                    response = await self._await_approval(response, turn_id, conversation_id)
         finally:
             if self._callback is not None:
                 self._callback.unregister_turn(turn_id)
@@ -337,10 +467,99 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         answer = response.get("text")
         if not isinstance(answer, str):
             raise RuntimeError("Prolog-RLM returned invalid text")
+        if not task_turn:
+            await self._persist_turn(text, answer)
         metadata = {"runtime_id": "prolog-rlm"}
         if conversation_history is None:
             metadata.update({"history_turn_id": turn_id, "history_key": key, "history_input": text})
         return RuntimeTurnResult(response=answer, metadata=metadata)
+
+    async def _submit_turn_streaming(
+        self, request: dict, turn_id: str, conversation_id: Optional[str],
+    ) -> str:
+        handshake = await asyncio.to_thread(self._request, "generate", request)
+        if (handshake.get("protocol") != "ZARA-RUNTIME/1"
+                or handshake.get("runtime_id") != "prolog-rlm"
+                or handshake.get("request_id") != turn_id
+                or handshake.get("status") != "streaming"):
+            raise RuntimeError("Prolog-RLM streaming handshake mismatch")
+        cursor = 0
+        started = False
+        deadline = time.monotonic() + self._timeout
+        while True:
+            if time.monotonic() > deadline:
+                raise RuntimeError("Prolog-RLM streaming turn timed out")
+            poll = await asyncio.to_thread(self._request, "events", {
+                "protocol": "ZARA-RUNTIME/1", "request_id": turn_id, "after": cursor,
+            })
+            if (poll.get("protocol") != "ZARA-RUNTIME/1"
+                    or poll.get("runtime_id") != "prolog-rlm"
+                    or poll.get("request_id") != turn_id):
+                raise RuntimeError("Prolog-RLM events response identity mismatch")
+            for event in poll.get("events", []):
+                if not isinstance(event, dict):
+                    raise RuntimeError("Prolog-RLM events response is invalid")
+                seq = event.get("seq")
+                if isinstance(seq, int) and seq > cursor:
+                    cursor = seq
+                kind = event.get("type")
+                if kind == "started":
+                    if not started:
+                        started = True
+                        self._publish_stream_event(AssistantStarted(
+                            turn_id=turn_id, conversation_id=conversation_id,
+                            label="agent",
+                        ))
+                elif kind == "delta":
+                    delta = event.get("text")
+                    if not isinstance(delta, str):
+                        raise RuntimeError("Prolog-RLM stream delta is invalid")
+                    if not started:
+                        started = True
+                        self._publish_stream_event(AssistantStarted(
+                            turn_id=turn_id, conversation_id=conversation_id,
+                            label="agent",
+                        ))
+                    self._publish_stream_event(AssistantDelta(
+                        turn_id=turn_id, conversation_id=conversation_id,
+                        label="agent", text=delta,
+                    ))
+            status = poll.get("status")
+            if status == "completed":
+                reply = poll.get("reply")
+                if (not isinstance(reply, dict)
+                        or reply.get("request_id") != turn_id
+                        or reply.get("status") != "completed"):
+                    raise RuntimeError("Prolog-RLM streaming reply identity mismatch")
+                answer = reply.get("text")
+                if not isinstance(answer, str):
+                    raise RuntimeError("Prolog-RLM returned invalid text")
+                self._publish_stream_event(AssistantComplete(
+                    turn_id=turn_id, conversation_id=conversation_id,
+                    label="agent", text=answer,
+                ))
+                return answer
+            if status == "failed":
+                reply = poll.get("reply")
+                error = reply.get("error") if isinstance(reply, dict) else None
+                reason = (error.get("message", "runtime failed")
+                          if isinstance(error, dict) else "runtime failed")
+                raise RuntimeError(f"Prolog-RLM {reason}")
+            if status == "not_found":
+                raise RuntimeError("Prolog-RLM streaming state is gone")
+            await asyncio.sleep(0.05)
+
+    def _publish_stream_event(self, event) -> None:
+        if self._publisher is None:
+            return
+        try:
+            self._publisher(event)
+        except Exception:
+            logger.debug(
+                "Prolog-RLM stream event publication failed for turn %s",
+                event.turn_id,
+                exc_info=True,
+            )
 
     async def _await_approval(self, response: dict, turn_id: str, conversation_id: Optional[str]) -> dict:
         if response.get("protocol") != "ZARA-RUNTIME/1" or response.get("runtime_id") != "prolog-rlm" or response.get("request_id") != turn_id or response.get("generation") != self._generation:
@@ -461,6 +680,8 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
 
     async def stop(self) -> None:
         self._started = False
+        await self._rotate_memory_session()
+        self._memory = None
         self._history.clear()
         self._registered_tools.clear()
         if self._owns_attachment_store:

@@ -43,6 +43,27 @@ fail-closed on both ends: at most 16 per turn, 131072 characters each, and
 262144 characters combined with the inline context. Secret-sensitivity
 attachments stay withheld exactly as in the LangGraph path.
 
+Backend service parity: plugin memory providers bind to this backend and
+non-task turns persist user/assistant messages (the session is summarised on
+shutdown), Prolog query commands run against the daemon's canonical engine,
+and customization diagnostics report the =prolog_rlm= backend honestly. When
+file tools are enabled, the desktop per-chat file access selector drives the
+same persistent =FileAccessPolicy= as the LangGraph path: per-chat overrides
+and the guest ceiling gate sidecar file reads, because the host read callback
+binds the acting conversation while dispatching.
+
+Two deliberate boundaries remain. Replies stream over the sidecar's
+cursor-polled events feed (the descriptor reports
+=supports_streaming=true=): the turn starts with a streaming handshake
+while the RLM runs on a scheduler worker, depth-0 model text deltas
+become =AssistantStarted= /=AssistantDelta= events, and the final
+validated reply projects =AssistantComplete=. Effect-tool turns keep
+the buffered transport because their synchronous approval flow cannot
+interleave with streaming. Zara's composed-tool and agent-loop advice
+surfaces keep their typed refusals — host tools do not bridge into the
+sidecar turn flow except through the authenticated read/effect
+callbacks.
+
 #+begin_src toml
 [agent]
 backend = "prolog_rlm"
