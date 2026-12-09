@@ -157,15 +157,22 @@ re-import), and `BOARD.md` (rendered by `.zara/plugins/kiban/render.pl`).
   `.zara/kiban/board.pl` + `.zara/kiban/issues.pl`, then `prolog.run_goal`)
   — never from chat memory, never by scraping tracker HTML. Before claiming
   any issue, resolve the pick with `kiban_select_next/1` (bug-first) and the
-  slice ledger with `open_task/3`; treat `forgejo_issue/4` as the only issue
-  truth.
-- Moves are append-only `kiban_move/5` records; triage runs through the
-  skills `skills/kiban-triage` and `skills/kiban-import-issues`; the gate is
-  `nix develop -c python -m pytest -q t/test_kiban_board.py`.
+  slice ledger with `open_task/3`. Issue authority is split: the Forgejo
+  tracker (`git.starintel.actor/nsaspy/zara`, via `tea`) is the source of
+  truth; `planning/backlog.pl` is the executable priority/work-queue mirror
+  (`forgejo_issue/2` maps migrated GitHub-era ids to Forgejo ids); the
+  kiban mirror (`kiban_issue/4` in `.zara/kiban/issues.pl`) is triage-board
+  state only — never treat it as the issue tracker itself.
+- Moves are append-only `kiban_move/5` records replayed on top of the
+  authored cards (`kiban_current_card/4` is the effective view); triage runs
+  through the skills `skills/kiban-triage` and `skills/kiban-import-issues`;
+  the gate is `nix develop -c python -m pytest -q t/test_kiban_board.py`.
 - Layout direction: `.zara/` is becoming the unified agent-state root
-  (`.zara/skills`, `.zara/plugins`, expert packs), and `.prolog/` will
-  migrate under `.zara/` in a later slice. New durable agent-facing state
-  must land under `.zara/`.
+  (`.zara/skills`, `.zara/plugins`, expert packs). New durable agent-facing
+  state lands under `.zara/`. The `.prolog/` migration is a separate future
+  slice (none scheduled): the canonical MACHINE-SPIRIT/2 ledger stays at
+  `.prolog/kb/slice_contract.pl` and run evidence stays in `.prolog/runs/`
+  until that slice lands — do not relocate them as part of other work.
 
 ## Agent System & Tools
 - The agent uses LangChain tools (no custom tool registry APIs).

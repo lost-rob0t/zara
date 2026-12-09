@@ -20,6 +20,7 @@ board state from chat memory, never scrape tracker HTML. Canonical queries:
 ```prolog
 kiban_select_next(Issue).
 kiban_order(Column, Cards).
+kiban_current_card(Issue, Column, Rank, Reason).
 kiban_summary(S).
 open_task(Id, Slice, Gate).   % slice ledger, .prolog/kb/slice_contract.pl
 ```
@@ -55,8 +56,10 @@ the regenerated facts against the committed mirror without writing.
 ## 4. Triage rubric
 
 Map every newly open issue to exactly one column, a rank, and a reason;
-append `kiban_card/4` facts — never delete facts (moves are append-only
-`kiban_move/5` records).
+append `kiban_card/4` facts — never delete facts. Column re-triage is an
+append-only `kiban_move/5` record: `kiban_current_card/4` replays moves on
+top of the authored cards, so a recorded move moves the card without
+rewriting anything.
 
 - **p0** — `[P0]` prefix, release-gate titles, urgent bugs (bug label on
   core surfaces).
@@ -75,8 +78,9 @@ append `kiban_card/4` facts — never delete facts (moves are append-only
   `kiban_card_labels/2`.
 
 Ranks are 1..N contiguous per column; appending to a column means inserting
-at the right rank or re-ranking (which is an append of new `kiban_card/4`
-facts plus a `kiban_move/5` explaining the change).
+at the right rank. Re-ranking edits the authored `kiban_card/4` block in a
+reviewed git commit (column moves never rewrite cards — append a
+`kiban_move/5` record instead).
 
 ## 5. Render + gate
 

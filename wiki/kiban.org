@@ -51,22 +51,29 @@ rank-ordered cards, bug-first selection.
 * Predicates
 
 #+begin_src prolog
-forgejo_issue(Index, State, Title, Labels).   % generated mirror, all states
+kiban_issue(Index, State, Title, Labels).     % generated mirror, all states
 issues_synced(Source, Repo, Stamp, Total).    % mirror provenance
-kiban_card(Issue, Column, Rank, Reason).      % one per open issue
+kiban_card(Issue, Column, Rank, Reason).      % authored card, one per open issue
 kiban_move(Stamp, Issue, From, To, Note).     % append-only history
+kiban_current_card(Issue, Column, Rank, Reason). % authored card replayed through moves
 kiban_card_labels(Issue, Labels).             % content-derived labels
 kiban_remote_column(Column, RemoteId).
 kiban_remote_card(Column, Issue).             % 2026-12-08 scrape provenance
 kiban_select_next(Issue).                     % bug-first pick
 kiban_bugs_first(Ordered).
-kiban_order(Column, Ordered).                 % rank order within a column
+kiban_order(Column, Ordered).                 % effective rank order within a column
 kiban_summary(Summary).
 kiban_init_into(Dir, Force).                  % idempotent skeleton bootstrap
 #+end_src
 
-State changes are append-only: re-triage appends =kiban_card/4= facts plus
-a =kiban_move/5= record; cards are never deleted.
+State changes are append-only: re-triage appends =kiban_move/5= records
+(=kiban_card/4= facts are appended only when a newly open issue gets carded
+for the first time); cards are never deleted or rewritten. The current
+position of a card is its authored position replayed through =kiban_move/5=
+(=kiban_current_card/4=): the latest record for an issue decides its
+column, a displaced card ranks after the target column's authored cards,
+and a move back to the authored column restores the authored rank.
+Selection, ordering, =BOARD.md= and the tools read the effective view.
 
 * Selection (bug-first)
 
@@ -74,7 +81,7 @@ a =kiban_move/5= record; cards are never deleted.
 
 1. resume the =working= head;
 2. the first open bug — tier weight =p0 < p1 < p2 < triage=, rank within
-   the tier (=kiban_is_bug/1= reads forgejo labels plus
+   the tier (=kiban_is_bug/1= reads mirror labels (=kiban_issue/4=) plus
    =kiban_card_labels/2=);
 3. the tier heads p0 → p1 → p2 → triage;
 4. =none= when everything is empty.
@@ -102,8 +109,11 @@ Agents query triage, issue, and slice state through the prolog MCP server
 (=prolog.create_session= consulting =.zara/kiban/board.pl= +
 =.zara/kiban/issues.pl=, then =prolog.run_goal=) — never from chat memory,
 never by scraping tracker HTML. Resolve the pick with =kiban_select_next/1=
-and the slice ledger with =open_task/3= before claiming any issue;
-=forgejo_issue/4= is the only issue truth.
+and the slice ledger with =open_task/3= before claiming any issue. Issue
+authority is split: the Forgejo tracker is the source of truth;
+=planning/backlog.pl= is the executable priority/work-queue mirror
+(=forgejo_issue/2= maps migrated GitHub-era ids); the kiban mirror
+(=kiban_issue/4=) is triage-board state only.
 
 * Importer provenance
 
@@ -111,5 +121,8 @@ and the slice ledger with =open_task/3= before claiming any issue;
   paginate until a short/empty page) and emits =labels= as a comma string.
 - GitHub: =gh issue list= has no =--page= flag, so the importer uses
   =gh api repos/<repo>/issues --paginate --slurp= and drops PR records.
+- Drift detection (=--check=) is manual: no CI phase regenerates the
+  mirror, so run =--check= after tracker changes that matter (state flips,
+  label edits) before trusting triage coverage.
 - Initial import: 2026-12-08 — 194 issues (108 open, 86 closed), all 108
   open issues carded (12 p0, 44 p1, 38 p2, 5 update, 8 triage, 1 validate).
