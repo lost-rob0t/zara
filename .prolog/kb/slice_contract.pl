@@ -635,4 +635,3 @@ done(admin_socket_resolution_fallback, 'a1fa47a3',
     'nix develop -c python -m pytest -q t/test_pairing.py exited 0 (11 passed) at a1fa47a3; regression test reaches a live runtime-lease gateway socket and plan.control_socket_path reports it').
 done(local_oob_self_pairing, 'a1fa47a3',
     'nix develop -c python -m pytest -q t/test_daemon_client_config.py t/test_pairing.py exited 0 (22 passed) at a1fa47a3; unpaired local client self-enrolls via owner control socket (ipc + loopback tcp), remote endpoint and dead-socket cases stay manual').
-
