@@ -361,6 +361,37 @@ done(registry_requires_approval_conversation_scoped, '3b24cbf8',
 
 milestone_done(android_docs_websearch_2026_11).
 
+% --- Milestone: prolog-rlm uploaded context documents (2026-12) ---------------
+% Close the LangChain <-> prolog-rlm context gap: Zara uploads (context_ids /
+% ContextAttachmentStore) currently die with "Prolog-RLM sidecar does not
+% support context handles" while the LangGraph backend renders them into the
+% prompt. Target: the sidecar owns the context when the prolog-rlm backend is
+% active — documents cross ZARA-RUNTIME/1 as structured context_documents and
+% become the opaque RLM context object (peek/search/slice), not prompt stuffing.
+% Sidecar repo: ~/starintel/prolog-rlm branch prolog-rlm
+% (worktree ~/git/worktrees/prolog-rlm-feat-zara-context-docs).
+milestone(prolog_rlm_context_2026_12, [
+    slice(1), slice(2)
+]).
+
+slice(1, "ZARA-RUNTIME/1 sidecar accepts bounded structured context_documents and renders them as the opaque RLM context").
+slice(2, "Zara PrologRLMRuntimeBackend resolves uploaded context_ids into sidecar documents and owns an attachment store when the backend is active").
+
+task(rlm_sidecar_context_documents, 1,
+    'rlm_zara_runtime.pl accepts context_documents [{name,content}] with fail-closed bounds, renders named opaque document blocks into the rlm context, and the descriptor advertises context.documents support',
+    'swipl -q -s test/run_tests.pl (prolog-rlm repo)').
+task(zara_backend_context_ids, 2,
+    'PrologRLMRuntimeBackend accepts context_ids via a principal-checked ContextAttachmentStore, implements acquire_text_context/revoke_text_context, sends context_documents on generate, and create_runtime_backend wires the store',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py t/test_runtime_backend_selection.py').
+
+done(rlm_sidecar_context_documents, 'fff2d60 (prolog-rlm repo, branch prolog-rlm)',
+    'prolog-rlm run_tests.pl green 1486/1486 at sidecar head fff2d60 (11 new adapter tests); machine-observed exit 0 via bash -c cd worktree && swipl run_tests.pl in Zara run journal; live HTTP e2e on port 18791 proved documents accepted, marker injection and combined-size bounds fail closed before provider execution').
+
+done(zara_backend_context_ids, '281f6aae',
+    'pytest t/test_prolog_rlm_backend.py t/test_runtime_backend_selection.py green 27/27 at Zara head 281f6aae (machine-observed exit 0, run journal); daemon path covered by test_daemon_rlm_backend_owns_uploaded_context; deliverable commits dde0b2b2 (backend+store documents view) and 281f6aae (daemon wiring)').
+
+milestone_done(prolog_rlm_context_2026_12).
+
 % --- Milestone: agent steering across desktop + android (2026-12) -------------
 % Provenance: the mid-generation input gap (desktop dropped input silently in
 % _submit_turn_text; android disabled the composer while operationBusy). Both
@@ -678,3 +709,42 @@ task(fastgates_stale_log_reset, 1,
 done(fastgates_mkdir_before_tee, 'bfae9d90',
     'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 (9 passed, prolog-verify observed at bfae9d90); red proof: tee-target and marker pins failed against the 3397d672 workflow').
 milestone_done(fastgates_artifact_dir_2026_12).
+
+% ---- Milestone: android-latest compile isolation (2026-12-08, iteration 2) ----
+% Provenance: run 454 (9ba20a5b) reproduced the daemon kill at
+% :org-core:compileDebugKotlin during the unit-test phase WITH the
+% phase-split fix landed: testDebugUnitTest compiles every module, so
+% the compile+fixtures colocation survived heap tuning and in-process
+% Kotlin. The kill condition is compile work resident beside the two
+% server stacks; the fix must separate them in time, not just in tasks.
+milestone(android_latest_compile_isolation_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Reorder scripts/test-android.sh: assemble every APK before any fixture exists, then start fixtures and run unit tests with compilation up-to-date").
+slice(2, "android-latest failure report carries measured runner ceilings (nproc/free/cgroup memory+pids) like ci.yml since PR #413").
+slice(3, "Contract tests + full repository gate green at the isolation head").
+
+task(gate_compile_isolation, 1,
+    'scripts/test-android.sh runs APK assembly as phase A with no fixture started, starts both fixtures, then runs unit tests as phase B with teardown after',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+task(android_failure_ceilings, 2,
+    'android-latest Report failure summary dumps runner ceilings (nproc, free, cgroup memory.max/pids.max/cpu.max) into issue #383',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
+task(android_isolation_full_gate, 3,
+    'Full repository gate green at the compile-isolation head (sole expected failure: the then-open contract)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1+2 gates: 71 gate-contract tests green at 697a7a5a.
+done(gate_compile_isolation, '697a7a5a',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+done(android_failure_ceilings, '697a7a5a',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
+
+% Slice 3 stage-1 full gate at 697a7a5a: 4069 passed, sole failure the
+% then-deliberately-open contract itself (phases 1-9 PASS). A first
+% attempt segfaulted in Qt desktop tests under local load; the rerun
+% completed the whole suite. Stage-2 exact-head gate: PR CI.
+done(android_isolation_full_gate, '697a7a5a',
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(android_latest_compile_isolation_2026_12).

@@ -234,3 +234,14 @@ nix_installer_checksum(bare_digest_format, rebuild_line_before_sha256sum_c).
 % report comments - so report completeness is the only failure evidence
 % channel for pre-test-fast step deaths.
 forgejo_ci_evidence_channels([commit_status_api, issue_383_report_comments]).
+
+% Verified 2026-12-08 (run 454, head 9ba20a5b): the phase-split +
+% in-process-Kotlin mitigation did NOT clear the kill. Phase 1's unit
+% tests still compile every module (testDebugUnitTest), so the daemon
+% died at :org-core:compileDebugKotlin with both fixtures resident,
+% same ~2min-into-compile signature as runs 388-447. The kill condition
+% is compile work resident beside the two server stacks; heap caps and
+% JVM count are secondary.
+android_latest_oom_kill_condition(compile_beside_resident_fixtures, verified_run(454)).
+android_latest_oom_fix_iter2(assemble_before_fixtures_start, scripts_test_android).
+android_latest_oom_fix_iter2(failure_report_carries_ceilings, android_latest_report_step).

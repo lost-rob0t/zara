@@ -28,7 +28,20 @@ The built-in =prolog_rlm= selection uses a separately started Prolog-RLM
 =ZARA-RUNTIME/1= sidecar. Its endpoint must be the local IPv4 loopback address;
 Zara checks the sidecar descriptor before accepting turns. The sidecar owns
 model calls and cancellation. Zara keeps bounded conversation context and
-commits it only after a turn remains current.
+commits it only after a turn remains current. This selection is opt-in:
+=langgraph= stays the default backend and the canonical core lane, and the
+sidecar owns a turn only while this selection is explicit in configuration.
+
+Uploaded file context works here too. When a turn carries context attachments,
+Zara resolves them through the conversation's principal-checked context store
+and ships each one to the sidecar as a structured =context_documents= entry
+(name + content) instead of rendering it into a prompt block. The sidecar
+projects them into stable opaque document markers and hands the whole thing to
+the RLM as the context object its peek/search/slice operations run over, so
+Prolog-RLM owns context computation when the backend is active. Documents are
+fail-closed on both ends: at most 16 per turn, 131072 characters each, and
+262144 characters combined with the inline context. Secret-sensitivity
+attachments stay withheld exactly as in the LangGraph path.
 
 #+begin_src toml
 [agent]
