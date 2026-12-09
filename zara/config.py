@@ -287,6 +287,12 @@ search_paths = []
 # additive fallbacks after the project and global roots.
 prolog_enabled = true
 prolog_search_paths = []
+# Repo skill roots (<repo>/.zara/skills and <repo>/skills/runtime) are
+# repository content: consulting them executes Prolog directives as Zara's
+# user. Keep this false unless you trust the selected repository; roots
+# inside the selected repository are dropped unless trusted, wherever
+# they were configured.
+trust_project_skills = false
 
 [memory]
 # Long-term memory settings
