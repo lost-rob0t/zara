@@ -239,8 +239,23 @@ def build_web_tools(
     if not settings.get("enabled"):
         return []
 
-    timeout = float(settings.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
-    default_max_chars = int(settings.get("max_chars", DEFAULT_MAX_CHARS))
+    try:
+        timeout = float(settings.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS))
+        default_max_chars = int(settings.get("max_chars", DEFAULT_MAX_CHARS))
+    except (TypeError, ValueError):
+        logger.warning(
+            "Web tools disabled: malformed [web] config: timeout_seconds and "
+            "max_chars must be numbers, got %r",
+            settings,
+        )
+        return []
+    if not math.isfinite(timeout) or timeout <= 0:
+        logger.warning(
+            "Web tools disabled: [web] timeout_seconds must be a positive "
+            "finite number, got %r",
+            settings.get("timeout_seconds"),
+        )
+        return []
     resolve = resolver or _resolve_host
     fetch = fetcher or (lambda url, address: _default_fetcher(url, timeout, address))
 
@@ -304,6 +319,13 @@ def build_web_tools(
             return fetch_one(cleaned[0])
 
         blocks = [f"== {target} ==\n{fetch_one(target)}" for target in cleaned]
-        return "\n\n".join(blocks)[:MAX_TOTAL_CHARS]
+        combined = "\n\n".join(blocks)
+        if len(combined) > MAX_TOTAL_CHARS:
+            combined = (
+                combined[:MAX_TOTAL_CHARS]
+                + "\n\n[truncated: batch results exceed the 20000-character "
+                "limit; fetch the remaining URLs individually]"
+            )
+        return combined
 
     return [web_fetch]

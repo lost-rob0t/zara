@@ -456,3 +456,113 @@ def test_default_fetcher_caps_response_at_max_response_bytes():
             "127.0.0.1",
         )
     assert len(payload) == MAX_RESPONSE_BYTES
+
+
+def test_malformed_web_config_disables_tools_with_warning(caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="zara.agent.tools.web_tools"):
+        tools = build_web_tools({"enabled": True, "timeout_seconds": "soon"})
+    assert tools == []
+    assert any("web tools" in record.getMessage().lower() for record in caplog.records)
+
+
+def test_negative_web_timeout_disables_tools_with_warning(caplog):
+    import logging
+
+    with caplog.at_level(logging.WARNING, logger="zara.agent.tools.web_tools"):
+        tools = build_web_tools({"enabled": True, "timeout_seconds": -1})
+    assert tools == []
+    assert any("web tools" in record.getMessage().lower() for record in caplog.records)
+
+
+def test_web_tools_load_via_get_builtin_tools_with_malformed_config():
+    tools = get_builtin_tools(web_config={"enabled": True, "timeout_seconds": object()})
+    assert "web_fetch" not in {tool.name for tool in tools}
+
+
+def test_batch_truncation_is_marked(caplog):
+    long_body = ("word " * 6000).encode()
+
+    def long_fetcher(url, address=None):
+        return 200, "text/plain", long_body
+
+    tools = build_web_tools(
+        {"enabled": True}, fetcher=long_fetcher, resolver=public_resolver
+    )
+    result = asyncio.run(
+        by_name(tools, "web_fetch").ainvoke(
+            {
+                "url": ["https://a.local/x", "https://b.local/y"],
+                "max_chars": 20000,
+            }
+        )
+    )
+    assert "truncated" in result.lower()
+    assert "a.local" in result
+
+
+def test_batch_within_limit_has_no_truncation_marker():
+    def small_fetcher(url, address=None):
+        return 200, "text/plain", f"body of {url}".encode()
+
+    tools = build_web_tools(
+        {"enabled": True}, fetcher=small_fetcher, resolver=public_resolver
+    )
+    result = asyncio.run(
+        by_name(tools, "web_fetch").ainvoke(
+            {"url": ["https://a.local/x", "https://b.local/y"]}
+        )
+    )
+    assert "truncated" not in result.lower()
+
+
+def test_timeout_config_passes_through_to_fetcher(monkeypatch):
+    recorded: dict = {}
+
+    def recording_default_fetcher(url, timeout, address):
+        recorded["url"] = url
+        recorded["timeout"] = timeout
+        recorded["address"] = address
+        return 200, "text/plain", b"proxied body"
+
+    monkeypatch.setattr(web_tools, "_default_fetcher", recording_default_fetcher)
+    tools = build_web_tools({"enabled": True, "timeout_seconds": 1.25}, resolver=public_resolver)
+    result = asyncio.run(
+        by_name(tools, "web_fetch").ainvoke({"url": "https://zara.local/page"})
+    )
+    assert result == "proxied body"
+    assert recorded == {
+        "url": "https://zara.local/page",
+        "timeout": 1.25,
+        "address": "8.8.8.8",
+    }
+
+
+def test_web_fetch_call_cancels_while_fetch_in_flight():
+    import threading as threading_module
+
+    release = threading_module.Event()
+
+    def blocking_fetcher(url, address=None):
+        release.wait(timeout=10)
+        return 200, "text/plain", b"late body"
+
+    tools = build_web_tools(
+        {"enabled": True}, fetcher=blocking_fetcher, resolver=public_resolver
+    )
+
+    async def scenario():
+        task = asyncio.create_task(
+            by_name(tools, "web_fetch").ainvoke({"url": "https://zara.local/slow"})
+        )
+        await asyncio.sleep(0.3)
+        assert not task.done()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    try:
+        asyncio.run(scenario())
+    finally:
+        release.set()

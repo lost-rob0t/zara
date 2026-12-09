@@ -23,7 +23,11 @@ the operator's UIs: chat ids are openable as normal conversations over the
 ZARA/1 protocol (conversation.open), turns are published on the daemon
 publish/subscribe channel for streaming, and the parent thread renders a
 compact sub-chat thread view from hub-published chat metadata. Hub tools share
-Zara's existing tool-approval policy; there is no second approval channel.
+Zara's existing tool-approval policy; there is no second approval channel. The
+state-changing tools (chat_spawn, chat_send, chat_act) carry
+``zara_requires_approval`` metadata so they sit behind the existing approval
+boundary when the hub wiring lands; the read-only views (chat_read,
+chat_status, chat_list) do not.
 
 Planned follow-on milestones (marked in .prolog/kb/agent_chats.pl and
 wiki/agent-chat-tools.org): the concrete hub, the parent-thread sub-chat view,
@@ -241,5 +245,9 @@ def build_chat_tools(hub) -> List[StructuredTool]:
         if not lines:
             return "No chats."
         return "Chats:\n" + "\n".join(lines)
+
+    chat_spawn.metadata = {"zara_requires_approval": True}
+    chat_send.metadata = {"zara_requires_approval": True}
+    chat_act.metadata = {"zara_requires_approval": True}
 
     return [chat_spawn, chat_send, chat_act, chat_read, chat_status, chat_list]

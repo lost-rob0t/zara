@@ -269,3 +269,57 @@ def test_chat_list_formats_rows(hub, tools):
 def test_chat_list_empty(hub, tools):
     result = asyncio.run(by_name(tools, "chat_list").ainvoke({}))
     assert "no chats" in result.lower()
+
+
+def test_chat_state_changing_tools_require_approval(hub):
+    tools = {tool.name: tool for tool in build_chat_tools(hub)}
+    for name in ("chat_spawn", "chat_send", "chat_act"):
+        assert tools[name].metadata.get("zara_requires_approval") is True
+
+
+def test_chat_read_only_tools_stay_read_only(hub):
+    tools = {tool.name: tool for tool in build_chat_tools(hub)}
+    for name in ("chat_read", "chat_status", "chat_list"):
+        assert (tools[name].metadata or {}).get("zara_requires_approval") is not True
+
+
+def test_chat_act_interrupt_cancels_in_flight_send(hub):
+    class _InFlightHub(FakeHub):
+        def __init__(self):
+            super().__init__()
+            self.interrupted = False
+
+        async def send(self, chat_id, message):
+            self.sent.append((chat_id, message))
+            for _ in range(200):
+                if self.interrupted:
+                    return f"turn interrupted: {message}"
+                await asyncio.sleep(0.01)
+            return "no interrupt arrived"
+
+        async def act(self, chat_id, action, value=None):
+            if action == "interrupt":
+                self.interrupted = True
+            return await super().act(chat_id, action, value=value)
+
+    flight_hub = _InFlightHub()
+    flight = build_chat_tools(flight_hub)
+    flight_hub.chats["chat-0001"] = {"chat_id": "chat-0001"}
+
+    async def scenario():
+        send_task = asyncio.create_task(
+            by_name(flight, "chat_send").ainvoke(
+                {"chat_id": "chat-0001", "message": "long turn"}
+            )
+        )
+        await asyncio.sleep(0.05)
+        interrupt_result = await by_name(flight, "chat_act").ainvoke(
+            {"chat_id": "chat-0001", "action": "interrupt"}
+        )
+        send_result = await send_task
+        return interrupt_result, send_result
+
+    interrupt_result, send_result = asyncio.run(scenario())
+    assert ("chat-0001", "interrupt", None) in flight_hub.acted
+    assert "interrupt" in interrupt_result.lower()
+    assert "interrupted: long turn" in send_result
