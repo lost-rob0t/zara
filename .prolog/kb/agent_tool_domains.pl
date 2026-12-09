@@ -37,8 +37,15 @@ tool_gate(code_session_tools, dependency(code_session_manager),
 web_fetch_guard(schemes_http_https_only).
 web_fetch_guard(no_embedded_credentials).
 web_fetch_guard(resolved_addresses_must_be_public).
+web_fetch_guard(redirects_never_followed_reported_inline).
+web_fetch_guard(fetch_pinned_to_validated_address_no_fetch_time_dns).
+web_fetch_guard(no_proxy_support_direct_connection).
 web_fetch_batch_limit(8).
 web_fetch_batch_shape(per_url_labeled_blocks_with_inline_failures).
+web_fetch_batch_truncation(marked_at_max_total_chars).
+web_fetch_fetcher_seam('fetcher(url, address) -> (status, content_type, payload) | raises WebRedirectError').
+web_fetch_malformed_config(degrades_to_warning_and_no_tools).
+web_fetch_response_byte_cap(2_000_000).
 
 % Chat hub seam (dots model): duck-typed async surface; the hub owns
 % durable threads. Unknown chats and hub failures surface as readable
@@ -46,6 +53,9 @@ web_fetch_batch_shape(per_url_labeled_blocks_with_inline_failures).
 chat_hub_seam_methods([spawn, send, act, read, status, list_chats]).
 chat_act_vocabulary([steer, context, interrupt, pause, resume, stop]).
 chat_act_requires_value([steer, context]).
+chat_approval_boundary(state_changing_tools_require_approval).
+chat_tools_requiring_approval([chat_spawn, chat_send, chat_act]).
+chat_read_only_tools([chat_read, chat_status, chat_list]).
 
 % Visibility contract for hub implementations: subagent chats are
 % first-class conversations, not terminal panes. No tmux in chat tools.
