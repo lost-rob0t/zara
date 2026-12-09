@@ -847,3 +847,13 @@ done(full_gate_and_device, 41d7ce5a,
 
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(remote_transport_selfheal_2026_12).
+
+% Revision: the recovery interop matrix pins fault-DETECTION latency; its
+% fixture dealer surfaces a closed transport as a receive timeout, so the
+% CLOSE arm needs the event budget inside the 20s future deadline. The
+% matrix actor now pins both budgets explicitly (5s); production defaults
+% remain 15s/60s. Supersedes the slice-1-era assumption that only the ack
+% budget was pinned in interop tests.
+superseded_task(actor_split_budgets, actor_split_budgets).
+done(actor_split_budgets, c535ce01,
+    'RemoteRecoveryInteropTest matrix actor pins requestTimeoutMillis=5000 AND turnEventTimeoutMillis=5000 so the CLOSE arm classifies TRANSPORT_TIMEOUT within its 20s deadline; android gate rerun launched at c535ce01').
