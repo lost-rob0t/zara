@@ -37,3 +37,9 @@ zara-dev off
 #+begin_src sh :results output
 zara-dev on
 #+end_src
+
+* Announce
+#+Name: discord-notify
+#+begin_src sh :results output
+~/.config/opencode/skills/discord-notify/scripts/discord-notify send "manual announce from tasks.org"
+#+end_src
