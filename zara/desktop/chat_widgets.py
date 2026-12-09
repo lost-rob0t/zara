@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 from zara.desktop.attachments import MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_FILES, compose_turn_text
 from zara.desktop.conversation import MessageRecord, MessageRole, MessageStatus, SteeringEntry
 from zara.desktop.org_markup import detect_markup, org_to_html, split_org_blocks
+from zara.desktop.icons import icon, make_icon_button
 from zara.desktop.theme import refresh_dynamic_style
 
 _FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
@@ -250,12 +251,13 @@ class AttachmentBar(QWidget):
         self._files: list[str] = []
         self._remove_buttons: dict[str, QPushButton] = {}
 
-        self.attach_button = QPushButton("+")
+        self.attach_button = QPushButton()
         self.attach_button.setObjectName("zaraAttachButton")
         self.attach_button.setAccessibleName("Attach files")
         self.attach_button.setToolTip(
             f"Attach up to {MAX_ATTACHMENT_FILES} small text files"
         )
+        make_icon_button(self.attach_button, "new-chat")
         self.attach_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
         self.file_label = QLabel()
@@ -496,7 +498,7 @@ class MessageWidget(QFrame):
         self.error_label.setWordWrap(True)
 
         header = QHBoxLayout()
-        self.expand_toggle = QPushButton("+")
+        self.expand_toggle = QPushButton()
         self.expand_toggle.setObjectName("zaraExpandActivity")
         self.expand_toggle.setAccessibleName("Expand activity")
         self.expand_toggle.setToolTip("Expand tool activity")
@@ -527,25 +529,27 @@ class MessageWidget(QFrame):
         actions_row = QHBoxLayout(self.reply_actions)
         actions_row.setContentsMargins(0, 0, 0, 0)
         actions_row.setSpacing(6)
-        self.copy_button = QPushButton("Copy")
+        self.copy_button = QPushButton()
         self.copy_button.setObjectName("zaraMessageAction")
         self.copy_button.setAccessibleName("Copy reply")
         self.copy_button.setToolTip("Copy this reply")
+        make_icon_button(self.copy_button, "copy")
         self.copy_button.clicked.connect(self._copy_reply)
-        self.regenerate_button = QPushButton("Regenerate")
+        self.regenerate_button = QPushButton()
         self.regenerate_button.setObjectName("zaraMessageAction")
         self.regenerate_button.setAccessibleName("Regenerate reply")
         self.regenerate_button.setToolTip("Ask Zara again with the same message")
+        make_icon_button(self.regenerate_button, "regenerate")
         self.regenerate_button.clicked.connect(self._request_regenerate)
         actions_row.addStretch(1)
         actions_row.addWidget(self.copy_button)
         actions_row.addWidget(self.regenerate_button)
-        bubble_layout.addWidget(self.reply_actions)
 
-        layout = QHBoxLayout(self)
+        layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
-        layout.setSpacing(0)
+        layout.setSpacing(3)
         layout.addWidget(self.bubble)
+        layout.addWidget(self.reply_actions)
 
         self.set_message(message)
 
@@ -616,7 +620,10 @@ class MessageWidget(QFrame):
             self.content_widget.setVisible(True)
             return
         expanded = self._expanded
-        self.expand_toggle.setText("–" if expanded else "+")
+        self.expand_toggle.setText("")
+        self.expand_toggle.setIcon(
+            icon("chevron-up" if expanded else "chevron-down")
+        )
         self.expand_toggle.setAccessibleName("Collapse activity" if expanded else "Expand activity")
         self.expand_toggle.setToolTip(
             "Collapse tool activity" if expanded else "Expand tool activity"
@@ -758,6 +765,7 @@ class MessageWidget(QFrame):
         )
         desired = max(body_width, header_width)
         self.bubble.setFixedWidth(max(150, min(maximum, desired)))
+        self.reply_actions.setFixedWidth(self.bubble.width())
 
     @staticmethod
     def _presentation_text(message: MessageRecord) -> tuple[str, str]:
