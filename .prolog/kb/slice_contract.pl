@@ -714,3 +714,29 @@ done(android_failure_ceilings, 697a7a5a,
 done(android_isolation_full_gate, 697a7a5a,
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
+
+% ---- Milestone: forgejo -> discord announce plumbing (2026-12-08) ----
+% Provenance: operator directive (session 2026-12-08, discord webhook URL
+% supplied out-of-band). Forgejo repo webhook (discord type, every event)
+% plus notify-discord publish jobs in ci/nightly/android-latest, plus the
+% global discord-notify skill in nsaspy/skills so agents announce big
+% tasks and progress. The webhook URL is a secret held outside git:
+% user-global discord-notify config file and the DISCORD_WEBHOOK_URL
+% Actions secrets on Forgejo and the GitHub mirror.
+milestone(forgejo_discord_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "notify-discord publish job in ci/nightly/android-latest workflows, contract-tested").
+slice(2, "Forgejo discord webhook (every event) + DISCORD_WEBHOOK_URL Actions secrets on Forgejo and the GitHub mirror, live delivery verified").
+slice(3, "Global discord-notify skill in nsaspy/skills + zara announce wiring (AGENTS.md, tasks.org, KB promotion)").
+
+task(notify_discord_jobs, 1,
+    'notify-discord always()-needs-all job with secret-guarded jq payload in ci.yml, nightly.yml, android-latest.yml; t/test_discord_notify_workflow.py green',
+    'nix develop -c python -m pytest -q t/test_discord_notify_workflow.py t/test_ci_tiering_contract.py t/test_cross_platform_evidence_gate.py').
+task(forgejo_hook_and_secrets, 2,
+    'Forgejo discord webhook active with send-everything events on nsaspy/zara; DISCORD_WEBHOOK_URL present as an Actions secret on Forgejo and GitHub lost-rob0t/zara; test delivery + direct post observed',
+    'bash -c "curl -s -o /dev/null -w \'%{http_code}\' -H \'Authorization: token $TEA_TOKEN\' https://git.starintel.actor/api/v1/repos/nsaspy/zara/hooks" (parent session; evidence recorded out-of-band)').
+task(discord_notify_skill, 3,
+    'nsaspy/skills main carries skills/discord-notify (SKILL.md + scripts/discord-notify) with its own tests and validators green, pushed to Forgejo origin',
+    'python3 -m pytest -q tests/test_discord_notify.py (skills repo checkout ~/Documents/AI/skills)').
