@@ -30,3 +30,23 @@ forgejo_test_job_red_platform_wide("master 7a81bbef red; causes included stale c
 
 % Merge automation recipe that worked end-to-end:
 forgejo_merge_recipe("POST pulls/{i}/merge {Do:merge} -> 200; then GET pulls/{i} verify merged:true + merge_commit_sha; then GET branches/master confirm head").
+
+% Artifact transport (verified 2026-12-08 during PR 422, run-evidence pending CI).
+%
+% actions/upload-artifact@v4 / download-artifact@v4 bundle @actions/artifact
+% v2, whose isGhes() (toolkit packages/artifact src/internal/shared/config.ts;
+% same code in the v4.6.2 bundle) reads GITHUB_SERVER_URL and aborts with
+% GHESNotSupportedError on any non-github.com host BEFORE contacting the
+% server. The Forgejo instance does serve the artifact v4 API (docs v17.0
+% advanced-features: "you must use v3 or patched v4"), so the client-side
+% check is the only blocker.
+artifact_transport_ghe_abort("v4 actions abort with GHESNotSupportedError on non-github.com hosts before contacting the server; isGhes() reads GITHUB_SERVER_URL (v4.6.2 bundle verified 2026-12-08)").
+artifact_transport_fix("step-scoped env GITHUB_SERVER_URL: https://github.com on every artifact step; the runner-routed ACTIONS_RESULTS_URL still targets the instance and the override is a no-op on the GitHub gate host").
+artifact_transport_scope_rule("the override must be step-scoped, never job/workflow-scoped: job-level would rewrite GITHUB_SERVER_URL for steps that POST to the real instance API (ci.yml failure-report curl)").
+artifact_transport_rejected("@v3 is dead on the GitHub gate host and frozen upstream; christopherhx/gitea-upload-artifact is not mirrored on data.forgejo.org so its slug does not resolve on the Forgejo runner").
+
+% Action slug resolution: bare owner/repo@ref slugs resolve against
+% data.forgejo.org (t/test_ci_action_ref_portability docstring; 404s verified
+% 2026-12-08 via git ls-remote). The actions org is mirrored there incl. the
+% v3/v4 tags of upload/download-artifact.
+artifact_slug_host("data.forgejo.org mirrors actions/* (upload-artifact v3+v4 tags, download-artifact, cache, checkout, setup-*); cachix/*, reactivecircus/*, christopherhx/* are NOT mirrored").
