@@ -23,6 +23,7 @@ import ai.zara.app.runtime.RuntimeMode
 import ai.zara.app.runtime.LocalQueryResult
 import ai.zara.app.runtime.LocalServerPhase
 import ai.zara.app.runtime.LocalServerState
+import ai.zara.app.runtime.RemoteBudgetSettings
 import ai.zara.app.runtime.ServerConnection
 import ai.zara.app.samsunghealth.SamsungHealthMetric
 import ai.zara.app.samsunghealth.SamsungHealthUiState
@@ -282,6 +283,8 @@ fun ZaraApp(
     onUnloadLocalModel: () -> Unit,
     onConfigureCloudModel: (CloudModelConfig, String?) -> Unit,
     onClearCloudModelApiKey: () -> Unit,
+    remoteBudgets: RemoteBudgetSettings,
+    onSaveRemoteBudgets: (Int, Int) -> Unit,
     onCreateIdentity: () -> Unit,
     onPinServer: (String) -> Unit,
     onReplaceServerPin: (String) -> Unit,
@@ -593,6 +596,8 @@ fun ZaraApp(
                                                 cloudModelState = cloudModelState,
                                                 cloudModelBusy = cloudModelBusy,
                                                 selectedTheme = selectedTheme,
+                                                remoteBudgets = remoteBudgets,
+                                                onSaveRemoteBudgets = onSaveRemoteBudgets,
                                                 enrollmentPublicKey = enrollmentPublicKey,
                                                 pinnedServerPublicKey = pinnedServerPublicKey,
                                                 operationError = operationError,
@@ -2053,6 +2058,8 @@ private fun SettingsSurface(
     onUnloadLocalModel: () -> Unit,
     onConfigureCloudModel: (CloudModelConfig, String?) -> Unit,
     onClearCloudModelApiKey: () -> Unit,
+    remoteBudgets: RemoteBudgetSettings,
+    onSaveRemoteBudgets: (Int, Int) -> Unit,
     localCompanionStatus: String,
     localCompanionTrusted: Boolean,
     onOpenLocalCompanion: () -> Unit,
@@ -2298,6 +2305,39 @@ private fun SettingsSurface(
                     SectionCard("REMOTE PROFILE") {
                         KeyValueRow("endpoint", it)
                     }
+                }
+                SectionCard("REMOTE BUDGETS") {
+                    var requestDraft by rememberSaveable(remoteBudgets.requestTimeoutMillis) {
+                        mutableStateOf(remoteBudgets.requestTimeoutMillis.toString())
+                    }
+                    var turnDraft by rememberSaveable(remoteBudgets.turnWaitMillis) {
+                        mutableStateOf(remoteBudgets.turnWaitMillis.toString())
+                    }
+                    val requestValid = requestDraft.toIntOrNull() in 1_000..600_000
+                    val turnValid = turnDraft.toIntOrNull() in 5_000..3_600_000
+                    OutlinedTextField(
+                        value = requestDraft,
+                        onValueChange = { requestDraft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Ack wait budget (ms)") },
+                        enabled = !operationBusy,
+                        singleLine = true,
+                        colors = fieldColors(),
+                    )
+                    OutlinedTextField(
+                        value = turnDraft,
+                        onValueChange = { turnDraft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Turn stream wait (ms)") },
+                        enabled = !operationBusy,
+                        singleLine = true,
+                        colors = fieldColors(),
+                    )
+                    MutedNotice("Stored as Prolog facts in the device workspace; applied on the next connect. Defaults: 15000 and 60000.")
+                    PrimaryAction(
+                        "Save budgets",
+                        requestValid && turnValid && !operationBusy,
+                    ) { onSaveRemoteBudgets(requestDraft.toInt(), turnDraft.toInt()) }
                 }
                 ConnectionControls(state, operationBusy, onConnect, onScanPairingQr)
             }
