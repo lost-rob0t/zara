@@ -327,6 +327,11 @@ Every iteration is ordered and evidence-driven:
 - The RAGE skill supplements this file; it does not override repository gates or Forgejo issue ordering (GitHub-era ordering applies to migrated issues).
 - For Android versioning, release PRs, tags, APK publication, and release verification, use `$zara-android-release` from `skills/zara-android-release/SKILL.md`.
 
+## Discord Announcements
+- The operator's Discord channel receives every Forgejo repo event (pushes, PRs, issues, releases, everything) through the repo webhook, and every Actions result (ci.yml, nightly.yml, android-latest.yml) through those workflows' `notify-discord` jobs.
+- The webhook URL is a secret that lives outside git: user-global `${XDG_CONFIG_HOME:-~/.config}/discord-notify/webhook.url` (written by the global `discord-notify` skill's `init`), with an optional repo-local override at `.local/webhooks/discord.url` (gitignored via `.local/`). Never commit, log, paste, or echo it.
+- Announce big tasks (start and finish) and major progress with the global `discord-notify` skill: one short, factual, sanitized line with the issue/PR/commit reference. Sanitized means no credentials or tokens, no prompt or transcript content, no private paths, no webhook URLs.
+
 ## Do Not Do
 - Do not add new linters or formatters.
 - Do not change API providers or models without approval.
