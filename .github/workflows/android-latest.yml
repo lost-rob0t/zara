@@ -281,6 +281,10 @@ jobs:
       - name: Preserve this master SHA's APK payload
         uses: actions/upload-artifact@v4
         continue-on-error: true
+        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
+        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
+        env:
+          GITHUB_SERVER_URL: https://github.com
         with:
           name: android-master-${{ github.sha }}
           path: dist/latest/
@@ -306,6 +310,10 @@ jobs:
       - name: Download exact-master rolling payload
         uses: actions/download-artifact@v4
         continue-on-error: true
+        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
+        # GITHUB_SERVER_URL; the download still targets the Forgejo instance.
+        env:
+          GITHUB_SERVER_URL: https://github.com
         with:
           name: android-master-${{ github.sha }}
           path: dist/latest

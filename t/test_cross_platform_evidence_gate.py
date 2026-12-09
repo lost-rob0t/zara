@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -233,18 +234,36 @@ def test_ci_dual_surface_validation_does_not_depend_on_artifact_transport() -> N
     assert "- evidence" not in agentic_gate
 
 
-def test_ci_artifact_steps_are_best_effort_on_forgejo() -> None:
-    # upload-artifact@v4 aborts with GHESNotSupportedError on Forgejo after
-    # every test has passed, silently vetoing green runs. Every artifact
-    # action must therefore be continue-on-error, in every workflow.
-    for workflow_path in (WORKFLOW, NIGHTLY):
-        workflow = workflow_path.read_text(encoding="utf-8")
-        lines = workflow.splitlines()
-        for number, line in enumerate(lines):
-            if "actions/upload-artifact@v4" in line or "actions/download-artifact@v4" in line:
-                window = "\n".join(lines[number + 1:number + 3])
-                assert "continue-on-error: true" in window, (
-                    f"artifact action at {workflow_path.name}:{number + 1} must be continue-on-error"
+def test_ci_artifact_steps_upload_on_forgejo() -> None:
+    # upload-artifact@v4 / download-artifact@v4 (@actions/artifact v2) abort
+    # with GHESNotSupportedError on every non-github.com host before even
+    # contacting the server: the client's isGhes() reads GITHUB_SERVER_URL.
+    # The Forgejo instance serves the artifact v4 API, so every artifact step
+    # presents github.com to that client-side check for the step itself; the
+    # runner-injected ACTIONS_RESULTS_URL still targets the instance, and the
+    # step-scoped override is a no-op on the GitHub gate host. The steps stay
+    # on the upstream @v4 slugs that both gate hosts resolve (data.forgejo.org
+    # mirrors actions/upload-artifact and actions/download-artifact) and stay
+    # continue-on-error so a transient transport failure can never veto a
+    # green run.
+    for workflow_path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        doc = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+        for job_name, job in (doc.get("jobs") or {}).items():
+            for step in job.get("steps") or []:
+                uses = str(step.get("uses", ""))
+                if "upload-artifact" not in uses and "download-artifact" not in uses:
+                    continue
+                label = f"{workflow_path.name}:{job_name}: {uses}"
+                assert uses in ("actions/upload-artifact@v4", "actions/download-artifact@v4"), (
+                    f"{label}: must stay on the upstream @v4 slug both gate hosts resolve"
+                )
+                assert step.get("env", {}).get("GITHUB_SERVER_URL") == "https://github.com", (
+                    f"{label}: must neutralize the @actions/artifact GHES abort with "
+                    "env GITHUB_SERVER_URL: https://github.com"
+                )
+                assert step.get("continue-on-error") is True, (
+                    f"{label}: must stay continue-on-error; a diagnostic upload "
+                    "failure must never veto a green run"
                 )
 
 

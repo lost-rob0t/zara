@@ -105,6 +105,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         continue-on-error: true
+        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
+        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
+        env:
+          GITHUB_SERVER_URL: https://github.com
         with:
           name: fast-gate-artifacts
           path: artifacts/
@@ -206,6 +210,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         continue-on-error: true
+        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
+        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
+        env:
+          GITHUB_SERVER_URL: https://github.com
         with:
           name: pytest-shard-${{ matrix.shard }}-artifacts
           path: artifacts/
@@ -266,6 +274,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         continue-on-error: true
+        # Neutralize the @actions/artifact v2 GHES abort: isGhes() reads
+        # GITHUB_SERVER_URL; the upload still targets the Forgejo instance.
+        env:
+          GITHUB_SERVER_URL: https://github.com
         with:
           name: integration-artifacts
           path: artifacts/
