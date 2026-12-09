@@ -1482,3 +1482,12 @@ task(kiban_board_finished, 6,
 task(milestone_full_battery, 6,
     'full repository battery green at the milestone close head',
     'nix develop -c bash scripts/test-all.sh').
+
+% Repair (2026-12-09): open_task/3 matches bare slice numbers, so the two
+% done-less tasks of closed milestone prolog_skills_2026_12 (slice 3) leaked
+% into desktop_chat_render_2026_12 slice 3. Gates re-run green at the repair
+% head; honest provenance appended rather than retrofitting history.
+done(markdown_skill_format, 'dfa8f151b',
+    'nix develop -c python -m pytest -q t/test_skill_formats.py exited 0 at the desktop_chat_render_2026_12 repair head dfa8f151b (leak repair: gate observed green now, original milestone evidence predates the open_task slice-number scoping collision)').
+done(org_skill_format, 'dfa8f151b',
+    'nix develop -c python -m pytest -q t/test_skill_formats.py exited 0 at the desktop_chat_render_2026_12 repair head dfa8f151b (leak repair: same observed run covers the org format task)').
