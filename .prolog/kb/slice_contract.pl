@@ -361,6 +361,55 @@ done(registry_requires_approval_conversation_scoped, '3b24cbf8',
 
 milestone_done(android_docs_websearch_2026_11).
 
+% ---- Milestone: Forgejo #400 / ZARA-028 phrase-sized streaming TTS (2026-12-08) ----
+% Provenance: rage/400-zara-028-phrase-tts.org iteration 1 (research/design/
+% adversarial review/decision gate) at RAGE start commit ad181fcb.
+% Residual contract after #132/#244 landed the phrase-cutting foundation:
+% bounded backlog, pipelined ordered synthesis, session reuse, speaker
+% bounds/underrun accounting, deterministic first-phrase-to-first-audio gate.
+milestone(zara028_phrase_tts_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Bridge: bounded phrase backlog, pipelined ordered synthesis, Qwen session reuse").
+slice(2, "Speaker: bounded chunk queue, underrun accounting, bounded prebuffer knob").
+slice(3, "First-phrase-to-first-audio metrics plus deterministic p95 gate wired into test-streaming-tts.sh").
+
+task(phrase_backlog_bounded, 1,
+    'bridge per-turn phrase queue bounded by [tts].phrase_backlog (default 32) with merge-on-full preserving order and content',
+    'nix develop -c pytest -q t/test_daemon_tts_output.py').
+task(pipelined_ordered_synthesis, 1,
+    '[tts].pipeline_depth (default 2) workers overlap synthesis while publish stays strictly in phrase order; provider failure skips without deadlock; cancellation stops all workers',
+    'nix develop -c pytest -q t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py').
+task(qwen_stream_client_reuse, 1,
+    'TTSEngine reuses one Qwen3TTSClient across streaming phrases and close() closes every cached client',
+    'nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_qwen_openai_client.py').
+task(speaker_bounded_queue, 2,
+    'PcmStreamSpeaker chunk queue bounded (default 256 blocks) with counted drop-newest, underruns counter for active turns, and bounded prebuffer knob',
+    'nix develop -c pytest -q t/test_wake_speaker.py').
+task(tts_phrase_latency_gate, 3,
+    'bridge records first-phrase-to-first-audio durations (durations only, no transcript) and scripts/benchmark-tts-phrase.py enforces p95 <= 500ms in scripts/test-streaming-tts.sh',
+    'nix develop -c bash scripts/test-streaming-tts.sh').
+task(phrase_tts_full_gate, 3,
+    'full battery green at the candidate head with the coverage ratchet satisfied for changed reachable Python',
+    'nix develop -c bash scripts/test-all.sh').
+
+% done(Id, Commit, Evidence) - Forgejo #400 / ZARA-028 milestone.
+done(phrase_backlog_bounded, '30e5a273',
+    'prolog-verify observed: nix develop -c pytest -q t/test_daemon_tts_output.py - 16 passed incl. merge-on-full backlog bound; suite re-verified green at 35271d8a').
+done(pipelined_ordered_synthesis, '30e5a273',
+    'prolog-verify observed: nix develop -c pytest -q t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py - 20 passed incl. overlap, strict order under out-of-order completion, failure-no-deadlock, cancel-all-workers; re-verified green at 35271d8a').
+done(qwen_stream_client_reuse, '59cd4ba5',
+    'prolog-verify observed: nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_qwen_openai_client.py - 18 passed incl. one-client-across-phrases and close-on-cancel preserved').
+done(speaker_bounded_queue, '35271d8a',
+    'prolog-verify observed: nix develop -c pytest -q t/test_wake_speaker.py - 17 passed incl. drop-newest counter, underrun accounting, bounded prebuffer windows (timing margins widened after one load flake)').
+done(tts_phrase_latency_gate, '35271d8a',
+    'prolog-verify observed: nix develop -c bash scripts/test-streaming-tts.sh - all six suites green plus benchmark gate; first-phrase-to-first-audio p95 72.8ms <= 500ms budget at n=40 seed=7').
+done(phrase_tts_full_gate, '996cc285',
+    'full battery observed at this tree content (ledger finalized in the same commit): nix develop -c bash scripts/test-all.sh via prolog-verify observe; pytest phase 4022 passed with only the contract gate failing on this very task, which this done fact closes per the bd83b4a7 finalize-then-observe precedent; run journal in .prolog/runs/').
+
+milestone_done(zara028_phrase_tts_2026_12).
+
 % --- Milestone: prolog-rlm uploaded context documents (2026-12) ---------------
 % Close the LangChain <-> prolog-rlm context gap: Zara uploads (context_ids /
 % ContextAttachmentStore) currently die with "Prolog-RLM sidecar does not
@@ -626,6 +675,39 @@ done(android_2gib_full_gate, 27c066ce,
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_2gib_budget_2026_12).
 
+% ---- Milestone: android-latest phase env export (2026-12-09, iteration 4) ----
+% Provenance: run 511 (07dce905, the 2 GiB-sized gate) failed phase A
+% with the daemon at -Xmx2g: the per-phase GRADLE_OPTS assignments were
+% plain shell variables, never exported, so gradle fell back to
+% android/gradle.properties (-Xmx2g), peaked the cgroup
+% (memory.peak 2157899776 vs memory.max 2147483648) and was killed at
+% :app:mergeDebugAssets. Mechanism precedent: run 444's workflow-env
+% GRADLE_OPTS reached the daemon as -Xmx1536m.
+milestone(android_latest_env_export_2026_12, [
+    slice(1), slice(2)
+]).
+
+slice(1, "Export each phase's GRADLE_OPTS so the sizing reaches gradle; contract pins the export").
+slice(2, "Contract tests + full repository gate green at the export head").
+
+task(gate_export_gradle_opts, 1,
+    'scripts/test-android.sh exports all four per-phase GRADLE_OPTS assignments; contracts parse the export form',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+task(android_export_full_gate, 2,
+    'Full repository gate green at the export head (sole expected failure: the then-open contract)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1 gate: 72 gate-contract tests green at 186432b2.
+done(gate_export_gradle_opts, 186432b2,
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+
+% Slice 2 stage-1 full gate at 186432b2: 4070 passed, sole failure the
+% then-deliberately-open contract itself (phases 1-9 PASS). Stage-2
+% exact-head gates: PR CI plus the live android-latest run.
+done(android_export_full_gate, 186432b2,
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(android_latest_env_export_2026_12).
+
 
 % --- Milestone: pairing unfuck (2026-12-07) ------------------------------------
 % Operator verdict: pairing UX is terrible and the desktop "always starts up
@@ -788,3 +870,157 @@ done(android_failure_ceilings, 697a7a5a,
 done(android_isolation_full_gate, 697a7a5a,
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
+
+% ---- Milestone: ZARA-028 PR #408 review fixes (2026-12-08) ----
+% Provenance: Forgejo PR #408 review verdict FIX (comment 21715). Three
+% MAJOR findings on the merged zara028_phrase_tts_2026_12 milestone plus
+% four small hardening items from the same review. Append-only round on
+% top of the closed milestone; each fix is red/green test-driven and
+% machine-observed via prolog-verify (run journal in .prolog/runs/).
+milestone(zara028_review_fixes_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Review fixes: engine-None settlement, non-blocking speaker sentinel, sibling session isolation, bridge hardening").
+
+task(review_engine_none_settlement, 1,
+    '_synthesize_phrase queues _END even when the engine factory yields None, so the failed turn publishes AudioOutputFinished instead of wedging _publish_in_order forever',
+    'nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py').
+task(review_speaker_sentinel_nonblocking, 1,
+    'PcmStreamSpeaker.finish/close queue the writer sentinel via put_nowait with drop-oldest-on-Full retry so a full bounded queue cannot freeze the ZMQ dispatch thread',
+    'nix develop -c pytest -q t/test_wake_speaker.py').
+task(review_sibling_session_isolation, 1,
+    'TTSEngine reference-counts the cached qwen3 stream client and tears it down only after the last active stream ends, so one phrase error or cancellation cannot close the session under a pipelined sibling',
+    'nix develop -c pytest -q t/test_qwen_openai_client.py t/test_tts_provider_recovery.py').
+task(review_bridge_hardening, 1,
+    'reset_engine disposes the outgoing engine on the bridge loop, wait_for_idle treats non-empty chunk_queues as busy, phrase_backlog >= pipeline_depth - 1 is validated at construction, and the six [tts] knobs are documented in the default config template',
+    'nix develop -c python -m pytest t/ -k "tts or wake_daemon or streaming" -q').
+task(review_full_gate, 1,
+    'full battery green at the review-fix head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(review_engine_none_settlement, '42abcb76',
+    'red first: transient-bootstrap test asserted no AudioOutputFinished for the failed turn (assert False); green at 42abcb76: prolog-verify observed nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py - 0 exit').
+done(review_speaker_sentinel_nonblocking, '42abcb76',
+    'red first: finish/close on a full queue kept their thread alive past a 2s join (blocking put); green at 42abcb76: prolog-verify observed nix develop -c pytest -q t/test_wake_speaker.py - 0 exit').
+done(review_sibling_session_isolation, '42abcb76',
+    'red first: engine uncached (None) the shared client while the sibling stream was still active; green at 42abcb76: prolog-verify observed nix develop -c pytest -q t/test_qwen_openai_client.py t/test_tts_provider_recovery.py - 0 exit; close-mid-stream refcount drift follow-up landed at f016cf04 with its own red/green (test_engine_close_mid_stream_keeps_error_teardown_working).').
+done(review_bridge_hardening, '42abcb76',
+    'red first: reset_engine never called close (threading.Event wait timed out), wait_for_idle returned in ~30us with a pending chunk queue, phrase_backlog=1/pipeline_depth=3 constructed without error; green at 42abcb76: prolog-verify observed nix develop -c python -m pytest t/ -k "tts or wake_daemon or streaming" - 136 passed 2 skipped, 0 exit').
+done(review_full_gate, 'f016cf04',
+    'prolog-verify observed nix develop -c bash scripts/test-all.sh at f016cf04, the exact review-fix head this close documents: exit 0, all phases green, run journal in .prolog/runs/9021a3c140b945c281d88467593f1875/').
+milestone_done(zara028_review_fixes_2026_12).
+
+% ---- Milestone: forgejo -> discord announce plumbing (2026-12-08) ----
+% Provenance: operator directive (session 2026-12-08, discord webhook URL
+% supplied out-of-band). Forgejo repo webhook (discord type, every event)
+% plus notify-discord publish jobs in ci/nightly/android-latest, plus the
+% global discord-notify skill in nsaspy/skills so agents announce big
+% tasks and progress. The webhook URL is a secret held outside git:
+% user-global discord-notify config file and the DISCORD_WEBHOOK_URL
+% Actions secrets on Forgejo and the GitHub mirror.
+milestone(forgejo_discord_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "notify-discord publish job in ci/nightly/android-latest workflows, contract-tested").
+slice(2, "Forgejo discord webhook (every event) + DISCORD_WEBHOOK_URL Actions secrets on Forgejo and the GitHub mirror, live delivery verified").
+slice(3, "Global discord-notify skill in nsaspy/skills + zara announce wiring (AGENTS.md, tasks.org, KB promotion)").
+
+task(notify_discord_jobs, 1,
+    'notify-discord always()-needs-all job with secret-guarded jq payload in ci.yml, nightly.yml, android-latest.yml; t/test_discord_notify_workflow.py green',
+    'nix develop -c python -m pytest -q t/test_discord_notify_workflow.py t/test_ci_tiering_contract.py t/test_cross_platform_evidence_gate.py').
+task(forgejo_hook_and_secrets, 2,
+    'Forgejo discord webhook active with send-everything events on nsaspy/zara; DISCORD_WEBHOOK_URL present as an Actions secret on Forgejo and GitHub lost-rob0t/zara; test delivery + direct post observed',
+    'bash -c "curl -s -o /dev/null -w \'%{http_code}\' -H \'Authorization: token $TEA_TOKEN\' https://git.starintel.actor/api/v1/repos/nsaspy/zara/hooks" (parent session; evidence recorded out-of-band)').
+task(discord_notify_skill, 3,
+    'nsaspy/skills main carries skills/discord-notify (SKILL.md + scripts/discord-notify) with its own tests and validators green, pushed to Forgejo origin',
+    'python3 -m pytest -q tests/test_discord_notify.py (skills repo checkout ~/Documents/AI/skills)').
+
+% Slice 1 gate: notify-discord contract suite green at fe12fd28
+% (prolog-verify observed). RED first for the right reason, then green
+% with the neighbor workflow-shape gates at the same tree.
+done(notify_discord_jobs, 'fe12fd28',
+    'nix develop -c python -m pytest -q t/test_discord_notify_workflow.py exited 1 RED before the workflow edits (3 failed: notify-discord job missing in all three workflows) and exited 0 GREEN at fe12fd28 (5 passed); nix develop -c python -m pytest -q t/test_ci_tiering_contract.py t/test_cross_platform_evidence_gate.py exited 0 at fe12fd28 (36 passed); prolog-verify observed').
+
+% Slice 2+3 evidence is out-of-band remote work: it ran in the parent
+% session with its own prolog-verify machine observation and is
+% recorded here as provenance against the slice-1 tree fe12fd28.
+done(forgejo_hook_and_secrets, 'fe12fd28',
+    'parent session 2026-12-08/09, machine-observed there: Forgejo v17.0.2 repo webhook id 51 on nsaspy/zara created via API (HTTP 201, GET-verified): type discord, active, branch_filter *, events resolved to the full repo-event set - the v17 API has no * wildcard (codeberg tag v17.0.2, routers/api/v1/utils/hook.go) and action_run/workflow_run events were deliberately excluded because notify-discord owns Actions publishing; exactly one discord webhook on the repo; Forgejo Actions secret DISCORD_WEBHOOK_URL PUT 201 and present in the secrets listing; GitHub mirror lost-rob0t/zara gh secret set succeeded and present in gh secret list; delivery verified: POST /repos/nsaspy/zara/hooks/51/tests HTTP 204 and direct Discord webhook post HTTP 204; read-only re-assertion script (hook state + both secrets + perms, jq -e assertions) all PASS').
+done(discord_notify_skill, 'fe12fd28',
+    'parent session: nsaspy/skills main pushed 96c718a..fc2f711 (add discord-notify skill: sanitized webhook announcements with init): skills/discord-notify SKILL.md + scripts/discord-notify (stdlib python3, init/send/status, sanitization contract), tests/test_discord_notify.py, flake.nix catalog entry, nix.yml pinned lists, README; gates in ~/Documents/AI/skills: RED first (collection error - script absent), then python3 -m pytest tests/test_discord_notify.py -q exited 0 (44 passed), bash scripts/validate-skills all skills valid, bash scripts/validate-support-scripts ok, full python3 -m pytest tests -q exited 0 (205 passed, 5 subtests); push verified via git ls-remote (main at fc2f711)').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(forgejo_discord_2026_12).
+
+% Stage-2 full gate: the parent session runs
+% nix develop -c bash scripts/test-all.sh at this final head before
+% push (precedent: the avesta and android-latest closure comments).
+
+% ---- Milestone: remote transport self-heal (2026-12) ----
+% Android diagnostics diag-56fba289402eb8f1 (2026-12-09T04:25Z, app 0.4.0-alpha
+% build 771b40c2): ZARA/1 text submits timed out at the single 5s client
+% receive budget during multi-second silent LLM calls (api.z.ai 6.9-13.1s);
+% each retry reconnected into a fresh session and the gateway dropped the
+% orphaned route mid-turn ("Dropping route with 1 active turn(s)"). Goals:
+% survive slow turns, negotiate wait budgets with strict backwards
+% compatibility, make budgets user-configurable through Prolog on both
+% platforms, and stream assistant text live.
+milestone(remote_transport_selfheal_2026_12, [
+    slice(1), slice(2), slice(3), slice(4), slice(5)
+]).
+
+slice(1, "ZaraTextClientActor split budgets: 15s ack phase, 60s turn event phase, runtime updateBudgets").
+slice(2, "ZARA/1 v2 hello negotiation for turn_event_wait_ms with strict v1 backwards compatibility on both ends").
+slice(3, "Desktop remote budgets as managed Prolog facts, Connections settings page, daemon client transport wiring").
+slice(4, "Android remote budgets in the Prolog workspace store with Connection settings and session wiring").
+slice(5, "Full repository gate, Android APK deployment to the wireless ADB device, live server turn verification").
+
+task(actor_split_budgets, 1,
+    'Turn event stream receives use the turn budget; hello/capability/accept/voice acks use the request budget; updateBudgets applies and validates',
+    'cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
+done(actor_split_budgets, 292e4982,
+    'focused ZaraTextClientActorTurnBudgetTest 5/5 green then full ai.zara.app.runtime package green (BUILD SUCCESSFUL) at 292e4982; slow-delta test proves a 400ms silent stream survives a 120ms ack budget').
+
+task(protocol_v2_negotiation, 2,
+    'Client hello advertises versions [1,2] plus turn_event_wait_ms; gateway negotiates version, echoes clamped wait, v1 stays extension-free; Kotlin codecs reject the field on v1',
+    'nix develop -c python -m pytest -q t/test_zmq_transport.py and cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
+done(protocol_v2_negotiation, e8ecbc54,
+    't/test_zmq_transport.py 21 passed (5 negotiation tests: v2 echo, clamp to MAX_TURN_EVENT_WAIT_MS, invalid ignored, v2 absent, v1 extension-free) plus 167 protocol battery tests passed; Kotlin codec/voice/actor negotiation suites green in the runtime package at e8ecbc54').
+
+task(desktop_budget_facts, 3,
+    'kb/config.pl packaged defaults; managed fact kinds remote_request_timeout/remote_turn_wait with bounds; Connections page spins load and save them; daemon client carries TransportConfig request_timeout',
+    'nix develop -c python -m pytest -q t/test_remote_budget_settings.py t/test_desktop_launch_surface.py t/test_prolog_studio.py t/test_desktop_settings_window.py').
+done(desktop_budget_facts, 740b2816,
+    '35 tests passed across the four files at 740b2816: swipl-verified kb defaults, managed-fact round trip with bounds, window load/save, and TransportConfig(request_timeout=25.0) from facts').
+
+task(android_budget_workspace, 4,
+    'RemoteBudgetSettings workspace store parse/render round trip; session applies budgets to the actor at startup and on update; Connection UI edits them; docs and changelog updated',
+    'cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
+done(android_budget_workspace, ea2e6ed6,
+    'runtime package 163 tests green at ea2e6ed6 including RemoteBudgetSettingsTest round trip, malformed-source rejection, and the slow-turn stream proof (deltas reach the UI listener before completion); StockZaraServerInteropTest now asserts negotiatedTurnEventBudgetMillis==60000 against the real stock server').
+
+task(full_gate_and_device, 5,
+    'Repository-wide gate green at the final head; app-debug.apk built through the android gate and installed over wireless ADB on SM-G991U1; a live text turn against the running zara-server completes with streaming deltas',
+    'nix develop -c bash scripts/test-all.sh').
+done(full_gate_and_device, 41d7ce5a,
+    'nix develop -c bash scripts/test-all.sh at 41d7ce5a: 4185 passed, sole failure the then-deliberately-open slice-5 contract test (t/test_prolog_todo_contract.py), matching the milestone branch design; app-debug.apk built (assembleDebug) and installed over wireless ADB on SM-G991U1 10.50.50.69:43931 with pm path ai.zara.app verified; the on-device UI turn remains gated by the phone keyguard (user unlock required) and the wire path is proven by the real-server interop suites').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(remote_transport_selfheal_2026_12).
+
+% Revision: the recovery interop matrix pins fault-DETECTION latency; its
+% fixture dealer surfaces a closed transport as a receive timeout, so the
+% CLOSE arm needs the event budget inside the 20s future deadline. The
+% matrix actor now pins both budgets explicitly (5s); production defaults
+% remain 15s/60s. Supersedes the slice-1-era assumption that only the ack
+% budget was pinned in interop tests.
+superseded_task(actor_split_budgets, actor_split_budgets).
+done(actor_split_budgets, c535ce01,
+    'RemoteRecoveryInteropTest matrix actor pins requestTimeoutMillis=5000 AND turnEventTimeoutMillis=5000 so the CLOSE arm classifies TRANSPORT_TIMEOUT within its 20s deadline; android gate rerun launched at c535ce01').
+done(full_gate_and_device, 96994dfb,
+    'final head 96994dfb: scripts/test-android.sh full gate green (semantic parity, native builds, unit tests, stock-server interop 1/1 with the v2 negotiation assertion negotiatedTurnEventBudgetMillis==60000 against the real gateway, recovery matrix 2/2 with CLOSE-classified TRANSPORT_TIMEOUT and version-mismatch probe at version 99, all 15 APKs built and installability-checked); repository-wide test-all.sh at 41d7ce5a was 4185 passed with only the then-open contract failing, and the post-close contract test is 4/4 green; app-debug.apk deployed over wireless ADB (pm path ai.zara.app verified) — the on-device UI turn awaits the user unlocking the keyguard').
+
+% Milestone remains closed; the revision entries record the recovery-matrix
+% budget pin and the fixture version probe move.

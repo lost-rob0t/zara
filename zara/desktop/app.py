@@ -23,9 +23,12 @@ from zara.desktop.conversation import ConversationService, ConversationStore
 from zara.desktop.conversation.symbolic_runtime import PureSymbolicProjectionAdapter
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.theme import apply_desktop_theme
+from zara.zmq_transport import TransportConfig
 from zara.runtime.host import RuntimeHost
 from zara.runtime.pure_symbolic_backend import PureSymbolicRuntimeBackend
 from zara.server import ServerLease
+
+from zara.desktop.prolog_studio import PACKAGED_REMOTE_BUDGETS_MS, read_remote_budgets
 
 _CONTROLLER_ATTR = "_zara_desktop_controller"
 _CONTROL_ATTR = "_zara_desktop_control_server"
@@ -74,6 +77,16 @@ def _configured_conversation_policy(config: Optional[ZaraConfig]) -> str:
     ).strip().lower()
 
 
+def _remote_transport_config(config: Optional[ZaraConfig]) -> "TransportConfig":
+    """Resolve ZARA/1 wait budgets from the managed Prolog facts."""
+    config_dir = getattr(config, "config_dir", None)
+    if config_dir is None:
+        request_ms, _turn_ms = PACKAGED_REMOTE_BUDGETS_MS
+    else:
+        request_ms, _turn_ms = read_remote_budgets(Path(config_dir) / "config.pl")
+    return TransportConfig(request_timeout=request_ms / 1000.0)
+
+
 def _default_desktop_client(
     config: Optional[ZaraConfig] = None,
     *,
@@ -95,7 +108,11 @@ def _default_desktop_client(
             ),
             config=config,
         )
-    return create_daemon_client(_default_daemon_endpoint(config), config=config)
+    return create_daemon_client(
+        _default_daemon_endpoint(config),
+        config=config,
+        transport=_remote_transport_config(config),
+    )
 
 
 def create_application(

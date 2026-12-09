@@ -129,6 +129,15 @@ sample_rate = 16000
 connect_timeout = 5.0
 read_timeout = 20.0
 total_timeout = 30.0
+# Qwen3 streaming provider (used when provider = "qwen3")
+endpoint = "http://localhost:7860"  # or QWEN3_TTS_URL
+voice = "demo_speaker0"  # or QWEN3_VOICE
+# Streaming phrase pipeline (daemon audio output)
+phrase_backlog = 32         # max phrases queued per turn before merge-on-full
+pipeline_depth = 2          # phrases synthesized concurrently; publish stays ordered
+speaker_queue_blocks = 256  # wake listener playback queue; drops tail when stalled
+speaker_prebuffer_blocks = 1   # blocks held before playback starts
+speaker_prebuffer_timeout = 0.25  # seconds before a partial prebuffer flushes
 
 [llm]
 # LLM provider for agent mode

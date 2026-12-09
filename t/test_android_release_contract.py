@@ -138,9 +138,9 @@ def test_android_latest_caps_gradle_memory_like_the_proven_gate():
     # test JVM at a time, and in-process Kotlin so no second JVM exists.
     gate = (ROOT / "scripts/test-android.sh").read_text()
 
-    assert 'GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx1g -Dorg.gradle.workers.max=2' in gate
-    assert 'GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx768m -Dorg.gradle.workers.max=1' in gate
-    assert gate.count('GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx512m -Dorg.gradle.workers.max=1') == 2
+    assert 'export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx1g -Dorg.gradle.workers.max=2' in gate
+    assert 'export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx768m -Dorg.gradle.workers.max=1' in gate
+    assert gate.count('export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx512m -Dorg.gradle.workers.max=1') == 2
     assert gate.count("-Dkotlin.compiler.execution.strategy=in-process") == 4
 
     workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
