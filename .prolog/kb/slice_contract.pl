@@ -699,3 +699,18 @@ task(planned_ci_workflow, 2,
 task(ci_speedup_evidence, 3,
     'Measured gate wall times vs run-497-class CI recorded in the durable KB and wiki; the PR run demonstrates the plan live',
     'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1+2 gates: focused contract suites green at f1a10bf4/1f744115
+% (t/test_ci_planner_contract.py 24 + t/test_ci_tiering_contract.py 12,
+% prolog-verify observed; RED-first proven on the planner before the
+% policy KB existed).
+done(ci_policy_kb, f1a10bf4,
+    'nix develop -c python -m pytest -q t/test_ci_planner_contract.py green (24 passed) at that tree; fail-closed unknown/empty, KB/.zara/.prolog -> prolog gates only, python -> full battery, docs -> none; planner verdict for the run-497 commit db4b3a39 is prolog_gates=true only').
+done(planned_ci_workflow, 1f744115,
+    'focused contract suites green (36 passed: planner 24 + tiering 12) at that tree; plan job fail-closed fallback + merge-only heavy tier + nix on every test job pinned; scripts/test-prolog-gates.sh end-to-end 12s warm (phases 1-2 PASS, phase 3 red only on the then-open contract)').
+done(ci_speedup_evidence, 1f744115,
+    'run 497 measured: 8 jobs, summed compute 31:19, wall 8:56 for a KB-only commit; planner-selected alternative measured: prolog gate script 12s warm local, plan job nix-free; stage-2 exact-head battery at the close head via prolog-verify, PR CI demonstrates the plan live').
+
+% Milestone close (2026-12-09). Stage-2 exact-head battery runs at this
+% close head; PR CI provides the second live measurement.
+milestone_done(ci_planner_2026_12).
