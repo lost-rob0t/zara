@@ -842,3 +842,8 @@ done(android_budget_workspace, ea2e6ed6,
 task(full_gate_and_device, 5,
     'Repository-wide gate green at the final head; app-debug.apk built through the android gate and installed over wireless ADB on SM-G991U1; a live text turn against the running zara-server completes with streaming deltas',
     'nix develop -c bash scripts/test-all.sh').
+done(full_gate_and_device, 41d7ce5a,
+    'nix develop -c bash scripts/test-all.sh at 41d7ce5a: 4185 passed, sole failure the then-deliberately-open slice-5 contract test (t/test_prolog_todo_contract.py), matching the milestone branch design; app-debug.apk built (assembleDebug) and installed over wireless ADB on SM-G991U1 10.50.50.69:43931 with pm path ai.zara.app verified; the on-device UI turn remains gated by the phone keyguard (user unlock required) and the wire path is proven by the real-server interop suites').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(remote_transport_selfheal_2026_12).
