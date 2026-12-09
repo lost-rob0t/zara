@@ -679,6 +679,9 @@ def test_pairing_announcement_offers_uri_or_contact_per_mode() -> None:
     assert not any("zara://" in line for line in code_lines)
     assert any("10.0.0.5:6061" in line for line in code_lines)
     assert any("123456" in line for line in code_lines)
+    # Android pairs by URI/QR only (Pairing.parse takes zara://pair/v1);
+    # there is no server+code entry screen to point at (review r4847644980).
+    assert not any("Android" in line for line in code_lines)
 
 
 def test_render_pairing_qr_produces_block_text() -> None:

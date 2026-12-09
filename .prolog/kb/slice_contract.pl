@@ -617,9 +617,9 @@ task(android_2gib_full_gate, 3,
     'nix develop -c bash scripts/test-all.sh').
 
 % Slice 1+2 gates: 71 gate-contract tests green at 27c066ce.
-done(gate_2gib_phase_sizing, 27c066ce,
+done(gate_2gib_phase_sizing, '27c066ce',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
-done(fixture_lifetime_scoping, 27c066ce,
+done(fixture_lifetime_scoping, '27c066ce',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py').
 
 % Slice 3 stage-1 full gate at 27c066ce: 4069 passed, sole failure the
@@ -627,7 +627,7 @@ done(fixture_lifetime_scoping, 27c066ce,
 % attempt segfaulted in Qt desktop tests under local load; the rerun
 % completed the whole suite. Stage-2 exact-head gate: PR CI plus the
 % live android-latest run on master.
-done(android_2gib_full_gate, 27c066ce,
+done(android_2gib_full_gate, '27c066ce',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_2gib_budget_2026_12).
 
@@ -654,13 +654,13 @@ task(android_export_full_gate, 2,
     'nix develop -c bash scripts/test-all.sh').
 
 % Slice 1 gate: 72 gate-contract tests green at 186432b2.
-done(gate_export_gradle_opts, 186432b2,
+done(gate_export_gradle_opts, '186432b2',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
 
 % Slice 2 stage-1 full gate at 186432b2: 4070 passed, sole failure the
 % then-deliberately-open contract itself (phases 1-9 PASS). Stage-2
 % exact-head gates: PR CI plus the live android-latest run.
-done(android_export_full_gate, 186432b2,
+done(android_export_full_gate, '186432b2',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_env_export_2026_12).
 
@@ -788,6 +788,80 @@ done(admin_socket_resolution_fallback, 'a1fa47a3',
 done(local_oob_self_pairing, 'a1fa47a3',
     'nix develop -c python -m pytest -q t/test_daemon_client_config.py t/test_pairing.py exited 0 (22 passed) at a1fa47a3; unpaired local client self-enrolls via owner control socket (ipc + loopback tcp), remote endpoint and dead-socket cases stay manual').
 
+% ---- Milestone: bot review findings on the CI-portability PR (2026-12-08) ----
+% Provenance: two bot reviews on the GitHub mirror of Forgejo PR #411
+% (github-advanced-security[bot] review 6249319077, chatgpt-codex-connector
+% review 6249426865). Work happens on Forgejo only; findings addressed one
+% by one on branch fix/ci-portable-action-refs.
+milestone(review_findings_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Prolog ledger hardening: fact allowlist on load, claim-release occurrence tying").
+task(ledger_load_allowlist, 1,
+    'modules/project_kb.pl load_facts_term only accepts the declared kb_project_kb fact functor/arities, checks duplicates with clause/2, never calls loaded terms; a fact file carrying builtin-shaped terms (halt, assertz, shell) degrades that file to error without executing anything',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+task(claim_occurrence_tying, 1,
+    'claim_released/4 records the claimed-at stamp of the exact occurrence it releases so release-then-reclaim in the same worktree leaves the new claim active and releasable',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+
+slice(2, "Project skill trust gate (P1): repo skill content never consults by default").
+task(project_skill_trust_gate, 2,
+    'ToolRegistry wiring consults project-root skills (repo .zara/skills and repo skills/runtime) only when skills.trust_project_skills=true; default false skips them with a logged warning so directives in untrusted repo content never execute at startup',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py t/test_prolog_skills.py t/test_skill_tools.py').
+
+slice(3, "Pairing instructions, ledger truncation signal, Nix installer checksum pin").
+task(pair_code_android_instructions, 3,
+    'zara pair code stops telling Android users to enter server+code in Settings > Connection (no such flow exists on Android); code mode keeps only the supported pair-client CLI instruction',
+    'nix develop -c python -m pytest -q t/test_pairing_code.py t/test_pairing.py').
+task(ledger_query_truncation, 3,
+    'ProjectKB list queries (tasks/ideas/issues/branches/facts/conflicts) fetch limit+1 and expose .truncated plus a warning when the 256-row cap hid records',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py').
+task(nix_installer_checksum, 3,
+    'scripts/install-nix-portable.sh downloads install.sha256 next to the pinned installer, verifies with sha256sum -c before executing, both downloads share the retry loop',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py && bash -n scripts/install-nix-portable.sh').
+
+% 2026-12-08: review_findings_2026_12 delivered. Gates are focused test
+% commands run green at each delivery commit and re-observed green at
+% 3397d672 through prolog-verify observe (machine evidence in
+% .prolog/runs/). The full battery at 3397d672 was 1 failed / 4135 passed
+% with the single failure being this contract's own open-milestone gate.
+done(ledger_load_allowlist, '24aadb59',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py exited 0 at 24aadb59 (27 ledger+facade tests green at 3397d672 via prolog-verify observe); red proof: a ledger file containing halt. executed during load and killed the pytest process before the fix').
+done(claim_occurrence_tying, '24aadb59',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py exited 0 at 24aadb59 (release-reclaim-release round trip on one worktree green; red proof: reclaimed state stayed next and the new owner got not_claim_owner)').
+done(project_skill_trust_gate, '843944f4',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py t/test_prolog_skills.py t/test_skill_tools.py exited 0 (12 wiring tests at 843944f4, 93 skill-family tests green at 3397d672 via prolog-verify observe); red proof: the repo-bundled word_count skill consulted through default wiring before the gate').
+done(pair_code_android_instructions, '77c2ab91',
+    'nix develop -c python -m pytest -q t/test_pairing_code.py t/test_pairing.py exited 0 (42 passed at 3397d672 via prolog-verify observe); red proof: code mode announcement referenced Zara Android code entry; Android Pairing.parse verified URI-only in android/app/src/main/java/ai/zara/app/auth/Pairing.kt').
+done(ledger_query_truncation, 'eb2e7baf',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py t/test_project_kb_ledger.py exited 0 (27 passed; red proof: kb.tasks() returned a plain list with no truncated flag past the 256-row cap)').
+done(nix_installer_checksum, 'fc4796d2',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 and bash -n scripts/install-nix-portable.sh exited 0; live releases.nixos.org nix-2.35.6 install + install.sha256 verified with sha256sum -c (install: OK, exit 0)').
+milestone_done(review_findings_2026_12).
+
+% ---- Milestone: fast-gates artifact-dir regression (2026-12-08 evening) ----
+% Provenance: 3397d672 teed the fast-gates Install Nix step into
+% $ARTIFACT_DIR/install-nix.log, but only the later test step created the
+% directory - tee failed instantly on a fresh workspace and pipefail
+% killed the job before the installer ran (Forgejo run 473; shards green
+% because only the fast-gates job was touched). Diagnostic value of the
+% change is retained: the report correctly said no install log existed.
+milestone(fastgates_artifact_dir_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Create the artifact dir before teeing; pre-install step markers").
+task(fastgates_mkdir_before_tee, 1,
+    'Install Nix creates $ARTIFACT_DIR before tee (run-473 regression); exact-source and whitespace steps append progress markers and the report prints them so a pre-install death names its step on Forgejo v17 (no step API)',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py').
+task(fastgates_stale_log_reset, 1,
+    'Review 21716 finding 1 second half: the first shell step resets $ARTIFACT_DIR so a reused workspace cannot pass a prior run install-nix.log/test-fast.log to the failure report as this run evidence',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py').
+done(fastgates_mkdir_before_tee, 'bfae9d90',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 (9 passed, prolog-verify observed at bfae9d90); red proof: tee-target and marker pins failed against the 3397d672 workflow').
+milestone_done(fastgates_artifact_dir_2026_12).
+
 % ---- Milestone: android-latest compile isolation (2026-12-08, iteration 2) ----
 % Provenance: run 454 (9ba20a5b) reproduced the daemon kill at
 % :org-core:compileDebugKotlin during the unit-test phase WITH the
@@ -814,16 +888,16 @@ task(android_isolation_full_gate, 3,
     'nix develop -c bash scripts/test-all.sh').
 
 % Slice 1+2 gates: 71 gate-contract tests green at 697a7a5a.
-done(gate_compile_isolation, 697a7a5a,
+done(gate_compile_isolation, '697a7a5a',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
-done(android_failure_ceilings, 697a7a5a,
+done(android_failure_ceilings, '697a7a5a',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
 
 % Slice 3 stage-1 full gate at 697a7a5a: 4069 passed, sole failure the
 % then-deliberately-open contract itself (phases 1-9 PASS). A first
 % attempt segfaulted in Qt desktop tests under local load; the rerun
 % completed the whole suite. Stage-2 exact-head gate: PR CI.
-done(android_isolation_full_gate, 697a7a5a,
+done(android_isolation_full_gate, '697a7a5a',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
 
@@ -862,6 +936,66 @@ done(review_fixes_full_gate, '73e19563',
     'nix develop -c bash scripts/test-all.sh exited 0 at the remediation tip 73e19563 (ALL PHASES PASSED; log /tmp/opencode/test-all-run419.log; prolog-verify observe remains broken in the flake env per handoff — evidence is the exact command and exit code); focused battery 155 passed across t/test_web_tools.py t/test_chat_tools.py t/test_search_tools.py t/test_task_tools.py t/test_memory.py t/test_coding_skills.py t/test_todo_surface_toggle.py t/test_task_host_wiring.py t/test_runtime_tool_approval.py t/test_zara1_tool_approvals.py; contract gate 4/4 on the union ledger').
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(agent_tools_review_fixes_2026_12).
+
+% ---- Milestone: review 21716 fix round (2026-12-08 evening) ----
+% Provenance: bot-review verdict FIX on Forgejo PR #411
+% (issuecomment-21716) over the already-pushed review-fix round.
+% fastgates_stale_log_reset was mistakenly appended to the already-closed
+% fastgates_artifact_dir_2026_12 milestone, where open_task/3 cannot see
+% it (only the active milestone is enforced); superseded here.
+milestone(review_fix_round_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Review 21716: stale-log reset, legacy claim migration, load-error surfacing, changelog, trust-contract reword, contract tightening, fail-closed registry").
+superseded_task(fastgates_stale_log_reset, review_stale_log_reset).
+task(review_stale_log_reset, 1,
+    'First fast-gates shell step resets $ARTIFACT_DIR so a reused workspace cannot feed the failure report a prior run install-nix.log/test-fast.log (review 21716 finding 1, second half)',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py').
+task(review_legacy_claim_migration, 1,
+    'Master-era ledgers (claim/6, timestamped claim_released/4) migrate on load to occurrence 0 and stay as active as master left them instead of degrading the file to error (review 21716 finding 2)',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+task(review_kb_load_warnings, 1,
+    'ProjectKB.load logs a warning per errored ledger file instead of silently discarding the load report (review 21716 finding 3)',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py').
+task(review_changelog_entries, 1,
+    'CHANGELOG Unreleased covers 3397d672 (nixbld recipe, install-failure reporting) and the claim/7 migration; the skills entry states the accurate trust contract (review 21716 findings 4+5)',
+    'nix develop -c bash scripts/test-all.sh').
+task(review_trust_gate_doc_reword, 1,
+    'config comment and wiki say roots inside the selected repository are dropped unless trusted, wherever configured (review 21716 finding 5)',
+    'nix develop -c python -m pytest -q t/test_config.py t/test_skill_wiring.py').
+task(review_contract_done_tightening, 1,
+    'Todo-contract completion check requires done(/3 records on task lines only; mutation check proves it detects a closed milestone with undeclivered work that the substring check waved through (review 21716 finding 6)',
+    'nix develop -c python -m pytest -q t/test_prolog_todo_contract.py').
+task(review_registry_fail_closed, 1,
+    'OSError on skill-root resolve counts as inside-repo and drops the root (review 21716 finding 7)',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py').
+
+% 2026-12-08: review_fix_round_2026_12 delivered. Gates are focused test
+% commands run green at each delivery commit and re-observed green
+% post-merge at 1300410a through prolog-verify observe (109 passed across
+% ci portability + ledger + facade + config + wiring). The full battery at
+% 1300410a was 1 failed / 4155 passed with the single failure being this
+% contract's own open-milestone gate; attempt 1 SIGSEGV'd in the Qt
+% copilot eventFilter under load-11 battery contention from other lanes,
+% the rerun completed the suite.
+done(fastgates_stale_log_reset, '535e5c2f',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 (10 passed at 535e5c2f; 109 passed post-merge at 1300410a via prolog-verify observe); red proof: no artifact-dir reset in the exact-source step').
+done(review_stale_log_reset, '535e5c2f',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 (10 passed; red proof: no rm -rf of $ARTIFACT_DIR before the Install Nix tee)').
+done(review_legacy_claim_migration, '5e7e46b1',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py exited 0 (19 passed; red proof: a master-era ledger degraded the whole file to error and the facade lost the claimed task)').
+done(review_kb_load_warnings, '5e7e46b1',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py exited 0 (11 passed; red proof: no warning logged for a file that degraded to error)').
+done(review_changelog_entries, '807f5ee0',
+    'nix develop -c bash scripts/test-all.sh at 1300410a: 1 failed / 4155 passed with the single failure being this contract own open-milestone gate (attempt 1 SIGSEGV in copilot eventFilter under load-11 battery contention from other lanes; rerun completed all phases)').
+done(review_trust_gate_doc_reword, '8fcf03fa',
+    'nix develop -c python -m pytest -q t/test_config.py t/test_skill_wiring.py exited 0 (73 passed at 8fcf03fa; re-observed green post-merge at 1300410a)').
+done(review_contract_done_tightening, '8fcf03fa',
+    'nix develop -c python -m pytest -q t/test_prolog_todo_contract.py exited 0 (4 passed at 8fcf03fa before this milestone was declared; mutation proof: old substring check waved through a closed milestone with undeclivered work, the tightened ^done( check rejects it); re-observed green after milestone closure at the merge tip').
+done(review_registry_fail_closed, '8fcf03fa',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py exited 0 (12 passed; red proof: an unresolvable root was kept as trusted before the polarity flip)').
+milestone_done(review_fix_round_2026_12).
 
 % ---- Milestone: ZARA-028 PR #408 review fixes (2026-12-08) ----
 % Provenance: Forgejo PR #408 review verdict FIX (comment 21715). Three
@@ -972,7 +1106,7 @@ slice(5, "Full repository gate, Android APK deployment to the wireless ADB devic
 task(actor_split_budgets, 1,
     'Turn event stream receives use the turn budget; hello/capability/accept/voice acks use the request budget; updateBudgets applies and validates',
     'cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
-done(actor_split_budgets, 292e4982,
+done(actor_split_budgets, '292e4982',
     'focused ZaraTextClientActorTurnBudgetTest 5/5 green then full ai.zara.app.runtime package green (BUILD SUCCESSFUL) at 292e4982; slow-delta test proves a 400ms silent stream survives a 120ms ack budget').
 
 task(protocol_v2_negotiation, 2,
@@ -984,7 +1118,7 @@ done(protocol_v2_negotiation, e8ecbc54,
 task(desktop_budget_facts, 3,
     'kb/config.pl packaged defaults; managed fact kinds remote_request_timeout/remote_turn_wait with bounds; Connections page spins load and save them; daemon client carries TransportConfig request_timeout',
     'nix develop -c python -m pytest -q t/test_remote_budget_settings.py t/test_desktop_launch_surface.py t/test_prolog_studio.py t/test_desktop_settings_window.py').
-done(desktop_budget_facts, 740b2816,
+done(desktop_budget_facts, '740b2816',
     '35 tests passed across the four files at 740b2816: swipl-verified kb defaults, managed-fact round trip with bounds, window load/save, and TransportConfig(request_timeout=25.0) from facts').
 
 task(android_budget_workspace, 4,
@@ -996,7 +1130,7 @@ done(android_budget_workspace, ea2e6ed6,
 task(full_gate_and_device, 5,
     'Repository-wide gate green at the final head; app-debug.apk built through the android gate and installed over wireless ADB on SM-G991U1; a live text turn against the running zara-server completes with streaming deltas',
     'nix develop -c bash scripts/test-all.sh').
-done(full_gate_and_device, 41d7ce5a,
+done(full_gate_and_device, '41d7ce5a',
     'nix develop -c bash scripts/test-all.sh at 41d7ce5a: 4185 passed, sole failure the then-deliberately-open slice-5 contract test (t/test_prolog_todo_contract.py), matching the milestone branch design; app-debug.apk built (assembleDebug) and installed over wireless ADB on SM-G991U1 10.50.50.69:43931 with pm path ai.zara.app verified; the on-device UI turn remains gated by the phone keyguard (user unlock required) and the wire path is proven by the real-server interop suites').
 
 % Every task of every slice carries done/3; the milestone is closed.
@@ -1011,7 +1145,7 @@ milestone_done(remote_transport_selfheal_2026_12).
 superseded_task(actor_split_budgets, actor_split_budgets).
 done(actor_split_budgets, c535ce01,
     'RemoteRecoveryInteropTest matrix actor pins requestTimeoutMillis=5000 AND turnEventTimeoutMillis=5000 so the CLOSE arm classifies TRANSPORT_TIMEOUT within its 20s deadline; android gate rerun launched at c535ce01').
-done(full_gate_and_device, 96994dfb,
+done(full_gate_and_device, '96994dfb',
     'final head 96994dfb: scripts/test-android.sh full gate green (semantic parity, native builds, unit tests, stock-server interop 1/1 with the v2 negotiation assertion negotiatedTurnEventBudgetMillis==60000 against the real gateway, recovery matrix 2/2 with CLOSE-classified TRANSPORT_TIMEOUT and version-mismatch probe at version 99, all 15 APKs built and installability-checked); repository-wide test-all.sh at 41d7ce5a was 4185 passed with only the then-open contract failing, and the post-close contract test is 4/4 green; app-debug.apk deployed over wireless ADB (pm path ai.zara.app verified) — the on-device UI turn awaits the user unlocking the keyguard').
 
 % Milestone remains closed; the revision entries record the recovery-matrix
