@@ -234,6 +234,7 @@
               # AGP downloads its own aapt2 binary from Maven, which cannot
               # start on NixOS (no dynamic loader at the FHS path). Point the
               # build at the nix-provisioned build-tools aapt2 instead.
+              mkdir -p "$GRADLE_USER_HOME"
               cat >> "$GRADLE_USER_HOME/gradle.properties" <<AAPT2_OVERRIDE
 android.aapt2FromMavenOverride=$ANDROID_HOME/build-tools/36.0.0/aapt2
 AAPT2_OVERRIDE
