@@ -424,3 +424,7 @@ kiban_skeleton_terms([
 % battery green at the integration head.
 kiban_move('2026-12-10T00:00:00Z', 462, triage, finished, 'night squash 2026-12-10: merged to master, reviewer PASS, full battery green at integration head').
 kiban_move('2026-12-10T00:00:00Z', 467, triage, finished, 'night squash 2026-12-10: merged to master, reviewer PASS, full battery green at integration head').
+kiban_move('2026-12-10T00:00:00Z', 470, triage, finished, 'night squash 2026-12-10: merged to master, reviewer PASS, full battery green at integration head').
+% 461 stays open (wire-codec deferral, reviewer ruling): the merged
+% result-payload work moves its card to validate, not finished.
+kiban_move('2026-12-10T00:00:00Z', 461, p1, validate, 'night squash 2026-12-10: result payload merged to master, reviewer PASS; issue stays open for the deferred wire-codec work').

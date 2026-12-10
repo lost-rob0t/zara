@@ -35,7 +35,6 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 | 23 | #464 | bug: tool-bearing turns vanish from model history - agent later denies making tool calls | bug | bug: tool-bearing turns vanish from model history — agent later denies making tool calls |
 | 24 | #465 | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content | bug | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content |
 | 25 | #466 | bug: edge-tts returns 403 on every synthesis - voice output dead; switch active provider to local llamacpp | bug | bug: edge-tts returns 403 on every synthesis — voice output dead; switch active provider to local llamacpp |
-| 27 | #470 | bug: desktop tool activity renders after the reply content instead of inline at the call position | bug | bug: desktop tool activity renders after the reply content instead of inline at the call position |
 | 28 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
 | 29 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
 | 30 | #473 | bug: symbolic-only command turns never reach the LLM context — model has amnesia about capabilities it executed (open youtube, list todos) | bug | bug: symbolic-only command turns never reach the LLM context — model has amnesia about capabilities it executed |
@@ -121,7 +120,6 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 | 48 | #454 | bug: Plugins settings page — "Plugin runtime state is unavailable: AttributeError" with the real error swallowed | bug | bug: Plugins settings page — "Plugin runtime state is unavailable: AttributeError" with the real error swallowed |
 | 49 | #457 | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop | bug | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop |
 | 50 | #460 | bug: semantic-first fail-closed refusal leaks plumbing text and dead-ends ordinary questions ("I did not send it to the LLM") | bug | bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat |
-| 51 | #461 | bug: desktop tool calls show no results — ToolCompleted carries no result payload, transcript gets status strings only | bug | bug: desktop tool results missing — ToolCompleted has no payload, transcript shows status strings only |
 
 ## P2 backlog (`p2`)
 
@@ -184,6 +182,7 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 | # | issue | title | bug | reason |
 |---|-------|-------|-----|--------|
 | 1 | #360 | EPIC — Unified native Copilot, voice-chat continuity, and visual CI | - | epic unified native Copilot — parked in remote validate column pending closure evidence |
+| 2 | #461 | bug: desktop tool calls show no results — ToolCompleted carries no result payload, transcript gets status strings only | bug | bug: desktop tool results missing — ToolCompleted has no payload, transcript shows status strings only |
 
 ## Finished (`finished`)
 
@@ -191,18 +190,19 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 |---|-------|-------|-----|--------|
 | 1 | #462 | bug: a failing tool call aborts the whole turn - sibling results discarded, no error ToolMessage reaches the model | bug | bug: a failing tool call aborts the whole turn — sibling results discarded, no error ToolMessage reaches the model |
 | 2 | #467 | bug: skill_list reports zero skills while SkillRegistry holds 24 SKILL.md skills (registry split) | bug | bug: skill_list reports zero skills while SkillRegistry holds 24 SKILL.md skills (registry split) |
+| 3 | #470 | bug: desktop tool activity renders after the reply content instead of inline at the call position | bug | bug: desktop tool activity renders after the reply content instead of inline at the call position |
 
 ## summary
 
 | column | cards |
 |--------|-------|
-| triage | 28 |
+| triage | 27 |
 | update | 5 |
 | p0 | 12 |
-| p1 | 51 |
+| p1 | 50 |
 | p2 | 46 |
 | working | 0 |
-| validate | 1 |
-| finished | 2 |
+| validate | 2 |
+| finished | 3 |
 
 selection: resume `working` head, else first open bug (p0<p1<p2<triage), else tier heads.
