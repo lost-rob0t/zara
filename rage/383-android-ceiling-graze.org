@@ -266,3 +266,13 @@
   cache-inclusive whole-gate peak is inherent to one cgroup covering the
   whole gate (writes in A phases, reads in the APK checks) and is not
   killable pressure (the kernel reclaims clean cache before OOM).
+
+** Gate / outcome
+- Work commit :: =775762b8ae927d5d31afc750c87635e71eb0e0a5= on
+  =rage/383-android-ceiling-graze= (scripts/test-android.sh,
+  android/gradle.properties, both contract tests, this log). Machine
+  verification (prolog-verify) green at the committed head: 47 focused
+  tests pass, =workspace_verification:complete= passed. Per the consumed
+  issue's stop-condition: no push, no merge, no CHANGELOG entry (CI-internal
+  sizing; this log is the record), no .prolog/kb or .zara/kiban changes,
+  .prolog/runs/ untracked.
