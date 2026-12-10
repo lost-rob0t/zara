@@ -511,3 +511,5 @@ kiban_move('2026-12-10T00:02:16Z', 443, untriaged, working, 'milestone desktop_c
 kiban_move('2026-12-10T00:02:16Z', 444, untriaged, working, 'milestone desktop_chat_render_2026_12: slice implementation started in a parallel worktree').
 kiban_move('2026-12-10T00:02:16Z', 445, untriaged, working, 'milestone desktop_chat_render_2026_12: slice implementation started in a parallel worktree').
 kiban_move('2026-12-10T00:02:16Z', 446, untriaged, working, 'milestone desktop_chat_render_2026_12: slice implementation started in a parallel worktree').
+kiban_move('2026-12-10T02:04:21Z', 440, working, validate, 'PR 476 merged fa178d87e: tool-call turn integrity + regenerate replay, CI green at a1a150cf1').
+kiban_move('2026-12-10T02:04:21Z', 442, working, validate, 'PR 476 merged fa178d87e: retry replays the turn without duplicate injection, CI green at a1a150cf1').
