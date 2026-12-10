@@ -31,7 +31,6 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 | 18 | #453 | deep research plugin — multi-source, multi-step research runs with citations | - | deep research plugin — multi-source, multi-step research runs with citations (needs design) |
 | 19 | #455 | [EPIC] Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools | - | epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design) |
 | 20 | #459 | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) | - | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) |
-| 23 | #465 | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content | bug | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content |
 | 25 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
 | 26 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
 | 28 | #481 | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) | bug | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) |
@@ -185,6 +184,7 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 | # | issue | title | bug | reason |
 |---|-------|-------|-----|--------|
 | 1 | #360 | EPIC — Unified native Copilot, voice-chat continuity, and visual CI | - | epic unified native Copilot — parked in remote validate column pending closure evidence |
+| 2 | #465 | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content | bug | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content |
 
 ## Finished (`finished`)
 
@@ -200,13 +200,13 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 
 | column | cards |
 |--------|-------|
-| triage | 34 |
+| triage | 33 |
 | update | 5 |
 | p0 | 11 |
 | p1 | 47 |
 | p2 | 46 |
 | working | 0 |
-| validate | 1 |
+| validate | 2 |
 | finished | 5 |
 
 selection: resume `working` head, else first open bug (p0<p1<p2<triage), else tier heads.

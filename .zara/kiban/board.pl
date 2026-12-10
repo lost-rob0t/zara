@@ -443,3 +443,7 @@ kiban_move('2026-12-10T03:22:01Z', 463, triage, finished, 'night squash 2026-12-
 kiban_move('2026-12-10T03:22:01Z', 466, triage, finished, 'night squash 2026-12-10 round 2: fail-loud TTS output errors merged at integration head, reviewer PASS').
 kiban_move('2026-12-10T03:22:01Z', 473, triage, finished, 'night squash 2026-12-10 round 2: symbolic turns into history merged at integration head, reviewer PASS').
 kiban_move('2026-12-10T03:22:01Z', 464, triage, finished, 'night squash 2026-12-10 round 2: commit turn history on failure merged at integration head, reviewer PASS').
+
+% Round-2 addendum: the persisted-content-integrity fix merged at the
+% integration head, reviewer PASS; the issue closes on Forgejo after push.
+kiban_move('2026-12-10T03:40:00Z', 465, triage, validate, 'night squash 2026-12-10 round 2 addendum: persisted content integrity merged at integration head, reviewer PASS; issue closes on Forgejo after push').
