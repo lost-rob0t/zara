@@ -27,10 +27,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ARTIFACT_DIR: ${{ github.workspace }}/artifacts
-    # nix flake check re-runs the entire pytest suite inside the sandbox
-    # (checks.pytest), which costs cold-store time comparable to test-all
-    # itself; giving it a dedicated job keeps both sides of the duplication
-    # inside the runner's 3h hard kill.
+    # nix flake check rebuilds the whole check surface inside the sandbox,
+    # which costs cold-store time comparable to test-all itself; giving it
+    # a dedicated job keeps both sides of the duplication inside the
+    # runner's 3h hard kill. The check set includes the sharded pytest
+    # checks (pytest-0..5 in flake.nix), so the suite still gates here.
     timeout-minutes: 175
 
     steps:
@@ -57,7 +58,16 @@ jobs:
       - name: Run flake checks
         run: |
           set -o pipefail
-          nix flake check 2>&1 | tee "$ARTIFACT_DIR/flake-check.log"
+          mkdir -p "$ARTIFACT_DIR"
+          # install-nix-portable.sh sets max-jobs = auto, so an unbounded
+          # `nix flake check` builds every check and package derivation at
+          # once; inside this runner's per-container memory budget that
+          # OOM-killed the fattest builder (nightly run 665, exit 137).
+          # --max-jobs 1 keeps one builder at a time, and the pytest
+          # checks are sharded six ways in flake.nix (the same partition
+          # as the ci.yml shards), so no single builder exceeds the
+          # budget either.
+          nix flake check --max-jobs 1 2>&1 | tee "$ARTIFACT_DIR/flake-check.log"
 
       - name: Report failure summary
         if: failure()
