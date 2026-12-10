@@ -4,6 +4,7 @@
     load_zara_skill_pack/2,
     skill_tool_schema/2,
     skill_rlm_effect/2,
+    shutdown_rlm_async/1,
     retract_export_state/0
 ]).
 % Bridge from the ZARA-SKILL/1 catalog to prolog-rlm's capability-gated tool
@@ -162,3 +163,64 @@ skill_tool_handler(SkillName, _Args, _) :-
     throw(skill_bridge_error(SkillName, Reason)).
 skill_tool_handler(SkillName, _, _) :-
     throw(skill_bridge_error(SkillName, "skill disappeared from the registry")).
+
+% --- engine shutdown ---------------------------------------------------------------------
+%
+% rlm_tool:tool_invoke/7 submits through rlm_async, whose lazily created
+% runtime is one message queue plus eight detached worker threads. SWI's
+% cleanup-time stop cannot kill those detached workers, so interpreter
+% exit ends in "WARNING: Failed to stop Prolog threads. Not reclaiming
+% memory." (issue #416). In the vendored worker loop, abort-class
+% exceptions ($aborted/abort) end a worker rather than resume it, and
+% the loop's other clean exit is a stop message that nothing in the
+% pack ever delivers, so this predicate delivers it: send one stop per
+% worker, wait for the detached workers to exit, destroy the queue and
+% retract the runtime fact. Status is inactive (no runtime),
+% stopped(WorkerCount) (all workers exited) or timeout(Remaining) (the
+% deadline passed with workers still alive; the runtime is left intact
+% so a later shutdown can retry). A later rlm_async_submit lazily
+% recreates the runtime, so shutdown is safe while the engine stays up.
+
+shutdown_rlm_async(Status) :-
+    (   current_predicate(rlm_async:async_runtime/3),
+        rlm_async:async_runtime(Queue, Workers, _)
+    ->  length(Workers, Count),
+        signal_workers(Count, Queue),
+        await_workers(Workers, 250, Remaining),
+        (   Remaining == []
+        ->  catch(message_queue_destroy(Queue), _, true),
+            retractall(rlm_async:async_runtime(_, _, _)),
+            Status = stopped(Count)
+        ;   Status = timeout(Remaining)
+        )
+    ;   Status = inactive
+    ).
+
+signal_workers(0, _) :- !.
+signal_workers(Count, Queue) :-
+    catch(thread_send_message(Queue, stop, []), _, true),
+    Next is Count - 1,
+    signal_workers(Next, Queue).
+
+await_workers(Workers, Attempts, Remaining) :-
+    workers_alive(Workers, Alive),
+    await_alive(Alive, Attempts, Remaining).
+
+await_alive([], _, []) :- !.
+await_alive(Alive, 0, Alive) :- !.
+await_alive(Alive, Attempts, Remaining) :-
+    sleep(0.02),
+    workers_alive(Alive, Still),
+    Next is Attempts - 1,
+    await_alive(Still, Next, Remaining).
+
+workers_alive([], []).
+workers_alive([Worker|Workers], [Worker|Alive]) :-
+    worker_alive(Worker),
+    !,
+    workers_alive(Workers, Alive).
+workers_alive([_|Workers], Alive) :-
+    workers_alive(Workers, Alive).
+
+worker_alive(Worker) :-
+    catch(thread_property(Worker, status(_)), _, fail).
