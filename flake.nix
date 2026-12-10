@@ -219,8 +219,10 @@
               ZARA_TREALLA_SOURCE_DIR = "${treallaSource}";
               ZARA_ANDROID_PYTHON = "${pythonLibs}/bin/python";
               # Update-compatible signing identity consumed in place from the
-              # deploy-installed host secret; see hydra-package-mirror docs.
-              ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/starintel/secrets/zara-android-debug.keystore";
+              # deploy-installed build-accessible host secret; see
+              # hydra-package-mirror docs. The shared secrets directory stays
+              # closed to nixbld, so the keystore lives in its own dir.
+              ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/zara-android/zara-android-debug.keystore";
               ZARA_SOURCE_SHA = self.rev or self.dirtyRev or "0000000000000000000000000000000000000000";
             };
 

@@ -43,7 +43,7 @@ def test_root_flake_builds_the_signed_apk_fleet_as_a_derivation():
     # The derivation consumes the update-compatible signing keystore from a
     # host secret path; the keystore itself must never enter the flake or
     # the store.
-    assert 'ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/starintel/secrets/zara-android-debug.keystore"' in FLAKE
+    assert 'ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/zara-android/zara-android-debug.keystore"' in FLAKE
     assert "__noChroot = true;" in FLAKE
     # The dist layout + signer verification live in the assembly script the
     # derivation runs after the gate.

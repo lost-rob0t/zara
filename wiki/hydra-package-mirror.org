@@ -117,7 +117,7 @@ root from the shared web origin; the mirror publisher owns the =/apk=,
 * Security model
 
 - The update-compatible Android keystore never enters git or the Nix
-  store: Hydra reads it from a deploy-installed host secret, in place.
+  store: Hydra reads it from a deploy-installed build-accessible host secret, in place.
 - The mirror signs artifacts with a dedicated minisign key; its secret
   lives only in the operator secret dir and on the web host.
 - The F-Droid index key is dedicated to the repository index.
