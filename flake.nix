@@ -557,40 +557,79 @@ AAPT2_OVERRIDE
             exec ${pythonLibs}/bin/python -m zara.desktop.app "$@"
           '';
 
-          checks = {
-            # Run the Python test suite. The source tree is read-only in the
-            # Nix store, so copy it to a writable scratch dir first so pytest
-            # can write ``.pytest_cache`` and ``__pycache__``. Set HOME to a
-            # writable temp dir so tests that resolve ``Path.home()`` work.
-            pytest = pkgs.runCommand "zara-check-pytest"
+          # The Python test suite as flake checks, sharded exactly like the
+          # ci.yml matrix. One monolithic pytest process peaks past the
+          # git-server runner's per-job container budget (run 425 measured
+          # a hard 2 GiB cgroup): nightly run 665 built ten derivations
+          # concurrently under max-jobs = auto (see
+          # scripts/install-nix-portable.sh) and OOM-killed the suite at
+          # 59%, and the monolithic deep-regression matrix failed at both
+          # hash seeds while every six-way shard passed the same day
+          # (run 670). The partition mirrors scripts/pytest-shard.py: every
+          # t/test_*.py, sorted, round-robin over six shards, so the shards
+          # exactly partition the suite. ci.yml consumes the same partition
+          # through the script; the nightly flake check consumes these
+          # checks with --max-jobs 1 so only one shard-grade builder runs
+          # at a time (t/test_nightly_flake_gate_memory_contract.py pins
+          # both sides and the partition equivalence).
+          pytestShardCount = 6;
+          suiteTestFiles = builtins.sort builtins.lessThan (
+            builtins.filter
+              (name:
+                pkgs.lib.hasPrefix "test_" name
+                && pkgs.lib.hasSuffix ".py" name)
+              (builtins.attrNames (builtins.readDir ./t))
+          );
+          pytestShardFiles = index:
+            map (builtins.elemAt suiteTestFiles)
+              (builtins.filter (position:
+                pkgs.lib.mod position pytestShardCount == index)
+                (pkgs.lib.range 0 (builtins.length suiteTestFiles - 1)));
+          mkPytestShardCheck = index:
+            let
+              shardFiles = map (f: "t/${f}") (pytestShardFiles index);
+            in
               {
-                nativeBuildInputs = [ pythonLibs pkgs.swi-prolog pkgs.makeWrapper pkgs.cacert pkgs.bash pkgs.git ];
-                src = ./.;
-                # Skill bridge: the vendored prolog-rlm tree is a check
-                # dependency (tests assert the bridge is active here and
-                # dormant outside the flake).
-                PROLOG_RLM_HOME = prologRlmHome;
-              }
-              ''
-                export HOME=$(mktemp -d)
-                export XDG_CONFIG_HOME=$HOME/.config
-                export XDG_RUNTIME_DIR=$(mktemp -d)
-                export ZARA_DICTATION_PIDFILE=$XDG_RUNTIME_DIR/zara_dictation.pid
-                export ZARA_DICTATION_LOGFILE=$XDG_RUNTIME_DIR/zara_dictation.log
-                export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
-                export NIX_SSL_CERT_FILE=$SSL_CERT_FILE
-                export LANG=C.UTF-8
-                export LC_ALL=C.UTF-8
-                cp -r $src $out-src
-                chmod -R u+w $out-src
-                cd $out-src
-                export PYTHONPATH="$out-src''${PYTHONPATH:+:$PYTHONPATH}"
-                # MCP is an installed runtime contract, not an optional skipped
-                # test dependency. Prove v2 is present before running pytest.
-                ${pythonLibs}/bin/python -c 'import importlib.metadata as m; import mcp; assert int(m.version("mcp").split(".", 1)[0]) >= 2'
-                ${pythonLibs}/bin/python -m pytest -q
-                touch $out
-              '';
+                name = "pytest-${toString index}";
+                value = pkgs.runCommand "zara-check-pytest-${toString index}"
+                  {
+                    nativeBuildInputs = [ pythonLibs pkgs.swi-prolog pkgs.makeWrapper pkgs.cacert pkgs.bash pkgs.git ];
+                    src = ./.;
+                    # Skill bridge: the vendored prolog-rlm tree is a check
+                    # dependency (tests assert the bridge is active here and
+                    # dormant outside the flake).
+                    PROLOG_RLM_HOME = prologRlmHome;
+                    # The shard's exact partition, evaluable without a
+                    # build: nix eval .#checks.<system>."pytest-<i>".PYTEST_FILES
+                    PYTEST_FILES = pkgs.lib.concatStringsSep " " shardFiles;
+                  }
+                  ''
+                    export HOME=$(mktemp -d)
+                    export XDG_CONFIG_HOME=$HOME/.config
+                    export XDG_RUNTIME_DIR=$(mktemp -d)
+                    export ZARA_DICTATION_PIDFILE=$XDG_RUNTIME_DIR/zara_dictation.pid
+                    export ZARA_DICTATION_LOGFILE=$XDG_RUNTIME_DIR/zara_dictation.log
+                    export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+                    export NIX_SSL_CERT_FILE=$SSL_CERT_FILE
+                    export LANG=C.UTF-8
+                    export LC_ALL=C.UTF-8
+                    cp -r $src $out-src
+                    chmod -R u+w $out-src
+                    cd $out-src
+                    export PYTHONPATH="$out-src''${PYTHONPATH:+:$PYTHONPATH}"
+                    # MCP is an installed runtime contract, not an optional
+                    # skipped test dependency. Prove v2 is present before
+                    # running the shard.
+                    ${pythonLibs}/bin/python -c 'import importlib.metadata as m; import mcp; assert int(m.version("mcp").split(".", 1)[0]) >= 2'
+                    ${pythonLibs}/bin/python -m pytest -q -o faulthandler_timeout=300 $PYTEST_FILES
+                    touch $out
+                  '';
+              };
+          pytestShardChecks = builtins.listToAttrs
+            (map mkPytestShardCheck
+              (pkgs.lib.range 0 (pytestShardCount - 1)));
+
+          checks = {
 
             # Compile every Python module to catch syntax errors. The source
             # tree is read-only in the Nix store, so copy it to a writable
@@ -826,7 +865,7 @@ AAPT2_OVERRIDE
             '';
           };
 
-          checks = checks;
+          checks = checks // pytestShardChecks;
         };
 
       perSystemOutputs = eachSystem mkSystem;
@@ -834,16 +873,17 @@ AAPT2_OVERRIDE
       # The hydra build surface consumed by the StarIntel control plane.
       # Only x86_64-linux is declared: the source-build host has no aarch64
       # builder, and a silently queued aarch64 fleet would stay unbuilt
-      # forever. checks.pytest is excluded: it runs the network-bound test
-      # suite, which the hydra build sandbox cannot serve (CI owns that
-      # gate inside nix develop). The android APK fleet derivation carries
-      # the update-key secret path and gradle network access (__noChroot),
-      # so it builds only on hosts where the hydra queue runner is a
-      # trusted nix user and the daemon sandbox is relaxed.
+      # forever. The pytest shard checks are excluded: they run the
+      # network-bound test suite, which the hydra build sandbox cannot
+      # serve (CI owns that gate inside nix develop). The android APK
+      # fleet derivation carries the update-key secret path and gradle
+      # network access (__noChroot), so it builds only on hosts where the
+      # hydra queue runner is a trusted nix user and the daemon sandbox is
+      # relaxed.
       hydraJobs = {
         "x86_64-linux" = {
           packages = removeAttrs perSystemOutputs."x86_64-linux".packages [ "default" ];
-          checks = removeAttrs perSystemOutputs."x86_64-linux".checks [ "pytest" ];
+          checks = removeAttrs perSystemOutputs."x86_64-linux".checks [ "pytest-0" "pytest-1" "pytest-2" "pytest-3" "pytest-4" "pytest-5" ];
           android-apks = perSystemOutputs."x86_64-linux".packages.zara-android-apks;
         };
       };
