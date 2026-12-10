@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 import uuid
 from typing import Annotated, Any, Dict, List, Literal, Optional, TypedDict
 
@@ -495,6 +496,39 @@ def create_approval_node(tool_registry):
     return approval_node
 
 
+_TOOL_ERROR_TEXT_LIMIT = 400
+_SECRET_PATTERN = re.compile(
+    r"(?i)\b(bearer|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization)\b(\s*[=:]\s*|\s+)\S+"
+)
+
+
+def _redact_secrets(text: str) -> str:
+    return _SECRET_PATTERN.sub(
+        lambda match: f"{match.group(1)}{match.group(2)}<redacted>", text
+    )
+
+
+def _bounded_error_text(text: Any) -> str:
+    collapsed = " ".join(str(text).split())
+    redacted = _redact_secrets(collapsed)
+    if len(redacted) > _TOOL_ERROR_TEXT_LIMIT:
+        redacted = redacted[: _TOOL_ERROR_TEXT_LIMIT - 3] + "..."
+    return redacted
+
+
+def _tool_error_summary(error: BaseException) -> str:
+    message = " ".join(str(error).split())
+    if not message:
+        return type(error).__name__
+    return _redact_secrets(f"{type(error).__name__}: {message}")
+
+
+def _tool_failure_detail(tool_name: str, detail: Any) -> str:
+    if not detail:
+        return f"Tool {tool_name} failed"
+    return _bounded_error_text(f"Tool {tool_name} failed: {detail}")
+
+
 def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
     tools = tool_registry.to_langchain_tools()
     tool_node = ToolNode(tools)
@@ -519,11 +553,41 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
         results: List[ToolMessage] = []
         turn_id = state.get("turn_id")
         conversation_id = state.get("conversation_id")
+
+        def fail_tool(tool_name, tool_run_id, detail: str) -> None:
+            publish(
+                events.ToolFailed(
+                    turn_id=turn_id,
+                    conversation_id=conversation_id,
+                    label=tool_name,
+                    tool_run_id=tool_run_id,
+                    tool_name=tool_name,
+                    reason=detail,
+                )
+            )
+            if not tool_run_id:
+                return
+            results.append(
+                ToolMessage(
+                    content=detail,
+                    name=tool_name,
+                    tool_call_id=tool_run_id,
+                    status="error",
+                )
+            )
+            publish_tool_result(tool_name or "", tool_run_id)
+
         for tool_call in messages[-1].tool_calls:
             tool_name = _tool_call_name(tool_call)
             tool_run_id = _tool_call_id(tool_call)
             if not tool_name or not tool_run_id:
-                raise ValueError("tool call metadata is invalid")
+                logger.warning(
+                    "[ToolsNode] invalid tool call metadata name=%r id=%r",
+                    tool_name,
+                    tool_run_id,
+                )
+                fail_tool(tool_name, tool_run_id, "Tool call metadata is invalid.")
+                continue
 
             if tool_registry.requires_approval(
                 tool_name, conversation_id=conversation_id
@@ -552,25 +616,7 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                 )
 
             if tool_registry.get_tool(tool_name) is not bindings.get(tool_name):
-                publish(
-                    events.ToolFailed(
-                        turn_id=turn_id,
-                        conversation_id=conversation_id,
-                        label=tool_name,
-                        tool_run_id=tool_run_id,
-                        tool_name=tool_name,
-                        reason="tool is no longer available",
-                    )
-                )
-                results.append(
-                    ToolMessage(
-                        content=f"Tool {tool_name} is no longer available.",
-                        name=tool_name,
-                        tool_call_id=tool_run_id,
-                        status="error",
-                    )
-                )
-                publish_tool_result(tool_name, tool_run_id)
+                fail_tool(tool_name, tool_run_id, f"Tool {tool_name} is no longer available.")
                 continue
 
             publish(
@@ -600,22 +646,18 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                     )
                 )
                 raise
-            except Exception:
-                publish(
-                    events.ToolFailed(
-                        turn_id=turn_id,
-                        conversation_id=conversation_id,
-                        label=tool_name,
-                        tool_run_id=tool_run_id,
-                        tool_name=tool_name,
-                        reason="tool execution failed",
-                    )
-                )
-                raise RuntimeError(f"tool {tool_name} execution failed") from None
+            except Exception as error:
+                detail = _tool_failure_detail(tool_name, _tool_error_summary(error))
+                logger.warning("[ToolsNode] %s", detail)
+                fail_tool(tool_name, tool_run_id, detail)
+                continue
 
             tool_messages = output.get("messages", [])
             if len(tool_messages) != 1 or not isinstance(tool_messages[0], ToolMessage):
-                raise RuntimeError("tool executor returned an invalid result")
+                detail = f"Tool {tool_name} returned an invalid result."
+                logger.warning("[ToolsNode] %s", detail)
+                fail_tool(tool_name, tool_run_id, detail)
+                continue
             result = tool_messages[0]
             results.append(result)
             publish_tool_result(tool_name, tool_run_id)
@@ -627,7 +669,9 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                         label=tool_name,
                         tool_run_id=tool_run_id,
                         tool_name=tool_name,
-                        reason="tool execution failed",
+                        reason=_tool_failure_detail(
+                            tool_name, _content_text(result.content)
+                        ),
                     )
                 )
             else:

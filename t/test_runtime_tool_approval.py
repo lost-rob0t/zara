@@ -429,18 +429,18 @@ def test_removed_tool_cannot_run_after_approval(monkeypatch):
         assert effects == []
         assert any(
             isinstance(event, events.ToolFailed)
-            and event.reason == "tool is no longer available"
+            and event.reason == "Tool approval_effect is no longer available."
             for event in recorder.events
         )
     finally:
         stop_host(host)
 
 
-def test_tool_failure_does_not_expose_provider_error(monkeypatch):
-    secret_error = "PRIVATE-PROVIDER-FAILURE"
+def test_tool_failure_reports_bounded_secret_free_error_and_completes_turn(monkeypatch):
+    effect_error = "PRIVATE-PROVIDER-FAILURE api_key=sk-lease-secret"
     host, recorder, _manager, effects = build_runtime(
         monkeypatch,
-        effect_error=secret_error,
+        effect_error=effect_error,
     )
 
     try:
@@ -449,9 +449,21 @@ def test_tool_failure_does_not_expose_provider_error(monkeypatch):
         assert receipt.turn_id is not None
         assert recorder.waiting.wait(timeout=3), recorder.events
         host.submit(ApproveTool(tool_run_id="approval-call-1")).result(timeout=5)
-        assert wait_for_tool_event(recorder, events.AgentFailed, None)
+        assert wait_for_tool_event(recorder, events.ToolFailed, "approval-call-1")
+        failed = next(
+            event
+            for event in recorder.events
+            if isinstance(event, events.ToolFailed)
+            and event.tool_run_id == "approval-call-1"
+        )
+        assert "PRIVATE-PROVIDER-FAILURE" in failed.reason
+        assert len(failed.reason) <= 400
+        assert "sk-lease-secret" not in repr(recorder.events)
+        assert not any(
+            isinstance(event, events.AgentFailed) for event in recorder.events
+        )
         assert effects == []
-        assert secret_error not in repr(recorder.events)
+        assert recorder.output_ready.wait(timeout=5)
     finally:
         stop_host(host)
 

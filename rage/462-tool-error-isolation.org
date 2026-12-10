@@ -1,0 +1,77 @@
+* Run identity
+- Consumed issue :: #462
+- Branch :: =rage/462-tool-error-isolation=
+- RAGE start commit :: =ad4d0a8e108e72bd2267c700dbf1e82fc11b4131=
+
+* Research (2026-12-09)
+
+** Fault seam
+- =zara/agent/graph.py::gated_tools_node= (create_tools_node, lines ~510-646).
+- Graph wiring: =agent -> (approval|END)=, =approval -> tools -> agent=; the
+  =tools -> agent= edge only fires when the node returns normally.
+- Installed langgraph 1.2.10: =ToolNode= default =handle_tool_errors= is
+  =_default_handle_tool_errors= which converts ONLY pydantic
+  =ToolInvocationError= into an error ToolMessage; every other tool exception
+  RE-RAISES out of =tool_node.ainvoke=. Empirically probed: a ValueError tool
+  escapes ToolNode, hits the =except Exception= seam, publishes
+  ToolFailed(reason="tool execution failed") and raises
+  =RuntimeError("tool <name> execution failed")= — siblings discarded, turn dead.
+- =asyncio.CancelledError= is handled before that seam and re-raised (correct:
+  genuine user cancellation unwinds).
+
+** Failure classes today
+- Execution exception (lines 586-614): publishes generic ToolFailed, RAISES → turn aborts. BUG.
+- Invalid executor result shape (lines 616-618): raises RuntimeError → turn aborts. BUG (defensive branch).
+- Tool-call metadata invalid (lines 522-526): raises ValueError → turn aborts before siblings. BUG.
+- Approval denied/timeout: =ToolApprovalController.wait_for_decision= resolves
+  timeout to =ApprovalResolution("reject")= (zara/agent/approval.py:116-123);
+  approval node feeds decision into tools node; denial ToolMessage
+  (status="error", "was not approved.") already appended and loop continues (lines 528-542). OK — lock with a test.
+- Tool unavailable (registry drift): error ToolMessage + ToolFailed + continue (lines 554-574). OK.
+- Error-status ToolMessage from ToolNode (validation errors): publishes
+  ToolFailed with the SAME generic reason "tool execution failed" (lines 622-632). Generic reason. BUG (item 4).
+- Stale turn: =StaleContextTurn= is raised during context assembly before the
+  graph runs (zara/agent/context.py:485), not inside the tools node; in-turn
+  staleness/cancellation flows through CancelledError (published ToolCancelled,
+  unwind). No tools-node change needed beyond preserving that path.
+- Downstream: error ToolMessages with valid tool_call_id survive
+  =validate_and_clean_messages= (pairs under the AIMessage tool_calls);
+  unpairable ids are dropped there — pairing must preserve tool_call_id.
+- =run_conversation_loop= (lines 769-822): an exception out of the graph
+  propagates to callers; =result["response"]= and =result["tool_results"]=
+  never materialize → the desktop empty bubble from the evidence.
+- Existing tests covering this node: t/test_plugin_tool_cancellation_r18.py
+  (cancellation semantics), t/test_llm_streaming.py:1031/1062 (rejection +
+  unavailable paths). No test asserts the old RuntimeError raise.
+
+** Design decision
+- Fix at the invocation seam only (no model/tool changes):
+  1. =_tool_error_summary(error)= helper: collapse whitespace, redact
+     credential-shaped assignments (api_key/token/password/secret/authorization/
+     bearer forms) and raw bearer keys, hard-cap length (400 chars).
+  2. =except Exception= seam: publish ToolFailed(reason=<bounded summary>) AND
+     append ToolMessage(status="error", content=<bounded summary>,
+     tool_call_id preserved), publish stream ToolResult, continue the loop.
+  3. Invalid result shape and invalid metadata: same → error ToolMessage (when
+     an id exists to pair) + ToolFailed + continue instead of raising.
+  4. Error-status ToolMessage path: ToolFailed reason becomes the bounded,
+     redacted ToolMessage content instead of the generic string.
+  5. CancelledError still re-raises (only genuine cancellation unwinds).
+- One composed string "Tool <name> failed: <summary>" used for both the
+  ToolMessage content and the ToolFailed reason so model and desktop agree.
+
+* TDD RED (2026-12-09, HEAD ad4d0a8e108e72bd2267c700dbf1e82fc11b4131)
+
+Command: =nix develop -c python -m pytest t/test_tool_error_isolation.py -q=
+Result: 7 failed, 2 passed (3.59s).
+
+- New test file: t/test_tool_error_isolation.py (9 tests).
+- Failing (expected reason): 6 tests end in
+  =RuntimeError: tool boom execution failed= raised at
+  zara/agent/graph.py:614; =test_invalid_tool_call_metadata_becomes_error_result=
+  ends in =ValueError: tool call metadata is invalid= at graph.py:526;
+  =test_turn_completes_and_model_recovers_after_tool_failure= dies on the same
+  RuntimeError inside the loop. These are exactly the production abort seams.
+- Passing (lock existing correct behavior):
+  =test_approval_denied_produces_denial_tool_message_and_continues= and
+  =test_user_cancellation_still_unwinds_without_error_result= must stay green.
