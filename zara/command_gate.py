@@ -41,6 +41,15 @@ COMMAND_TRIGGER_WORDS: FrozenSet[str] = frozenset(
 # excluded until a broader typed rewrite stage exists.
 OPEN_TARGET_VERBS: FrozenSet[str] = frozenset({"open", "launch", "run"})
 
+# Interrogative openers mirroring kb/intents.pl: wh-words resolve to ``ask``
+# there, and ``aux_question_word/1`` routes past-action questions ("did you
+# open youtube?") to ``ask`` so the imperative reading can never re-execute.
+# A turn opening with one of these words is conversational for the same
+# reason, so ``looks_like_command`` never classifies it as a command.
+QUESTION_OPENER_WORDS: FrozenSet[str] = frozenset(
+    {"what", "why", "how", "who", "when", "where", "which", "did", "have", "has"}
+)
+
 _TOKEN_SPLIT = re.compile(r"[^a-z0-9_]+")
 _SAFE_TARGET = re.compile(r"^[a-z0-9_]+$")
 _MAX_REGISTERED_TARGETS = 256
@@ -67,6 +76,8 @@ def looks_like_command(text: str, look_words: int = 3) -> bool:
     """Return True if the first ``look_words`` tokens look like a command verb."""
     tokens = _tokens(text)
     if not tokens:
+        return False
+    if tokens[0] in QUESTION_OPENER_WORDS:
         return False
     return any(tok in COMMAND_TRIGGER_WORDS for tok in tokens[:look_words])
 
