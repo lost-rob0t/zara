@@ -243,11 +243,22 @@ class TestMoveReplaySemantics:
                 f"'gate: move #{second} out').\n"
             )
         result = _swipl(
-            f"kiban_current_card({first}, finished, RankF, _), "
-            f"kiban_current_card({second}, finished, RankS, _), "
-            "findall(R, kiban_card(_, finished, R, _), Rs), length(Rs, Base), "
-            "RankF is Base + 1, RankS is Base + 2, "
-            f"kiban_order(finished, Ordered), append([{first}, {second}], _, Ordered), halt(0)",
+            # Expected ranks derive from the documented replay rules directly:
+            # authored cards in the target column first, then displaced peers
+            # ordered by arrival count with the issue number breaking ties —
+            # never assuming the probed bugs are the first pair displaced there.
+            "findall(R-I, kiban_card(I, finished, R, _), APairs0), sort(APairs0, APairs), "
+            "findall(A-I, (kiban_card(I, AI, _, _), AI \\== finished, "
+            "              kiban_issue_moves(I, M), M \\== [], last(M, finished), "
+            "              length(M, A)), DPairs0), "
+            "sort(DPairs0, DPairs), length(APairs, Base), "
+            f"member(AF-{first}, DPairs), nth1(PosF, DPairs, AF-{first}), RankF is Base + PosF, "
+            f"member(AS-{second}, DPairs), nth1(PosS, DPairs, AS-{second}), RankS is Base + PosS, "
+            f"kiban_current_card({first}, finished, GotF, _), GotF == RankF, "
+            f"kiban_current_card({second}, finished, GotS, _), GotS == RankS, "
+            "findall(I, member(_-I, APairs), AOrd), findall(I, member(_-I, DPairs), DOrd), "
+            "append(AOrd, DOrd, Expected), "
+            f"kiban_order(finished, Ordered), Ordered == Expected, halt(0)",
             files=(issues, board),
         )
         assert result.returncode == 0, result.stdout + result.stderr
