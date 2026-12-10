@@ -85,6 +85,7 @@ Coverage notes: every changed reachable path is exercised (chunk-error, generic 
 
 ** Outcome
 
-- Landed commit: =c467dfae176eecf385f7d976381355da89b487ec= on =rage/466-tts-fail-loud= (base =3876077f=); =.prolog/facts.kb= re-pinned to the landed head with =init --force= and all three gates re-observed machine-green at that exact head (=prolog-verify check=: verification passed).
+- Slice commit: =14a6314ef138d333ef24ebe94720921c4d552675= on =rage/466-tts-fail-loud= (code, tests, changelog; base =3876077f=). This section's SHA correction is the follow-up commit at HEAD.
+- Machine verification re-pinned to the final head via =prolog-verify init --force= + re-observed gates (=prolog-verify check=: verification passed).
 - Not pushed/merged per orchestrator instruction; slice left on =rage/466-tts-fail-loud=.
 - Risks/unmet: none blocking. Auto-fallback to llamacpp was explicitly rejected (issue marks it optional; =voice_profile_modes= makes game→edge deliberate policy — silent provider switching from the bridge would violate it); the explicit mode hint covers recovery. Desktop =runtime.error= SYSTEM-message path consumes the new event as-is (no consumer change needed). Operator-side stopgap (live =tts= provider → llamacpp) remains with the orchestrator.
