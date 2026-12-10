@@ -199,6 +199,14 @@ tests.
 
 * Outcome
 
-- All focused gates green at the final head (see SHAs below).
+- Implementation commit :: =c6d7211106ec2bcecf4126625a0d75fefcf389ea= —
+  single-slice commit carrying the registry, derived validation, writer
+  derivation, loud-boot escalation, tests, CHANGELOG, and this log.
+- All focused gates green at the implementation head (see exact commands and
+  outputs above) and machine-observed through =prolog-verify= at that head
+  (5 requirements: prolog-config, api-service, process-safety, the
+  config-surface pytest batch, and =t/test_server.py=; =prolog-verify
+  check= passed, =.prolog/result.json= status =pass=; =.prolog/runs/= stays
+  local and untracked).
 - CHANGELOG updated under =Unreleased → Fixed=.
 - No push/merge performed (orchestrator owns merge + full battery).
