@@ -35,6 +35,24 @@ _PHRASE_END = re.compile(r"([^.\n!?…]*[.\n!?…]+)\s+")
 _SENTINEL = object()
 _END = object()
 
+_TTS_ERROR_TEXT_LIMIT = 200
+_URL_PATTERN = re.compile(r"\b(?:wss?|https?)://\S+", re.IGNORECASE)
+_SECRET_PATTERN = re.compile(
+    r"(?i)\b(bearer|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|token|"
+    r"secret|password|passwd|authorization)\b(\s*[=:]\s*)\S+"
+)
+
+
+def _safe_error_text(text) -> str:
+    collapsed = " ".join(str(text or "").split())
+    redacted = _URL_PATTERN.sub("<redacted-url>", collapsed)
+    redacted = _SECRET_PATTERN.sub(
+        lambda match: f"{match.group(1)}{match.group(2)}<redacted>", redacted
+    )
+    if len(redacted) > _TTS_ERROR_TEXT_LIMIT:
+        redacted = redacted[: _TTS_ERROR_TEXT_LIMIT - 3] + "..."
+    return redacted
+
 
 @dataclass
 class _TurnAudio:
@@ -53,6 +71,7 @@ class _TurnAudio:
     started: bool = False
     inflight: int = 0
     engine_failed: bool = False
+    failure_reported: bool = False
     first_phrase_at: Optional[float] = None
 
 
@@ -105,8 +124,29 @@ class TtsOutputBridge:
             logger.warning(
                 "TTS engine unavailable for turn %s: %s", state.turn_id, error
             )
+            self._record_turn_failure(state, f"engine unavailable: {error}")
             return None
         return self._engine
+
+    def _record_turn_failure(self, state: _TurnAudio, detail: str) -> None:
+        if state.failure_reported or state.cancelled:
+            return
+        state.failure_reported = True
+        safe = _safe_error_text(detail) or "provider returned no audio"
+        provider = getattr(self._engine, "provider", None)
+        provider = provider if isinstance(provider, str) and provider else "unknown"
+        reason = f"Voice output failed ({provider}): {safe}"
+        if provider == "edge":
+            reason += " — say 'normal mode' for local voice output"
+        logger.error("TTS output failed for turn %s: %s", state.turn_id, reason)
+        self._publish(
+            events.RuntimeError(
+                turn_id=state.turn_id,
+                conversation_id=state.conversation_id,
+                reason=reason,
+                label="tts-output",
+            )
+        )
 
     @property
     def sample_rate(self) -> int:
@@ -418,6 +458,7 @@ class TtsOutputBridge:
                             state.turn_id,
                             chunk.error,
                         )
+                        self._record_turn_failure(state, chunk.error)
                     continue
                 pcm = await asyncio.to_thread(
                     self._decode_to_pcm, chunk.audio, chunk.audio_format
@@ -431,6 +472,7 @@ class TtsOutputBridge:
             logger.warning(
                 "TTS synthesis failed for turn %s: %s", state.turn_id, error
             )
+            self._record_turn_failure(state, str(error))
         finally:
             chunks.put_nowait(_END)
 

@@ -1,0 +1,90 @@
+* Run identity
+- Consumed issue :: #466
+- Branch :: =rage/466-tts-fail-loud=
+- RAGE start commit :: =3876077fcbbb0c923e33d328fe58016b6f9687b9=
+
+* Iteration 1
+
+** Research
+
+Failure paths in =zara/runtime/tts_output.py= (all swallow, log-only):
+
+- =_synthesize_phrase= (line ~414): =StreamChunk.error= set → =logger.warning("TTS synthesis error for turn %s: %s", …)= then =continue=. This is the 403 path; each phrase logs separately, so a turn with N phrases yields N warnings — the issue's 22 occurrences over ~9 conversational turns.
+- =_synthesize_phrase= generic =except Exception= → WARNING "TTS synthesis failed".
+- =_get_engine= (line ~96): engine bootstrap failure → WARNING "TTS engine unavailable", =state.engine_failed=True=.
+- Turn still publishes =AudioOutputFinished= as if normal. No event reaches any user surface; the user hears nothing and sees nothing.
+
+Existing user-visible error channel (verified consumers):
+
+- =events.RuntimeError(turn_id, conversation_id, reason, fatal)= published on the runtime bus is already a first-class user-visible error:
+  - =zara/desktop/conversation/service.py= ~456 → SYSTEM message, =MessageStatus.ERROR=, =error=event.reason= (turn-scoped).
+  - =zara/desktop/state.py= → =DesktopStatus(ERROR, reason)=.
+  - =zara/protocol_runtime.py= ~317 → =runtime.error= wire message (clients/android).
+- So the fail-loud fix is: bridge publishes turn-scoped =RuntimeError= on first synthesis failure per turn.
+
+Leak risk: edge-tts 403 =str(error)= embeds =url='wss://speech.platform.bing.com/…TrustedClientToken=…&Sec-MS-GEC=…'=. Anything user-visible must redact URLs/token query params and be length-bounded (repository pattern: =zara/agent/graph.py= =_redact_secrets= + 400-char bound; read-only reference — zara/agent/* is another fixer's area, so the helper lives in =tts_output.py=).
+
+Provider surface: =TTSEngine.provider= exposes the configured provider name ("edge"/"llamacpp"/…); =.prolog/kb/voice_output_tts.pl= contract =voice_profile_modes(contract, "normal -> llamacpp, game -> edge")= means game mode deliberately picks edge, and the live =tts_bridge_sentinel_contract= facts require =_synthesize_phrase= to always queue =_END= so settlement must not change. The bridge reads provider off the engine attribute only; no KB fact change needed.
+
+** Design decision
+
+- Add =_safe_error_text()= in =tts_output.py=: collapse whitespace, redact =ws/wss/http/https= URLs with query strings (kills TrustedClientToken/Sec-MS-GEC leakage), redact =key=value= secret pairs, bound to 200 chars.
+- Record first failure per turn on =_TurnAudio= and publish =events.RuntimeError= exactly once per turn (first failure), turn-scoped, reason = "Voice output failed: <bounded-redacted detail>" plus an explicit mode hint when the engine provider is =edge=: "(say 'normal mode' for local voice output)" (hint phrasing matches the real =normal mode= intent per =voice_profile_intent_surface=).
+- Skip publication for cancelled turns (barge-in cancellations are not user-facing failures).
+- Keep existing WARNING logs unchanged (operator diagnostics) and add one ERROR-level log per turn with the same bounded summary.
+- Settlement unchanged: =_END= sentinel always queued, =AudioOutputFinished= still publishes (error event is additive).
+- Auto-fallback to llamacpp: rejected. The issue marks it optional; =voice_profile_modes= makes game→edge deliberate policy, and silently switching config from a bridge is a policy violation. The explicit mode hint covers recovery. No fallback = no config writes from the bridge.
+
+Acceptance mapping:
+
+| Issue criterion | Test |
+|---|---|
+| Edge 403 failure surfaces a bounded user-visible error | =test_edge_403_synthesis_error_publishes_single_bounded_redacted_runtime_error= |
+| Secrets (URLs/tokens) never leak into user-visible text | same test (asserts no =wss://=, =TrustedClientToken=, =Sec-MS-GEC=) + =_safe_error_text= unit tests |
+| Not 22 silently-swallowed warnings → bounded summary | =test_synthesis_error_published_once_per_turn_not_per_phrase= |
+| Bootstrap failure also fails loud | =test_engine_bootstrap_failure_publishes_runtime_error= |
+| Generic mid-stream exception fails loud | =test_synthesis_exception_publishes_runtime_error= |
+| Edge hint present; non-edge has no hint | =test_edge_provider_reason_carries_normal_mode_hint= / non-edge variant |
+| Cancelled turns stay quiet | =test_cancelled_turn_does_not_publish_runtime_error= |
+
+** TDD
+
+RED (exact, base = =3876077f= + tests only, =nix develop -c python -m pytest -q t/test_tts_fail_loud.py=):
+
+#+BEGIN_EXAMPLE
+t/test_tts_fail_loud.py::test_edge_403_synthesis_error_publishes_single_bounded_redacted_runtime_error
+    errors = runtime_errors(bridge.published)
+>       assert len(errors) == 1
+E       assert 0 == 1
+WARNING zara.runtime.tts_output TTS synthesis error for turn turn-466: 403, message='Invalid response status', url='wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=…&Sec-MS-GEC=…'
+(×3 — one per phrase, zero user-visible events)
+9 failed, 1 passed (8 behavioral: no RuntimeError published; 3 helper ImportError: _safe_error_text missing)
+#+END_EXAMPLE
+
+The RED output reproduces the issue exactly: phrase-level WARNINGs with the token-bearing URL, no user-visible surface.
+
+Implementation: =zara/runtime/tts_output.py= only —
+
+- =_safe_error_text()=: whitespace collapse → URL sub (=<redacted-url>=, kills TrustedClientToken/Sec-MS-GEC inside query strings) → secret key=value sub → 200-char bound with =...=.
+- =_TurnAudio.failure_reported= flag; =_record_turn_failure()= publishes =events.RuntimeError(turn_id, conversation_id, reason, label="tts-output")= once per turn, skipped for cancelled turns; reason = =Voice output failed (<provider>): <bounded detail>= plus the =say 'normal mode'= hint only when the engine provider is =edge=; one ERROR log with the same bounded summary.
+- Wired into the three existing swallow points: chunk =error= path, generic =except= in =_synthesize_phrase=, and the =_get_engine= bootstrap failure. Settlement untouched (=_END= still always queued, =AudioOutputFinished= unchanged).
+
+GREEN (same file, same command): =10 passed=.
+
+Focused gates at HEAD (all =nix develop -c=):
+
+| Gate | Result |
+|---+---|
+| =pytest -q t/test_tts_fail_loud.py= | 10 passed |
+| =pytest -q t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py t/test_tts_provider_recovery.py t/test_tts.py t/test_voice_profile.py t/test_barge_in.py t/test_voice_mode_cli.py t/test_desktop_settings_window.py t/test_latency_metrics.py= | 119 passed, 1 warning |
+| =pytest -q t/test_tts_phrase_benchmark.py= | 6 passed |
+
+The 1 warning is pre-existing: =RuntimeWarning: coroutine 'TtsOutputBridge._close_engine' was never awaited= raised by =test_tts_provider_recovery.py::test_reset_engine_drops_cached_engine_so_provider_switch_applies_live= (pytest stash GC timing in the reset/disposal path — untouched by this change; also absent under =-W error::ResourceWarning= run and unrelated to failure reporting).
+
+Coverage notes: every changed reachable path is exercised (chunk-error, generic exception, bootstrap failure, per-turn coalescing, per-turn isolation, cancelled-turn suppression, edge hint presence/absence, URL/token redaction, key=value redaction, bound truncation, empty input). No weakened assertions.
+
+** Outcome
+
+- Landed commit: =c467dfae176eecf385f7d976381355da89b487ec= on =rage/466-tts-fail-loud= (base =3876077f=); =.prolog/facts.kb= re-pinned to the landed head with =init --force= and all three gates re-observed machine-green at that exact head (=prolog-verify check=: verification passed).
+- Not pushed/merged per orchestrator instruction; slice left on =rage/466-tts-fail-loud=.
+- Risks/unmet: none blocking. Auto-fallback to llamacpp was explicitly rejected (issue marks it optional; =voice_profile_modes= makes game→edge deliberate policy — silent provider switching from the bridge would violate it); the explicit mode hint covers recovery. Desktop =runtime.error= SYSTEM-message path consumes the new event as-is (no consumer change needed). Operator-side stopgap (live =tts= provider → llamacpp) remains with the orchestrator.
