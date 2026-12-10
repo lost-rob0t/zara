@@ -31,12 +31,10 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 | 18 | #453 | deep research plugin — multi-source, multi-step research runs with citations | - | deep research plugin — multi-source, multi-step research runs with citations (needs design) |
 | 19 | #455 | [EPIC] Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools | - | epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design) |
 | 20 | #459 | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) | - | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) |
-| 21 | #462 | bug: a failing tool call aborts the whole turn - sibling results discarded, no error ToolMessage reaches the model | bug | bug: a failing tool call aborts the whole turn — sibling results discarded, no error ToolMessage reaches the model |
 | 22 | #463 | bug: agent turn dies silently with zero log or error event when check_provider_context raises (websearch reply lost) | bug | bug: agent turn dies silently with zero log or error event when check_provider_context raises (websearch reply lost) |
 | 23 | #464 | bug: tool-bearing turns vanish from model history - agent later denies making tool calls | bug | bug: tool-bearing turns vanish from model history — agent later denies making tool calls |
 | 24 | #465 | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content | bug | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content |
 | 25 | #466 | bug: edge-tts returns 403 on every synthesis - voice output dead; switch active provider to local llamacpp | bug | bug: edge-tts returns 403 on every synthesis — voice output dead; switch active provider to local llamacpp |
-| 26 | #467 | bug: skill_list reports zero skills while SkillRegistry holds 24 SKILL.md skills (registry split) | bug | bug: skill_list reports zero skills while SkillRegistry holds 24 SKILL.md skills (registry split) |
 | 27 | #470 | bug: desktop tool activity renders after the reply content instead of inline at the call position | bug | bug: desktop tool activity renders after the reply content instead of inline at the call position |
 | 28 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
 | 29 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
@@ -191,18 +189,20 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 
 | # | issue | title | bug | reason |
 |---|-------|-------|-----|--------|
+| 1 | #462 | bug: a failing tool call aborts the whole turn - sibling results discarded, no error ToolMessage reaches the model | bug | bug: a failing tool call aborts the whole turn — sibling results discarded, no error ToolMessage reaches the model |
+| 2 | #467 | bug: skill_list reports zero skills while SkillRegistry holds 24 SKILL.md skills (registry split) | bug | bug: skill_list reports zero skills while SkillRegistry holds 24 SKILL.md skills (registry split) |
 
 ## summary
 
 | column | cards |
 |--------|-------|
-| triage | 30 |
+| triage | 28 |
 | update | 5 |
 | p0 | 12 |
 | p1 | 51 |
 | p2 | 46 |
 | working | 0 |
 | validate | 1 |
-| finished | 0 |
+| finished | 2 |
 
 selection: resume `working` head, else first open bug (p0<p1<p2<triage), else tier heads.

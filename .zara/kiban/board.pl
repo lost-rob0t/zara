@@ -419,3 +419,8 @@ kiban_skeleton_terms([
     kiban_column(kiban_bsq, finished, 'Finished'),
     kiban_column_order([triage, update, p0, p1, p2, working, validate, finished])
 ]).
+
+% Night squash 2026-12-10: fixes merged to master, reviewer PASS, full
+% battery green at the integration head.
+kiban_move('2026-12-10T00:00:00Z', 462, triage, finished, 'night squash 2026-12-10: merged to master, reviewer PASS, full battery green at integration head').
+kiban_move('2026-12-10T00:00:00Z', 467, triage, finished, 'night squash 2026-12-10: merged to master, reviewer PASS, full battery green at integration head').
