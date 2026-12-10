@@ -162,6 +162,19 @@ def test_android_latest_caps_gradle_memory_like_the_proven_gate():
     assert "GRADLE_OPTS" not in release, "CI no longer builds APKs; gradle sizing lives in the gate script"
 
 
+def test_release_workflow_does_not_depend_on_the_gh_cli():
+    # Live-observed on Forgejo (run 17548): the act runner has no `gh`
+    # binary, so a `gh release create` mint fails after validation with
+    # exit 127. All release minting must go through the Forgejo API.
+    workflow = (ROOT / ".github/workflows/release.yml").read_text()
+    assert not re.search(r"\bgh\s+(release|api)\b", workflow), (
+        "release workflow must not shell out to the gh CLI (absent on Forgejo act runners)"
+    )
+    assert 'api_base="${api_base%/api/v1}/api/v1"' in workflow and "repos/${GITHUB_REPOSITORY}" in workflow, (
+        "release minting must call the Forgejo API directly"
+    )
+
+
 def test_code_editor_release_uses_update_compatible_signing_key():
     build = (ROOT / "android/llm-serve/build.gradle.kts").read_text()
 
