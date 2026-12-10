@@ -83,3 +83,51 @@
   =rm -rf .prolog/runs/2743358d76e245f0993ce328749cef81=. Not restored by
   this pass — this bookkeeping session is worktree-guarded and must not
   write the primary checkout.
+
+** Merges (round 2/3)
+Supersedes the "#416 still in flight" note in ** Merges above; the mirror
+refresh now shows 416/460/482 closed on Forgejo (132 open / 118 closed,
+250 total).
+- #416 p0 (pyswip teardown):
+  - Fix branch fix/416-pyswip-teardown, final head 3a7262a13 (merge
+    commit of 699b4b233 review deltas + master: real mid-task join pin,
+    accurate teardown docs, bounded shutdown lock).
+  - Review rounds: Reviewer A YES conditional on the battery -> full
+    battery confirmed -> PASS.
+  - Merged as PR #506, merge SHA ed7bddcd5 ("Merge pull request 'fix(416):
+    join rlm async workers on a documented engine-shutdown path - no more
+    'Failed to stop Prolog threads''").
+  - Issue closed on Forgejo; CI run queued on merge SHA ed7bddcd5.
+- #460 p1 (semantic-first refusal):
+  - Fix branch fix/460-semantic-refusal, final head 088e13e28 ("runtime:
+    fail-closed command refusal applies only in symbolic mode (#460)").
+  - Review rounds: Reviewer B2 YES after deep #468-ruling forensics (the
+    refusal gate re-derived against the #468 ruling; informational
+    questions fall back to the LLM).
+  - Merged as PR #507, merge SHA 38f33d734 ("Merge pull request 'fix(460):
+    fail-closed refusal gated to pure-symbolic mode - informational
+    questions fall back to the LLM'").
+  - Issue closed on Forgejo; CI run queued on merge SHA 38f33d734.
+- #482 triage (tool-call metadata degradation):
+  - Fix branch fix/482-toolcall-metadata, final head bfeac062e
+    ("test(482)/docs: pin the per-call degradation contract; changelog
+    and wiki").
+  - Review rounds: Reviewer B3 YES.
+  - Merged as PR #509, merge SHA f638cb09d ("Merge pull request
+    'fix(482): malformed tool-call metadata degrades per call instead of
+    aborting the turn'").
+  - Issue closed on Forgejo; CI run queued on merge SHA f638cb09d.
+- #481 (max_steps) is still in flight: fixer uncommitted at last check,
+  untracked red test present. Its triage card is untouched and remains
+  the bug-first pick.
+
+** Environment
+- Concurrent full batteries on this machine trigger the /tmp 16G tmpfs
+  near-quota hazard (KB local_gates.pl): clustered mid-suite failures
+  carrying a quota signature, not real regressions.
+- Remedy: relocate TMPDIR for hook batteries, e.g.
+  =mkdir -p /var/tmp/zara-push-final && TMPDIR=/var/tmp/zara-push-final git push origin HEAD:master=.
+- Two hook pushes failed environmentally this shift (clustered
+  mid-suite failures) and passed on relocated retry at identical heads;
+  the full-suite map run proved the combined tree green between the
+  failures.

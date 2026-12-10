@@ -2,10 +2,10 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-10T18:18:48Z — 250 issues (135 open, 115 closed)
+synced: forgejo nsaspy/zara 2026-12-10T20:09:27Z — 250 issues (132 open, 118 closed)
 
-Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads) [p0, rank 9, bug]
-> bug: pyswip teardown — prolog-rlm async threads survive interpreter exit
+Next (bug-first): #481 — bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) [triage, rank 22, bug]
+> bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output)
 
 ## Triage (`triage`)
 
@@ -33,15 +33,14 @@ Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive int
 | 20 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
 | 21 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
 | 22 | #481 | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) | bug | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) |
-| 23 | #482 | bug: malformed tool-call metadata aborts the whole turn — no per-call error ToolMessage, repeat failures loop | bug | bug: malformed tool-call metadata aborts the whole turn — no per-call error ToolMessage, repeat failures loop |
-| 24 | #483 | bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed | bug | bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed |
-| 25 | #484 | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward | bug | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward |
-| 26 | #486 | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept | - | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept |
-| 27 | #487 | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) | - | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) |
-| 28 | #488 | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection | bug | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection |
-| 29 | #490 | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources | - | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources |
-| 30 | #491 | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice | - | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice |
-| 31 | #492 | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup | bug | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup |
+| 23 | #483 | bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed | bug | bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed |
+| 24 | #484 | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward | bug | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward |
+| 25 | #486 | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept | - | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept |
+| 26 | #487 | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) | - | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) |
+| 27 | #488 | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection | bug | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection |
+| 28 | #490 | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources | - | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources |
+| 29 | #491 | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice | - | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice |
+| 30 | #492 | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup | bug | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup |
 
 ## update issues (`update`)
 
@@ -65,7 +64,6 @@ Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive int
 | 6 | #319 | [P0][Android Chat] Implement symbolic empty state, active conversation, and compact composer | - | P0 Android Chat: symbolic empty state, active conversation, composer |
 | 7 | #318 | [P0][Android Logic] Add first-class Logic browser and Prolog source/runtime inspection | - | P0 Android Logic: Logic browser + Prolog source/runtime inspection |
 | 8 | #122 | P0 — harden the bounded utterance rewriter on the current Prolog-RLM direct-mode path | - | P0: harden bounded utterance rewriter on the prolog-rlm direct-mode path |
-| 9 | #416 | pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads) | bug | bug: pyswip teardown — prolog-rlm async threads survive interpreter exit |
 
 ## P1 backlog (`p1`)
 
@@ -115,7 +113,6 @@ Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive int
 | 42 | #194 | EPIC — Samsung Galaxy system-assistant, native application integrations, and SmartThings | - | EPIC container: Samsung system-assistant + SmartThings |
 | 43 | #321 | [EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes | - | EPIC container: Android UI/UX overhaul (children #316-#320 carded above) |
 | 44 | #399 | [EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement | - | EPIC container: daemon/ZMQ/multi-user/voice (older twin #127) |
-| 45 | #460 | bug: semantic-first fail-closed refusal leaks plumbing text and dead-ends ordinary questions ("I did not send it to the LLM") | bug | bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat |
 
 ## P2 backlog (`p2`)
 
@@ -186,10 +183,10 @@ Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive int
 
 | column | cards |
 |--------|-------|
-| triage | 31 |
+| triage | 30 |
 | update | 5 |
-| p0 | 9 |
-| p1 | 45 |
+| p0 | 8 |
+| p1 | 44 |
 | p2 | 44 |
 | working | 0 |
 | validate | 1 |

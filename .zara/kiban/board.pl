@@ -87,7 +87,7 @@ kiban_card_labels(364, [bug]).
 % tier; every other remote card already matches its new column.
 kiban_move('2026-12-08T00:00:00Z', 417, uncategorized, p1, 'initial triage 2026-12-08: remote Uncategorized card moved onto the p1 tier').
 kiban_move('2026-12-08T00:00:00Z', 418, uncategorized, p1, 'initial triage 2026-12-08: remote Uncategorized card moved onto the p1 tier').
-% p0 (9 cards; stale #392 card removed 2026-12-10 — issue closed upstream)
+% p0 (8 cards; stale #392/#416 cards removed 2026-12-10 — issues closed upstream)
 kiban_card(403, p0, 1, 'P0 release gate: daemon replaces the core ChatGPT Voice workflow (newer thread; #134 is the older twin)').
 kiban_card(359, p0, 2, 'P0: collapse Quick/Full Chat into one adaptive Copilot + screenshot CI').
 kiban_card(206, p0, 3, 'P0 hardware release: real Samsung acceptance + exact downloadable APK').
@@ -96,7 +96,6 @@ kiban_card(320, p0, 5, 'P0 Android UI: design system, full-height drawer, screen
 kiban_card(319, p0, 6, 'P0 Android Chat: symbolic empty state, active conversation, composer').
 kiban_card(318, p0, 7, 'P0 Android Logic: Logic browser + Prolog source/runtime inspection').
 kiban_card(122, p0, 8, 'P0: harden bounded utterance rewriter on the prolog-rlm direct-mode path').
-kiban_card(416, p0, 9, 'bug: pyswip teardown — prolog-rlm async threads survive interpreter exit').
 
 
 % p1 (44 cards)
@@ -260,8 +259,8 @@ kiban_card(455, triage, 18, 'epic: Prolog IDE — modern agentic IDE (Cursor-lik
 % Operator-reported refusal bug, filed as Forgejo #460. #459 surfaced during
 % the same mirror refresh — untriaged newcomer, parked at the next free rank.
 
-% p1 (49 cards + 1; #460 renumbered 46 -> 45 after the #448 card removal)
-kiban_card(460, p1, 45, 'bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat').
+% p1 (49 cards; stale #460 card removed 2026-12-10 — issue closed upstream,
+% merged as PR #507; the authored card's finished state lives in kiban_move/5)
 
 % triage (19 cards + 1)
 kiban_card(459, triage, 19, 'Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror)').
@@ -275,22 +274,22 @@ kiban_card(459, triage, 19, 'Quick-model role for summaries and chat titles — 
 % p1 (50 cards) — #461 closed upstream in the 2026-12-10 round-3 mirror
 % refresh: authored card removed, finished state lives in kiban_move/5.
 
-% triage (16 cards re-ranked for contiguity after the 2026-12-10 round-3
-% mirror refresh closed 461/463/464/465/466/473 — their authored cards were
-% removed and finished state lives in kiban_move/5; 495 keeps an authored
-% rank but sits in finished via kiban_move/5 until its Forgejo close).
+% triage (15 cards re-ranked for contiguity after the 2026-12-10 round-3
+% mirror refresh closed 461/463/464/465/466/473 and the day-squash refresh
+% closed 482 — their authored cards were removed and finished state lives
+% in kiban_move/5; 495 keeps an authored rank but sits in finished via
+% kiban_move/5 until its Forgejo close).
 kiban_card(471, triage, 20, 'enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block').
 kiban_card(472, triage, 21, 'enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy').
 kiban_card(481, triage, 22, 'bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output)').
-kiban_card(482, triage, 23, 'bug: malformed tool-call metadata aborts the whole turn — no per-call error ToolMessage, repeat failures loop').
-kiban_card(483, triage, 24, 'bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed').
-kiban_card(484, triage, 25, 'bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward').
-kiban_card(486, triage, 26, 'file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept').
-kiban_card(487, triage, 27, '[CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read)').
-kiban_card(488, triage, 28, 'bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection').
-kiban_card(490, triage, 29, 'grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources').
-kiban_card(491, triage, 30, 'inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice').
-kiban_card(492, triage, 31, 'bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup').
+kiban_card(483, triage, 23, 'bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed').
+kiban_card(484, triage, 24, 'bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward').
+kiban_card(486, triage, 25, 'file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept').
+kiban_card(487, triage, 26, '[CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read)').
+kiban_card(488, triage, 27, 'bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection').
+kiban_card(490, triage, 28, 'grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources').
+kiban_card(491, triage, 29, 'inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice').
+kiban_card(492, triage, 30, 'bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup').
 
 % ---- effective board view (kiban_move/5 replay) --------------------------------
 
@@ -471,3 +470,12 @@ kiban_move('2026-12-10T04:20:35Z', 415, p0, finished, 'night squash 2026-12-10 r
 % refresh; finished state recorded here, matching the night-squash precedent.
 kiban_move('2026-12-10T18:19:50Z', 448, p1, finished, 'day squash 2026-12-10: bash tool behind the tool-approval boundary merged as PR #503 (3e08346ce), Reviewer C PASS after KB-repair round; issue closed on Forgejo').
 kiban_move('2026-12-10T18:19:50Z', 392, p0, finished, 'day squash 2026-12-10: nightly sharded + max-jobs 1 + deep-regression mkdir repair merged as PR #505 (a847e63e5), Reviewer B PASS after tee-bug/attribution round; issue closed on Forgejo').
+
+% Day squash 2026-12-10 (round 2/3 integration): #416/#460/#482 finished —
+% reviewer PASS each, merged to master, issues closed on Forgejo (confirmed
+% by the mirror refresh above). Authored cards removed with the refresh;
+% finished state recorded here, matching the day-squash precedent.
+% #481 stays open/in flight with its fixer — card untouched.
+kiban_move('2026-12-10T20:09:38Z', 416, p0, finished, 'day squash 2026-12-10: rlm async workers joined on documented engine-shutdown path, merged as PR #506 (ed7bddcd5), Reviewer A PASS after doc/test-contract round; issue closed on Forgejo').
+kiban_move('2026-12-10T20:09:38Z', 460, p1, finished, 'day squash 2026-12-10: fail-closed refusal gated to pure-symbolic mode per #468 ruling, informational questions fall back to LLM, merged as PR #507 (38f33d734), Reviewer B2 PASS; issue closed on Forgejo').
+kiban_move('2026-12-10T20:09:38Z', 482, triage, finished, 'day squash 2026-12-10: malformed tool-call metadata degrades per call instead of aborting the turn, merged as PR #509 (f638cb09d), Reviewer B3 PASS; issue closed on Forgejo').
