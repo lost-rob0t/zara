@@ -1645,5 +1645,18 @@ task(android_approval_parity, 27,
     'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py').
 task(reviewer_gate_and_close, 28,
     'Reviewer subagent adversarially audits LangChain + Prolog-RLM paths and both surfaces against this contract with findings fixed; tool-approval screenshot fixture exercises the approval bar; wiki and CHANGELOG.md updated; full battery green at the final head',
-    'nix develop -c bash scripts/test-all.sh')
-.
+    'nix develop -c bash scripts/test-all.sh').
+
+% Completions (provenance; machine-observed gates recorded via prolog-verify).
+done(approval_policy_authority, '9946b8175',
+    'nix develop -c python -m pytest -q t/test_tool_approval_policy.py: 44 passed (subagent A, observed); combined nix develop -c python -m pytest -q t/test_tool_approval_policy.py t/test_runtime_tool_approval.py: 79 passed at the commit head; re-observed in the parent 110-test merge run at bbb640f9c').
+done(approval_decision_commands, '9946b8175',
+    'nix develop -c python -m pytest -q t/test_runtime_tool_approval.py: extended +14 tests, combined 79 passed at the commit head (subagent A); t/test_protocol_runtime.py decode tests 67 passed after the wire slice; inputs preview never enters ToolWaitingForUser events (secret-freedom invariant kept green)').
+done(rlm_policy_parity, '5ef30b5ee',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py: extended with per-chat authority parity tests, green at the commit head (subagent B); combined neighbor runs with t/test_runtime_tool_approval.py and t/test_tool_approval_policy.py green; turn-scoped lease/effect-journal invariants kept').
+done(desktop_approval_bar, '335e6d1d0',
+    'nix develop -c python -m pytest -q t/test_desktop_approval_prompt.py: 13 passed (prolog-verify observed at a948e838 and re-observed at the merged head); service tracking + ApprovalBar + both windows submit ApproveTool/AllowToolAlways through the bridge with decided-row disable, failure re-enable, and per-conversation refresh').
+done(desktop_permission_menu, '2eb8887dd',
+    'nix develop -c python -m pytest -q t/test_desktop_permission_menu.py t/test_desktop_file_access_ui.py: 34 passed (prolog-verify observed); lock+person chip lists Approvals + File access scoped per chat, replaces the Quick header combo, follows conversation switches, works over the port in-process and the remote control in daemon mode; settings master toggle landed with t/test_desktop_preferences.py 8 passed').
+done(daemon_authority_channel, '9ef12bc88',
+    'nix develop -c python -m pytest -q t/test_protocol_runtime.py t/test_protocol.py t/test_zara1_tool_approvals.py t/test_daemon_security_transport.py: 169 passed (observed at 9ef12bc88); approval.policy/approval.always/approval.inputs/file.access wire commands with closed schemas, TOOL_APPROVE capability gating, per-session ownership, receipt bodies, and the desktop remote controls (RemoteApprovalControl + RemoteFileAccessControl) prime/ingest/revert against the daemon runtime').
