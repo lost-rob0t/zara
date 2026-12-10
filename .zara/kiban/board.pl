@@ -216,11 +216,8 @@ kiban_card(360, validate, 1, 'epic unified native Copilot — parked in remote v
 %   slice 3 layout + code-block UX + fork + prompt persona (#444, #443, #445, #446).
 
 % p0 (11 cards + 1)
-kiban_card(440, p0, 12, 'bug: desktop chat turn breaks on tool calls — stream stops, reply never sends, generating never clears').
 
 % p1 (44 cards + 2)
-kiban_card(441, p1, 45, 'bug: chat Org rendering incomplete — tables plain text, src blocks unhighlighted, per-block fixtures missing').
-kiban_card(442, p1, 46, 'bug: retry injects a duplicate message into the agent context instead of replaying the turn').
 
 % p2 (37 cards + 3; stale #400 card removed — issue closed upstream)
 kiban_card(443, p2, 38, 'bug: code-block Copy button does not copy; restyle as clipboard icon').
@@ -243,9 +240,8 @@ kiban_card(439, triage, 17, 'Multi-provider 8/8 — UI: catalog model management
 % #456 closed as duplicate of #364 — no card.
 
 % p1 (46 cards + 3)
-kiban_card(448, p1, 47, 'bug: agent toolset has no bash/shell tool — no command execution at all').
-kiban_card(454, p1, 48, 'bug: Plugins settings page — "Plugin runtime state is unavailable: AttributeError" with the real error swallowed').
-kiban_card(457, p1, 49, 'bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop').
+kiban_card(448, p1, 45, 'bug: agent toolset has no bash/shell tool — no command execution at all').
+kiban_card(457, p1, 46, 'bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop').
 
 % p2 (40 cards + 6)
 kiban_card(447, p2, 41, 'enhancement: split chat history into Search (icon, Ctrl-F) and History (toggle) buttons; fix literal-text search').
@@ -264,7 +260,7 @@ kiban_card(455, triage, 19, 'epic: Prolog IDE — modern agentic IDE (Cursor-lik
 % the same mirror refresh — untriaged newcomer, parked at the next free rank.
 
 % p1 (49 cards + 1)
-kiban_card(460, p1, 50, 'bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat').
+kiban_card(460, p1, 47, 'bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat').
 
 % triage (19 cards + 1)
 kiban_card(459, triage, 20, 'Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror)').
@@ -276,19 +272,29 @@ kiban_card(459, triage, 20, 'Quick-model role for summaries and chat titles — 
 % stale authored #364 card (p0) was removed and p0 renumbered, no new card.
 
 % p1 (50 cards + 1)
-kiban_card(461, p1, 51, 'bug: desktop tool results missing — ToolCompleted has no payload, transcript shows status strings only').
+kiban_card(461, p1, 48, 'bug: desktop tool results missing — ToolCompleted has no payload, transcript shows status strings only').
 
-% triage (20 cards + 10)
-kiban_card(462, triage, 21, 'bug: a failing tool call aborts the whole turn — sibling results discarded, no error ToolMessage reaches the model').
-kiban_card(463, triage, 22, 'bug: agent turn dies silently with zero log or error event when check_provider_context raises (websearch reply lost)').
-kiban_card(464, triage, 23, 'bug: tool-bearing turns vanish from model history — agent later denies making tool calls').
-kiban_card(465, triage, 24, 'bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content').
-kiban_card(466, triage, 25, 'bug: edge-tts returns 403 on every synthesis — voice output dead; switch active provider to local llamacpp').
-kiban_card(467, triage, 26, 'bug: skill_list reports zero skills while SkillRegistry holds 24 SKILL.md skills (registry split)').
-kiban_card(470, triage, 27, 'bug: desktop tool activity renders after the reply content instead of inline at the call position').
-kiban_card(471, triage, 28, 'enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block').
-kiban_card(472, triage, 29, 'enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy').
-kiban_card(473, triage, 30, 'bug: symbolic-only command turns never reach the LLM context — model has amnesia about capabilities it executed').
+% triage (20 cards + 7 re-ranked after the 2026-12-10 mirror refresh closed
+% 462/467/470; 463/464/466/473 hold authored ranks but sit in finished via
+% kiban_move/5) + 11 new-issue cards from the same refresh.
+kiban_card(463, triage, 21, 'bug: agent turn dies silently with zero log or error event when check_provider_context raises (websearch reply lost)').
+kiban_card(464, triage, 22, 'bug: tool-bearing turns vanish from model history — agent later denies making tool calls').
+kiban_card(465, triage, 23, 'bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content').
+kiban_card(466, triage, 24, 'bug: edge-tts returns 403 on every synthesis — voice output dead; switch active provider to local llamacpp').
+kiban_card(471, triage, 25, 'enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block').
+kiban_card(472, triage, 26, 'enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy').
+kiban_card(473, triage, 27, 'bug: symbolic-only command turns never reach the LLM context — model has amnesia about capabilities it executed').
+kiban_card(481, triage, 28, 'bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output)').
+kiban_card(482, triage, 29, 'bug: malformed tool-call metadata aborts the whole turn — no per-call error ToolMessage, repeat failures loop').
+kiban_card(483, triage, 30, 'bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed').
+kiban_card(484, triage, 31, 'bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward').
+kiban_card(486, triage, 32, 'file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept').
+kiban_card(487, triage, 33, '[CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read)').
+kiban_card(488, triage, 34, 'bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection').
+kiban_card(490, triage, 35, 'grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources').
+kiban_card(491, triage, 36, 'inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice').
+kiban_card(492, triage, 37, 'bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup').
+kiban_card(495, triage, 38, 'bug: past-tense capability questions misroute to prolog_execute — resolver needs auxiliary-question stripping (follow-up of #473)').
 
 % ---- effective board view (kiban_move/5 replay) --------------------------------
 
@@ -428,3 +434,12 @@ kiban_move('2026-12-10T00:00:00Z', 470, triage, finished, 'night squash 2026-12-
 % 461 stays open (wire-codec deferral, reviewer ruling): the merged
 % result-payload work moves its card to validate, not finished.
 kiban_move('2026-12-10T00:00:00Z', 461, p1, validate, 'night squash 2026-12-10: result payload merged to master, reviewer PASS; issue stays open for the deferred wire-codec work').
+
+% Night squash round 2 (integration): the wire-codec closure plus the
+% turn-failure, tts-fail-loud, symbolic-history, and failure-commit
+% fixes merged at the round-2 integration head, reviewer PASS.
+kiban_move('2026-12-10T03:22:01Z', 461, validate, finished, 'night squash 2026-12-10 round 2: wire codec closure merged at integration head, reviewer PASS').
+kiban_move('2026-12-10T03:22:01Z', 463, triage, finished, 'night squash 2026-12-10 round 2: typed turn-failure signal merged at integration head, reviewer PASS').
+kiban_move('2026-12-10T03:22:01Z', 466, triage, finished, 'night squash 2026-12-10 round 2: fail-loud TTS output errors merged at integration head, reviewer PASS').
+kiban_move('2026-12-10T03:22:01Z', 473, triage, finished, 'night squash 2026-12-10 round 2: symbolic turns into history merged at integration head, reviewer PASS').
+kiban_move('2026-12-10T03:22:01Z', 464, triage, finished, 'night squash 2026-12-10 round 2: commit turn history on failure merged at integration head, reviewer PASS').

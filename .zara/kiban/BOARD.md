@@ -2,7 +2,7 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-10T00:56:25Z — 235 issues (145 open, 90 closed)
+synced: forgejo nsaspy/zara 2026-12-10T03:22:01Z — 249 issues (149 open, 100 closed)
 
 Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilter/theme) and once segfaulted the pytest phase under the full battery [p0, rank 9, bug]
 > bug: desktop Qt suite intermittently hangs / once segfaulted pytest phase
@@ -31,13 +31,20 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 | 18 | #453 | deep research plugin — multi-source, multi-step research runs with citations | - | deep research plugin — multi-source, multi-step research runs with citations (needs design) |
 | 19 | #455 | [EPIC] Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools | - | epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design) |
 | 20 | #459 | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) | - | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) |
-| 22 | #463 | bug: agent turn dies silently with zero log or error event when check_provider_context raises (websearch reply lost) | bug | bug: agent turn dies silently with zero log or error event when check_provider_context raises (websearch reply lost) |
-| 23 | #464 | bug: tool-bearing turns vanish from model history - agent later denies making tool calls | bug | bug: tool-bearing turns vanish from model history — agent later denies making tool calls |
-| 24 | #465 | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content | bug | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content |
-| 25 | #466 | bug: edge-tts returns 403 on every synthesis - voice output dead; switch active provider to local llamacpp | bug | bug: edge-tts returns 403 on every synthesis — voice output dead; switch active provider to local llamacpp |
-| 28 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
-| 29 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
-| 30 | #473 | bug: symbolic-only command turns never reach the LLM context — model has amnesia about capabilities it executed (open youtube, list todos) | bug | bug: symbolic-only command turns never reach the LLM context — model has amnesia about capabilities it executed |
+| 23 | #465 | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content | bug | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content |
+| 25 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
+| 26 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
+| 28 | #481 | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) | bug | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) |
+| 29 | #482 | bug: malformed tool-call metadata aborts the whole turn — no per-call error ToolMessage, repeat failures loop | bug | bug: malformed tool-call metadata aborts the whole turn — no per-call error ToolMessage, repeat failures loop |
+| 30 | #483 | bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed | bug | bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed |
+| 31 | #484 | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward | bug | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward |
+| 32 | #486 | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept | - | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept |
+| 33 | #487 | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) | - | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) |
+| 34 | #488 | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection | bug | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection |
+| 35 | #490 | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources | - | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources |
+| 36 | #491 | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice | - | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice |
+| 37 | #492 | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup | bug | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup |
+| 38 | #495 | bug: past-tense capability questions misroute to prolog_execute — resolver needs auxiliary-question stripping (follow-up of #473) | - | bug: past-tense capability questions misroute to prolog_execute — resolver needs auxiliary-question stripping (follow-up of #473) |
 
 ## update issues (`update`)
 
@@ -64,7 +71,6 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 | 9 | #415 | bug: desktop Qt suite intermittently hangs (eventFilter/theme) and once segfaulted the pytest phase under the full battery | bug | bug: desktop Qt suite intermittently hangs / once segfaulted pytest phase |
 | 10 | #416 | pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads) | bug | bug: pyswip teardown — prolog-rlm async threads survive interpreter exit |
 | 11 | #392 | Fix nightly ci | bug | bug: nightly CI broken (heavy battery tier) |
-| 12 | #440 | bug: desktop chat turn breaks on tool calls — stream stops, reply never sends, generating spinner never clears | bug | bug: desktop chat turn breaks on tool calls — stream stops, reply never sends, generating never clears |
 
 ## P1 backlog (`p1`)
 
@@ -114,12 +120,9 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 | 42 | #194 | EPIC — Samsung Galaxy system-assistant, native application integrations, and SmartThings | - | EPIC container: Samsung system-assistant + SmartThings |
 | 43 | #321 | [EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes | - | EPIC container: Android UI/UX overhaul (children #316-#320 carded above) |
 | 44 | #399 | [EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement | - | EPIC container: daemon/ZMQ/multi-user/voice (older twin #127) |
-| 45 | #441 | bug: desktop chat Org rendering incomplete — tables render as plain text, src blocks have no syntax highlighting | bug | bug: chat Org rendering incomplete — tables plain text, src blocks unhighlighted, per-block fixtures missing |
-| 46 | #442 | bug: retrying a message injects a duplicate message into the agent context instead of replaying the turn | bug | bug: retry injects a duplicate message into the agent context instead of replaying the turn |
-| 47 | #448 | bug: agent toolset has no bash/shell tool — no command execution at all | bug | bug: agent toolset has no bash/shell tool — no command execution at all |
-| 48 | #454 | bug: Plugins settings page — "Plugin runtime state is unavailable: AttributeError" with the real error swallowed | bug | bug: Plugins settings page — "Plugin runtime state is unavailable: AttributeError" with the real error swallowed |
-| 49 | #457 | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop | bug | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop |
-| 50 | #460 | bug: semantic-first fail-closed refusal leaks plumbing text and dead-ends ordinary questions ("I did not send it to the LLM") | bug | bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat |
+| 45 | #448 | bug: agent toolset has no bash/shell tool — no command execution at all | bug | bug: agent toolset has no bash/shell tool — no command execution at all |
+| 46 | #457 | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop | bug | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop |
+| 47 | #460 | bug: semantic-first fail-closed refusal leaks plumbing text and dead-ends ordinary questions ("I did not send it to the LLM") | bug | bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat |
 
 ## P2 backlog (`p2`)
 
@@ -182,27 +185,28 @@ Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilt
 | # | issue | title | bug | reason |
 |---|-------|-------|-----|--------|
 | 1 | #360 | EPIC — Unified native Copilot, voice-chat continuity, and visual CI | - | epic unified native Copilot — parked in remote validate column pending closure evidence |
-| 2 | #461 | bug: desktop tool calls show no results — ToolCompleted carries no result payload, transcript gets status strings only | bug | bug: desktop tool results missing — ToolCompleted has no payload, transcript shows status strings only |
 
 ## Finished (`finished`)
 
 | # | issue | title | bug | reason |
 |---|-------|-------|-----|--------|
-| 1 | #462 | bug: a failing tool call aborts the whole turn - sibling results discarded, no error ToolMessage reaches the model | bug | bug: a failing tool call aborts the whole turn — sibling results discarded, no error ToolMessage reaches the model |
-| 2 | #467 | bug: skill_list reports zero skills while SkillRegistry holds 24 SKILL.md skills (registry split) | bug | bug: skill_list reports zero skills while SkillRegistry holds 24 SKILL.md skills (registry split) |
-| 3 | #470 | bug: desktop tool activity renders after the reply content instead of inline at the call position | bug | bug: desktop tool activity renders after the reply content instead of inline at the call position |
+| 1 | #463 | bug: agent turn dies silently with zero log or error event when check_provider_context raises (websearch reply lost) | bug | bug: agent turn dies silently with zero log or error event when check_provider_context raises (websearch reply lost) |
+| 2 | #464 | bug: tool-bearing turns vanish from model history - agent later denies making tool calls | bug | bug: tool-bearing turns vanish from model history — agent later denies making tool calls |
+| 3 | #466 | bug: edge-tts returns 403 on every synthesis - voice output dead; switch active provider to local llamacpp | bug | bug: edge-tts returns 403 on every synthesis — voice output dead; switch active provider to local llamacpp |
+| 4 | #473 | bug: symbolic-only command turns never reach the LLM context — model has amnesia about capabilities it executed (open youtube, list todos) | bug | bug: symbolic-only command turns never reach the LLM context — model has amnesia about capabilities it executed |
+| 5 | #461 | bug: desktop tool calls show no results — ToolCompleted carries no result payload, transcript gets status strings only | bug | bug: desktop tool results missing — ToolCompleted has no payload, transcript shows status strings only |
 
 ## summary
 
 | column | cards |
 |--------|-------|
-| triage | 27 |
+| triage | 34 |
 | update | 5 |
-| p0 | 12 |
-| p1 | 50 |
+| p0 | 11 |
+| p1 | 47 |
 | p2 | 46 |
 | working | 0 |
-| validate | 2 |
-| finished | 3 |
+| validate | 1 |
+| finished | 5 |
 
 selection: resume `working` head, else first open bug (p0<p1<p2<triage), else tier heads.
