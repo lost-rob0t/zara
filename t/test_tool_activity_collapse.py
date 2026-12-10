@@ -309,3 +309,52 @@ def test_new_tool_activity_follows_current_global_mode(tmp_path):
         assert window.thoughts_button.accessibleName() == "Collapse all tool activity"
     finally:
         dispose(window)
+
+
+def test_tool_card_renders_between_text_segments_at_the_call_position(tmp_path):
+    qt_app, bridge, _service, window = make_window(FullChatWindow, tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        _service.add_user_message(conversation_id, "what is 2+2?", request_id="req-order")
+        for event in [
+            events.TurnStarted(conversation_id=conversation_id, turn_id="turn-order"),
+            events.AssistantStarted(conversation_id=conversation_id, turn_id="turn-order"),
+            events.AssistantDelta(
+                conversation_id=conversation_id, turn_id="turn-order", text="Let me check. "
+            ),
+            events.ToolStarted(
+                conversation_id=conversation_id,
+                turn_id="turn-order",
+                tool_run_id="run-order",
+                tool_name="calc",
+            ),
+            events.ToolCompleted(
+                conversation_id=conversation_id,
+                turn_id="turn-order",
+                tool_run_id="run-order",
+                tool_name="calc",
+            ),
+            events.AssistantDelta(
+                conversation_id=conversation_id, turn_id="turn-order", text="The answer is 4."
+            ),
+            events.AssistantComplete(
+                conversation_id=conversation_id,
+                turn_id="turn-order",
+                text="Let me check. The answer is 4.",
+            ),
+        ]:
+            emit(bridge, event)
+
+        rendered_roles = []
+        for index in range(window.message_layout.count()):
+            widget = window.message_layout.itemAt(index).widget()
+            if isinstance(widget, MessageWidget):
+                rendered_roles.append((widget.message.role, widget.message.content))
+        assert rendered_roles == [
+            (MessageRole.USER, "what is 2+2?"),
+            (MessageRole.ASSISTANT, "Let me check. "),
+            (MessageRole.TOOL, "calc: completed"),
+            (MessageRole.ASSISTANT, "The answer is 4."),
+        ]
+    finally:
+        dispose(window)

@@ -42,8 +42,9 @@ def start_bound_turn(service, state, conversation_id, text, request_id, turn_id)
 
 
 def test_tool_then_text_turn_has_one_terminal_and_active_turn_survives_the_leg(tmp_path):
-    """New-order sequence: the tool leg emits no completion; the final text leg
-    completes the message and only AgentCompleted clears the active turn."""
+    """Text → tool → text interleaves at the call position: the tool row sits
+    between two assistant legs, the final text leg completes only the leg it
+    belongs to, and only AgentCompleted clears the active turn."""
     service, state = make_service(tmp_path)
     conversation_id = state.conversation.id
     start_bound_turn(service, state, conversation_id, "what is 2+2?", "req-a", "turn-a")
@@ -85,10 +86,7 @@ def test_tool_then_text_turn_has_one_terminal_and_active_turn_survives_the_leg(t
             text="Let me check. The answer is 4.",
         )
     )
-    assistant = state.latest_message(role=MessageRole.ASSISTANT, turn_id="turn-a")
     assert final_update is not None
-    assert assistant.content == "Let me check. The answer is 4."
-    assert assistant.status is MessageStatus.COMPLETE
     # The completion of the final text leg is NOT yet the turn terminal: the
     # active turn stays bound until AgentCompleted so steering and the
     # stop/send control keep working through the whole turn.
@@ -103,12 +101,92 @@ def test_tool_then_text_turn_has_one_terminal_and_active_turn_survives_the_leg(t
     assert terminal_update.active_turn_changed
     assert state.active_turn_id is None
 
-    assistants = [
+    legs = [
         message
         for message in state.messages
         if message.role is MessageRole.ASSISTANT and message.turn_id == "turn-a"
     ]
-    assert len(assistants) == 1
+    assert [leg.content for leg in legs] == ["Let me check. ", "The answer is 4."]
+    assert [leg.status for leg in legs] == [
+        MessageStatus.COMPLETE,
+        MessageStatus.COMPLETE,
+    ]
+    tools = [
+        message
+        for message in state.messages
+        if message.role is MessageRole.TOOL and message.turn_id == "turn-a"
+    ]
+    assert len(tools) == 1
+    positions = [message.id for message in state.messages]
+    assert positions.index(legs[0].id) < positions.index(tools[0].id)
+    assert positions.index(tools[0].id) < positions.index(legs[1].id)
+
+
+def test_multi_tool_turns_keep_per_call_positions_across_reload(tmp_path):
+    service, state = make_service(tmp_path)
+    conversation_id = state.conversation.id
+    start_bound_turn(service, state, conversation_id, "plan", "req-m", "turn-m")
+
+    def delta(text):
+        service.apply_event(
+            events.AssistantDelta(conversation_id=conversation_id, turn_id="turn-m", text=text)
+        )
+
+    def tool(run_id, name):
+        service.apply_event(
+            events.ToolStarted(
+                conversation_id=conversation_id,
+                turn_id="turn-m",
+                tool_run_id=run_id,
+                tool_name=name,
+            )
+        )
+        service.apply_event(
+            events.ToolCompleted(
+                conversation_id=conversation_id,
+                turn_id="turn-m",
+                tool_run_id=run_id,
+                tool_name=name,
+            )
+        )
+
+    delta("First, ")
+    tool("run-a", "remember")
+    delta("then ")
+    tool("run-b", "persona_context")
+    delta("finally done.")
+    service.apply_event(
+        events.AssistantComplete(
+            conversation_id=conversation_id,
+            turn_id="turn-m",
+            text="First, then finally done.",
+        )
+    )
+
+    turns = [
+        (message.role, message.content)
+        for message in state.messages
+        if message.turn_id == "turn-m"
+        and message.role is not MessageRole.USER
+    ]
+    assert turns == [
+        (MessageRole.ASSISTANT, "First, "),
+        (MessageRole.TOOL, "remember: completed"),
+        (MessageRole.ASSISTANT, "then "),
+        (MessageRole.TOOL, "persona_context: completed"),
+        (MessageRole.ASSISTANT, "finally done."),
+    ]
+
+    reloaded = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "turn-stream.db"))
+    )
+    restored = reloaded.get_state(conversation_id)
+    assert [
+        (message.role, message.content)
+        for message in restored.messages
+        if message.turn_id == "turn-m"
+        and message.role is not MessageRole.USER
+    ] == turns
 
 
 def test_legacy_premature_leg_completion_recovers_to_the_real_terminal(tmp_path):

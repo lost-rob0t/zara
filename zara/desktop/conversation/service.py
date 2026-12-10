@@ -304,6 +304,20 @@ class ConversationService:
 
             if isinstance(event, events.AssistantDelta):
                 message = self._ensure_assistant(state, event.turn_id)
+                if (
+                    event.text
+                    and message.content
+                    and self._tool_follows(state, message)
+                ):
+                    message.status = MessageStatus.COMPLETE
+                    self.store.save_message(message)
+                    message = self._new_message(
+                        state,
+                        role=MessageRole.ASSISTANT,
+                        turn_id=event.turn_id,
+                        content="",
+                        status=MessageStatus.PENDING,
+                    )
                 if event.text:
                     message.content += event.text
                 message.status = MessageStatus.STREAMING
@@ -317,22 +331,29 @@ class ConversationService:
                 )
 
             if isinstance(event, events.AssistantComplete):
-                message = self._ensure_assistant(state, event.turn_id)
+                legs = [
+                    message
+                    for message in state.messages
+                    if message.role is MessageRole.ASSISTANT
+                    and message.turn_id == event.turn_id
+                ]
+                message = legs[-1] if legs else self._ensure_assistant(state, event.turn_id)
                 if event.text:
-                    if not message.content or event.text.startswith(message.content):
+                    prefix = "".join(leg.content for leg in legs[:-1])
+                    if prefix and event.text.startswith(prefix):
+                        message.content = event.text[len(prefix):]
+                    elif not message.content or event.text.startswith(message.content):
                         message.content = event.text
                     elif event.text != message.content:
-                        # Some providers return only a final tail. Preserve the
-                        # deltas already shown and append only the missing tail.
                         message.content += event.text
                 message.status = MessageStatus.COMPLETE if event.success else MessageStatus.ERROR
                 if not event.success and not message.error:
                     message.error = "assistant generation failed"
                 self.store.save_message(message)
                 # An assistant completion is a leg boundary, not the turn
-                # terminal: later legs may stream into the same message. The
-                # active turn is cleared only by genuine terminals
-                # (AgentCompleted/AgentFailed/TurnCancelled).
+                # terminal: the turn's text spans one record per interleaved
+                # tool call, and the active turn is cleared only by genuine
+                # terminals (AgentCompleted/AgentFailed/TurnCancelled).
                 return ConversationUpdate(
                     conversation_id=conversation_id,
                     message_ids=(message.id,),
@@ -506,6 +527,16 @@ class ConversationService:
             message.error = event.reason
         self.store.save_message(message)
         return message
+
+    def _tool_follows(self, state: ConversationState, message: MessageRecord) -> bool:
+        following = False
+        for candidate in state.messages:
+            if candidate is message:
+                following = True
+                continue
+            if following and candidate.role is MessageRole.TOOL and candidate.turn_id == message.turn_id:
+                return True
+        return False
 
     def _find_tool_message(
         self,
