@@ -496,3 +496,18 @@ kiban_move('2026-12-10T20:09:38Z', 482, triage, finished, 'day squash 2026-12-10
 % (confirmed by the mirror refresh above). Authored card removed with the
 % refresh; triage renumbered for contiguity. #481 stays open/in flight.
 kiban_move('2026-12-11T00:17:59Z', 483, triage, finished, 'day squash 2026-12-10: composed-path approval resolves under the bound conversation + unbound composed writes refuse closed, merged as PR #510 (0c18286d7), Reviewer C3 PASS (security trace); issue closed on Forgejo').
+
+% Milestone desktop_chat_render_2026_12 (2026-12-09): the desktop chat
+% render batch enters working — slices actively implemented in parallel
+% worktrees. Rebase reconciliation (2026-12-11): master's day-shift
+% refresh already removed the batch's authored cards (#440-#446 closed
+% upstream by PRs 476/485/496), so this milestone's column history lives
+% in these append-only records alone; the effective board view is
+% unchanged and the committed working column stays empty.
+kiban_move('2026-12-10T00:02:16Z', 440, untriaged, working, 'milestone desktop_chat_render_2026_12: slice implementation started in a parallel worktree').
+kiban_move('2026-12-10T00:02:16Z', 441, untriaged, working, 'milestone desktop_chat_render_2026_12: slice implementation started in a parallel worktree').
+kiban_move('2026-12-10T00:02:16Z', 442, untriaged, working, 'milestone desktop_chat_render_2026_12: slice implementation started in a parallel worktree').
+kiban_move('2026-12-10T00:02:16Z', 443, untriaged, working, 'milestone desktop_chat_render_2026_12: slice implementation started in a parallel worktree').
+kiban_move('2026-12-10T00:02:16Z', 444, untriaged, working, 'milestone desktop_chat_render_2026_12: slice implementation started in a parallel worktree').
+kiban_move('2026-12-10T00:02:16Z', 445, untriaged, working, 'milestone desktop_chat_render_2026_12: slice implementation started in a parallel worktree').
+kiban_move('2026-12-10T00:02:16Z', 446, untriaged, working, 'milestone desktop_chat_render_2026_12: slice implementation started in a parallel worktree').
