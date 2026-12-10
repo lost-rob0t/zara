@@ -1360,3 +1360,19 @@ task(hydra_mirror_docs, 3,
 task(hydra_full_gate, 3,
     'Full repository gate green at the final head',
     'nix develop -c bash scripts/test-all.sh').
+
+% Gates: machine-observed via prolog-verify in .prolog/runs/ at a9c774608.
+% android_apks_derivation stays open until the real nix build of
+% zara-android-apks passes on the hydra host (source-build) where the
+% update-compatible keystore is provisioned; the devshell run of the same
+% gate pipeline at this commit produced all 15 APKs and the dist assembly
+% correctly refused the stale local keystore copy (signer gate working as
+% designed — see rage/hydra-pkg-mirror.org).
+done(hydra_jobs_output, 'a9c774608',
+    'nix flake show --json exits 0 with hydraJobs.x86_64-linux exposing packages/checks/android-apks (nix eval .#hydraJobs.x86_64-linux --apply attrNames: 8 packages, 6 checks, android-apks derivation); machine-observed via prolog-verify').
+done(release_ci_drops_apk_build, 'a9c774608',
+    'nix develop -c python -m pytest -q (7 contract files) exited 0: 69 passed; release.yml mints the release and promotes refs/heads/release with no assembleDebug/test-android steps').
+done(android_latest_ci_retired, 'a9c774608',
+    'same pytest observation: android-latest.yml absent, no workflow builds APKs (nightly + org-android-ui device-acceptance evidence batteries exempt by contract), discord/tiering contracts updated to ci+nightly').
+done(hydra_mirror_docs, 'a9c774608',
+    'same pytest observation: wiki/hydra-package-mirror.org pins pkgs/zara/F-Droid/android-latest channels and the fleet rolling payload; CHANGELOG Unreleased carries the hydra + mirror entries').
