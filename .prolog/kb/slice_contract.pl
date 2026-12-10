@@ -1497,3 +1497,8 @@ done(org_skill_format, 'dfa8f151b',
 % production resolver files byte-identical, no patch by design.
 done(resolver_misroute_research, 'fc0923f97',
     'gate observed exit 0 (rage file exists and tracked) at research head 9078e0195; full battery green 13 phases + CI green (runs 18257-18259) at the exact SHA; merged as fc0923f97; no behavior patch by design — fix design sketched in rage/364-resolver-misroute-research.org').
+
+% 2026-12-10: quick bug shipped — PR #477 merged (merge commit ad4d0a8e1,
+% CI-verified head 7363c3889); provider shape fix + real error surfaced.
+done(plugins_settings_diagnostics, 'ad4d0a8e1',
+    'gate green: nix develop -c python -m pytest -q t/test_desktop_plugins_settings.py exited 0 (10 passed, red first 5 failed at the pre-fix tree incl. the literal AttributeError shape); adjacent suites 23 passed; full battery ALL PHASES PASSED at bf570b689; CI green at 7363c3889; merged ad4d0a8e1').
