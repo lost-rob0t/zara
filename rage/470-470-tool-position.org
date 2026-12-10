@@ -1,0 +1,100 @@
+* Run identity
+- Consumed issue :: #470
+- Branch :: =rage/470-tool-position= (stacked on =rage/461-tool-result-payload=
+  at =0cc0150a1515430dcb8dce3311b0dbf41b0f694b=)
+- RAGE start commit :: =0cc0150a1515430dcb8dce3311b0dbf41b0f694b=
+
+* Iteration 2 — research
+
+** Live ordering mechanics (start commit 0cc0150a1)
+
+- =zara/desktop/windows/chat.py:591= :: =_render_update= appends new widgets
+  with =message_layout.addWidget(...)= — widget order is *record creation
+  order*. =_render_current= (reload) walks =state.messages= (sequence order;
+  =store.py= orders =ORDER BY sequence ASC=). So transcript order is fully
+  determined by the order the reducer creates =MessageRecord= objects.
+- Root cause of the clustering :: the reducer creates the turn's assistant
+  record once at =AssistantStarted= and streams every delta into it
+  (=_ensure_assistant= returns the latest assistant of the turn), so all text
+  — before AND after the tool — lives in one record created *before* the tool
+  row. The tool chip necessarily lands below the whole reply.
+- Event vocabulary anchor :: the =RuntimeEventBus= (bridge.py) assigns a
+  monotonic sequence per publish and every consumer drains in order
+  (qt_bridge drain, zmq turn-pinned routes), so *event arrival order is a
+  reliable total order*. No explicit anchor field is required to reconstruct
+  call-time position: the reducer can close the assistant leg at the first
+  continuation delta after a tool event. Adding an explicit index field was
+  rejected because the only producer holding per-call position is
+  =zara/agent/graph.py= (concurrently owned by another fixer) — the
+  transcript-segment-model branch of the issue's fix list is both sufficient
+  and the only one reachable within file ownership.
+- Composition with #461 :: tool events already carry the bounded =result=
+  payload; the split design only changes *which* records exist around the
+  tool row, never the payload fields. AssistantComplete merge is reworked to
+  be leg-aware so the turn-final full text distributes across the legs
+  instead of duplicating into the last one.
+
+** Design
+
+1. =AssistantDelta=: if the latest assistant record of the turn has non-empty
+   content and a same-turn TOOL record follows it, close that leg
+   (=COMPLETE=, saved) and create a fresh assistant record for the delta.
+   Closing at split time (not at tool-event time) keeps a mid-tool
+   cancellation able to mark the interrupted leg =CANCELLED= (the cancel
+   fence only rewrites =PENDING=/=STREAMING= rows).
+2. =AssistantComplete=: legs of the turn (in order); prefix = concatenated
+   earlier leg contents; full text starting with the prefix sets the last leg
+   to the remainder; otherwise the legacy replace-or-append-tail semantics
+   apply unchanged (single-leg turns behave byte-for-byte as before).
+3. Empty pre-tool assistant records are never split (no empty leg bubbles);
+   =ResponseText= buffered fallback keeps targeting the latest record.
+4. Widgets/persistence need no change: new legs are new records appended in
+   call order (live =addWidget= order) and persist by sequence (reload
+   order).
+
+** Acceptance mapping (issue #470)
+
+- [x] text → tool → text renders the card between the two text segments,
+  live → =t/test_tool_activity_collapse.py::test_tool_card_renders_between_text_segments_at_the_call_position=
+- [x] same ordering after reload → =t/test_desktop_turn_stream.py::test_multi_tool_turns_keep_per_call_positions_across_reload=
+- [x] multi-tool turns keep per-call positions (no end-clustering) → same test
+- [x] ordering test at the segment-model level → the multi-tool reducer test
+- [x] widget-level test → the FullChatWindow ordering test
+- [ ] Persisted server transcripts (desktop_messages) and #465 coordination →
+  out of scope here: desktop persistence is =ConversationStore= (sequence
+  ordered, covered by the reload test); the server-side desktop_messages
+  store is a different surface not owned by this slice.
+
+* Iteration 2 — TDD evidence
+
+** RED (exact failures)
+
+- =nix develop -c python -m pytest -q t/test_desktop_turn_stream.py::test_tool_then_text_turn_has_one_terminal_and_active_turn_survives_the_leg=
+  → =assert ['Let me chec...answer is 4.'] == ['Let me check. ', 'The answer
+  is 4.']= — one merged bubble instead of two legs around the tool row (the
+  pinned single-bubble contract was rewritten to the interleaving contract).
+- =...::test_multi_tool_turns_keep_per_call_positions_across_reload= →
+  =Left contains one more item: (ASSISTANT, 'finally done.')= — the last text
+  merged into the first bubble instead of starting a new leg after the second
+  tool.
+- =t/test_tool_activity_collapse.py::test_tool_card_renders_between_text_segments_at_the_call_position=
+  → rendered widget order =[(USER, ...), (ASSISTANT, merged), (TOOL, ...)]=
+  — the card renders below the reply.
+
+** GREEN
+
+- The three RED tests → pass.
+- Focused gates at this state:
+  - =t/test_desktop_turn_stream.py t/test_tool_activity_collapse.py t/test_conversation_service.py= → 29 passed.
+  - =t/test_desktop_turn_stream.py t/test_desktop_state.py t/test_desktop_cancelled_turn_stale_fence.py t/test_reply_actions.py t/test_conversation_service.py t/test_runtime_events.py t/test_runtime_backend_publisher.py t/test_backend_turn_services.py= → 62 passed.
+  - =t/test_full_chat.py t/test_quick_handoff_edges.py t/test_adaptive_copilot.py t/test_agent_steering.py t/test_desktop_theme.py t/test_desktop_mobile_parity.py= → 55 passed, 1 failed.
+  - =t/test_protocol_runtime.py t/test_pets_ipc.py t/test_zara1_tool_approvals.py t/test_agent_turn_integrity.py t/test_runtime_tool_approval.py t/test_runtime_host.py t/test_host_api_service.py= → 106 passed.
+
+** Known pre-existing flake (not caused by this slice)
+
+=t/test_desktop_mobile_parity.py::test_adaptive_copilot_uses_mobile_first_header_hierarchy=
+fails when run after =t/test_desktop_theme.py= (order-dependent Qt state
+leak). Verified not mine: it fails identically (a) with this slice's working
+tree stashed, and (b) in a throwaway checkout of master =fa178d87e= (removed
+after the check); it passes in isolation. Neither test file is touched by
+either iteration of this run.
