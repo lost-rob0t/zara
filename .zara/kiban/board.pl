@@ -514,3 +514,7 @@ kiban_move('2026-12-10T00:02:16Z', 446, untriaged, working, 'milestone desktop_c
 kiban_move('2026-12-10T02:04:21Z', 440, working, validate, 'PR 476 merged fa178d87e: tool-call turn integrity + regenerate replay, CI green at a1a150cf1').
 kiban_move('2026-12-10T02:04:21Z', 442, working, validate, 'PR 476 merged fa178d87e: retry replays the turn without duplicate injection, CI green at a1a150cf1').
 kiban_move('2026-12-10T03:46:57Z', 441, working, validate, 'PR 485 merged 5cd3a1c0b: org tables + highlighted src blocks, Android mirror in-branch; docs close-out PR 493').
+kiban_move('2026-12-10T05:42:54Z', 443, working, validate, 'PR 496 merged a3ac07c1a: code copy binds exact text + clipboard icon, stale-index regression pinned').
+kiban_move('2026-12-10T05:42:54Z', 444, working, validate, 'PR 496 merged a3ac07c1a: full-width assistant column, no inner scrollbars, bubble policy per chat-tool sends; Android mirror in-branch').
+kiban_move('2026-12-10T05:42:54Z', 445, working, validate, 'PR 496 merged a3ac07c1a: fork action on user messages, prefix copy on both desktop windows + Android ConversationStore').
+kiban_move('2026-12-10T05:42:54Z', 446, working, validate, 'PR 496 merged a3ac07c1a: prompts stop self-naming, prompt-contract test; shared server-side fix (no Android work needed)').
