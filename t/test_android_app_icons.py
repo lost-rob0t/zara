@@ -66,3 +66,56 @@ def test_every_adaptive_icon_sets_the_monochrome_layer():
         assert adaptive.is_file(), f"{module.name}: adaptive icon missing"
         text = adaptive.read_text()
         assert "<monochrome" in text, f"{module.name}: themed-icon layer missing"
+
+
+def test_every_application_module_has_a_distinct_foreground_glyph():
+    seen = {}
+    duplicates = []
+    for module, app_id in application_modules():
+        foreground = _res(module, "drawable", "ic_zara_foreground.xml").read_text()
+        if foreground in seen:
+            duplicates.append(f"{module.name} ({app_id}) reuses {seen[foreground]}'s glyph")
+        else:
+            seen[foreground] = module.name
+    assert not duplicates, "duplicate foreground glyphs:\n" + "\n".join(duplicates)
+
+
+def _path_positions(path_data: str) -> list[float]:
+    """Position coordinates from a pathData string.
+
+    Arc (A) commands carry rx/ry/rotation before the endpoint; those are
+    sizes, not positions, and are skipped. H/V carry one position each;
+    everything else is x/y pairs.
+    """
+    tokens = re.findall(r"([MLHVCSQTAZ])|(-?\d+\.?\d*)", path_data)
+    positions, pending_cmd, skip = [], None, 0
+    for cmd, num in tokens:
+        if cmd:
+            pending_cmd = cmd
+            skip = 0
+            continue
+        value = float(num)
+        if pending_cmd == "A":
+            skip += 1
+            if skip <= 5:
+                continue  # rx, ry, rotation, largeArc, sweep
+            positions.append(value)
+            if skip == 7:
+                skip = 0
+        elif pending_cmd in ("H", "V"):
+            positions.append(value)
+        elif pending_cmd is not None:
+            positions.append(value)
+    return positions
+
+
+def test_every_foreground_stays_inside_the_adaptive_safe_zone():
+    # The adaptive icon masks to the middle ~66dp; every position in the
+    # glyph geometry must stay inside an 18..90 window (72dp box
+    # centered at 54,54) so nothing renders outside the mask.
+    for module, app_id in application_modules():
+        text = _res(module, "drawable", "ic_zara_foreground.xml").read_text()
+        for path_data in re.findall(r'pathData="([^"]+)"', text):
+            positions = _path_positions(path_data)
+            outside = [v for v in positions if not 18 <= v <= 90]
+            assert not outside, f"{module.name} ({app_id}): coords outside safe zone: {outside[:4]}"
