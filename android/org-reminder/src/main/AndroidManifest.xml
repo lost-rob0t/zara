@@ -5,7 +5,7 @@
         <provider android:authorities="ai.zara.org.sync.home" />
     </queries>
 
-    <application
+    <application android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:label="Org Reminder"
         android:resizeableActivity="true"

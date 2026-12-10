@@ -8,7 +8,7 @@
         </intent>
     </queries>
 
-    <application
+    <application android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:label="Zara Code"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
