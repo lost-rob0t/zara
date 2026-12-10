@@ -1,0 +1,159 @@
+* Run identity
+- Consumed issue :: #461
+- Branch :: =rage/461-wire-codec-result=
+- RAGE start commit :: =3876077fcbbb0c923e33d328fe58016b6f9687b9=
+- Scope :: closure iteration for #461's reviewer-ruled codec gap: the wire
+  transport must carry the bounded tool =result= payload. The in-process half
+  landed on the base commit (ToolCompleted/ToolFailed carry =result=, 280-char
+  =MAX_TOOL_RESULT_CHARS= bound in =zara/runtime/events.py __post_init__=,
+  backend emits payload-carrying events, desktop renders results). The issue
+  stays open until the daemon wire path carries the payload.
+
+* Research
+- Encoder: =zara/protocol_runtime.py::runtime_event_to_message= (lines
+  279–316) serializes tool events from an explicit whitelist.
+  =ToolCompleted= → =tool.completed= body ={tool_run_id, tool_name, success}=;
+  =ToolFailed= → =tool.failed= body ={tool_run_id, tool_name, reason}=.
+  =result= is silently dropped today.
+- Decoder: =zara/zmq_transport.py::_publish_runtime_event= (lines 2384–2412)
+  constructs client-side runtime events; =tool.completed= reads only
+  =body["success"]=, =tool.failed= only =body["reason"]=. No other client-side
+  constructor of these events exists (grep over =zara/= and =t/= verified;
+  =security_gateway.py= only reads =tool_run_id= for approval-owner
+  bookkeeping and forwards messages untouched).
+- Protocol schema: =zara/protocol.py= =_TOOL_EVENT_BODY_FIELDS= enforces an
+  EXACT body key set per tool event type (=set(body) != required_body=),
+  validated on BOTH =encode_message= and =decode_message=. Adding =result= to
+  encoder bodies requires extending this schema; old-format frames without
+  =result= must keep validating, so =result= must be a closed-schema OPTIONAL
+  field for exactly =tool.completed= and =tool.failed=.
+- Constant: =zara/runtime/events.py:204= defines =MAX_TOOL_RESULT_CHARS = 280=.
+  It cannot be imported by =zara/protocol.py=: protocol.py's module contract
+  forbids runtime knowledge ("deliberately knows nothing about ... RuntimeHost"),
+  and =zara/runtime/__init__.py= eagerly imports =bridge=, so wiring
+  events→protocol or protocol→events risks a partial-initialization cycle.
+  Task-sanctioned fallback: mirror the constant in =zara/protocol.py= with a
+  comment-free pin test asserting equality with the events constant.
+- Text validators: =_bounded_safe_text= (reason/prompt) rejects control
+  characters, but tool =result= legitimately contains newlines (raw tool
+  output). JSON escaping (=encode_message= uses =json.dumps=) handles them, so
+  =result= gets its own validator: string type + 280-CHAR bound (mirroring the
+  in-process char invariant, not the 256-BYTE text fields), control characters
+  allowed. The encoder helper truncates defensively; the client decoder
+  truncates via the events =__post_init__= bound (same constant, no
+  duplication) and coerces absent/None/non-string to the in-process default
+  =""= (the task brief said "None"; the actual in-process default on
+  =ToolCompleted.result=/=ToolFailed.result= is =""=, so absence must decode
+  to =""= to match in-process behavior).
+- Envelope budget: 64 KiB max envelope; a 280-char result fits trivially.
+- Version-skew stance: this repo has repeatedly extended the closed ZARA/1
+  schema with co-upgraded peers (voice.* events 919096d2b, plugin.catalog
+  161202b93, tool approvals c6c4e3080). A frame carrying =result= sent to a
+  pre-fix client fails that client's exact-set validation and fails its
+  session (unhandled ZaraProtocolError in the client loop), consistent with
+  every prior wire extension; desktop and daemon ship from one tree. The
+  pinned tolerance contract here is the reviewer-worded one: frames WITHOUT
+  the field (old peer output) decode cleanly to the in-process default on the
+  new client. Noted risk: a frame carrying =result= sent to a pre-fix client
+  fails that client's exact-set validation, consistent with every prior wire
+  extension in this co-upgraded codebase (documented above).
+
+* Design
+- Protocol layer (=zara/protocol.py=): =result= becomes a closed-schema
+  OPTIONAL body field for exactly =tool.completed= and =tool.failed=
+  (=ToolCancelled= keeps no result by contract; its reason is authoritative).
+  The exact-set check becomes required+optional with unknown fields still
+  rejected, so old-format frames (no =result=) validate unchanged while
+  unknown-field fail-closed semantics are preserved. New
+  =_validate_tool_result=: string type + 280-CHAR bound mirroring the
+  in-process =__post_init__= invariant; control characters allowed (raw tool
+  output contains newlines; JSON escaping carries them). The validator runs on
+  both =encode_message= and =decode_message= through the shared
+  =_message_from_mapping= path.
+- Constant: =MAX_TOOL_RESULT_CHARS = 280= mirrored in =zara/protocol.py=
+  (import in either direction is unsafe: protocol.py's no-runtime contract,
+  and =zara/runtime/__init__.py= eagerly imports =bridge= → partial-init
+  cycle risk). A comment-free pin test asserts protocol constant ==
+  events constant == 280. Single source of truth enforced by test.
+- Encoder (=zara/protocol_runtime.py=): =_wire_tool_result= returns "" for
+  non-strings and slices to =events.MAX_TOOL_RESULT_CHARS= (the events
+  constant — reused, not duplicated, importable there without cycles);
+  =ToolCompleted= and =ToolFailed= bodies always carry =result=, matching the
+  always-present whitelist pattern of =success=/=reason=.
+- Decoder (=zara/zmq_transport.py=): =body.get("result")=, non-string → ""
+  (the actual in-process default; the task brief's "None" corrected to the
+  real =""= default on both events), strings pass through to the event
+  constructor whose =__post_init__= applies the same 280-char bound —
+  truncation without a second bound. Never raises on any body shape.
+- Rejected alternative: server-side omit-when-empty to widen rolling-upgrade
+  compatibility — rejected as it diverges from the required "same whitelist
+  pattern as the existing fields" and adds a conditional schema.
+
+* TDD evidence
+- RED (before production change): =nix develop -c pytest -q
+  t/test_protocol_runtime.py t/test_zmq_tool_result_payload.py= →
+  =14 failed, 57 passed=. Exact failing reasons observed:
+  =result: '' != 'failure payload'= (client round trip), missing =result=
+  body key in closed-mapping expectations, =KeyError: 'result'= on the
+  encoder truncation test, =AttributeError: MAX_TOOL_RESULT_CHARS= on the
+  protocol pin test. The 14 reds are precisely the payload-carrying
+  behaviors; the tolerance pins (absent/malformed → "") were already green
+  and are kept as regression pins that must survive the change.
+- GREEN (after minimal change): same command → =71 passed=.
+
+* Acceptance mapping
+- Req 1 (encode result, both types, whitelist pattern):
+  =test_tool_events_have_closed_wire_mapping[event3..event6]= (payload and
+  empty cases) + =test_tool_result_payload_survives_full_wire_round_trip=.
+- Req 2 (decode, same 280 bound, truncate/never raise, absent → in-process
+  default): =test_result_payload_decode_carries_bounded_content=,
+  =test_malformed_result_values_decode_to_the_in_process_default= (None /
+  int / list), =test_oversized_result_decode_truncates_to_the_shared_bound=
+  (400-over → 280), =test_absent_result_field_from_an_old_peer_decodes_to_the_default=.
+- Req 3 (peer tolerance pinned): =test_old_format_tool_frames_without_result_still_validate=
+  (raw hand-built JSON frames, no new encoder involved, protocol layer) +
+  the absent-field client test above.
+- Req 4 (regressions): full encode→decode→publish round trips with identical
+  bounded content for both types
+  (=test_full_encode_decode_publish_round_trip_preserves_result=, codec-level
+  round trip), oversized-wire rejection
+  (=test_wire_rejects_oversized_non_string_or_unknown_tool_result_fields=:
+  281-char, non-string, None, unknown-field bodies), constant pin
+  (=test_max_tool_result_chars_is_pinned_identically_across_protocol_layers=).
+
+* Gates
+- =nix develop -c pytest -q t/test_protocol_runtime.py t/test_zmq_tool_result_payload.py=
+  → exit 0, =71 passed=.
+- Protocol/zmq/runtime/daemon/approval/security batch (26 files incl.
+  =test_protocol.py=, =test_protocol_failure_boundaries.py=,
+  =test_protocol_rejection_edges.py=, =test_zmq_transport*.py=,
+  =test_zmq_turn_*.py=, =test_runtime_events.py=,
+  =test_runtime_backend_publisher.py=, =test_daemon_security_transport.py=,
+  =test_daemon_tts_output.py=, =test_server_zmq_endpoint.py=,
+  =test_zara1_tool_approvals.py=, =test_security_threat_*.py=) → exit 0,
+  =402 passed=.
+- Adjacent consumer batch (=test_desktop_turn_stream.py=,
+  =test_desktop_state.py=, =test_runtime_tool_approval.py=,
+  =test_visible_stt_runtime.py=, =test_plugin_catalog_protocol.py=,
+  =test_sync_protocol.py=, =test_voice_protocol.py=,
+  =test_voice_output_protocol.py=, =test_voice_zmq_client.py=,
+  =test_voice_zmq_transport.py=, =test_principal_runtime_*.py=,
+  =test_qt_runtime_bridge.py=, =test_tool_error_isolation.py=,
+  =test_tool_activity_collapse.py=) → exit 0, =127 passed=.
+- Final state re-run of the four protocol files → exit 0, =229 passed=.
+- =git diff --check= → clean. No new dependencies; no inline comments;
+  =scripts/test-all.sh= intentionally not run per iteration instructions;
+  =.zara/kiban/= and =.prolog/= untouched; =.prolog/runs/= untracked.
+
+* Outcome
+- Gate green at iteration head; CHANGELOG #461 Unreleased bullet amended in
+  place (daemon-mode wire carriage added to the existing entry, no reordering).
+- Work committed locally on =rage/461-wire-codec-result=; not pushed, not
+  merged, per instructions.
+- Residual risks: (1) rolling upgrade where an updated daemon serves a
+  pre-fix desktop — that client's exact-set schema rejects frames carrying
+  =result= and its session fails; consistent with the repository's standing
+  co-upgrade stance for every prior wire extension (voice.*, plugin.catalog,
+  tool approvals), but worth a release-notes note; (2) the wire bound is
+  280 CHARS while sibling text fields use 256 BYTES — intentional mirror of
+  the in-process invariant, pinned by test.

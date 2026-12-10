@@ -23,6 +23,7 @@ AUDIO_INPUT_FRAME_BYTES = AUDIO_INPUT_FRAME_SAMPLES * 2
 AUDIO_OUTPUT_CONTENT_TYPE = "audio/pcm;codec=pcm_s16le"
 AUDIO_OUTPUT_CODEC = "pcm_s16le"
 MAX_CONTEXT_WIRE_TEXT_BYTES = 8192
+MAX_TOOL_RESULT_CHARS = 280
 
 CLIENT_MESSAGE_TYPES = frozenset(
     {
@@ -147,6 +148,10 @@ _TOOL_EVENT_BODY_FIELDS = {
     "tool.completed": frozenset({"tool_run_id", "tool_name", "success"}),
     "tool.failed": frozenset({"tool_run_id", "tool_name", "reason"}),
     "tool.cancelled": frozenset({"tool_run_id", "tool_name", "reason"}),
+}
+_TOOL_EVENT_OPTIONAL_BODY_FIELDS = {
+    "tool.completed": frozenset({"result"}),
+    "tool.failed": frozenset({"result"}),
 }
 _TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 DEVICE_CAPABILITIES = frozenset({"open_app", "open_uri"})
@@ -521,6 +526,14 @@ def _validate_tool_name(value: Any) -> str:
     return name
 
 
+def _validate_tool_result(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ProtocolValidationError("tool result must be a string")
+    if len(value) > MAX_TOOL_RESULT_CHARS:
+        raise ProtocolValidationError("tool result exceeds character limit")
+    return value
+
+
 def _validate_tool_common(message: ProtocolMessage) -> None:
     if message.payload_count != 0:
         raise ProtocolValidationError(f"{message.type} does not accept payload frames")
@@ -568,10 +581,15 @@ def _validate_tool_envelope(message: ProtocolMessage) -> None:
     if message.reply_to is not None:
         raise ProtocolValidationError(f"{message.type} does not accept reply_to")
     body = dict(message.body or {})
-    if set(body) != required_body:
+    optional = _TOOL_EVENT_OPTIONAL_BODY_FIELDS.get(message.type, frozenset())
+    unknown = set(body) - required_body - optional
+    missing = required_body - set(body)
+    if unknown or missing:
         raise ProtocolValidationError(f"{message.type} body has invalid fields")
     _validate_tool_run_id(body["tool_run_id"])
     _validate_tool_name(body["tool_name"])
+    if "result" in body:
+        _validate_tool_result(body["result"])
     if message.type == "tool.waiting":
         if body["kind"] != "approval":
             raise ProtocolValidationError("tool.waiting kind must be approval")
@@ -1105,6 +1123,7 @@ __all__ = [
     "CLIENT_MESSAGE_TYPES",
     "DecodedMessage",
     "KNOWN_MESSAGE_TYPES",
+    "MAX_TOOL_RESULT_CHARS",
     "PROTOCOL_MARKER",
     "ProtocolLimits",
     "ProtocolMessage",

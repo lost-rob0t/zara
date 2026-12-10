@@ -64,6 +64,12 @@ def _wire_tool_text(name: str, value: Any) -> str:
     return value
 
 
+def _wire_tool_result(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value[: events.MAX_TOOL_RESULT_CHARS]
+
+
 def _closed_body(
     message: ProtocolMessage,
     *,
@@ -303,9 +309,11 @@ def runtime_event_to_message(
             if type(event.success) is not bool:
                 raise RuntimeCodecError("wire tool event success must be boolean")
             body["success"] = event.success
+            body["result"] = _wire_tool_result(event.result)
         elif type(event) is events.ToolFailed:
             message_type = "tool.failed"
             body["reason"] = _wire_tool_text("reason", event.reason)
+            body["result"] = _wire_tool_result(event.result)
         elif type(event) is events.ToolCancelled:
             message_type = "tool.cancelled"
             body["reason"] = _wire_tool_text("reason", event.reason)

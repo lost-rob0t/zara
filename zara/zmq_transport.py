@@ -2405,9 +2405,21 @@ class ZmqZaraClient(ZaraClient):
             elif message.type == "tool.started":
                 event = events.ToolStarted(**tool, **common)
             elif message.type == "tool.completed":
-                event = events.ToolCompleted(success=body["success"], **tool, **common)
+                wire_result = body.get("result")
+                event = events.ToolCompleted(
+                    success=body["success"],
+                    result=wire_result if isinstance(wire_result, str) else "",
+                    **tool,
+                    **common,
+                )
             elif message.type == "tool.failed":
-                event = events.ToolFailed(reason=body["reason"], **tool, **common)
+                wire_result = body.get("result")
+                event = events.ToolFailed(
+                    reason=body["reason"],
+                    result=wire_result if isinstance(wire_result, str) else "",
+                    **tool,
+                    **common,
+                )
             else:
                 event = events.ToolCancelled(reason=body["reason"], **tool, **common)
         if event is not None:

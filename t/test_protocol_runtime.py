@@ -1,8 +1,17 @@
 from __future__ import annotations
 
+import dataclasses
+import json
+
 import pytest
 
-from zara.protocol import ProtocolMessage, encode_message
+from zara import protocol as zara_protocol
+from zara.protocol import (
+    ProtocolMessage,
+    ProtocolValidationError,
+    decode_message,
+    encode_message,
+)
 from zara.protocol_runtime import (
     RuntimeCodecError,
     command_from_message,
@@ -288,6 +297,24 @@ def test_runtime_events_have_explicit_allowlisted_wire_mapping(event, expected_t
                 "tool_run_id": "tool-call-1",
                 "tool_name": "reviewed_effect",
                 "success": True,
+                "result": "",
+            },
+        ),
+        (
+            events.ToolCompleted(
+                turn_id="turn-1",
+                conversation_id="conversation-1",
+                tool_run_id="tool-call-1",
+                tool_name="reviewed_effect",
+                success=True,
+                result="42\nlines survive",
+            ),
+            "tool.completed",
+            {
+                "tool_run_id": "tool-call-1",
+                "tool_name": "reviewed_effect",
+                "success": True,
+                "result": "42\nlines survive",
             },
         ),
         (
@@ -303,6 +330,24 @@ def test_runtime_events_have_explicit_allowlisted_wire_mapping(event, expected_t
                 "tool_run_id": "tool-call-1",
                 "tool_name": "reviewed_effect",
                 "reason": "tool execution failed",
+                "result": "",
+            },
+        ),
+        (
+            events.ToolFailed(
+                turn_id="turn-1",
+                conversation_id="conversation-1",
+                tool_run_id="tool-call-1",
+                tool_name="reviewed_effect",
+                reason="tool execution failed",
+                result="boom detail",
+            ),
+            "tool.failed",
+            {
+                "tool_run_id": "tool-call-1",
+                "tool_name": "reviewed_effect",
+                "reason": "tool execution failed",
+                "result": "boom detail",
             },
         ),
         (
@@ -503,3 +548,172 @@ def test_internal_exception_wire_error_is_sanitized():
     assert "abc123" not in serialized
     assert "/home/unseen" not in serialized
     assert "\\xff" not in serialized
+
+
+def tool_event_message(event: events.RuntimeEvent) -> ProtocolMessage:
+    message = runtime_event_to_message(
+        envelope(event, sequence=12),
+        message_id="tool-event",
+        timestamp_ns=1001,
+    )
+    return dataclasses.replace(
+        message,
+        session_id="session-1",
+        turn_id=message.turn_id or "turn-1",
+    )
+
+
+def test_max_tool_result_chars_is_pinned_identically_across_protocol_layers():
+    assert zara_protocol.MAX_TOOL_RESULT_CHARS == 280
+    assert zara_protocol.MAX_TOOL_RESULT_CHARS == events.MAX_TOOL_RESULT_CHARS
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        events.ToolCompleted(
+            turn_id="turn-1",
+            conversation_id="conversation-1",
+            tool_run_id="tool-call-1",
+            tool_name="reviewed_effect",
+            success=True,
+            result="result-1\nsecond line",
+        ),
+        events.ToolFailed(
+            turn_id="turn-1",
+            conversation_id="conversation-1",
+            tool_run_id="tool-call-1",
+            tool_name="reviewed_effect",
+            reason="tool execution failed",
+            result="failure-1\nsecond line",
+        ),
+    ],
+)
+def test_tool_result_payload_survives_full_wire_round_trip(event):
+    frames = encode_message(tool_event_message(event))
+    decoded = decode_message(frames)
+
+    assert decoded.message.body["result"] == event.result
+
+    republished = dataclasses.replace(
+        event, result=decoded.message.body["result"]
+    )
+    assert republished == event
+
+
+def test_tool_result_payload_truncates_at_the_in_process_bound_when_encoded():
+    event = events.ToolCompleted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="reviewed_effect",
+        success=True,
+        result="x" * (events.MAX_TOOL_RESULT_CHARS + 500),
+    )
+    message = runtime_event_to_message(
+        envelope(event),
+        message_id="tool-event",
+        timestamp_ns=1001,
+    )
+
+    assert event.result == "x" * events.MAX_TOOL_RESULT_CHARS
+    assert message.body["result"] == "x" * events.MAX_TOOL_RESULT_CHARS
+
+
+def test_old_format_tool_frames_without_result_still_validate():
+    old_completed_body = {
+        "type": "tool.completed",
+        "id": "evt-old-1",
+        "timestamp_ns": 1,
+        "payload_count": 0,
+        "session_id": "session-1",
+        "conversation_id": "conversation-1",
+        "turn_id": "turn-1",
+        "seq": 4,
+        "body": {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "success": True,
+        },
+    }
+    old_failed_body = {
+        "type": "tool.failed",
+        "id": "evt-old-2",
+        "timestamp_ns": 2,
+        "payload_count": 0,
+        "session_id": "session-1",
+        "conversation_id": "conversation-1",
+        "turn_id": "turn-1",
+        "seq": 5,
+        "body": {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "reason": "tool execution failed",
+        },
+    }
+
+    completed = decode_message([b"ZARA/1", json.dumps(old_completed_body).encode("utf-8")])
+    failed = decode_message([b"ZARA/1", json.dumps(old_failed_body).encode("utf-8")])
+
+    assert completed.message.body == old_completed_body["body"]
+    assert failed.message.body == old_failed_body["body"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "success": True,
+            "result": "x" * 281,
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "success": True,
+            "result": 7,
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "success": True,
+            "result": None,
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "success": True,
+            "arguments": {"secret": "value"},
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "reason": "tool execution failed",
+            "result": "y" * 281,
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "reason": "tool execution failed",
+            "result": ["not", "a", "string"],
+        },
+    ],
+)
+def test_wire_rejects_oversized_non_string_or_unknown_tool_result_fields(body):
+    message_type = "tool.completed" if "success" in body else "tool.failed"
+    message = dataclasses.replace(
+        tool_event_message(
+            events.ToolCompleted(
+                turn_id="turn-1",
+                conversation_id="conversation-1",
+                tool_run_id="tool-call-1",
+                tool_name="reviewed_effect",
+            )
+        ),
+        type=message_type,
+        body=body,
+    )
+
+    with pytest.raises(ProtocolValidationError):
+        encode_message(message)
