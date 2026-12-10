@@ -510,6 +510,7 @@ def create_approval_node(tool_registry):
 
 
 _TOOL_ERROR_TEXT_LIMIT = 400
+MODEL_HISTORY_TOOL_RESULT_CHARS = 16000
 _SECRET_PATTERN = re.compile(
     r"(?i)\b(bearer|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization)\b(\s*[=:]\s*|\s+)\S+"
 )
@@ -530,7 +531,7 @@ def _bounded_error_text(text: Any) -> str:
 
 
 def _bounded_tool_result_text(text: str) -> str:
-    limit = events.MAX_TOOL_RESULT_CHARS
+    limit = MODEL_HISTORY_TOOL_RESULT_CHARS
     if len(text) > limit:
         return text[: limit - 3] + "..."
     return text

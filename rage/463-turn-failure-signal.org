@@ -65,8 +65,8 @@
 - =events.MAX_TOOL_RESULT_CHARS = 280= bounds the user-visible =result= field of
   =ToolCompleted/ToolFailed= events (events.py:204, 245-259). The tool-error
   text convention in graph.py bounds error detail at 400 with a =...= suffix.
-  Issue directive: bound model-visible ToolMessage content consistent with the
-  280 convention — single bound, import =events.MAX_TOOL_RESULT_CHARS=.
+  Issue directive: bound model-visible ToolMessage content — but oversized only,
+  not everything (see Iteration 2 for the final bound decision).
 
 *** Existing tests to respect
 - =t/test_context_agent_limits.py:28-40= pins that the node still RAISES
@@ -100,11 +100,14 @@
      checkpoint cleanup, host accounting) is unchanged.
 3. Truncate-not-abort: =gated_tools_node= bounds every tool-produced
    ToolMessage content appended to graph state (success results, tool-produced
-   error-status results, and =fail_tool= details) to =events.MAX_TOOL_RESULT_CHARS=
-   (280) with the same =...= suffix convention. Event reasons keep the #462
-   400-char bound; only model-visible/history content gets the single 280
-   bound. Oversized MCP payloads can then never blow the provider budget from
-   the tools→agent transition.
+   error-status results, and =fail_tool= details) to =MODEL_HISTORY_TOOL_RESULT_CHARS=
+   (16000) with the same =...= suffix convention — a dedicated model-history
+   bound, distinct from the desktop-payload =events.MAX_TOOL_RESULT_CHARS= (280),
+   which stays untouched for UI event payloads. Event reasons keep the #462
+   400-char bound; only model-visible/history content gets the history bound.
+   Oversized MCP payloads can then never blow the provider budget from the
+   tools→agent transition, and normal large tool output (web_fetch's
+   4000-char/URL budget) still reaches the model in full.
 4. Consumers: desktop conversation reducer + desktop status treat =TurnFailed=
    like =AgentFailed=; wire codec maps =TurnFailed= → =turn.completed
    {success: false}= (identical to =AgentFailed=, so remote surfaces and
@@ -162,9 +165,11 @@
 - zara/runtime/bridge.py — =turn_failed= publisher helper
 - zara/agent/graph.py — guarded node entry (log ERROR + stream =Failed= +
   =TurnFailed=, =StaleContextTurn= silent passthrough, re-raise preserved);
-  =_bounded_tool_result_text= (280, =events.MAX_TOOL_RESULT_CHARS=) applied to
-  every tool-produced ToolMessage content (success, tool-produced error status,
-  and =fail_tool= detail); event reasons keep the #462 400-char bound
+  =_bounded_tool_result_text= with the dedicated
+  =MODEL_HISTORY_TOOL_RESULT_CHARS = 16000= model-history bound (see Iteration 2)
+  applied to every tool-produced ToolMessage content (success, tool-produced
+  error status, and =fail_tool= detail); event reasons keep the #462 400-char
+  bound
 - zara/protocol_runtime.py — =TurnFailed= → =turn.completed {success: false}=
   (same as =AgentFailed=; remote clients/Android decode through the existing
   failure terminal)
@@ -214,3 +219,71 @@
 - Coverage ratchet: all newly reachable branches are exercised except the
   non-str-content guard in the tools node (provider-block tool payloads are not
   produced by any current tool wrapper) — noted, not tested.
+
+* Iteration 2 — reviewer condition resolved
+
+** Condition (review PASS with one major finding)
+=_bounded_tool_result_text= clipped EVERY successful tool result to 280 chars —
+far below the tools' own designed output budgets (=web_fetch=
+=DEFAULT_MAX_CHARS = 4000= per URL / =MAX_TOTAL_CHARS = 20000= per batch,
+=zara/agent/tools/web_tools.py:38-42=; file-read results unbounded). The issue
+mandates oversized-only truncation; 280 was a capability regression that the
+iteration-1 tests (all small payloads) could not surface.
+
+** Resolution
+1. Dedicated model-history bound constant =MODEL_HISTORY_TOOL_RESULT_CHARS =
+   16000= in =zara/agent/graph.py= (module level, next to
+   =_TOOL_ERROR_TEXT_LIMIT=); =_bounded_tool_result_text= now uses it. The
+   events-side =events.MAX_TOOL_RESULT_CHARS = 280= desktop payload bound is
+   untouched (=zara/runtime/events.py= unchanged; pinned by
+   =t/test_runtime_events.py:298-299=).
+2. Budget grounding verified from the code before pinning:
+   - =check_provider_context= enforces =manager._count(messages) >
+     manager.config.max_tokens= (zara/agent/context.py:44);
+     =ContextConfig.max_tokens= defaults to 32000 (zara/agent/context.py:73);
+     no =[context] max_tokens= override exists in the repository =config.toml=,
+     so 32000 is the live enforced number.
+   - The counter =AgentManager= actually uses is =_default_token_counter=
+     (zara/agent/context.py:668-674): =64 + len(json utf-8 bytes)= per message —
+     a crude byte-based proxy, not a tokenizer.
+   - Rationale: 16000 chars ≈ 4000 tokens under real tokenization — trivially
+     inside 32000 (reviewer's range 8–16k, upper end picked to preserve
+     =web_fetch= 4000/URL verbatim and keep a 20000-char batch as one bounded
+     message). Under the byte-based default counter, one at-bound result costs
+     ≈16.2k units — any single-result turn fits 32000 with wide margin; even the
+     pathological corner (two simultaneous at-bound results ≈ 33k units) now
+     fails LOUDLY through the iteration-1 typed-failure path
+     (=ContextBudgetError= → ERROR log + stream =Failed= + =TurnFailed=), never
+     a silent empty row.
+3. Tests (updated/added in =t/test_agent_history.py=, plus
+   =t/test_tool_error_isolation.py= bound assertion switched to the constant):
+   - =test_oversized_tool_results_truncate_instead_of_abort=: 50000-char
+     payloads truncate to exactly =16000= chars (="x"*15997 + "..."=), turn
+     completes, budget 60000 chosen so two BOUNDED results (~33k default-counter
+     units) fit while two UNBOUNDED ones (~101k) would abort — still proving the
+     abort-prevention property.
+   - =test_web_fetch_style_result_survives_untruncated_into_model_history=: a
+     realistic 4000-char (=web_fetch= per-URL budget) result passes into the
+     model-visible messages UNTRUNCATED (exact equality) and the turn completes.
+     Behavioral red demonstrated first under the old 280 clip: the model
+     received only ~280 chars (pytest diff diverged at the clip point).
+   - =test_tool_batch_at_total_chars_bound_truncates_at_history_bound=: a
+     20000-char (=web_fetch= batch total) result truncates to exactly the 16000
+     bound.
+   - Existing =test_runtime_events.py:298-299= pins the desktop 280 payload
+     bound unchanged.
+4. CHANGELOG entry updated (history bound 16000 documented, desktop payload 280
+   explicitly retained).
+
+** Verification gates (all exit 0, at follow-up head)
+1. Reviewer batch (+events pin):
+   =nix develop -c pytest -q t/test_agent_history.py t/test_tool_error_isolation.py
+   t/test_desktop_turn_stream.py t/test_desktop_state.py t/test_protocol_runtime.py
+   t/test_cli_client_migration.py t/test_daemon_tts_output.py
+   t/test_runtime_events.py= — 131 passed.
+2. Combined batch, now 28 suites (27 prior + =test_runtime_events.py=):
+   =367 passed, 11 warnings in 15.90s=, exit 0.
+3. =prolog-verify check= — verification passed (re-run after the follow-up
+   commit records the new HEAD + worktree digest).
+- Still no push/merge, no kiban/slice-contract touches, no inline comments, no
+  new deps.

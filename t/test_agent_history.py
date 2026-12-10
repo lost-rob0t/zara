@@ -173,23 +173,28 @@ def tool_call(name, call_id, index):
 
 
 OVERSIZED_PAYLOAD = "x" * 50_000
+WEB_FETCH_RESULT_CHARS = 4000
+BATCH_RESULT_CHARS = 20_000
 
 
-def make_search_tool(name):
+def make_search_tool(name, payload=OVERSIZED_PAYLOAD):
     from langchain_core.tools import tool as lc_tool
 
     @lc_tool
     def search() -> str:
         """Returns an oversized MCP-style payload."""
-        return OVERSIZED_PAYLOAD
+        return payload
 
     search.name = name
     return search
 
 
 class OversizedRegistry:
-    def __init__(self):
-        self._tools = {f"search_{index}": make_search_tool(f"search_{index}") for index in (1, 2)}
+    def __init__(self, payload=OVERSIZED_PAYLOAD, tool_count=2):
+        self._tools = {
+            f"search_{index}": make_search_tool(f"search_{index}", payload)
+            for index in range(1, tool_count + 1)
+        }
 
     def to_langchain_tools(self):
         return list(self._tools.values())
@@ -202,7 +207,8 @@ class OversizedRegistry:
 
 
 class TwoCallLLM:
-    def __init__(self):
+    def __init__(self, call_count=2):
+        self.call_count = call_count
         self.calls = 0
         self.seen_messages = []
 
@@ -215,14 +221,13 @@ class TwoCallLLM:
         if any(isinstance(message, ToolMessage) for message in messages):
             yield chunk("Here is what I found.")
             return
-        yield chunk(
-            "Searching. ",
-            tool_call_chunks=[tool_call("search_1", "call-1", 0)],
-        )
-        yield chunk(
-            "",
-            tool_call_chunks=[tool_call("search_2", "call-2", 1)],
-        )
+        for index in range(self.call_count):
+            yield chunk(
+                "Searching. " if index == 0 else "",
+                tool_call_chunks=[
+                    tool_call(f"search_{index + 1}", f"call-{index + 1}", index)
+                ],
+            )
 
 
 def budget_context_manager(max_tokens):
@@ -306,11 +311,14 @@ async def test_oversized_tool_results_surface_typed_failure_instead_of_silent_ab
 @pytest.mark.asyncio
 async def test_oversized_tool_results_truncate_instead_of_abort():
     from zara.agent.context import provider_context_scope
-    from zara.agent.graph import run_conversation_loop
+    from zara.agent.graph import (
+        MODEL_HISTORY_TOOL_RESULT_CHARS,
+        run_conversation_loop,
+    )
 
     llm = TwoCallLLM()
     stream = []
-    manager = budget_context_manager(max_tokens=20000)
+    manager = budget_context_manager(max_tokens=60000)
     lease = manager.begin_turn("turn-463b")
     with provider_context_scope(manager, lease):
         result = await run_conversation_loop(
@@ -327,14 +335,73 @@ async def test_oversized_tool_results_truncate_instead_of_abort():
     ]
     assert [message.tool_call_id for message in bounded_results] == ["call-1", "call-2"]
     for message in bounded_results:
-        assert len(message.content) <= 280
-        assert message.content.endswith("...")
+        assert message.content == "x" * (MODEL_HISTORY_TOOL_RESULT_CHARS - 3) + "..."
+        assert len(message.content) == MODEL_HISTORY_TOOL_RESULT_CHARS
     assert OVERSIZED_PAYLOAD not in "".join(
         message.content for message in bounded_results
     )
     assert result["response"] == "Here is what I found."
     from zara.agent.stream_events import Completed
     assert any(isinstance(event, Completed) for event in stream)
+
+
+@pytest.mark.asyncio
+async def test_web_fetch_style_result_survives_untruncated_into_model_history():
+    from zara.agent.context import provider_context_scope
+    from zara.agent.graph import run_conversation_loop
+
+    llm = TwoCallLLM(call_count=1)
+    fetch_payload = "y" * WEB_FETCH_RESULT_CHARS
+    manager = budget_context_manager(max_tokens=20000)
+    lease = manager.begin_turn("turn-463c")
+    with provider_context_scope(manager, lease):
+        result = await run_conversation_loop(
+            llm,
+            OversizedRegistry(payload=fetch_payload, tool_count=1),
+            oversized_state(),
+            stream_publisher=lambda event: None,
+        )
+
+    assert llm.calls == 2
+    second_call = llm.seen_messages[1]
+    tool_results = [
+        message for message in second_call if isinstance(message, ToolMessage)
+    ]
+    assert [message.tool_call_id for message in tool_results] == ["call-1"]
+    assert tool_results[0].content == fetch_payload
+    assert result["response"] == "Here is what I found."
+
+
+@pytest.mark.asyncio
+async def test_tool_batch_at_total_chars_bound_truncates_at_history_bound():
+    from zara.agent.context import provider_context_scope
+    from zara.agent.graph import (
+        MODEL_HISTORY_TOOL_RESULT_CHARS,
+        run_conversation_loop,
+    )
+
+    llm = TwoCallLLM(call_count=1)
+    batch_payload = "z" * BATCH_RESULT_CHARS
+    manager = budget_context_manager(max_tokens=20000)
+    lease = manager.begin_turn("turn-463d")
+    with provider_context_scope(manager, lease):
+        result = await run_conversation_loop(
+            llm,
+            OversizedRegistry(payload=batch_payload, tool_count=1),
+            oversized_state(),
+            stream_publisher=lambda event: None,
+        )
+
+    assert llm.calls == 2
+    second_call = llm.seen_messages[1]
+    tool_results = [
+        message for message in second_call if isinstance(message, ToolMessage)
+    ]
+    assert tool_results[0].content == (
+        "z" * (MODEL_HISTORY_TOOL_RESULT_CHARS - 3) + "..."
+    )
+    assert len(tool_results[0].content) == MODEL_HISTORY_TOOL_RESULT_CHARS
+    assert result["response"] == "Here is what I found."
 
 
 @pytest.mark.asyncio
