@@ -97,3 +97,103 @@ Acceptance mapping (issue contract → tests):
 Verification: prolog-verify is present in the nix develop environment;
 focus gates run through =prolog-verify observe=.=.prolog/runs/= stays
 local and is never git-added.
+
+** TDD evidence
+
+RED (at ad4d0a8e108e72bd2267c700dbf1e82fc11b4131, before any production
+change), exact commands and outcomes:
+
+#+begin_example
+nix develop -c python -m pytest -q t/test_skill_tools.py -k "union or selected_context or without_context or collide or both_registries"
+→ 6 failed, 8 deselected in 3.36s
+  every failure: TypeError: build_skill_tools() got an unexpected
+  keyword argument 'context_skills_provider'
+nix develop -c python -m pytest -q t/test_skill_wiring.py -k "union or agent_manager"
+→ 2 failed, 12 deselected
+  test_agent_manager_skill_list_reports_context_skills:
+  AssertionError: assert {'wiring-probe'} <= set()
+  (the literal incident: selection non-empty, listing empty; the log
+  shows trust_project_skills=false dropping the repo prolog roots)
+#+end_example
+
+GREEN implementation (smallest coherent change):
+- =zara/agent/tools/skill_tools.py=: =build_skill_tools(registry,
+  context_skills_provider=None)=; =_catalog()= projects the union
+  (prolog entries keep name/description/side_effect/scope/args and gain
+  =source: "prolog"=, =invocable: true=; skill_md entries are
+  =source: "skill_md"=, =invocable: false=, with description and path),
+  sorted by =(name, source)=; =skill_list= paginates the union and
+  validates offset/limit first; tool description updated; =skill_run=
+  untouched (prolog-only, description still accurate).
+- =zara/agent/tools/builtin_tools.py=: =context_skills_provider=
+  pass-through to =build_skill_tools=.
+- =zara/agent/tools/registry.py=: =load_builtin_tools(...,
+  context_skills_provider=None)= pass-through to =get_builtin_tools=.
+- =zara/agent/__init__.py=: =AgentManager= passes
+  =context_skills_provider=lambda: getattr(self, "skill_registry",
+  None)= — late binding, no boot-order change (SkillRegistry is still
+  constructed after =load_builtin_tools=).
+
+GREEN (focused suites after the implementation):
+#+begin_example
+nix develop -c python -m pytest -q t/test_skill_tools.py t/test_skill_wiring.py
+→ 28 passed in 3.71s
+#+end_example
+
+A broader sweep then caught a real coupling regression: three tests in
+=t/test_principal_runtime_wiring.py= stub =ToolRegistry.load_builtin_tools=
+with =lambda self, memory_manager=None: None= and broke with
+=TypeError ... got an unexpected keyword argument 'context_skills_provider'=
+(5 failed, 168 passed across the eleven AgentManager-init suites). The
+stubs track the real signature, so they were updated to accept the new
+kwarg (commit 139f67a49); no assertion was weakened and no production
+behavior was altered to appease the stubs.
+
+** Commits
+
+- =42f7f888fd68af3498da414414695df9a929f266= — fix(skills): skill_list
+  reports the union of both skill registries (#467). Implementation,
+  the eight new tests, CHANGELOG Unreleased entry, this log.
+- =139f67a49dc6101417c2fc23e9a27006e0bc17b1= — test: track
+  =load_builtin_tools= signature in principal wiring stubs. Final head
+  for this slice.
+
+** Gates at final head 139f67a49dc6101417c2fc23e9a27006e0bc17b1
+
+All machine-observed through =prolog-verify observe= (argv, exit,
+output digest, HEAD, worktree digest recorded in =.prolog/runs/=,
+local-only):
+
+| gate | command | result |
+| skill tool union + wiring | =nix develop -c python -m pytest -q t/test_skill_tools.py t/test_skill_wiring.py= | 28 passed |
+| prolog skill contract | =nix develop -c python -m pytest -q t/test_skill_registry.py t/test_prolog_skills.py t/test_skill_formats.py t/test_skill_rlm_bridge.py t/test_skill_browser_recovery.py t/test_user_skill_intents.py= | 69 passed |
+| builtin/expert/chat/search/task/web tool callers of =get_builtin_tools= | =nix develop -c python -m pytest -q t/test_builtin_skills.py t/test_builtin_skill_registry_contract.py t/test_expert_tools.py t/test_chat_tools.py t/test_search_tools.py t/test_task_tools.py t/test_web_tools.py= | 105 passed |
+| AgentManager init path | =nix develop -c python -m pytest -q t/test_agent_history.py t/test_context_acquisition.py t/test_task_turn_context.py t/test_runtime_tool_approval.py t/test_task_host_wiring.py t/test_principal_runtime_wiring.py t/test_memory_provider_bridge.py t/test_runtime_context_attachments.py t/test_agent_loop_advice_integration.py t/test_file_tool_permissions.py t/test_zara1_tool_approvals.py= | 173 passed |
+
+=require= bound all four gate commands; =prolog-verify check= →
+"verification passed", exit 0 (includes the plunit
+workspace_verification gate). =scripts/test-all.sh= deliberately not
+run here (orchestrator runs it at merge).
+
+** Coverage notes
+
+All newly reachable behavior is exercised: union labeling by source,
+invocable flags, empty-both case, provider-None backward compatibility,
+pagination across the sorted union, same-name collision across sources,
+and the issue's regression (real =SkillRegistry.select()= non-empty ⇒
+those names present in the listing; plus the end-to-end AgentManager
+test reproducing the incident topology: trust gate drops repo prolog
+roots → empty prolog catalog → skill_list must still report the
+context skills). Pre-existing unchanged paths (invalid offset/limit
+error string, =skill_run= error mapping, deep-nesting rejection,
+contract error mapping) keep their prior tests, all green.
+
+** Outcome
+
+Gate green at =139f67a49dc6101417c2fc23e9a27006e0bc17b1=; CHANGELOG
+Unreleased entry present; wiki/prolog-skills.org documents the union.
+Not pushed, not merged (orchestrator owns merge and =test-all.sh=).
+Scope boundary recorded in the design section: tool presence remains
+tied to the prolog registry (a prolog-engine-less deployment has no
+skill_list — unchanged pre-existing behavior, outside the reported
+incident).
