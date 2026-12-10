@@ -24,6 +24,7 @@ _REQUIRED = (
     "stop",
     "copy",
     "regenerate",
+    "fork",
     "chevron-down",
     "chevron-up",
     "close",
@@ -95,6 +96,20 @@ def _draw_regenerate(painter, rect, color):
     _path(painter, color, lambda p: (
         p.moveTo(rect.right() - 3, rect.top() + 8),
         p.arcTo(QRectF(rect.left() + 3, rect.top() + 3, 10, 10), 0, -270)))
+
+
+def _draw_fork(painter, rect, color):
+    """Branch glyph: trunk line splitting into an upper branch."""
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 5, rect.top() + 3),
+        p.lineTo(rect.left() + 5, rect.bottom() - 3)))
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 5, rect.top() + 10),
+        p.cubicTo(rect.left() + 5, rect.top() + 6,
+                  rect.right() - 6, rect.top() + 8,
+                  rect.right() - 6, rect.top() + 4)))
+    _pen(painter, color, 1.4)
+    painter.drawEllipse(QRectF(rect.right() - 7, rect.top() + 2, 4, 4))
 
 
 def _draw_chevron_down(painter, rect, color):
@@ -248,6 +263,7 @@ _GLYPHS = {
     "stop": _draw_stop,
     "copy": _draw_copy,
     "regenerate": _draw_regenerate,
+    "fork": _draw_fork,
     "chevron-down": _draw_chevron_down,
     "chevron-up": _draw_chevron_up,
     "inspector": _draw_inspector,

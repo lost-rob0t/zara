@@ -511,6 +511,7 @@ class MessageWidget(QFrame):
     """Render one message without requiring WebEngine or rebuilding its siblings."""
 
     regenerate_requested = Signal(str)
+    fork_requested = Signal(str)
 
     def __init__(self, message: MessageRecord, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -584,9 +585,16 @@ class MessageWidget(QFrame):
         self.regenerate_button.setToolTip("Ask Zara again with the same message")
         make_icon_button(self.regenerate_button, "regenerate")
         self.regenerate_button.clicked.connect(self._request_regenerate)
+        self.fork_button = QPushButton()
+        self.fork_button.setObjectName("zaraMessageAction")
+        self.fork_button.setAccessibleName("Fork conversation here")
+        self.fork_button.setToolTip("Fork conversation here")
+        make_icon_button(self.fork_button, "fork")
+        self.fork_button.clicked.connect(self._request_fork)
         actions_row.addStretch(1)
         actions_row.addWidget(self.copy_button)
         actions_row.addWidget(self.regenerate_button)
+        actions_row.addWidget(self.fork_button)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
@@ -646,7 +654,13 @@ class MessageWidget(QFrame):
         self.body_text = body_text
         self.role_label.setText(role_text)
         self.role_label.setVisible(message.role is not MessageRole.USER)
-        self.reply_actions.setVisible(message.role is MessageRole.ASSISTANT)
+        self.reply_actions.setVisible(
+            message.role in {MessageRole.ASSISTANT, MessageRole.USER}
+        )
+        reply_role = message.role is MessageRole.ASSISTANT
+        self.copy_button.setVisible(reply_role)
+        self.regenerate_button.setVisible(reply_role)
+        self.fork_button.setVisible(message.role is MessageRole.USER)
         if message.role is not MessageRole.TOOL:
             self._expanded = True
         self.status_label.setText(self._status_text(message.role, message.status))
@@ -703,6 +717,9 @@ class MessageWidget(QFrame):
 
     def _request_regenerate(self) -> None:
         self.regenerate_requested.emit(self._message.id)
+
+    def _request_fork(self) -> None:
+        self.fork_requested.emit(self._message.id)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)

@@ -6,9 +6,11 @@ import concurrent.futures
 import os
 from types import SimpleNamespace
 
+import pytest
+
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QApplication
 
 from zara.database import DatabaseManager
@@ -186,6 +188,231 @@ def test_copy_code_out_of_range_index_is_a_safe_no_op():
     finally:
         widget.deleteLater()
         qt_app.processEvents()
+
+
+def make_fork_service(tmp_path):
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "fork.db"))
+    )
+    return service, service.create_conversation("Branch point").conversation.id
+
+
+def add_turn(service, conversation_id, user_text, reply_text, *, request_id, turn_id, tool=False):
+    service.add_user_message(conversation_id, user_text, request_id=request_id)
+    service.bind_receipt(CommandReceipt(request_id=request_id, turn_id=turn_id))
+    service.apply_event(
+        events.AssistantStarted(turn_id=turn_id, conversation_id=conversation_id)
+    )
+    if tool:
+        service.apply_event(
+            events.ToolStarted(
+                turn_id=turn_id, conversation_id=conversation_id,
+                tool_run_id=f"{turn_id}-run", tool_name="calc",
+            )
+        )
+        service.apply_event(
+            events.ToolCompleted(
+                turn_id=turn_id, conversation_id=conversation_id,
+                tool_run_id=f"{turn_id}-run", tool_name="calc",
+            )
+        )
+    service.apply_event(
+        events.AssistantComplete(
+            turn_id=turn_id, conversation_id=conversation_id, text=reply_text
+        )
+    )
+    service.apply_event(
+        events.AgentCompleted(turn_id=turn_id, conversation_id=conversation_id, success=True)
+    )
+
+
+def test_fork_conversation_copies_chat_prefix_and_leaves_original_untouched(tmp_path):
+    service, conversation_id = make_fork_service(tmp_path)
+    add_turn(service, conversation_id, "first question", "first answer",
+             request_id="req-1", turn_id="turn-1", tool=True)
+    add_turn(service, conversation_id, "second question", "second answer",
+             request_id="req-2", turn_id="turn-2")
+    original = service.get_state(conversation_id)
+    original_ids = [message.id for message in original.messages]
+    original_contents = [message.content for message in original.messages]
+    second_user = original.messages[-2]
+    assert second_user.role is MessageRole.USER
+
+    forked = service.fork_conversation(conversation_id, second_user.id)
+
+    assert forked.conversation.id != conversation_id
+    assert forked.conversation.title == "Fork: Branch point"
+    assert [message.role for message in forked.messages] == [
+        MessageRole.USER,
+        MessageRole.ASSISTANT,
+        MessageRole.USER,
+    ]
+    assert [message.content for message in forked.messages] == [
+        "first question",
+        "first answer",
+        "second question",
+    ]
+    forked_ids = {message.id for message in forked.messages}
+    assert forked_ids.isdisjoint(original_ids)
+    for message in forked.messages:
+        assert message.status is MessageStatus.COMPLETE
+        assert message.turn_id is None
+        assert message.error == ""
+        assert message.tool_run_id is None
+        assert message.conversation_id == forked.conversation.id
+    assert [message.id for message in original.messages] == original_ids
+    assert [message.content for message in original.messages] == original_contents
+    # Persisted, not just in-memory.
+    reloaded = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "fork.db"))
+    ).get_state(forked.conversation.id)
+    assert [message.content for message in reloaded.messages] == [
+        "first question",
+        "first answer",
+        "second question",
+    ]
+
+
+def test_fork_of_mid_conversation_message_excludes_later_messages(tmp_path):
+    service, conversation_id = make_fork_service(tmp_path)
+    add_turn(service, conversation_id, "one", "answer one",
+             request_id="req-1", turn_id="turn-1")
+    add_turn(service, conversation_id, "two", "answer two",
+             request_id="req-2", turn_id="turn-2")
+    first_user = service.get_state(conversation_id).messages[0]
+
+    forked = service.fork_conversation(conversation_id, first_user.id)
+
+    # The prefix runs through the pivot message itself: the pivot user row
+    # is included, but the assistant reply that followed it is a later
+    # message and stays behind in the original conversation.
+    assert [message.content for message in forked.messages] == ["one"]
+    assert all(message.role in {MessageRole.USER, MessageRole.ASSISTANT}
+               for message in forked.messages)
+
+
+def test_fork_of_last_message_copies_whole_chat_history(tmp_path):
+    service, conversation_id = make_fork_service(tmp_path)
+    add_turn(service, conversation_id, "only", "the answer",
+             request_id="req-1", turn_id="turn-1", tool=True)
+    last = service.get_state(conversation_id).messages[-1]
+
+    forked = service.fork_conversation(conversation_id, last.id)
+
+    assert [message.content for message in forked.messages] == ["only", "the answer"]
+
+
+def test_fork_rejects_missing_message_and_empty_conversation(tmp_path):
+    service, conversation_id = make_fork_service(tmp_path)
+    empty_id = service.create_conversation("Empty").conversation.id
+    with pytest.raises(ValueError):
+        service.fork_conversation(conversation_id, "no-such-message")
+    with pytest.raises(ValueError):
+        service.fork_conversation(empty_id, "no-such-message")
+
+
+def test_fork_button_on_user_messages_only():
+    qt_app = app()
+    assistant = MessageWidget(record())
+    user = MessageWidget(record(id="u1", role=MessageRole.USER, content="question"))
+    tool = MessageWidget(record(role=MessageRole.TOOL, content="calc: running"))
+    try:
+        assert user.fork_button.isVisibleTo(user)
+        assert user.fork_button.accessibleName() == "Fork conversation here"
+        assert user.fork_button.toolTip() == "Fork conversation here"
+        assert user.reply_actions.isVisibleTo(user)
+        # User rows expose fork only: no copy/regenerate on user messages.
+        assert not user.copy_button.isVisibleTo(user)
+        assert not user.regenerate_button.isVisibleTo(user)
+        for widget in (assistant, tool):
+            assert not widget.fork_button.isVisibleTo(widget)
+    finally:
+        for widget in (assistant, user, tool):
+            widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_fork_button_emits_message_id():
+    qt_app = app()
+    widget = MessageWidget(record(id="u-fork", role=MessageRole.USER, content="q"))
+    seen = []
+    widget.fork_requested.connect(seen.append)
+    try:
+        widget.fork_button.click()
+        qt_app.processEvents()
+        assert seen == ["u-fork"]
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_full_chat_fork_binds_the_new_conversation(tmp_path):
+    qt_app, bridge, service, window = make_window(FullChatWindow, tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        add_turn(service, conversation_id, "first question", "first answer",
+                 request_id="req-1", turn_id="turn-1")
+        add_turn(service, conversation_id, "second question", "second answer",
+                 request_id="req-2", turn_id="turn-2")
+        window.load_conversation(conversation_id)
+        window.refresh_history()
+        qt_app.processEvents()
+
+        second_user = next(
+            widget
+            for widget in window.message_widgets.values()
+            if widget.message.role is MessageRole.USER
+            and widget.message.content == "second question"
+        )
+        second_user.fork_button.click()
+        qt_app.processEvents()
+
+        forked_id = window.current_conversation_id
+        assert forked_id != conversation_id
+        forked_state = service.get_state(forked_id)
+        assert [message.content for message in forked_state.messages] == [
+            "first question",
+            "first answer",
+            "second question",
+        ]
+        assert window.title_label.text().startswith("Fork:")
+        listed = {
+            str(window.history_list.item(index).data(Qt.ItemDataRole.UserRole))
+            for index in range(window.history_list.count())
+        }
+        assert {conversation_id, forked_id} <= listed
+        # The original conversation keeps its full history.
+        assert len(service.get_state(conversation_id).messages) == 4
+    finally:
+        dispose(window)
+
+
+def test_quick_copilot_fork_binds_the_new_conversation(tmp_path):
+    qt_app, bridge, service, window = make_window(QuickCopilotWindow, tmp_path)
+    attach_controller(bridge, window, service)
+    try:
+        conversation_id = window.current_conversation_id
+        add_turn(service, conversation_id, "quick one", "quick answer",
+                 request_id="req-1", turn_id="turn-1")
+        window.bind_conversation(conversation_id)
+        qt_app.processEvents()
+
+        user_widget = next(
+            widget
+            for widget in window.message_widgets.values()
+            if widget.message.role is MessageRole.USER
+        )
+        user_widget.fork_button.click()
+        qt_app.processEvents()
+
+        forked_id = window.current_conversation_id
+        assert forked_id != conversation_id
+        forked_state = service.get_state(forked_id)
+        # Fork pivots on the user row: the prefix holds the user message,
+        # the reply that followed stays in the original conversation.
+        assert [message.content for message in forked_state.messages] == ["quick one"]
+    finally:
+        dispose(window)
 
 
 def test_regenerate_button_emits_message_id():

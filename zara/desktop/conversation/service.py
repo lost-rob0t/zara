@@ -140,6 +140,47 @@ class ConversationService:
                 message_ids=(message.id,),
             )
 
+    def fork_conversation(self, conversation_id: str, message_id: str) -> ConversationState:
+        """Branch the conversation at one message into a new conversation.
+
+        The new conversation holds the chat-role (USER + ASSISTANT) prefix
+        through ``message_id`` with fresh ids, COMPLETE status, and cleared
+        turn/error/tool markers; tool and system activity rows are process
+        detail, not chat context, and are not copied. The original
+        conversation is untouched, and selection is left alone so the
+        caller's surface binds the fork explicitly.
+        """
+        with self._lock:
+            state = self.get_state(conversation_id)
+            pivot = state.message_by_id(message_id)
+            if pivot is None:
+                raise ValueError("message not found")
+            cutoff = state.messages.index(pivot)
+            prefix = [
+                message
+                for message in state.messages[: cutoff + 1]
+                if message.role in {MessageRole.USER, MessageRole.ASSISTANT}
+            ]
+            title = f"Fork: {state.conversation.title}"
+            if len(title) > 60:
+                title = title[:57].rstrip() + "…"
+            forked = self.create_conversation(title)
+            for message in prefix:
+                now = _now_iso()
+                copy = MessageRecord(
+                    id=uuid.uuid4().hex,
+                    conversation_id=forked.conversation.id,
+                    sequence=self.store.next_sequence(forked.conversation.id),
+                    role=message.role,
+                    content=message.content,
+                    status=MessageStatus.COMPLETE,
+                    created_at=now,
+                    updated_at=now,
+                )
+                forked.messages.append(copy)
+                self.store.save_message(copy)
+            return forked
+
     def owns_request(self, request_id: str) -> bool:
         with self._lock:
             return request_id in self._pending_requests
