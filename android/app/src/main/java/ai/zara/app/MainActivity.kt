@@ -1056,6 +1056,7 @@ class MainActivity : ComponentActivity() {
                 onOpenDiagnostics = ::copyDiagnostics,
                 onCopyDiagnostics = ::copyDiagnostics,
                 onCopyChatErrorDetails = ::copyChatErrorDetails,
+                onCopyCodeSnippet = ::copyCodeSnippet,
                 onExportDiagnostics = { appSession.exportDiagnostics() },
                 onShareDiagnostics = ::shareDiagnostics,
                 onClearDiagnostics = ::clearDiagnostics,
@@ -1457,6 +1458,14 @@ class MainActivity : ComponentActivity() {
     private fun copyChatErrorDetails(details: String): Boolean = try {
         val clipboard = getSystemService(ClipboardManager::class.java)
         clipboard.setPrimaryClip(ClipData.newPlainText("Zara error details", details))
+        true
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun copyCodeSnippet(code: String): Boolean = try {
+        val clipboard = getSystemService(ClipboardManager::class.java)
+        clipboard.setPrimaryClip(ClipData.newPlainText("Zara code", code))
         true
     } catch (_: Exception) {
         false
