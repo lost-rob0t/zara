@@ -40,7 +40,7 @@
 - Coverage :: new reachable branches covered by the slice gate (watchdog expiry, live-decision cancel via =cancel_turn=, abandon-failure containment + debug log, config validation x4, constructor validation x4, both logger-guard paths); no coverage floors exist at this commit to lower.
 
 * Outcome
-- Local acceptance :: PASS — focused gates green, full battery 13/13 machine-observed =exit(0)= at evidence head =c5a238a14= (=prolog-verify check= green; the ledger also retains the two exit(143) OOM-killed runs as historical evidence).
-- Rebase note :: origin/master moved twice during the slice (kiban card commits + the #469 resolver-traces research merge); final branch is rebased onto =278728f2b= and the diff vs master is the 8 slice files only. Commit chain: =43c7bb90d= (consume+research), =88033080e= (RED gate), =663769d3e= (watchdog fix), =906d479e5= (changelog), =820979b95= (wiki), =c5a238a14= (battery evidence); the outcome commit below is log-only relative to the evidence head.
+- Local acceptance :: PASS — focused gates green, full battery 13/13 machine-observed =exit(0)= at evidence head =607607114= and re-observed =exit(0)= at the final pushed head (=prolog-verify check= green; the ledger also retains the two exit(143) OOM-killed runs as historical evidence).
+- Rebase note :: origin/master moved three times during the slice (kiban card commits, the #469 resolver-traces research merge, and the #477 plugins-settings fix); final branch is rebased onto =ad4d0a8e1= with the CHANGELOG conflict resolved by preserving both concurrent entries. Commit chain: =461d41c98= (consume+research), =b371874f6= (RED gate), =dd762b874= (watchdog fix), =cfca028af= (changelog), =062970133= (wiki), =168e4685a= (battery evidence), =607607114= (outcome evidence head, machine-observed battery exit(0)); the log-only SHA-fix commit below follows it.
 - Remote :: pending (push + PR + merge-on-green recorded below).
 - Merge record :: pending
