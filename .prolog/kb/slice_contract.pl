@@ -1502,3 +1502,13 @@ done(resolver_misroute_research, 'fc0923f97',
 % CI-verified head 7363c3889); provider shape fix + real error surfaced.
 done(plugins_settings_diagnostics, 'ad4d0a8e1',
     'gate green: nix develop -c python -m pytest -q t/test_desktop_plugins_settings.py exited 0 (10 passed, red first 5 failed at the pre-fix tree incl. the literal AttributeError shape); adjacent suites 23 passed; full battery ALL PHASES PASSED at bf570b689; CI green at 7363c3889; merged ad4d0a8e1').
+
+% 2026-12-10: slice-2 turn integrity shipped — PR #476 merged (merge
+% commit fa178d87e, CI-verified head a1a150cf1); #440 + #442 closed,
+% Android parity mirror in-branch.
+done(tool_turn_stream, 'fa178d87e',
+    'gate green post-rebase: focused set 113 passed incl. t/test_desktop_turn_stream.py (new) + t/test_desktop_cancelled_turn_stale_fence.py + parity; red/green per behavior in rage/442-440-turn-integrity.org (graph suppression, AgentFailed decode, terminal discipline, bind_receipt guard); full battery 13/13 phases; CI success at exact head a1a150cf1 (run 625); merged fa178d87e').
+done(retry_replay_no_duplicate, 'fa178d87e',
+    'gate green: t/test_reply_actions.py + t/test_agent_turn_integrity.py (new) cover retry-once and retry-repeatedly with stable user-row count and convergent server context via regenerate_of_turn truncation; red proof: 3 == 1 user rows and duplicate context pre-fix; merged with fa178d87e').
+done(turn_integrity_android_mirror, 'fa178d87e',
+    'gate green: TurnIntegrityParityTest + ZaraTextCodec regenerate-field suites green; full :app:testDebugUnitTest BUILD SUCCESSFUL at the merged head; mirror committed in the same branch (3a712854a) per #458').
