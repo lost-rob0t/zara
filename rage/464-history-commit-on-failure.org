@@ -1,0 +1,198 @@
+* Run identity
+- Consumed issue :: #464
+- Branch :: =rage/464-history-commit-on-failure=
+- RAGE start commit :: =3876077fcbbb0c923e33d328fe58016b6f9687b9=
+
+* Iteration 1
+
+** Research (start commit =3876077f=)
+
+Failure surface (all in file-owned code unless noted):
+
+- =zara/agent/__init__.py:390-423= :: =process_async= wraps the whole turn in
+  one =try=. =context_owner.commit_result(lease, result.get("messages", []))
+  runs only after =advice_registry.invoke= returns; =except BaseException:
+  context_owner.cancel_turn(turn_id); raise= releases the lease and discards
+  everything, including the user's =HumanMessage=. This is the #464 drop
+  mechanism.
+- =zara/agent/context.py:451-469= :: =commit_result= requires the active
+  lease, runs =_clean_history= (validation), enforces a 2x budget guard, does
+  summary bookkeeping, then replaces =self._history= wholesale with the
+  cleaned result messages and releases the lease.
+- =zara/agent/context.py:370-394= :: =_clean_history= strips generated
+  system messages (base prompt, transients, skills), delegates to
+  =validate_and_clean_messages= (=zara/agent/graph.py:112=, drops orphan
+  ToolMessages), then rejects any =AIMessage(tool_calls)= whose immediately
+  following contiguous ToolMessage ids do not exactly match the call ids
+  (=ContextError("incomplete tool-call/result group")=). This is the
+  provider-validity gate that makes partial commits unsafe and, post-#462,
+  full-group commits safe.
+- =zara/agent/context.py:39-55= :: =check_provider_context= is called by
+  =graph.py='s agent node before every LLM step (graph.py:351-352) with the
+  full live provider message list, inside =provider_context_scope=
+  (contextvar holds =(manager, lease)=). On step N≥2 this list already
+  contains the complete tool group (AIMessage(tool_calls) + paired
+  ToolMessages) produced in step N-1.
+- Salvage problem :: graph nodes return message deltas through the
+  =add_messages= reducer; they never mutate the input list. On a mid-turn
+  abort the accumulated AIMessage/ToolMessage objects live only in graph
+  channels and the =InMemorySaver= thread, which =run_conversation_loop=
+  deletes in its =finally= (graph.py:840-841) before the exception reaches
+  =process_async=. =state["messages"]= in =process_async= still holds only
+  the assembled context (base prompt + prior history + user message).
+  graph.py and hooks.py are owned by other fixers, so the fix cannot touch
+  them. =check_provider_context= living in context.py is the one owned
+  observation point that sees the complete tool group mid-turn.
+- Post-#462 abort paths that still drop a tool-bearing turn :: LLM failure
+  on step ≥2; =check_provider_context= budget/validity raise on step ≥2;
+  approval-flow RuntimeErrors; =commit_result= raising after a completed
+  turn. Tool exceptions inside the tools node no longer abort (they become
+  =ToolMessage(status="error")=, graph.py:562-583). =asyncio.CancelledError=
+  paths are genuine user cancellation: barge-in task cancel and the
+  approval-dialog cancel decision (graph.py:834-835 raises CancelledError
+  deliberately).
+- Existing tests :: =t/test_agent_history.py= covers
+  =validate_and_clean_messages= group repair/rejection;
+  =t/test_tool_error_isolation.py= covers #462 error-paired ToolMessages and
+  gives the =@tool=/registry harness pattern; =t/test_agent_turn_integrity.py=
+  covers #440/#442 on the same surface; context suites
+  (=test_context_transactions.py=, =test_context_management.py=,
+  =test_context_agent_limits.py=) cover lease/commit/cancel transactions. No
+  existing test commits a failed turn; the drop behavior is untested and
+  unfixed.
+
+** Design
+
+- Observation :: =check_provider_context= records a point-in-time deepcopy
+  of the provider message list on the =ContextManager= keyed by the active
+  lease (=note_provider_activity=), before its own budget/validity raises,
+  so an aborting step still records what the model last saw. The record is
+  reset on =begin_turn=, =commit_result=, =cancel_turn=, =clear=, and
+  =replace_history=.
+- Failure commit :: =ContextManager.commit_failed_turn(lease)= returns
+  False without side effects when there is no record for the lease or the
+  record contains no =AIMessage(tool_calls)= (no tool activity). Otherwise
+  it replays =commit_result(lease, snapshot)= — identical validation,
+  budget gate, summary bookkeeping, and history replacement as the success
+  path, so a committed group is by construction provider-valid and
+  =ContextError=-clean. =ContextError= (including budget and stale-lease
+  subclasses) is caught and reported as False.
+- Orchestration :: =process_async='s =except BaseException= attempts
+  =commit_failed_turn= only for non-=CancelledError= failures, inside its
+  own guard so a failure-commit error can never mask the original
+  exception; when it does not commit, the existing =cancel_turn(turn_id)
+  discard path runs unchanged and the original exception is re-raised.
+- Line drawing (explicit) ::
+  - Commit on failure :: turn raised a non-=CancelledError= AND the recorded
+    snapshot contains =AIMessage(tool_calls)= (tools actually ran). The
+    pairing gate is =_clean_history= via =commit_result=: a genuinely
+    unpaired group refuses to commit and the turn is discarded instead of
+    writing a provider-invalid history.
+  - Discard on failure :: no tool activity in the snapshot (first LLM call
+    failure, failure before the loop, approval-gate abort before any tool
+    ran) — behavior unchanged from today.
+  - Always discard :: =asyncio.CancelledError=, i.e. genuine user
+    cancellation (barge-in, approval cancel), even when tool activity
+    exists. Never commit a cancelled turn.
+  - Snapshot above the 2x commit budget :: failure commit refuses
+    (=ContextBudgetError=) and the turn is discarded as today; snapshots
+    between the 1x provider budget and the 2x commit budget commit and the
+    next turn's budget truncation recovers.
+  - Failure-commit errors (non-=ContextError=) :: logged, lease cancelled,
+    original exception re-raised; they never replace the root cause.
+
+** TDD
+
+- RED (start commit =3876077f=, new file =t/test_agent_turn_failure_history.py=) ::
+  #+begin_example
+  nix develop -c python -m pytest t/test_agent_turn_failure_history.py -q
+  FAILED t/test_agent_turn_failure_history.py::test_failed_tool_turn_commits_provider_valid_group
+  FAILED t/test_agent_turn_failure_history.py::test_next_turn_provider_context_contains_error_tool_group
+  FAILED t/test_agent_turn_failure_history.py::test_failure_commit_refuses_unpaired_group
+  3 failed, 3 passed, 4 warnings in 3.72s
+  #+end_example
+  Primary red reason, exactly the #464 mechanism (the #462 pairing works —
+  =WARNING [ToolsNode] Tool boom failed: ValueError: probe failure= — yet the
+  turn vanishes):
+  #+begin_example
+  >       assert any(
+           isinstance(message, HumanMessage) and message.content == "what is 21*2?"
+           for message in history
+       )
+  E       assert False
+  #+end_example
+  The three passing-on-arrival tests encode unchanged behavior that must
+  survive the fix: cancellation discards, no-tool-activity failure discards,
+  =_clean_history= rejects genuinely unpaired groups. A first cancellation
+  draft raised =asyncio.CancelledError= from the stub LLM; langgraph converts
+  node-raised cancels into =NodeCancelledError= (LSD-1507) when the task was
+  not itself cancelled, so the test was rewritten to model genuine barge-in
+  as a real =task.cancel()= while the second LLM call is blocked — the shape
+  production cancellation actually takes.
+- Implementation :: =zara/agent/context.py=: =check_provider_context= now
+  records a deepcopy of the provider message list per active lease
+  (=note_provider_activity=, placed before its own budget/validity raises so
+  an aborting step still records the turn's activity); new
+  =commit_failed_turn(lease)= replays =commit_result= with the recorded
+  snapshot when it contains =AIMessage(tool_calls)=, catching =ContextError=
+  (budget/stale/validation subclasses included) as a refusal; the record is
+  reset on =begin_turn=, =commit_result=, =cancel_turn=, =clear=, and
+  =replace_history=. =zara/agent/__init__.py=: the =except BaseException=
+  path attempts =commit_failed_turn= only for non-=CancelledError= failures,
+  guards the attempt so it can never mask the original exception, and falls
+  back to the unchanged =cancel_turn(turn_id)= discard when nothing
+  committed.
+- GREEN at implementation head ::
+  #+begin_example
+  nix develop -c python -m pytest t/test_agent_turn_failure_history.py -q
+  6 passed, 4 warnings in 3.47s
+  #+end_example
+
+** Evaluation
+
+Focused gates at the implementation head, all green:
+
+- =nix develop -c python -m pytest t/test_agent_turn_failure_history.py= —
+  6 passed.
+- Agent history/context/tool/cancellation suites:
+  =test_agent_history.py test_context_management.py test_context_transactions.py
+  test_context_agent_limits.py test_context_recovery.py test_agent_turn_integrity.py
+  test_tool_error_isolation.py test_agent_context_integration.py
+  test_runtime_tool_approval.py test_plugin_host_cancellation.py
+  test_runtime_context_attachments.py test_barge_in.py test_context_acquisition.py
+  test_context_summary_work.py test_context_attachments.py test_task_turn_context.py=
+  — 236 passed.
+- Adjacent consumers of =process_async=/=cancel_turn=/the LLM hot path:
+  =test_runtime_host.py test_memory.py test_task_runner.py
+  test_cli_conversation_control.py test_llm_streaming.py
+  test_agent_mode_voice_barge_in.py test_runtime_intent_routing.py
+  test_semantic_first_runtime.py= — 102 passed.
+
+Acceptance mapping (issue #464 tests + mandate coverage):
+
+| Required behavior | Test |
+|---|---|
+| Failed tool turn → next turn's provider context includes the user message and an error-marked tool group | =test_next_turn_provider_context_contains_error_tool_group= (the #464 incident repro: before the fix this context held zero ToolMessages) |
+| Failed tool turn commits a provider-valid group | =test_failed_tool_turn_commits_provider_valid_group= (group round-trips =_clean_history= unchanged) |
+| Committed history never raises =ContextError= from =_clean_history= | =test_failed_tool_turn_commits_provider_valid_group= asserts the commit output re-validates clean; =test_failure_commit_refuses_unpaired_group= proves an unpaired record refuses to commit instead of writing invalid history |
+| =_clean_history= still rejects genuinely unpaired groups | =test_clean_history_still_rejects_genuinely_unpaired_group= |
+| Cancellation does not commit | =test_user_cancellation_does_not_commit= (real task cancel mid-tool-turn with tool activity in the snapshot) |
+| No-activity failures keep the discard path | =test_turn_without_tool_activity_still_discards= |
+
+** Outcome
+
+Files changed on =rage/464-history-commit-on-failure=:
+
+- =zara/agent/context.py= — provider-activity recording, =commit_failed_turn=.
+- =zara/agent/__init__.py= — failure-commit orchestration in =process_async=.
+- =t/test_agent_turn_failure_history.py= — new deterministic coverage.
+- =CHANGELOG.md= — Unreleased Fixed entry.
+- =rage/464-history-commit-on-failure.org= — this log.
+
+No files owned by concurrent fixers (=zara/agent/graph.py=,
+=zara/runtime/backend.py=, =zara/runtime/intent_router.py=,
+=zara/runtime/tts_output.py=, TTS config) were touched. Residual risks:
+snapshots above the 2x commit budget still discard the turn (extreme
+overflow, unchanged from today, documented in the design); =NodeCancelledError=
+(spontaneous node cancel, LSD-1507) follows the failure-commit path rather
+than the cancellation path since it is not a task cancellation.
