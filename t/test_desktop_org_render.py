@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication
 
 from zara.desktop.chat_widgets import MessageWidget
 from zara.desktop.conversation import MessageRecord, MessageRole, MessageStatus
-from zara.desktop.org_markup import detect_markup, highlight_code, org_to_html
+from zara.desktop.org_markup import detect_markup, highlight_code, org_to_html, split_org_blocks
 
 
 TABLE_ONLY = "| Name | Count |\n|------+-------|\n| alpha | 2 |"
@@ -86,6 +86,13 @@ def test_org_to_html_unterminated_drawer_ends_at_blank_line():
     assert "custom" not in html
 
 
+def test_org_to_html_stray_end_marker_skipped_without_hiding_content():
+    org = "* Head\n:END:\nvisible content\n"
+    html = org_to_html(org)
+    assert "<h1>Head</h1>" in html
+    assert "visible content" in html
+
+
 def test_org_to_html_results_block_preformatted():
     org = "* Output\n#+RESULTS:\n: 2 < 3\n"
     html = org_to_html(org)
@@ -147,6 +154,69 @@ def test_highlight_code_escapes_html_in_code():
     html = highlight_code('print("<b>&amp;")', "python")
     assert "<b>" not in html
     assert "&lt;b&gt;" in html
+
+
+def test_highlight_code_empty_code_returns_plain_pre():
+    assert highlight_code("", "python") == "<pre></pre>"
+
+
+def test_highlight_code_without_pygments_falls_back(monkeypatch):
+    from zara.desktop import org_markup
+
+    monkeypatch.setattr(org_markup, "_pygments_highlight", None)
+    html = org_markup.highlight_code("print(1)", "python")
+    assert html == "<pre>print(1)</pre>"
+
+
+def test_highlight_code_highlighter_failure_falls_back(monkeypatch):
+    from zara.desktop import org_markup
+
+    def boom(code, lexer, formatter):
+        raise RuntimeError("pygments exploded")
+
+    monkeypatch.setattr(org_markup, "_pygments_highlight", boom)
+    html = org_markup.highlight_code("print(1)", "python")
+    assert html == "<pre>print(1)</pre>"
+
+
+def test_org_to_html_ordered_lists_render():
+    html = org_to_html("1. first\n2. second")
+    assert "<ol>" in html
+    assert "<li>first</li>" in html and "<li>second</li>" in html
+
+
+def test_org_to_html_blank_lines_split_paragraphs():
+    html = org_to_html("para one\n\npara two")
+    assert "<p>para one</p>" in html
+    assert "<p>para two</p>" in html
+
+
+def test_detect_markup_non_string_returns_markdown():
+    assert detect_markup(None) == "markdown"
+    assert detect_markup(42) == "markdown"
+
+
+def test_split_org_blocks_keeps_unterminated_src_block():
+    segments = split_org_blocks("#+BEGIN_SRC python\nprint(1)")
+    assert segments == [("code", "print(1)", "python")]
+
+
+def test_org_to_html_results_with_inline_seed():
+    html = org_to_html("#+RESULTS: 42\n\nnext")
+    assert "<pre>42</pre>" in html
+    assert "next" in html
+
+
+def test_org_to_html_results_terminated_by_heading():
+    html = org_to_html("#+RESULTS:\n: 1\n* Next\nbody")
+    assert "<pre>1</pre>" in html
+    assert "<h1>Next</h1>" in html
+    assert "body" in html
+
+
+def test_org_to_html_stray_example_close_skipped():
+    html = org_to_html("text\n#+END_EXAMPLE\nmore")
+    assert "text" in html and "more" in html
 
 
 def test_message_widget_table_only_org_reply_renders_table():

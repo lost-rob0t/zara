@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QObject, QPoint, QSize, QRect, Qt, QTimer, Signal
-from PySide6.QtGui import QFontMetrics, QKeyEvent, QResizeEvent
+from PySide6.QtGui import QFontDatabase, QFontMetrics, QKeyEvent, QResizeEvent
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
 
 from zara.desktop.attachments import MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_FILES, compose_turn_text
 from zara.desktop.conversation import MessageRecord, MessageRole, MessageStatus, SteeringEntry
-from zara.desktop.org_markup import detect_markup, org_to_html, split_org_blocks
+from zara.desktop.org_markup import detect_markup, highlight_code, org_to_html, split_org_blocks
 from zara.desktop.icons import icon, make_icon_button
 from zara.desktop.theme import refresh_dynamic_style
 
@@ -61,6 +61,37 @@ class _MessageBody(QTextBrowser):
             self.document().setTextWidth(viewport_width)
         target = math.ceil(self.document().size().height()) + self.frameWidth() * 2 + 4
         self.setFixedHeight(max(32, min(self._maximum_body_height, target)))
+
+
+class _CodeBody(QTextBrowser):
+    """Highlighted code that never scrolls: the height follows its document."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setObjectName("zaraCodeEditor")
+        self.setReadOnly(True)
+        self.setOpenExternalLinks(False)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setFont(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont))
+        self.document().documentLayout().documentSizeChanged.connect(self._fit_height)
+
+    def set_code_html(self, html_text: str) -> None:
+        self.setHtml(html_text)
+        self._fit_height()
+
+    def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        self._fit_height()
+
+    def _fit_height(self) -> None:
+        viewport_width = self.viewport().width()
+        if viewport_width > 0:
+            self.document().setTextWidth(viewport_width)
+        target = math.ceil(self.document().size().height()) + self.frameWidth() * 2 + 10
+        self.setFixedHeight(max(40, target))
 
 
 class BottomPinScroller(QObject):
@@ -480,6 +511,7 @@ class MessageWidget(QFrame):
         self._content_available = True
         self.code_copy_buttons: list[QPushButton] = []
         self.code_blocks: list[str] = []
+        self.code_bodies: list[_CodeBody] = []
         self.body_text = ""
 
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -652,6 +684,7 @@ class MessageWidget(QFrame):
                 widget.deleteLater()
         self.code_copy_buttons.clear()
         self.code_blocks.clear()
+        self.code_bodies.clear()
 
         self._content_available = not (
             message.role is MessageRole.TOOL
@@ -736,15 +769,12 @@ class MessageWidget(QFrame):
         copy_button.clicked.connect(lambda _checked=False, i=index: self.copy_code(i))
         header.addWidget(copy_button)
 
-        editor = QPlainTextEdit()
-        editor.setObjectName("zaraCodeEditor")
-        editor.setReadOnly(True)
-        editor.setPlainText(code)
-        editor.setMinimumHeight(72)
-        editor.setMaximumHeight(260)
+        editor = _CodeBody()
+        editor.set_code_html(highlight_code(code, language))
 
         self.code_blocks.append(code)
         self.code_copy_buttons.append(copy_button)
+        self.code_bodies.append(editor)
         layout.addLayout(header)
         layout.addWidget(editor)
         self.content_layout.addWidget(container)
