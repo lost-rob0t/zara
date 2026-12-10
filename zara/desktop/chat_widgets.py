@@ -35,11 +35,19 @@ _FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
 
 
 class _MessageBody(QTextBrowser):
-    """Rich message text that follows document height instead of filling the viewport."""
+    """Rich message text that follows document height instead of filling the viewport.
 
-    def __init__(self, *, maximum_height: int = 280) -> None:
+    A ``maximum_height`` clamp embeds inner scrolling for bubble classes;
+    ``None`` (assistant column bodies) removes the clamp and the scrollbars
+    entirely: the body always grows to its document height.
+    """
+
+    def __init__(self, *, maximum_height: Optional[int] = 280) -> None:
         super().__init__()
         self._maximum_body_height = maximum_height
+        if maximum_height is None:
+            self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._fit_timer = QTimer(self)
         self._fit_timer.setSingleShot(True)
         self._fit_timer.timeout.connect(self._fit_document)
@@ -60,7 +68,10 @@ class _MessageBody(QTextBrowser):
         if viewport_width > 0:
             self.document().setTextWidth(viewport_width)
         target = math.ceil(self.document().size().height()) + self.frameWidth() * 2 + 4
-        self.setFixedHeight(max(32, min(self._maximum_body_height, target)))
+        if self._maximum_body_height is None:
+            self.setFixedHeight(max(32, target))
+        else:
+            self.setFixedHeight(max(32, min(self._maximum_body_height, target)))
 
 
 class _CodeBody(QTextBrowser):
@@ -593,6 +604,21 @@ class MessageWidget(QFrame):
     def message(self) -> MessageRecord:
         return self._message
 
+    def _uses_bubble(self) -> bool:
+        """Bubble classes: every message except ordinary assistant output.
+
+        Assistant messages sent via chat tools carry tool_run_id and keep
+        the bubble treatment; plain assistant replies render as a
+        full-width column with no bubble frame.
+        """
+        message = self._message
+        if message.role is MessageRole.ASSISTANT:
+            return bool(message.tool_run_id)
+        return True
+
+    def _width_policy(self) -> str:
+        return "bubble" if self._uses_bubble() else "column"
+
     def set_message(self, message: MessageRecord) -> None:
         # ConversationState mutates MessageRecord instances in place, so
         # record equality cannot detect changes; compare immutable snapshots.
@@ -608,11 +634,13 @@ class MessageWidget(QFrame):
         if visible_unchanged:
             return
         self._rendered_signature = signature
+        policy = self._width_policy()
         self.setProperty("messageRole", message.role.value)
         message_kind = "activity" if message.role is MessageRole.TOOL else "chat"
         self.setProperty("messageKind", message_kind)
         self.bubble.setProperty("messageRole", message.role.value)
         self.bubble.setProperty("messageKind", message_kind)
+        self.bubble.setProperty("bubblePolicy", policy)
         self.status_label.setProperty("messageStatus", message.status.value)
         role_text, body_text = self._presentation_text(message)
         self.body_text = body_text
@@ -629,12 +657,12 @@ class MessageWidget(QFrame):
             self._render_content(message, body_text)
         self._apply_expansion()
         self.setAccessibleName(f"{role_text or 'You'} message")
-        self.layout().setAlignment(
-            self.bubble,
-            Qt.AlignmentFlag.AlignRight
-            if message.role is MessageRole.USER
-            else Qt.AlignmentFlag.AlignLeft,
-        )
+        if message.role is MessageRole.USER:
+            self.layout().setAlignment(self.bubble, Qt.AlignmentFlag.AlignRight)
+        elif policy == "column":
+            self.layout().setAlignment(self.bubble, Qt.AlignmentFlag.AlignHCenter)
+        else:
+            self.layout().setAlignment(self.bubble, Qt.AlignmentFlag.AlignLeft)
         self._fit_bubble_width()
         refresh_dynamic_style(self)
         refresh_dynamic_style(self.bubble)
@@ -728,8 +756,12 @@ class MessageWidget(QFrame):
             return
         self._render_markdown_with_code(content)
 
+    def _reply_body(self) -> _MessageBody:
+        """Assistant reply text bodies: uncapped for the column policy."""
+        return _MessageBody(maximum_height=None if self._width_policy() == "column" else 280)
+
     def _add_html(self, html_text: str) -> None:
-        view = _MessageBody()
+        view = self._reply_body()
         view.setHtml(html_text)
         self.content_layout.addWidget(view)
 
@@ -753,7 +785,7 @@ class MessageWidget(QFrame):
             self._add_markdown(suffix)
 
     def _add_markdown(self, markdown: str) -> None:
-        view = _MessageBody()
+        view = self._reply_body()
         view.setMarkdown(markdown)
         self.content_layout.addWidget(view)
 
@@ -790,6 +822,10 @@ class MessageWidget(QFrame):
 
     def _fit_bubble_width(self) -> None:
         available = max(220, self.width() - 8)
+        if self._width_policy() == "column":
+            self.bubble.setFixedWidth(available)
+            self.reply_actions.setFixedWidth(available)
+            return
         ratio = 0.72 if self._message.role is MessageRole.USER else 0.84
         if self._message.role in {MessageRole.SYSTEM, MessageRole.TOOL}:
             ratio = 0.76

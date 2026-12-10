@@ -244,14 +244,41 @@ def test_message_labels_remain_readable_against_bubbles_in_every_theme():
             )
             message.show()
             qt_app.processEvents()
+            assert message.bubble.property("bubblePolicy") == "column"
+            # The assistant column has no bubble panel: its labels render
+            # directly on the chat surface, so readability is measured
+            # against the app palette ground instead of a bubble.
             assert (
                 contrast_ratio(
                     message.role_label.palette().color(QPalette.ColorRole.WindowText),
-                    message.bubble.palette().color(QPalette.ColorRole.Window),
+                    qt_app.palette().color(QPalette.ColorRole.Window),
                 )
                 >= MIN_TEXT_CONTRAST
             )
             message.deleteLater()
+            qt_app.processEvents()
+            bubble_message = MessageWidget(
+                MessageRecord(
+                    id=f"bubble-{theme_key}",
+                    conversation_id="conversation-1",
+                    sequence=2,
+                    role=MessageRole.TOOL,
+                    content="calendar.sync: running",
+                    status=MessageStatus.STREAMING,
+                    created_at="2026-09-15T00:00:00Z",
+                    updated_at="2026-09-15T00:00:00Z",
+                )
+            )
+            bubble_message.show()
+            qt_app.processEvents()
+            assert (
+                contrast_ratio(
+                    bubble_message.role_label.palette().color(QPalette.ColorRole.WindowText),
+                    bubble_message.bubble.palette().color(QPalette.ColorRole.Window),
+                )
+                >= MIN_TEXT_CONTRAST
+            )
+            bubble_message.deleteLater()
             qt_app.processEvents()
     finally:
         qt_app.setPalette(original_palette)
