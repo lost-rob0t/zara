@@ -330,4 +330,3 @@ post-rebase; full battery re-run on the rebased head (see below).
 - Branch pushed as slice-2-turn-integrity; PR opened against master with
   =Closes #440= / =Closes #442=; merged only on all-green CI for the exact
   head SHA (recorded below when known).
-
