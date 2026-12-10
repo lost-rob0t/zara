@@ -14,7 +14,7 @@ from langchain_core.tools import BaseTool as LangChainTool
 
 from ..approval import valid_tool_name
 from ..tool_cancellation import bind_tool_cancellation_transport, original_tool
-from .file_access import FileAccessMode
+from .file_access import FileAccessMode, current_file_access_conversation
 from .file_tools import FILE_WRITE_TOOL_NAMES
 
 logger = logging.getLogger(__name__)
@@ -184,7 +184,12 @@ class ToolRegistry:
             return True
         policy = self._file_access_policy
         if policy is not None and name in FILE_WRITE_TOOL_NAMES:
-            return policy.effective_mode(conversation_id) is FileAccessMode.ASK
+            scope = (
+                conversation_id
+                if conversation_id is not None
+                else current_file_access_conversation()
+            )
+            return policy.effective_mode(scope) is FileAccessMode.ASK
         return False
 
     def invoke_composed_tool(self, name: str, request: Mapping[str, Any]) -> Any:
@@ -194,6 +199,16 @@ class ToolRegistry:
         if self.requires_approval(name):
             raise PermissionError(
                 "tool requires canonical interactive approval and cannot be invoked directly"
+            )
+        if (
+            name in FILE_WRITE_TOOL_NAMES
+            and current_file_access_conversation() is None
+        ):
+            # The per-chat policy is the single write authority and this call
+            # has no acting conversation to resolve it against, while the
+            # composed path has no interactive approval channel: fail closed.
+            raise PermissionError(
+                "composed file write has no bound conversation scope to resolve the per-chat policy"
             )
         tool = self.get_tool(name)
         if tool is None:
@@ -222,17 +237,6 @@ class ToolRegistry:
         if self._mcp_manager is not None:
             await self._mcp_manager.shutdown()
             self._mcp_manager = None
-
-    def execute_tool(self, name: str, **kwargs) -> str:
-        tool = self.get_tool(name)
-        if tool is None:
-            raise ValueError(f"Tool '{name}' not found")
-
-        try:
-            result = tool.invoke(kwargs)
-            return str(result)
-        except Exception as e:
-            raise Exception(f"Tool '{name}' execution failed: {str(e)}") from e
 
     def load_builtin_tools(self, memory_manager=None, context_skills_provider=None):
         """Load built-ins and apply subsystem-level capability toggles."""
