@@ -153,7 +153,13 @@ def test_android_latest_verifies_llm_serve_stable_signer_before_publish():
     gate = (ROOT / "scripts/test-android.sh").read_text()
     assert "llm_serve_signer" in gate
     dist = (ROOT / "scripts/build-android-apks.sh").read_text()
-    assert "a4d8d02c3ee7491b6b55aa20817dd207973a8671b8e3ede8a0d71759a680fbf2" in dist
+    signer_check = (ROOT / "scripts/check-android-apk-signer.sh").read_text()
+    update_key = "4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9"
+    assert update_key in dist, "dist assembly must pin the update-compatible signer digest"
+    assert update_key in signer_check, "signer checker must pin the update-compatible digest"
+    # The lost pre-mint GitHub-era key must never come back as the pin.
+    for text, name in ((dist, "build-android-apks.sh"), (signer_check, "check-android-apk-signer.sh")):
+        assert 'expected_cert="a4d8d02c' not in text and 'signer" != "a4d8d02c' not in text, name
 
 
 def test_wear_voice_release_uses_update_compatible_signing_key():

@@ -70,7 +70,7 @@ for entry in "${entries[@]}"; do
   cp "$apk_path" "$published"
 
   signer="$("$apksigner" verify --print-certs "$published" | sed -nE 's/^Signer #1 certificate SHA-256 digest: ([0-9a-f]+)$/\1/p')"
-  if [[ "$signer" != "a4d8d02c3ee7491b6b55aa20817dd207973a8671b8e3ede8a0d71759a680fbf2" ]]; then
+  if [[ "$signer" != "4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9" ]]; then
     echo "$apk_name signer does not match the update-compatible Zara key" >&2
     exit 1
   fi

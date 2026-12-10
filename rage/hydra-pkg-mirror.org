@@ -86,3 +86,21 @@
   recovery on source-build) before the first hydra APK build; signer mismatch
   otherwise fails the build by design.
 
+
+** Keystore recovery + signer-pin fix (2026-12-10)
+- The Forgejo Actions secret ZARA_ANDROID_DEBUG_KEYSTORE_B64 (decrypted on
+  source-build via the forgejo 17 keying scheme: HKDF-SHA256(SECRET_KEY,
+  info=action_secret) -> XChaCha20-Poly1305, AAD data:<id>) equals the
+  local operator copy byte-for-byte (sha256 079fc038..., cert
+  4D:D2:AF:2A:...). The pinned digest a4d8d02c... in
+  scripts/check-android-apk-signer.sh was the LOST pre-mint GitHub-era
+  key and has been failing every master android-latest build (runs
+  645/647 failure; aggregated commit status failure on master head).
+- Fix: check-android-apk-signer.sh and scripts/build-android-apks.sh pin
+  4dd2af2a...; t/test_android_release_contract.py forbids reintroducing
+  the stale pin.
+- Local dist assembly then passed for all 14 fleet APKs (signer +
+  badging + zipalign + checksums) at /tmp/opencode/apk-dist.
+- Full battery at a9c774608: 4548 passed, sole failure the
+  deliberately-open ledger contract (1 failed, 8 subtests passed) — the
+  post-close full gate runs at the final head.
