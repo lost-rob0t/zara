@@ -319,9 +319,9 @@ kiban_current_rank(_, Authored, AuthRank, Authored, _, AuthRank).
 kiban_current_rank(Issue, Authored, _, Column, Arrivals, Rank) :-
     Column \== Authored,
     findall(PeerArrivals-Peer,
-            (   kiban_current_column(Peer, PeerAuthored, Column, PeerArrivals),
-                kiban_card(Peer, PeerAuthored, _, _),
+            (   kiban_card(Peer, PeerAuthored, _, _),
                 Peer \== Issue,
+                kiban_current_column(Peer, PeerAuthored, Column, PeerArrivals),
                 Column \== PeerAuthored ),
             Peers),
     kiban_authored_count(Column, Base),

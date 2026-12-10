@@ -133,7 +133,7 @@ class TestBoardStructure:
 class TestBugFirstSelection:
     def test_bugs_first_returns_only_bugs_deterministically(self) -> None:
         result = _swipl(
-            "findall(I, (kiban_card(I, C, _, _), kiban_backlog_column(C), kiban_is_bug(I)), Bugs), "
+            "findall(I, (kiban_current_card(I, C, _, _), kiban_backlog_column(C), kiban_is_bug(I)), Bugs), "
             "sort(Bugs, BugSet), "
             "kiban_bugs_first(Ordered), sort(Ordered, OSet), OSet == BugSet, "
             "kiban_bugs_first(Ordered2), Ordered2 == Ordered, "
@@ -221,6 +221,33 @@ class TestMoveReplaySemantics:
             "findall(R, kiban_card(_, p2, R, _), Rs), length(Rs, Base), "
             "Rank is Base + 1, "
             f"kiban_order(p2, Ordered), last(Ordered, {pick}), halt(0)",
+            files=(issues, board),
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    def test_two_displaced_cards_rank_in_arrival_order(self, tmp_path: Path) -> None:
+        issues, board = self._copy_state(tmp_path)
+        probe = _swipl(
+            "kiban_bugs_first([First, Second|_]), "
+            "kiban_card(First, FirstCol, _, _), kiban_card(Second, SecondCol, _, _), "
+            "format('~w ~w ~w ~w', [First, FirstCol, Second, SecondCol]), halt(0)",
+            files=(issues, board),
+        )
+        assert probe.returncode == 0, probe.stdout + probe.stderr
+        first, first_col, second, second_col = probe.stdout.split()
+        with board.open("a", encoding="utf-8") as handle:
+            handle.write(
+                f"kiban_move('2026-12-08T00:00:01Z', {first}, {first_col}, finished, "
+                f"'gate: move #{first} out').\n"
+                f"kiban_move('2026-12-08T00:00:02Z', {second}, {second_col}, finished, "
+                f"'gate: move #{second} out').\n"
+            )
+        result = _swipl(
+            f"kiban_current_card({first}, finished, RankF, _), "
+            f"kiban_current_card({second}, finished, RankS, _), "
+            "findall(R, kiban_card(_, finished, R, _), Rs), length(Rs, Base), "
+            "RankF is Base + 1, RankS is Base + 2, "
+            f"kiban_order(finished, Ordered), append([{first}, {second}], _, Ordered), halt(0)",
             files=(issues, board),
         )
         assert result.returncode == 0, result.stdout + result.stderr
