@@ -1,5 +1,6 @@
 import concurrent.futures
 import json
+import logging
 import os
 import stat
 import subprocess
@@ -575,3 +576,30 @@ def test_packaged_entrypoint_reaches_gateway_and_shuts_down_cleanly(tmp_path):
         if process.poll() is None:
             process.kill()
             process.communicate()
+
+
+def test_default_prolog_factory_failure_is_loud(caplog, monkeypatch):
+    from types import SimpleNamespace
+
+    from zara import prolog_engine, server_core
+
+    def explode(explicit=None):
+        raise prolog_engine.PrologStartupError(
+            "Failed to consult Prolog file main.pl: load errors reported"
+        )
+
+    monkeypatch.setattr(prolog_engine, "locate_main_pl", explode)
+    principal = SimpleNamespace(principal_id="uid:1000")
+
+    with caplog.at_level(logging.ERROR, logger="zara.server_core"):
+        engine = server_core.RuntimeSupervisor._default_prolog_factory(principal)
+
+    assert engine is None
+    loud = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.ERROR
+        and "Prolog engine unavailable" in record.getMessage()
+    ]
+    assert loud, caplog.text
+    assert "config.pl" in loud[0].getMessage()

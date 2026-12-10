@@ -63,12 +63,12 @@ from zara.desktop.windows.pairing_host import (
     set_device_nickname as default_device_renamer,
 )
 from zara.desktop.prolog_studio import (
-    FACT_TYPES,
     ManagedFact,
     ManagedFactStore,
     PrologHighlighter,
     PrologSourceRepository,
     PrologStudioError,
+    fact_kind_specs,
 )
 from zara.desktop.theme import THEME_REGISTRY
 from zara.pairing import PairingError, PairingClientProgress, pair_client
@@ -232,8 +232,8 @@ class FactEditorDialog(QDialog):
         self.setWindowTitle("Edit fact" if fact else "Add fact")
         self.setMinimumWidth(440)
         self.kind_combo = QComboBox()
-        for kind in FACT_TYPES:
-            self.kind_combo.addItem(_FACT_LABELS[kind], kind)
+        for spec in fact_kind_specs():
+            self.kind_combo.addItem(_FACT_LABELS[spec.kind], spec.kind)
         self.fields_form = QFormLayout()
         self.inputs: dict[str, QWidget] = {}
 
@@ -699,21 +699,24 @@ class SettingsWindow(QWidget):
         form.addRow("", device_actions)
         form.addRow("", self.device_status)
 
+        budget_specs = {spec.kind: spec for spec in fact_kind_specs()}
+        request_low, request_high = budget_specs["remote_request_timeout"].budget_bounds
+        turn_low, turn_high = budget_specs["remote_turn_wait"].budget_bounds
         self.remote_request_budget_spin = QSpinBox()
-        self.remote_request_budget_spin.setRange(1_000, 600_000)
+        self.remote_request_budget_spin.setRange(request_low, request_high)
         self.remote_request_budget_spin.setSingleStep(500)
         self.remote_request_budget_spin.setSuffix(" ms")
         self.remote_turn_budget_spin = QSpinBox()
-        self.remote_turn_budget_spin.setRange(5_000, 3_600_000)
+        self.remote_turn_budget_spin.setRange(turn_low, turn_high)
         self.remote_turn_budget_spin.setSingleStep(1_000)
         self.remote_turn_budget_spin.setSuffix(" ms")
         packaged_request_ms, packaged_turn_ms = PACKAGED_REMOTE_BUDGETS_MS
         request_ms, turn_ms = read_remote_budgets(self.user_prolog_config)
         self.remote_request_budget_spin.setValue(
-            max(1_000, min(request_ms, self.remote_request_budget_spin.maximum()))
+            max(request_low, min(request_ms, self.remote_request_budget_spin.maximum()))
         )
         self.remote_turn_budget_spin.setValue(
-            max(5_000, min(turn_ms, self.remote_turn_budget_spin.maximum()))
+            max(turn_low, min(turn_ms, self.remote_turn_budget_spin.maximum()))
         )
         budgets_hint = QLabel(
             "ZARA/1 wait budgets stored as Prolog facts. Clients apply them on their next connect."

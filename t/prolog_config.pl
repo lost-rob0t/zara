@@ -228,6 +228,78 @@ test(invalid_local_overlay_leaves_previous_loaded_state) :-
     Error = error(domain_error(zarathushtra_user_config_fact, _), _),
     once(kb_config:search_engine("https://local-valid.example/?q=~w")).
 
+test(remote_budget_facts_are_loader_accepted_and_apply_on_startup) :-
+    config_loader:user_config_path(Path),
+    config_loader:user_local_config_path(LocalPath),
+    remove_config(LocalPath),
+    write_config(Path,
+        'remote_request_timeout_ms(20000).\nremote_turn_wait_ms(90000).\n'),
+    config_loader:reload_user_config,
+    kb_config:remote_request_timeout_ms(Request),
+    Request == 20000,
+    kb_config:remote_turn_wait_ms(Turn),
+    Turn == 90000,
+    findall(Value, kb_config:remote_request_timeout_ms(Value), RequestValues),
+    RequestValues = [20000, 15000].
+
+test(fact_kind_registry_is_declared) :-
+    \+ \+ config_loader:user_config_fact_kind(_, _, _, _, _).
+
+test(registry_conformance_every_declared_fact_is_loader_accepted) :-
+    forall(config_loader:user_config_fact_kind(Kind, Module, Sample, _, _),
+           ( config_loader:validate_user_fact(Sample, Module, Fact),
+             Fact == Sample )).
+
+test(registry_conformance_server_scope_accepts_only_semantic_modules) :-
+    forall(config_loader:user_config_fact_kind(_, Module, Sample, _, _),
+           ( config_loader:validate_server_user_fact(Sample, Module, Fact)
+           -> memberchk(Module, [kb_config, kb_intents]),
+              Fact == Sample
+           ;  \+ memberchk(Module, [kb_config, kb_intents])
+           )).
+
+test(registry_kb_config_facts_are_declared_dynamic) :-
+    forall(config_loader:user_config_fact_kind(_, kb_config, Sample, _, _),
+           ( functor(Sample, Name, Arity),
+             current_predicate(kb_config:Name/Arity),
+             functor(Head, Name, Arity),
+             predicate_property(kb_config:Head, dynamic) )).
+
+test(budget_kind_and_predicate_agree_with_kb_config_declarations) :-
+    config_loader:user_config_fact_kind(remote_request_timeout, kb_config, Sample, _, _),
+    Sample == remote_request_timeout_ms(15000),
+    config_loader:user_config_fact_kind(remote_turn_wait, kb_config, TurnSample, _, _),
+    TurnSample == remote_turn_wait_ms(60000).
+
+test(below_range_request_budget_is_rejected,
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, 'remote_request_timeout_ms(999).\n'),
+    config_loader:reload_user_config.
+
+test(above_range_request_budget_is_rejected,
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, 'remote_request_timeout_ms(600001).\n'),
+    config_loader:reload_user_config.
+
+test(above_range_turn_budget_is_rejected,
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, 'remote_turn_wait_ms(3600001).\n'),
+    config_loader:reload_user_config.
+
+test(non_integer_budget_is_rejected,
+     [forall(non_integer_budget_config(Config)),
+      throws(error(domain_error(zarathushtra_user_config_fact, _), _))
+     ]) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, Config),
+    config_loader:reload_user_config.
+
+non_integer_budget_config('remote_request_timeout_ms("15000").\n').
+non_integer_budget_config('remote_turn_wait_ms(true).\n').
+
 test(server_rejects_device_fact_from_local_overlay,
      [throws(error(domain_error(zarathushtra_server_config_fact, _), _))]) :-
     config_loader:user_config_path(BasePath),

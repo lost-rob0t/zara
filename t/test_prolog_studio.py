@@ -6,11 +6,11 @@ import pytest
 from PySide6.QtGui import QTextDocument
 
 from zara.desktop.prolog_studio import (
-    FACT_TYPES,
     ManagedFactStore,
     PrologHighlighter,
     PrologSourceRepository,
     PrologStudioError,
+    fact_kind_specs,
 )
 
 
@@ -37,7 +37,9 @@ def test_fact_store_round_trips_every_loader_supported_fact_and_preserves_manual
         store.add("verb_intent", {"phrase": "summon studio", "intent": "open", "arity": 1}),
     ]
 
-    assert tuple(fact.kind for fact in created) == FACT_TYPES
+    assert tuple(fact.kind for fact in created) == tuple(
+        spec.kind for spec in fact_kind_specs()
+    )
     loaded = store.list()
     assert [(fact.id, fact.kind, fact.fields) for fact in loaded] == [
         (fact.id, fact.kind, fact.fields) for fact in created

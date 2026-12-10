@@ -269,9 +269,13 @@ class RuntimeSupervisor:
             )
             return PrologEngine(prolog_path)
         except Exception as error:
-            logger.warning(
+            logger.error(
                 "Prolog engine unavailable for principal %s; "
-                "deterministic intent routing is disabled: %s",
+                "deterministic intent routing is disabled: %s. "
+                "Check ~/.config/zarathushtra/config.pl and config.local.pl for "
+                "facts the Prolog loader rejects; the rejected term is named in "
+                "the error above. Zara keeps running without deterministic "
+                "intent routing until the offending fact is fixed.",
                 principal.principal_id,
                 error,
             )
