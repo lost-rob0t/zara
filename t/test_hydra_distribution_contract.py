@@ -31,7 +31,7 @@ def test_root_flake_exposes_hydra_jobs_surface():
     assert "hydraJobs = {" in FLAKE, "the root flake must expose a hydraJobs output"
     assert '"x86_64-linux" = {' in FLAKE
     assert 'packages = removeAttrs perSystemOutputs."x86_64-linux".packages [ "default" ]' in FLAKE
-    assert 'checks = perSystemOutputs."x86_64-linux".checks;' in FLAKE
+    assert 'checks = removeAttrs perSystemOutputs."x86_64-linux".checks [ "pytest" ]' in FLAKE
     assert "android-apks = " in FLAKE
     # Hydra on source-build has no aarch64 builder; a silently queued
     # aarch64 fleet would be unbuilt noise forever.

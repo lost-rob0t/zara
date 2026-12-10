@@ -1396,3 +1396,12 @@ done(hydra_full_gate, 'a9c774608',
 
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(zara_hydra_pkg_mirror_2026_12).
+
+% Post-merge freshness: the gate re-run at the merged master content
+% (per-fleet gradle isolation absorbed) built the identical-fleet dist
+% on the hydra host. Evidence: store path
+% /nix/store/ldb5pg8y462ibxfhyq2yq9jrr4k54jqy-zara-android-apks-unstable-ddae0a6
+% with 14 signed APKs, built from branch tip ddae0a6f7 (the merged PR
+% head) before the merge landed on master.
+done(android_apks_derivation, 'ddae0a6f7',
+    'nix build on source-build at the merged PR head ddae0a6f7 (per-fleet gradle isolation from master absorbed) exited 0: 14 signed APKs in /nix/store/ldb5pg8y462ibxfhyq2yq9jrr4k54jqy-zara-android-apks-unstable-ddae0a6/dist; the hydra master jobset will evaluate master at the merge commit 05205b7d17 whose android-apks derivation matches this content').
