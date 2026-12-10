@@ -106,6 +106,13 @@ as a bounded read callback so the model can check persistent worker results.
 The sidecar needs the same protected =ZARA_RUNTIME_HOST_TOKEN= and a private
 =ZARA_RUNTIME_EFFECT_STORE=; it refuses effect tools without that store.
 
+The approval wait is watchdog-bounded: =agent.prolog_rlm_approval_watchdog_seconds=
+(default 120) caps how long a turn waits for a tool-approval decision. If no
+decision arrives — the sidecar died or the prompt was never answered — Zara
+cancels the pending decision, best-effort cancels the sidecar turn, and fails
+the turn with =prolog sidecar did not respond within Ns; turn failed= so the
+conversation returns to the normal loop instead of wedging.
+
 * User-owned customization files
 Mutable user customization belongs in the user's Zara configuration directory, outside Git and the Nix store. Zara/Home Manager may provision directories or immutable defaults, but must not overwrite mutable private user state.
 
