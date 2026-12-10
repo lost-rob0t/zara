@@ -1519,3 +1519,16 @@ done(org_render_desktop, '5cd3a1c0b',
     'gate green: nix develop -c python -m pytest -q t/test_desktop_org_render.py 28 passed (new matrix: headings, lists, tables with th+separator skip, quotes, src, results, drawers) + adjacent suites 56 passed; red first at c46af5e63 (ImportError + per-behavior probes); org_markup.py 99% measured; full battery 13/13 ALL PHASES PASSED at 22510ffc6 (4414 passed); CI success at the exact SHA; merged 5cd3a1c0b').
 done(org_render_android_mirror, '5cd3a1c0b',
     'gate green: OrgMarkupTest 15/15 + OrgRenderParityTest 8/8 BUILD SUCCESSFUL in the same merged branch (OrgMarkup.kt parser/renderer, per-language coloring, per-block copy IconButton); mirror committed at eb78460cf per #458').
+
+% 2026-12-10: slice-3 layout/UX shipped — PR #496 merged (a3ac07c1a;
+% CI-verified heads 1bcc7ff62 + 36295430b).
+done(assistant_full_width_layout, 'a3ac07c1a',
+    'gate green: t/test_copilot_layout.py matrix 11 cases red-first (8 red: missing seam/property/uncapped mode/theme rule; bubble 632/792) then green incl. full-width centered geometry through the real resizeEvent path and uncapped bodies with scrollbars off; adaptive suite + theme palette-inheritance (order-dependent theme test caught by battery run 1, fixed under all five themes); merged a3ac07c1a').
+done(code_copy_clipboard_icon, 'a3ac07c1a',
+    'gate green: stale-index repro red (wrong-block copy NEW_FIRST_BLOCK=0 vs first=1 + IndexError on re-render overflow) then green binding exact block text per button + clipboard icon restyle; streaming re-render copy regression + org-render copy suites green; merged a3ac07c1a').
+done(fork_action, 'a3ac07c1a',
+    'gate green: 8 red cases (missing fork_conversation/fork_button/fork_requested) then green incl. persisted reload, mid-conversation prefix semantics, boundary guards, window-level binding on Quick + Full chat; fork.py 100% measured coverage; merged a3ac07c1a').
+done(prompt_no_self_reference, 'a3ac07c1a',
+    'gate green: t/test_prompt_contract.py red (Zarathustra self-naming in both default prompts + org guidance + composed output) then green; tone preserved; neighbors test_reply_format + test_config untouched and green; prompting.py 100% coverage; merged a3ac07c1a').
+done(layout_android_mirror, 'a3ac07c1a',
+    'gate green: ChatLayoutParityTest.kt + ConversationStoreForkTest.kt red-first then green; full :app and :shared-ui unit suites BUILD SUCCESSFUL; fork affordance + assistant column mirror committed at 11428a096 in the same merged branch per #458 (#446 needs no Android work — shared server-side prompts)').
