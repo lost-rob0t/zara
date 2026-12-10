@@ -943,6 +943,7 @@ class SettingsWindow(QWidget):
 
     def _tools_page(self) -> QWidget:
         page, form = self._page("Tools & Privacy", "Control local tools, memory, file access, and anonymous latency metrics.")
+        self._check_setting(form, "tool_approval.approvals_enabled", "Approval prompts (master)", True)
         for key, label, default in (
             ("tools.calculator", "Calculator", True),
             ("tools.get_current_time", "Current time", True),
