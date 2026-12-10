@@ -1,0 +1,845 @@
+#+title: 364: Resolver misroute research — resolution traces over failing utterances
+#+author: RAGE research iteration (agent)
+#+date: 2026-12-09
+#+status: research_complete
+#+issue: https://git.starintel.actor/nsaspy/zara/issues/364
+#+duplicates: #456 (closed as duplicate of #364)
+#+reconciles: #363 (closed; fix commit 85521a7c3)
+#+start_commit: c46af5e636788b300a067a6e6afd26b2493d2124
+#+branch: research/364-resolver-traces
+
+* Consumed issue
+
+- Forgejo issue *#364* — "No clear/delete-all-todos intent: 'clear all todos' falls into list_todos" (open), plus its duplicate *#456* — "intent resolver misresolves 'list tools' as list_todos — ambiguity guessing instead of asking" (closed 2026-12-09).
+- Reconciliation target: *#363* — "Intent resolver hijacks conversational turns into list_todos" (closed; fix 85521a7c3 "fix(intents): gate ambiguous todo verbs so non-todo turns reach the agent", merged 2026-11-26 03:05 -0500, verified ancestor of master c46af5e63).
+- Iteration type: RESEARCH ONLY. No resolver behavior patch ships on this branch; the ask-vs-guess fix design is sketched here (and only here). A fix iteration consumes the design.
+
+* Symptom
+
+#+begin_src text
+'clear all todos'  -> Intent: python(list_todos), Args: []      (#363 journal, 2026-11-26; reproduced at c46af5e63)
+'list tools'       -> operator reports list_todos, "sometimes fails outright" (#456, 2026-12-09)
+#+end_src
+
+#456's own grounding text claims "the normalizer fuzzy path — 'list tools' is
+being fuzzy-matched into the todo intent". That claim is *false for the
+resolver*: modules/normalizer.pl is exact-only (slang_map/2 string rewrites +
+one token alias u->you + filler stripping; no edit distance anywhere). The only
+fuzzy matcher in the repo is zara/command_gate.py match_registered_target,
+bounded edit distance against *registered app targets*, reachable only via
+open/launch/run verbs or target-only recovery — "list tools" cannot reach it
+("list" is not in OPEN_TARGET_VERBS). The real mechanism is different and is
+proven by the traces below: a *second, ungated resolver*.
+
+* Headline findings
+
+1. *There are two production resolvers over the same KB.* The clause resolver
+   modules/intent_resolver.pl (wake/daemon PrologFirstRouter, console) and the
+   frames resolver modules/intent_frames.pl (desktop =pure_symbolic= conversation
+   policy via modules/symbolic_dialogue_turn.pl, Android portable semantic core,
+   clarification follow-ups). They share kb/intents.pl vocabulary.
+2. *The #363 gate lives in the clause resolver only.* intent_frames.pl has no
+   ambiguous-verb gate: its generic skill projection turns any utterance whose
+   verb head (or bare noun head) maps to a todo skill into a list_todos frame.
+   The #363 journal hijacks ("show off your prolog skills" -> list_todos,
+   "list experts" -> list_todos) are *still live* on the frames path at
+   c46af5e63 — mechanically reproduced.
+3. *"list tools" -> list_todos is real, but not via the clause resolver or any
+   fuzzy matching.* On the frames path it becomes a COMPLETE
+   =frame(intent(ns(skill),name(list_todos)),[slot(query,'tools')],complete)=
+   and the pure-symbolic desktop =dispatch_required= executes it. #456's
+   symptom is explained deterministically; no fuzzy logic involved.
+4. *The #364 core defect on the clause path is the bare-noun verb head plus a
+   trivially-passing catch-all gate.* "clear all todos" canonicalizes to
+   =[todos]= because "clear" has no verb_intent fact; the gate's first clause
+   requires ambiguous_todo_verb(todos) which fails *before the cut*, so the
+   catch-all clause (modules/intent_resolver.pl:176) passes. Same for
+   clear my / delete all / lsit / claer variants.
+5. *Destructive utterances are inverted into creative ones.* "clear todo buy
+   milk" resolves to intent =todo= with args [buy,milk] on the clause path
+   (verb head todo -> python(capture_todo), then object_intents:refine_intent
+   overrides python intents with the object-word intent =todo=) and to a
+   capture_todo frame "buy milk" on the frames path. Saying "clear" can
+   *create* the todo it names. There is no clear_todos/delete intent or skill
+   anywhere in the repo (confirmed by grep, agreeing with #364's own note).
+6. *"Fails outright" decomposes into per-surface behaviors*, not a single bug:
+   wake/daemon: resolve fail -> silent delegate to the agent (by design);
+   console (modules/command_loop.pl resolve_command/3): fail -> LLM rewrite
+   prompt whose intent vocabulary contains NO todo skills, and if the LLM is
+   unavailable a user-visible =command_result(failure, command_resolution)= ;
+   frames path: open frames come back as =clarify(slot(query))= — after
+   "clear all todos" the user is asked an irrelevant "what query?" question,
+   which reads as the resolver failing outright.
+
+* Corpus and justification
+
+21 utterances, each earning its place:
+
+| utterance | why it is in the corpus |
+|---|---|
+| clear all todos | #364 headline; #363 journal evidence; must not resolve to list_todos |
+| clear my todos | #364 desired-behavior variant; "my" is not a filler so rest is non-empty |
+| delete all todos | #364 desired-behavior variant; "delete" also has no verb_intent |
+| clear todo buy milk | destructive verb aimed at ONE concrete todo; tests the refine_intent override |
+| list tools | #456 headline; must not resolve to list_todos |
+| list my todos | sanity: gated verb WITH object word must claim the turn |
+| list todos | #456 acceptance-list baseline |
+| list totos | #456 acceptance list: typo'd object word |
+| lst tools | #456 acceptance list: typo'd verb with non-todo object |
+| lsit todos | typo'd verb with todo object; tests bare-noun rescue |
+| claer all todos | typo'd destructive verb with bare todo noun |
+| show todos | pre-#363 lock: gated verb + object word must still resolve |
+| show off your prolog skills | #363 journal hijack; must fall through post-fix |
+| list experts | #363 journal hijack; must fall through post-fix |
+| show | #363 fix lock: bare gated verb stands alone and claims |
+| what are my todos | borderline: question about todos; plural "todos" absent from kb/object_words.pl |
+| I should clear the terminal | #364 note: clear-the-terminal must not be hijacked |
+| clear the terminal | #364 note: concrete non-todo clear target |
+| add a todo | capture-style verb keeps payload semantics (ungated by design) |
+| schedule dentist | fixture-locked capture path (t/fixtures/intents.expected) |
+| wow thats quick | #363 design reference: clean conversational fall-through |
+
+* Instrumentation
+
+- scripts/resolver-traces.py — diagnostic driver (stdlib + the repo's own
+  zara.prolog_engine.PrologEngine). Loads the production consult set exactly:
+  main.pl via locate_main_pl(), plus modules/symbolic_dialogue_turn.pl the way
+  zara/runtime/pure_symbolic_backend.py loads the frames resolver.
+  XDG_CONFIG_HOME is pointed at an empty temp dir (the same technique the
+  t/ suite uses) so machine-specific user config overlays cannot perturb the
+  traces; ensure_user_config then writes stock defaults.
+- scripts/intent_resolver_trace.pl — DIAGNOSTIC-ONLY trace module, consulted
+  by the script and shipped nowhere (kept out of modules/ deliberately:
+  t/test_packaging.py sweeps modules/*.pl into the wheel). It re-derives each
+  resolve/4 branch through explicit module qualification of the REAL
+  production predicates (state_control, todo_search, coding_sessions_phrase,
+  missing_slots, select_verb_head, first verb_intent solution, gate verdicts),
+  preserving first-solution/cut semantics with once/1, and wraps resolve/4 in
+  catch/3 so failures and exceptions are distinguished. It also runs
+  symbolic_dialogue_turn:dialogue_turn/4 to observe the frames resolver.
+- Production resolver files are byte-identical to master in this branch's
+  final diff (verified: git diff origin/master -- modules/ kb/ is empty).
+- Router layer is mirrored as a decision table (command_gate.looks_like_command
+  + resolve outcome), never executing skills.
+
+* Verbatim traces
+
+Ran =nix develop -c python3 scripts/resolver-traces.py= at start commit
+c46af5e63. Full summary table (verbatim harness output):
+
+#+begin_src text
+utterance|clause_intent|gate|router_action|frames_intent|frames_act|status
+clear all todos|python(list_todos)|pass_catch_all_verb_not_ambiguous|execute_python_skill(list_todos)|list_todos|clarify(slot(query))|ok
+clear my todos|python(list_todos)|pass_catch_all_verb_not_ambiguous|execute_python_skill(list_todos)|list_todos|clarify(slot(query))|ok
+delete all todos|python(list_todos)|pass_catch_all_verb_not_ambiguous|execute_python_skill(list_todos)|list_todos|clarify(slot(query))|ok
+clear todo buy milk|todo|pass_catch_all_verb_not_ambiguous|prolog_execute(todo)|capture_todo|dispatch_required(...capture_todo...'buy milk'...complete)|ok
+list tools|NO_RESOLUTION|blocked_no_object_word|delegate(no_match)|list_todos|dispatch_required(...list_todos...query=tools...complete)|fail
+list my todos|python(list_todos)|pass_object_word|execute_python_skill(list_todos)|list_todos|dispatch_required(...query='my todos'...complete)|ok
+list todos|python(list_todos)|pass_object_word|execute_python_skill(list_todos)|list_todos|dispatch_required(...query=todos...complete)|ok
+list totos|NO_RESOLUTION|blocked_no_object_word|delegate(no_match)|list_todos|dispatch_required(...query=totos...complete)|fail
+lst tools|NO_RESOLUTION|-|delegate(agent_skipped_prolog)|NO_FRAME|unsupported|fail
+lsit todos|python(list_todos)|pass_catch_all_verb_not_ambiguous|execute_python_skill(list_todos)|list_todos|clarify(slot(query))|ok
+claer all todos|python(list_todos)|pass_catch_all_verb_not_ambiguous|execute_python_skill(list_todos)|list_todos|clarify(slot(query))|ok
+show todos|python(list_todos)|pass_object_word|execute_python_skill(list_todos)|list_todos|dispatch_required(...query=todos...complete)|ok
+show off your prolog skills|NO_RESOLUTION|blocked_no_object_word|delegate(no_match)|list_todos|dispatch_required(...query='off your prolog skills'...complete)|fail
+list experts|NO_RESOLUTION|blocked_no_object_word|delegate(no_match)|list_todos|dispatch_required(...query=experts...complete)|fail
+show|python(list_todos)|pass_empty_rest|execute_python_skill(list_todos)|list_todos|clarify(slot(query))|ok
+what are my todos|ask|-|delegate(agent_skipped_prolog)|ask|dispatch_required(...ask query='are my todos'...complete)|ok
+I should clear the terminal|NO_RESOLUTION|-|delegate(agent_skipped_prolog)|NO_FRAME|unsupported|fail
+clear the terminal|NO_RESOLUTION|-|delegate(agent_skipped_prolog)|NO_FRAME|unsupported|fail
+add a todo|todo|pass_catch_all_verb_not_ambiguous|prolog_execute(todo)|capture_todo|dispatch_required(...capture_todo query=todo...complete)|ok
+schedule dentist|python(schedule_todo)|pass_catch_all_verb_not_ambiguous|execute_python_skill(schedule_todo)|schedule_todo|dispatch_required(...schedule_todo task=dentist...complete)|ok
+wow thats quick|NO_RESOLUTION|-|delegate(agent_skipped_prolog)|NO_FRAME|unsupported|fail
+#+end_src
+
+Detail traces for the root-cause utterances (verbatim):
+
+** 'clear all todos' — clause path misroute (#364 core)
+
+#+begin_src text
+raw_tokens:      ['clear', 'all', 'todos']
+core_tokens:     ['clear', 'all', 'todos']  (slang_rewritten=False)
+canonical_tokens:['todos']
+verb_head:       todos (canonical position=0, rest=[])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            pass_catch_all_verb_not_ambiguous
+resolve:         status=ok intent=python(list_todos) args=[]
+router_action:   execute_python_skill(list_todos)
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[],missing([query]))] act=clarify(slot(query))
+#+end_src
+
+Clause chain: "clear" has no verb_intent fact -> select_verb_head/3 skips it
+and picks the bare noun "todos" (kb/intents.pl:178
+todo_python_skill_intent(todos,list_todos,rest), materialized as
+verb_intent(todos,python(list_todos),rest)) with Rest=[]. try_exact calls
+todo_skill_gate(python(list_todos), todos, []): clause 1 requires
+ambiguous_todo_verb(todos) — FAILS before the cut — so the catch-all
+todo_skill_gate(_,_,_) (modules/intent_resolver.pl:176) passes trivially.
+extract_args(rest, [], ...) yields Args=[]. The #363 gate never sees this
+shape because its verb-side vocabulary (show/list/set/edit/update/export) does
+not include noun heads.
+
+Frames chain: no verb_intent head with a NON-python intent beats it, so
+frame_head picks todos -> python(list_todos) -> generic skill projection with
+Rest=[] -> =frame(list_todos,[],missing([query]))= -> dialogue act
+=clarify(slot(query))=. The user asked to CLEAR; pure-symbolic desktop asks
+"what query?".
+
+** 'list tools' — the #456 symptom, proven NOT to be the clause resolver
+
+#+begin_src text
+raw_tokens:      ['list', 'tools']
+core_tokens:     ['list', 'tools']  (slang_rewritten=False)
+canonical_tokens:['list', 'tools']
+verb_head:       list (canonical position=0, rest=['tools'])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            blocked_no_object_word
+resolve:         status=fail intent= args=
+router_action:   delegate(no_match)
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(tools)),origin(utterance))],complete)] act=dispatch_required(...)
+#+end_src
+
+Clause path: "list" IS ambiguous_todo_verb, first gate clause takes its cut,
+then fails on Rest=[tools] lacking todo_object_word(tools) — the gate works
+exactly as 85521a7c3 designed and resolve/4 fails -> PrologFirstRouter
+delegates. The frames path has NO gate: scan_verb_head finds
+verb_intent(list, python(list_todos), rest), frame_from_args unwraps
+python(Skill), and the generic skill projection
+(modules/intent_frames.pl, "Generic rest-skill projection" clause) emits a
+COMPLETE list_todos frame with query="tools", which response_act/2 turns into
+=dispatch_required=. Any surface running the pure-symbolic policy (or Android's
+portable semantic core) executes list_todos for "list tools".
+
+** 'clear todo buy milk' — destructive inverted into creative
+
+#+begin_src text
+canonical_tokens:['todo', 'buy', 'milk']
+verb_head:       todo (canonical position=0, rest=['buy', 'milk'])
+verb_intent:     ('python(capture_todo)', 'rest')
+gate:            pass_catch_all_verb_not_ambiguous
+resolve:         status=ok intent=todo args=[buy,milk]
+frames_resolver: [frame(...name(capture_todo)...query='buy milk'...complete)] act=dispatch_required(...)
+#+end_src
+
+Clause path: verb head is the bare noun "todo" (kb/intents.pl:166 maps it to
+capture_todo); catch-all gate passes (todo is not an ambiguous verb); then
+object_intents:refine_intent — which OVERRIDES any resolved intent when an
+object word appears (the same override the locked fixtures rely on:
+"edit todo milk" -> todo, "set reminder call mom" -> reminder) — rewrites
+python(capture_todo) into the Prolog command intent =todo=. The clear is
+dropped entirely; commands:execute(todo,[buy,milk]) then either captures or
+fails into the agent. Frames path: capture_todo frame "buy milk" is complete
+and dispatchable — saying "clear" CREATES the todo.
+
+** Typo variants — asymmetric robustness
+
+#+begin_src text
+'lsit todos'      -> clause: canonical ['todos'] -> python(list_todos) []   (verb typo silently dropped, bare noun claims)
+'claer all todos' -> clause: canonical ['todos'] -> python(list_todos) []
+'lst tools'       -> clause: no verb head -> NO_RESOLUTION -> delegate(agent_skipped_prolog); frames: NO_FRAME
+'list totos'      -> clause: gate blocked (no object word 'totos') -> fall-through; frames: dispatch list_todos(query='totos')
+#+end_src
+
+The bare-noun rescue makes verb typos WORSE for todo nouns (the typo is
+discarded and the noun claims with empty payload), while the same typos with
+non-todo objects fall through safely. On the frames path even a typo'd object
+word ("totos") dispatches list_todos because the projection swallows the whole
+remainder as query text — no fuzzy matching needed to explain #456's
+"sometimes": sometimes the payload is wrong instead of the intent.
+
+** #363 journal hijacks on both paths at c46af5e63
+
+#+begin_src text
+'show off your prolog skills' clause: gate blocked -> NO_RESOLUTION (FIXED) ; frames: dispatch list_todos(query='off your prolog skills') (STILL LIVE)
+'list experts'                clause: gate blocked -> NO_RESOLUTION (FIXED) ; frames: dispatch list_todos(query=experts) (STILL LIVE)
+'wow thats quick'             clause: NO_RESOLUTION -> delegate (by design) ; frames: NO_FRAME -> unsupported act
+#+end_src
+
+** Falls-through (correct) utterances
+
+"I should clear the terminal" / "clear the terminal" (no verb head; "the" is a
+filler but "terminal" is no object word), "what are my todos" (wh-verb claims
+=ask=, router skips Prolog for non-commands and delegates; note kb/object_words.pl
+lacks the plural "todos", so refine_intent does not interfere). "schedule
+dentist", "show todos", "list my todos", "list todos", "show" resolve as the
+locked fixtures require. "add a todo" captures payload "todo" — by-design
+capture semantics, though the payload quality is a guess (see design sketch).
+
+* Full verbatim harness output
+
+#+begin_src text
+# resolver traces @ commit-agnostic; corpus=21 utterances
+# main.pl: /home/unseen/git/worktrees/zarathushtra-research-364-resolver-traces/main.pl
+
+### utterance: 'clear all todos'  (state=passive)
+raw_tokens:      ['clear', 'all', 'todos']
+core_tokens:     ['clear', 'all', 'todos']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['todos']
+verb_head:       todos (canonical position=0, rest=[])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            pass_catch_all_verb_not_ambiguous
+resolve:         status=ok intent=python(list_todos) args=[]
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[],missing([query]))] act=clarify(slot(query))
+command_gate:    looks_like_command=True
+router_action:   execute_python_skill(list_todos)
+
+### utterance: 'clear my todos'  (state=passive)
+raw_tokens:      ['clear', 'my', 'todos']
+core_tokens:     ['clear', 'my', 'todos']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['todos']
+verb_head:       todos (canonical position=0, rest=[])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            pass_catch_all_verb_not_ambiguous
+resolve:         status=ok intent=python(list_todos) args=[]
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[],missing([query]))] act=clarify(slot(query))
+command_gate:    looks_like_command=True
+router_action:   execute_python_skill(list_todos)
+
+### utterance: 'delete all todos'  (state=passive)
+raw_tokens:      ['delete', 'all', 'todos']
+core_tokens:     ['delete', 'all', 'todos']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['todos']
+verb_head:       todos (canonical position=0, rest=[])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            pass_catch_all_verb_not_ambiguous
+resolve:         status=ok intent=python(list_todos) args=[]
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[],missing([query]))] act=clarify(slot(query))
+command_gate:    looks_like_command=True
+router_action:   execute_python_skill(list_todos)
+
+### utterance: 'clear todo buy milk'  (state=passive)
+raw_tokens:      ['clear', 'todo', 'buy', 'milk']
+core_tokens:     ['clear', 'todo', 'buy', 'milk']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['todo', 'buy', 'milk']
+verb_head:       todo (canonical position=0, rest=['buy', 'milk'])
+verb_intent:     ('python(capture_todo)', 'rest')
+gate:            pass_catch_all_verb_not_ambiguous
+resolve:         status=ok intent=todo args=[buy,milk]
+frames_resolver: [frame(intent(ns(skill),name(capture_todo)),[slot(name(query),value(text('buy milk')),origin(utterance))],complete)] act=dispatch_required(frame(intent(ns(skill),name(capture_todo)),[slot(name(query),value(text('buy milk')),origin(utterance))],complete))
+command_gate:    looks_like_command=True
+router_action:   prolog_execute(todo)
+
+### utterance: 'list tools'  (state=passive)
+raw_tokens:      ['list', 'tools']
+core_tokens:     ['list', 'tools']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['list', 'tools']
+verb_head:       list (canonical position=0, rest=['tools'])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            blocked_no_object_word
+resolve:         status=fail intent= args=
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(tools)),origin(utterance))],complete)] act=dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(tools)),origin(utterance))],complete))
+command_gate:    looks_like_command=True
+router_action:   delegate(no_match)
+
+### utterance: 'list my todos'  (state=passive)
+raw_tokens:      ['list', 'my', 'todos']
+core_tokens:     ['list', 'my', 'todos']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['list', 'my', 'todos']
+verb_head:       list (canonical position=0, rest=['my', 'todos'])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            pass_object_word
+resolve:         status=ok intent=python(list_todos) args=[my,todos]
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text('my todos')),origin(utterance))],complete)] act=dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text('my todos')),origin(utterance))],complete))
+command_gate:    looks_like_command=True
+router_action:   execute_python_skill(list_todos)
+
+### utterance: 'list todos'  (state=passive)
+raw_tokens:      ['list', 'todos']
+core_tokens:     ['list', 'todos']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['list', 'todos']
+verb_head:       list (canonical position=0, rest=['todos'])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            pass_object_word
+resolve:         status=ok intent=python(list_todos) args=[todos]
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(todos)),origin(utterance))],complete)] act=dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(todos)),origin(utterance))],complete))
+command_gate:    looks_like_command=True
+router_action:   execute_python_skill(list_todos)
+
+### utterance: 'list totos'  (state=passive)
+raw_tokens:      ['list', 'totos']
+core_tokens:     ['list', 'totos']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['list', 'totos']
+verb_head:       list (canonical position=0, rest=['totos'])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            blocked_no_object_word
+resolve:         status=fail intent= args=
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(totos)),origin(utterance))],complete)] act=dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(totos)),origin(utterance))],complete))
+command_gate:    looks_like_command=True
+router_action:   delegate(no_match)
+
+### utterance: 'lst tools'  (state=passive)
+raw_tokens:      ['lst', 'tools']
+core_tokens:     ['lst', 'tools']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['lst', 'tools']
+verb_head:       None (canonical position=None, rest=[])
+verb_intent:     None
+gate:            None
+resolve:         status=fail intent= args=
+frames_resolver: [] act=unsupported
+command_gate:    looks_like_command=False
+router_action:   delegate(agent_skipped_prolog)
+
+### utterance: 'lsit todos'  (state=passive)
+raw_tokens:      ['lsit', 'todos']
+core_tokens:     ['lsit', 'todos']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['todos']
+verb_head:       todos (canonical position=0, rest=[])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            pass_catch_all_verb_not_ambiguous
+resolve:         status=ok intent=python(list_todos) args=[]
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[],missing([query]))] act=clarify(slot(query))
+command_gate:    looks_like_command=True
+router_action:   execute_python_skill(list_todos)
+
+### utterance: 'claer all todos'  (state=passive)
+raw_tokens:      ['claer', 'all', 'todos']
+core_tokens:     ['claer', 'all', 'todos']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['todos']
+verb_head:       todos (canonical position=0, rest=[])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            pass_catch_all_verb_not_ambiguous
+resolve:         status=ok intent=python(list_todos) args=[]
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[],missing([query]))] act=clarify(slot(query))
+command_gate:    looks_like_command=True
+router_action:   execute_python_skill(list_todos)
+
+### utterance: 'show todos'  (state=passive)
+raw_tokens:      ['show', 'todos']
+core_tokens:     ['show', 'todos']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['show', 'todos']
+verb_head:       show (canonical position=0, rest=['todos'])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            pass_object_word
+resolve:         status=ok intent=python(list_todos) args=[todos]
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(todos)),origin(utterance))],complete)] act=dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(todos)),origin(utterance))],complete))
+command_gate:    looks_like_command=True
+router_action:   execute_python_skill(list_todos)
+
+### utterance: 'show off your prolog skills'  (state=passive)
+raw_tokens:      ['show', 'off', 'your', 'prolog', 'skills']
+core_tokens:     ['show', 'off', 'your', 'prolog', 'skills']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['show', 'off', 'your', 'prolog', 'skills']
+verb_head:       show (canonical position=0, rest=['off', 'your', 'prolog', 'skills'])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            blocked_no_object_word
+resolve:         status=fail intent= args=
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text('off your prolog skills')),origin(utterance))],complete)] act=dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text('off your prolog skills')),origin(utterance))],complete))
+command_gate:    looks_like_command=True
+router_action:   delegate(no_match)
+
+### utterance: 'list experts'  (state=passive)
+raw_tokens:      ['list', 'experts']
+core_tokens:     ['list', 'experts']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['list', 'experts']
+verb_head:       list (canonical position=0, rest=['experts'])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            blocked_no_object_word
+resolve:         status=fail intent= args=
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(experts)),origin(utterance))],complete)] act=dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(experts)),origin(utterance))],complete))
+command_gate:    looks_like_command=True
+router_action:   delegate(no_match)
+
+### utterance: 'show'  (state=passive)
+raw_tokens:      ['show']
+core_tokens:     ['show']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['show']
+verb_head:       show (canonical position=0, rest=[])
+verb_intent:     ('python(list_todos)', 'rest')
+gate:            pass_empty_rest
+resolve:         status=ok intent=python(list_todos) args=[]
+frames_resolver: [frame(intent(ns(skill),name(list_todos)),[],missing([query]))] act=clarify(slot(query))
+command_gate:    looks_like_command=True
+router_action:   execute_python_skill(list_todos)
+
+### utterance: 'what are my todos'  (state=passive)
+raw_tokens:      ['what', 'are', 'my', 'todos']
+core_tokens:     ['what', 'are', 'my', 'todos']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['what', 'are', 'my', 'todos']
+verb_head:       what (canonical position=0, rest=['are', 'my', 'todos'])
+verb_intent:     ('ask', 'rest')
+gate:            None
+resolve:         status=ok intent=ask args=[what,are,my,todos]
+frames_resolver: [frame(intent(ns(conversation),name(ask)),[slot(name(query),value(text('are my todos')),origin(utterance))],complete)] act=dispatch_required(frame(intent(ns(conversation),name(ask)),[slot(name(query),value(text('are my todos')),origin(utterance))],complete))
+command_gate:    looks_like_command=False
+router_action:   delegate(agent_skipped_prolog)
+
+### utterance: 'I should clear the terminal'  (state=passive)
+raw_tokens:      ['i', 'should', 'clear', 'the', 'terminal']
+core_tokens:     ['i', 'should', 'clear', 'terminal']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['i', 'should', 'clear', 'terminal']
+verb_head:       None (canonical position=None, rest=[])
+verb_intent:     None
+gate:            None
+resolve:         status=fail intent= args=
+frames_resolver: [] act=unsupported
+command_gate:    looks_like_command=False
+router_action:   delegate(agent_skipped_prolog)
+
+### utterance: 'clear the terminal'  (state=passive)
+raw_tokens:      ['clear', 'the', 'terminal']
+core_tokens:     ['clear', 'terminal']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['clear', 'terminal']
+verb_head:       None (canonical position=None, rest=[])
+verb_intent:     None
+gate:            None
+resolve:         status=fail intent= args=
+frames_resolver: [] act=unsupported
+command_gate:    looks_like_command=False
+router_action:   delegate(agent_skipped_prolog)
+
+### utterance: 'add a todo'  (state=passive)
+raw_tokens:      ['add', 'a', 'todo']
+core_tokens:     ['add', 'todo']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['add', 'todo']
+verb_head:       add (canonical position=0, rest=['todo'])
+verb_intent:     ('python(capture_todo)', 'rest')
+gate:            pass_catch_all_verb_not_ambiguous
+resolve:         status=ok intent=todo args=[todo]
+frames_resolver: [frame(intent(ns(skill),name(capture_todo)),[slot(name(query),value(text(todo)),origin(utterance))],complete)] act=dispatch_required(frame(intent(ns(skill),name(capture_todo)),[slot(name(query),value(text(todo)),origin(utterance))],complete))
+command_gate:    looks_like_command=True
+router_action:   prolog_execute(todo)
+
+### utterance: 'schedule dentist'  (state=passive)
+raw_tokens:      ['schedule', 'dentist']
+core_tokens:     ['schedule', 'dentist']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['schedule', 'dentist']
+verb_head:       schedule (canonical position=0, rest=['dentist'])
+verb_intent:     ('python(schedule_todo)', 'rest')
+gate:            pass_catch_all_verb_not_ambiguous
+resolve:         status=ok intent=python(schedule_todo) args=[dentist]
+frames_resolver: [frame(intent(ns(skill),name(schedule_todo)),[slot(name(task),value(text(dentist)),origin(utterance))],complete)] act=dispatch_required(frame(intent(ns(skill),name(schedule_todo)),[slot(name(task),value(text(dentist)),origin(utterance))],complete))
+command_gate:    looks_like_command=True
+router_action:   execute_python_skill(schedule_todo)
+
+### utterance: 'wow thats quick'  (state=passive)
+raw_tokens:      ['wow', 'thats', 'quick']
+core_tokens:     ['wow', 'thats', 'quick']  (slang_rewritten=False)
+state_control:   None
+timer_branch:    token_present=False parse=None
+todo_search:     False
+coding_phrase:   False (coding_intents_enabled=False)
+hello_head:      False
+missing_slots:   None
+canonical_tokens:['wow', 'thats', 'quick']
+verb_head:       None (canonical position=None, rest=[])
+verb_intent:     None
+gate:            None
+resolve:         status=fail intent= args=
+frames_resolver: [] act=unsupported
+command_gate:    looks_like_command=False
+router_action:   delegate(agent_skipped_prolog)
+
+# summary table
+utterance|clause_intent|gate|router_action|frames_intent|frames_act|status
+clear all todos|python(list_todos)|pass_catch_all_verb_not_ambiguous|execute_python_skill(list_todos)|list_todos|clarify(slot(query))|ok
+clear my todos|python(list_todos)|pass_catch_all_verb_not_ambiguous|execute_python_skill(list_todos)|list_todos|clarify(slot(query))|ok
+delete all todos|python(list_todos)|pass_catch_all_verb_not_ambiguous|execute_python_skill(list_todos)|list_todos|clarify(slot(query))|ok
+clear todo buy milk|todo|pass_catch_all_verb_not_ambiguous|prolog_execute(todo)|capture_todo|dispatch_required(frame(intent(ns(skill),name(capture_todo)),[slot(name(query),value(text('buy milk')),origin(utterance))],complete))|ok
+list tools|NO_RESOLUTION|blocked_no_object_word|delegate(no_match)|list_todos|dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(tools)),origin(utterance))],complete))|fail
+list my todos|python(list_todos)|pass_object_word|execute_python_skill(list_todos)|list_todos|dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text('my todos')),origin(utterance))],complete))|ok
+list todos|python(list_todos)|pass_object_word|execute_python_skill(list_todos)|list_todos|dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(todos)),origin(utterance))],complete))|ok
+list totos|NO_RESOLUTION|blocked_no_object_word|delegate(no_match)|list_todos|dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(totos)),origin(utterance))],complete))|fail
+lst tools|NO_RESOLUTION|-|delegate(agent_skipped_prolog)|NO_FRAME|unsupported|fail
+lsit todos|python(list_todos)|pass_catch_all_verb_not_ambiguous|execute_python_skill(list_todos)|list_todos|clarify(slot(query))|ok
+claer all todos|python(list_todos)|pass_catch_all_verb_not_ambiguous|execute_python_skill(list_todos)|list_todos|clarify(slot(query))|ok
+show todos|python(list_todos)|pass_object_word|execute_python_skill(list_todos)|list_todos|dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(todos)),origin(utterance))],complete))|ok
+show off your prolog skills|NO_RESOLUTION|blocked_no_object_word|delegate(no_match)|list_todos|dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text('off your prolog skills')),origin(utterance))],complete))|fail
+list experts|NO_RESOLUTION|blocked_no_object_word|delegate(no_match)|list_todos|dispatch_required(frame(intent(ns(skill),name(list_todos)),[slot(name(query),value(text(experts)),origin(utterance))],complete))|fail
+show|python(list_todos)|pass_empty_rest|execute_python_skill(list_todos)|list_todos|clarify(slot(query))|ok
+what are my todos|ask|-|delegate(agent_skipped_prolog)|ask|dispatch_required(frame(intent(ns(conversation),name(ask)),[slot(name(query),value(text('are my todos')),origin(utterance))],complete))|ok
+I should clear the terminal|NO_RESOLUTION|-|delegate(agent_skipped_prolog)|NO_FRAME|unsupported|fail
+clear the terminal|NO_RESOLUTION|-|delegate(agent_skipped_prolog)|NO_FRAME|unsupported|fail
+add a todo|todo|pass_catch_all_verb_not_ambiguous|prolog_execute(todo)|capture_todo|dispatch_required(frame(intent(ns(skill),name(capture_todo)),[slot(name(query),value(text(todo)),origin(utterance))],complete))|ok
+schedule dentist|python(schedule_todo)|pass_catch_all_verb_not_ambiguous|execute_python_skill(schedule_todo)|schedule_todo|dispatch_required(frame(intent(ns(skill),name(schedule_todo)),[slot(name(task),value(text(dentist)),origin(utterance))],complete))|ok
+wow thats quick|NO_RESOLUTION|-|delegate(agent_skipped_prolog)|NO_FRAME|unsupported|fail
+#+end_src
+
+* Root-cause analysis: why the resolver misroutes
+
+1. *Shared KB, split gating.* kb/intents.pl maps bare nouns as verb heads
+   (todo/todos/tasks -> capture_todo/list_todos) and ambiguous verbs
+   (list/show/set/edit/update/export) to todo skills. The #363 gate that makes
+   this vocabulary safe is implemented INSIDE modules/intent_resolver.pl
+   (ambiguous_todo_verb/1, ambiguous_todo_skill/1, todo_skill_gate/3). Any
+   other consumer of the same verb_intent/python_skill_intent views —
+   intent_frames.pl frame_head/scan_skill_head, symbolic_dialogue_turn,
+   Android's portable semantic core, the clarification follow-up path — gets
+   the ungated vocabulary. The gate is at the wrong layer: it must be a
+   property of the vocabulary (the KB) or of a shared projection step, not of
+   one resolver module.
+2. *The gate's catch-all clause trusts unknown verbs.* todo_skill_gate/3 only
+   constrains pairs it recognizes; any verb/skill pair outside
+   ambiguous_todo_verb x ambiguous_todo_skill — including noun heads like
+   "todos" — passes. For clear/delete the first word is not even a KB verb,
+   so select_verb_head hands the turn to the noun head with Rest=[] and the
+   gate cannot distinguish "clear all todos" from "todos".
+3. *Empty-rest acceptance is a guess amplifier.* The first gate clause accepts
+   Rest==[] — that is what keeps the fixture "show" -> python(list_todos) []
+   working, but it is also why "lsit todos" loses the (typo'd) verb and lists
+   with no payload. Distinguish capture verbs (payload required) from
+   query verbs (rest optional) and ask when a claim would have an empty
+   payload.
+4. *refine_intent can silently rewrite skill intents.* object_intents.pl
+   overrides the rough intent whenever ANY token is in kb/object_words.pl —
+   "clear todo buy milk" loses its verb twice (no clear verb in KB; then the
+   object override turns capture_todo into =todo=). The vocabulary gap
+   (object_words.pl has singular todo/note only, no plural "todos"/"tasks")
+   also means "what are my todos" dodges the override by accident, not by
+   design.
+5. *No clear/delete surface exists.* Confirmed: no verb_intent(clear,...), no
+   clear_todos python skill, no todo_python_skill_intent(clear, ...). The
+   desktop UI even renders a "clear all todos" command bubble (#364) that can
+   only fail — and today it instead silently lists.
+
+* What #363 actually fixed vs what still leaks
+
+| utterance class | clause resolver (wake/daemon/console) | frames resolver (pure_symbolic desktop / Android / clarification) |
+|---|---|---|
+| show off your prolog skills / list experts (ambiguous verb + non-todo object) | FIXED: gate blocks, falls through to agent | LEAKS: dispatches list_todos with the remainder as query |
+| list tools (same shape, #456) | FIXED: falls through (operator symptom must come from the frames path or a pre-85521a7c3 build) | LEAKS: complete list_todos frame query="tools" |
+| clear/delete ... todos (non-verb first word, bare-noun head) | LEAKS: catch-all gate passes -> python(list_todos) [] | LEAKS: list_todos open frame -> asks "what query?" |
+| clear todo X (bare noun + object override) | LEAKS: inverted to =todo= [X] | LEAKS: capture_todo(X) dispatch |
+| verb-typo + todo noun (lsit/claer) | LEAKS: bare noun claims, payload dropped | LEAKS: open list_todos frame |
+| object-typo (list totos) | falls through safely | dispatches list_todos(query='totos') — wrong payload instead of asking |
+| conversational fragments (wow thats quick) | falls through (correct, #363 win) | unsupported act (correct) |
+
+Also note: t/intents.pl's #363 regression fixtures cover the clause resolver
+only (nontodo_fixture asserts \+ resolve). The frames resolver has its own
+test surface (t/test_pure_symbolic_*) but no hijack utterances; nothing fails
+today when the frames path hijacks.
+
+* Repro for #456's "fails outright"
+
+#456 gave no journal. The traces bound each surface's failure behavior:
+- wake/daemon route(): resolve None -> RouteDecision("delegate") — silent, by
+  design; never a user-visible failure.
+- console (modules/command_loop.pl): resolution_result/2 catches both failure
+  and exception; on failure it calls rewrite_with_llm/3 whose prompt intent
+  vocabulary contains no todo skills, and with the LLM unavailable produces
+  command_result(failure, command_resolution, [String], failed) — a visible
+  failure. A "fails outright" repro on this surface: any utterance passing
+  looks_like_command whose Prolog resolution fails with the LLM unreachable.
+- frames/pure-symbolic: open frames produce clarify(slot(query)) — an
+  irrelevant question after "clear all todos" reads as "fails outright" to a
+  user; response_act also has no clause for ambiguous frames beyond
+  choose(Choices).
+
+* Ask-vs-guess design sketch (WRITEUP ONLY — no patch on this branch)
+
+Principle: a deterministic resolver may GUESS only when the utterance names
+both the action and a known object of that action; otherwise it must ASK (a
+clarification frame/question) or fall through to the agent. Never guess a
+payload.
+
+** Invariant to enforce
+
+I(utterance resolves to skill S) <=>
+  verb_head V is a KB verb for S
+  AND payload(V) is satisfiable:
+    capture-style verbs (add/note/remind/remember/schedule/plan/task): rest
+    non-empty (payload present) — empty rest keeps the existing pending/
+    clarification ask;
+    ambiguous verbs (list/show/set/edit/update/export) AND noun heads
+    (todo/todos/tasks): a todo object word must be present AND V must be a
+    verb (not a noun) OR rest names the object; otherwise NO claim.
+  AND refine_intent must not override a python(Skill) intent to a different
+  domain intent unless the verb itself was domain-unmapped.
+
+** Touched predicates (design level)
+
+- kb/intents.pl: introduce a claim/2 or verb_class/2 fact base
+  (verb_class(capture), verb_class(ambiguous_query), verb_class(noun_head)) so
+  gating is a property of the vocabulary consumed by BOTH resolvers; add
+  clear/delete explicitly (either as unknown->fall-through or as a new
+  clear_todos skill per #364) so they stop being invisible to select_verb_head.
+- modules/intent_resolver.pl todo_skill_gate/3: replace the catch-all with an
+  explicit allow/deny: gated pair -> object-word requirement (keep);
+  noun-head head word -> deny unless rest contains a todo object word;
+  unknown verb with empty rest -> deny (ask instead of guess).
+- modules/intent_resolver.pl resolve_canonical: on deny, return an explicit
+  ask/clarify decision (or fail, per surface) instead of only failing.
+- modules/object_intents.pl refine_intent: do not override python(Skill)
+  intents produced from a matched verb head; restrict overrides to intents the
+  verb left unmapped.
+- modules/intent_frames.pl: consume the same KB claim/2 facts in
+  frame_head/project_frame so the frames path cannot dispatch ungated skill
+  frames; emit an open/ambiguous frame (the machinery already exists:
+  missing([query]), ambiguous(Alternatives), clarify/choose acts) instead of a
+  complete frame when the invariant fails.
+- zara/runtime/intent_router.py: RouteDecision already has "delegate"; add an
+  explicit ask decision path wired to the existing ClarificationCoordinator
+  rather than guessing a skill.
+
+** Risk analysis
+
+- "show" (bare gated verb) must STILL claim python(list_todos) [] — fixture
+  t/fixtures/intents.expected:34 locks it. If empty-rest claiming is denied for
+  ambiguous verbs, this fixture and the "schedule"/"set" pending fixtures
+  (:28-29) define the ask surface instead; the design must keep
+  empty-rest -> pending/clarify, not silent failure.
+- Capture verbs keep payload semantics: "schedule dentist", "add a todo",
+  "set reminder call mom" (which currently lands on =reminder= via refine) are
+  locked by t/fixtures/intents.expected:30,35 — a refine_intent restriction
+  changes :35 and needs a deliberate fixture update, not an accident.
+- Android parity: t/test_android_semantic_parity + PortableSemanticAssetsTest
+  copy modules/intent_frames.pl and kb/intents.pl into the APK; a KB-level gate
+  automatically ships to Android, a resolver-local one does not (the #363
+  lesson). Prefer the KB-level fact base for that reason alone.
+- Trealla (Android runtime) accepts multifile fact additions only for
+  fact-only predicates (kb/intents.pl comment) — the new verb_class/2 must be
+  plain facts.
+- Regressions to watch: every utterance that today falls through to the agent
+  must keep doing so (the nontodo_fixture set + corpus table above is the
+  acceptance baseline); new ask behaviors must not trap the wake loop in
+  clarification sessions for casual chatter (clarification capacity handling
+  already exists in the router).
+- Fixture work for a fix iteration: add nontodo/ask fixtures for the whole
+  corpus above on BOTH resolvers (intent_resolver resolve/4 and
+  intent_frames resolve_frames/4), including list tools, clear all todos,
+  clear todo X, lsit/claer variants, and list totos; extend
+  t/fixtures/intents.expected accordingly.
+
+* Sources
+
+- Forgejo issues: #364 (open), #456 (closed dup, filed 2026-12-09 18:41),
+  #363 (closed 2026-11-26; journal evidence block quoted in Consumed issue).
+- Commits: 85521a7c3 (#363 gate fix, 2026-11-26 03:05 -0500, ancestor of
+  master), start commit c46af5e63.
+- Code read at c46af5e63: modules/intent_resolver.pl (gate :156-176,
+  try_exact :133-142, select_verb_head :182-185), kb/intents.pl (bare-noun
+  heads :166-179, todo_object_word :156-165, materialized view :220-221),
+  modules/object_intents.pl (refine_intent :35-39), kb/object_words.pl,
+  modules/normalizer.pl (exact-only), modules/intent_frames.pl (frame_head,
+  generic rest-skill projection), modules/symbolic_dialogue_turn.pl
+  (dialogue_turn, turn_response), modules/symbolic_dialogue.pl (response_act
+  clarify/dispatch), modules/command_loop.pl (resolution_result,
+  rewrite_with_llm), zara/runtime/intent_router.py (route decision table),
+  zara/runtime/pure_symbolic_backend.py, zara/desktop/app.py
+  (_configured_conversation_policy), zara/command_gate.py, zara/prolog_engine.py
+  (resolve_intent/resolve_frames), zara/agent/tools/todo_tools.py,
+  zara/runtime/clarification.py, android/app/src/main/assets/prolog/portable/
+  semantic_core.pl, scripts/test-intents.sh, t/intents.pl,
+  t/fixtures/intents.expected.
+- Machine evidence: prolog-verify run 2860b03b (task resolver_misroute_research)
+  observes the fixture gate and trace-harness executions; verbatim harness
+  output captured in this file.
