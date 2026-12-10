@@ -196,6 +196,7 @@ allow_override = false
 # Enable/disable LangChain tools
 calculator = true
 get_current_time = true
+bash = true
 query_prolog = true
 remember = true
 recall = true

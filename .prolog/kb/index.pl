@@ -25,6 +25,7 @@
 :- ensure_loaded(agent_tool_domains).
 :- ensure_loaded(local_gates).
 :- ensure_loaded(ci_forgejo_gate).
+:- ensure_loaded(nightly_flake_oom).
 :- ensure_loaded(forgejo_ci_platform).
 :- ensure_loaded(pytest_isolation).
 :- consult('kb/voice_output_tts.pl').
