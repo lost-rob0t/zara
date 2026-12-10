@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Fixed
+
+- A malformed tool call from the model no longer aborts the whole turn. A call whose name is not a valid tool identifier, or whose call id is over-long, now returns a per-call error result to the model while valid sibling calls in the same batch still run, so backends prone to malformed calls (local/llamacpp) can self-correct instead of failing every retry of the same prompt. Duplicate call ids in one batch execute only the first occurrence — the duplicate is refused, protecting non-repeatable tools from double execution — and unkeyable (empty) call ids are refused without poisoning the provider history: their entries are removed from the assistant message before the next model leg. Previously any of these raised a turn-level error that discarded the turn with no corrective feedback, surfacing to the user as "Agent failed".
+
 ## 0.5.0 - 2026-12-10
 
 ### Added
