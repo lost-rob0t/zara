@@ -51,8 +51,9 @@ Target: a green/red verdict in minutes, scaled to the change.
 The environment-sensitive, expensive battery, unchanged but scheduled:
 
 - =deep-regression= hash-seed matrix (the flakiness net)
-- =flake-gates= (formal AGENTIC-15 verification + =nix flake check=
-  with its sandboxed suite re-run)
+- =flake-gates= (formal AGENTIC-15 verification + =nix flake check
+  --max-jobs 1= over the check surface, which includes the suite as
+  six =pytest-0..5= shard checks)
 - =package-gates= (=nix build= + deterministic screenshots)
 - =shared-mic= (audio stack capture probes)
 - =android= (emulator device acceptance + dual-surface evidence)
@@ -76,6 +77,20 @@ acceptable exactly there.
 shards stay balanced for any suite size. Contract tests pin the
 partition property (no gaps, no overlap), determinism, and argument
 validation. No new dependencies.
+
+The flake's own pytest checks (=checks.pytest-0..5=) derive the same
+partition at eval time from the same sorted =t/test_*.py= listing, so
+=nix flake check= gates the suite through the identical shard unit the
+ci.yml matrix runs. The nightly flake check consumes them with
+=--max-jobs 1=: the Forgejo runner caps each job container's memory
+(2 GiB measured in run 425), and ten concurrent builders under
+=max-jobs = auto= exceed it (nightly run 665: the flake check's pytest
+was OOM-killed at 59%, exit 137, while every shard passed on the same
+runner as run 670). A single monolithic suite process fits solo -
+run 665's deep-regression passed the suite at both hash seeds; the
+solo peak measures ~1.7 GiB against the 2 GiB ceiling - but it leaves
+no headroom for even one concurrent builder, so the gate bounds the
+builder count instead of betting on the margin.
 
 ** Nix store caching (follow-up, optional)
 
@@ -102,6 +117,11 @@ tempering, pinned by contract tests:
 - the pytest matrix caps itself at =max-parallel: 2= (three waves).
 - the nightly needs-graph chains package-gates behind flake-gates so
   the intra-run peak stays at ~2-3 pytest-grade processes.
+- the nightly flake check bounds nix itself to one builder at a time
+  (==--max-jobs 1=): =install-nix-portable.sh= writes =max-jobs = auto=,
+  and without the bound =nix flake check= built ten derivations at once
+  inside one job container until the OOM killer picked the fattest
+  (run 665).
 
 If the operator raises the runner host's memory or lowers its
 capacity, these caps can be revisited — the contract tests are the

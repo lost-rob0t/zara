@@ -49,12 +49,14 @@ Status of the hydra build surface, the public cache, and the APK mirror.
 
 #+Name: Hydra fleet jobsets (zara, zara-release)
 #+begin_src sh :results output
-TOKEN=$(grep -A2 'name: git.starintel.actor' ~/.config/tea/config.yml | grep token: | awk '{print $2}')
-curl -s -u "zara-mirror:$(cat ~/.config/starinfra/zara-hydra-api-token)" \
-  https://hydra.star.intel:7443/jobset/starintel-fleet/zara/evals | head -c 300
-echo
-curl -s -u "zara-mirror:$(cat ~/.config/starinfra/zara-hydra-api-token)" \
-  https://hydra.star.intel:7443/jobset/starintel-fleet/zara-release/evals | head -c 300
+TOKEN=$(cat ~/.config/starinfra/zara-hydra-api-token)
+for jobset in zara zara-release; do
+  echo "== $jobset"
+  ssh -o BatchMode=yes -J proxmox root@10.60.60.11 \
+    "curl -s --cacert /var/lib/starintel/secrets/internal-ca-bundle.pem -H 'Accept: application/json' -u 'zara-mirror:$TOKEN' \
+     https://hydra.star.intel:7444/jobset/starintel-fleet/$jobset/evals" \
+    | jq -c '.evals[0] | {id, builds: (.builds|length)}'
+done
 #+end_src
 
 #+Name: Public hosts (pkgs + zara hub)

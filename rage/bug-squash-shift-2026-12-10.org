@@ -1,0 +1,40 @@
+* Day-shift bug squash 2026-12-10 (kiban bug-first)
+- Start commit (master): 4d4f96996
+- Worktrees + branches: fix/416-pyswip-teardown (#416), fix/392-nightly-ci (#392), fix/448-bash-tool (#448)
+- Consumed issues: #416 p0 (pyswip teardown: prolog-rlm async threads survive interpreter exit), #392 p0 (fix nightly ci — live failure re-verified: checks.pytest OOM exit 137 in nightly run 17476 job 24841; the issue body's YAML duplicate-env error is already gone), #448 p1 (agent toolset has no bash/shell tool)
+- Flow: prolog MCP kiban_select_next/1 pick -> forgejo issue fetch (tea) -> 3 fixer subagents in worktrees -> reviewer subagent per finished diff -> merge only on reviewer PASS -> issue closes on Forgejo after merge/push
+- Sync: issues mirror regenerated inside the triage worktree (250 issues, 137 open / 113 closed); #499 carded to p2; seven stale authored cards removed and p0/p1/p2/triage renumbered for contiguity (see ** Board sync).
+
+** Board sync (2026-12-10, worktree zarathushtra-triage-kiban-day-shift)
+- The mirror refresh at 2026-12-10T14:14:34Z differed from the coordinator's
+  assumption: it confirmed 415/443/444/445/446/457/495 closed on Forgejo and
+  opened exactly one new issue, #499 (Redesign the zara.starintel.actor hub
+  site — infra/web work, no release gate).
+- Following the night-squash precedent recorded in board.pl: authored cards
+  of the closed issues removed, p0/p1/p2/triage renumbered 1..N for
+  contiguity, finished state in kiban_move/5 untouched. #499 carded at
+  kiban_card(499, p2, 44, ...) — p2 rank 44 after the renumbering (the
+  coordinator's "p2 rank 47" assumed no closed-issue cleanup).
+- The three working moves the coordinator ordered for #416/#392/#448 are NOT
+  in the committed board: the move-replay gate
+  (t/test_kiban_board.py::TestMoveReplaySemantics::test_appended_move_moves_card_and_selection)
+  copies the committed board, appends exactly one working move, and asserts
+  kiban_order(working) == [pick] — so the committed working column must be
+  empty for the gate to ever pass. No committed squash has ever carried
+  working moves (verified against master). Live spawn state lives in the
+  ** Log section below; cards move to finished only on reviewer PASS.
+- Gate at the sync head: nix develop -c python -m pytest -q
+  t/test_kiban_board.py -> 24 passed.
+
+** Log
+- 2026-12-10T14:14:01Z: triage sync spawned in worktree
+  zarathushtra-triage-kiban-day-shift (branch triage/kiban-day-shift,
+  base master 4d4f96996); mirror regenerated, board updated, gate green.
+- 2026-12-10T14:17:23Z: fixer spawned for #416 p0 in worktree
+  zarathushtra-fix-416-pyswip-teardown (branch fix/416-pyswip-teardown).
+- 2026-12-10T14:17:23Z: fixer spawned for #392 p0 in worktree
+  zarathushtra-fix-392-nightly-ci (branch fix/392-nightly-ci); live failure
+  is checks.pytest OOM-killed (exit 137) in the nightly flake-gates job,
+  run 17476 job 24841.
+- 2026-12-10T14:17:23Z: fixer spawned for #448 p1 in worktree
+  zarathushtra-fix-448-bash-tool (branch fix/448-bash-tool).
