@@ -38,11 +38,10 @@ chmod 600 "$adversary_keystore"
 export ZARA_ANDROID_ADVERSARY_KEYSTORE="$adversary_keystore"
 
 gradle_log="$(mktemp)"
-# Phases A0/A1 assemble every APK before a single fixture exists, split
-# so the Kotlin compiler and the APK pipeline never hold their memory at
-# the same time. The runner's job container has a hard 2 GiB cgroup
-# (measured by run 479: memory.max 2147483648 with memory.peak at the
-# wall) and the failure reports for runs 435-572 share one kill
+# Phases A0-A7 build every APK before a single fixture exists, one
+# single-use daemon each. The runner's job container has a hard 2 GiB
+# cgroup (measured by run 479: memory.max 2147483648 with memory.peak
+# at the wall) and the failure reports for runs 435-572 share one kill
 # signature: the gradle daemon dies at :org-core:compileDebugKotlin with
 # memory.peak at the wall, in every daemon-heap era (1536m, 2g, 1g).
 # Run 572's full job log shows the exported -Xmx1g reaching the daemon,
@@ -53,15 +52,31 @@ gradle_log="$(mktemp)"
 # not client system properties), so an UNBOUNDED Kotlin compile daemon
 # (gradle.properties kotlin.daemon.jvmargs=-Xmx1536m) spawned beside the
 # gradle daemon and crossed the cgroup at the first Kotlin compile.
-# Kotlin now compiles in-process via gradle.properties, and phase A0
-# compiles every module while phase A1 assembles the APKs from
-# up-to-date compile outputs: each single-use daemon exits before the
-# next starts, so compile residency and assemble residency never
-# overlap. A local MemoryMax=2G repro of the exact phase sequence
-# peaks at ~1.6 GiB with the app fleet fully recompiled. Every phase
-# below is sized to the measured budget: 1g SerialGC daemon (SerialGC
-# avoids G1's remembered-set native overhead), one worker so two build
-# tasks never run concurrently, no second JVM at any point.
+# Kotlin compiles in-process via gradle.properties ever since. Runs
+# 635/638 (#383) then died at :llm-serve:packageDebug — with
+# memory.peak 2153619456 against the hard 2147483648 ceiling: the
+# single-invocation assemble phase that the footprint milestone had
+# measured at 1.5G warm touches the wall when a cold runner executes
+# it (a local MemoryMax=2G repro of the honest gate flow peaks at
+# 2147495936, at the wall). No heap cap fixes that phase (768m and 1g
+# caps both die at the wall; the peak is allocation churn, not
+# live-set), so the fleet is cut into one daemon per sub-fleet, each
+# sized to its measured peak: resident memory scales with the work
+# executed in a daemon, and every daemon exits before the next starts.
+# Measured peaks inside the MemoryMax=2G scope, cold caches:
+# A0 compile 1656-1797 MiB at 1g (the range across cold passes), A1 :app
+# 1547 MiB, A2 code+termux 1149 MiB,
+# A3/A4 org fleet halves 1743/1708 MiB, A5 wear 1458 MiB, A6 llm-serve
+# debug 1165 MiB, A7 llm-serve adversary 912 MiB. Every daemon runs
+# A7 llm-serve adversary 912 MiB. Every assemble daemon runs SerialGC
+# with heap-shrink ratios (assemble memory is churn, and the ratios
+# release the committed heap between tasks) and one worker so two
+# build tasks never run concurrently. A0 keeps the shipped 1g plain
+# pin: on CI the ephemeral gradle home recompiles every Kotlin DSL
+# build script inside the FIRST daemon (A0), and that compilation
+# churn pushes a 768m A0 through the wall (a fresh-GRADLE_USER_HOME
+# repro of exactly this gate dies there; 1g is the pin that always
+# passed cold CI).
 export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx1g -XX:+UseSerialGC' -Dorg.gradle.workers.max=1"
 if ! gradle --no-daemon \
   :app:compileDebugKotlin \
@@ -93,27 +108,106 @@ fi
 rm -f "$gradle_log"
 
 gradle_log="$(mktemp)"
-export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx1g -XX:+UseSerialGC' -Dorg.gradle.workers.max=1"
+# Phase A1: the phone app alone — its mergeExtDexDebug D8 merge needs
+# more than a 512m heap, and packaging the biggest APK beside anything
+# else pushes the daemon back to the wall.
+export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx768m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
 if ! gradle --no-daemon \
-  :app:assembleDebug \
+  :app:assembleDebug 2>&1 | tee "$gradle_log"; then
+  diagnostics_dir="app/build/reports/semantic-parity"
+  mkdir -p "$diagnostics_dir"
+  tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
+  echo "android phone APK assembly gate failed" >&2
+  exit 1
+fi
+rm -f "$gradle_log"
+
+gradle_log="$(mktemp)"
+# Phase A2: the code editor and termux bridge APKs.
+export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+if ! gradle --no-daemon \
   :code-editor:assembleDebug \
-  :termux-bridge:assembleDebug \
-  :llm-serve:assembleDebug \
-  :llm-serve:assembleAdversary \
+  :termux-bridge:assembleDebug 2>&1 | tee "$gradle_log"; then
+  diagnostics_dir="app/build/reports/semantic-parity"
+  mkdir -p "$diagnostics_dir"
+  tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
+  echo "android code/termux APK assembly gate failed" >&2
+  exit 1
+fi
+rm -f "$gradle_log"
+
+gradle_log="$(mktemp)"
+# Phase A3: the first half of the org fleet. Eight org APKs in one
+# daemon touch the 2 GiB wall even at a 512m cap; four per daemon
+# peak at 1743 MiB measured.
+export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+if ! gradle --no-daemon \
   :org-app:assembleDebug \
   :org-editor:assembleDebug \
   :org-todo:assembleDebug \
-  :org-reminder:assembleDebug \
+  :org-reminder:assembleDebug 2>&1 | tee "$gradle_log"; then
+  diagnostics_dir="app/build/reports/semantic-parity"
+  mkdir -p "$diagnostics_dir"
+  tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
+  echo "android org fleet APK assembly gate failed" >&2
+  exit 1
+fi
+rm -f "$gradle_log"
+
+gradle_log="$(mktemp)"
+# Phase A4: the second half of the org fleet.
+export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+if ! gradle --no-daemon \
   :org-timer:assembleDebug \
   :org-roam:assembleDebug \
   :org-graph:assembleDebug \
-  :org-home:assembleDebug \
+  :org-home:assembleDebug 2>&1 | tee "$gradle_log"; then
+  diagnostics_dir="app/build/reports/semantic-parity"
+  mkdir -p "$diagnostics_dir"
+  tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
+  echo "android org fleet APK assembly gate failed" >&2
+  exit 1
+fi
+rm -f "$gradle_log"
+
+gradle_log="$(mktemp)"
+# Phase A5: the two wear APKs.
+export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+if ! gradle --no-daemon \
   :wear-app:assembleDebug \
   :wear-voice:assembleDebug 2>&1 | tee "$gradle_log"; then
   diagnostics_dir="app/build/reports/semantic-parity"
   mkdir -p "$diagnostics_dir"
   tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
-  echo "android/wear/code/termux/llm-serve/org-fleet APK assembly gate failed" >&2
+  echo "android/wear APK assembly gate failed" >&2
+  exit 1
+fi
+rm -f "$gradle_log"
+
+gradle_log="$(mktemp)"
+# Phase A6: the llm-serve debug APK — packaging it beside any fleet
+# churn is what grazed the 2 GiB wall on runs 635/638 (#383).
+export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+if ! gradle --no-daemon \
+  :llm-serve:assembleDebug 2>&1 | tee "$gradle_log"; then
+  diagnostics_dir="app/build/reports/semantic-parity"
+  mkdir -p "$diagnostics_dir"
+  tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
+  echo "android llm-serve APK assembly gate failed" >&2
+  exit 1
+fi
+rm -f "$gradle_log"
+
+gradle_log="$(mktemp)"
+# Phase A7: the llm-serve adversary probe APK, in its own daemon like
+# its debug sibling.
+export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+if ! gradle --no-daemon \
+  :llm-serve:assembleAdversary 2>&1 | tee "$gradle_log"; then
+  diagnostics_dir="app/build/reports/semantic-parity"
+  mkdir -p "$diagnostics_dir"
+  tail -n 240 "$gradle_log" > "$diagnostics_dir/gradle-failure-tail.log"
+  echo "android llm-serve adversary APK assembly gate failed" >&2
   exit 1
 fi
 rm -f "$gradle_log"
@@ -122,7 +216,7 @@ gradle_log="$(mktemp)"
 # Phase B1 runs every module's unit tests fixture-free: without the
 # fixture env vars the two :app interop classes self-skip via
 # assumeTrue and run for real in phases B2/B3. Every compile task is
-# up-to-date from phases A0/A1. 768m SerialGC daemon, one worker: a
+# up-to-date from phase A0. 768m SerialGC daemon, one worker: a
 # single test JVM at a time inside the 2 GiB cgroup.
 export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx768m -XX:+UseSerialGC' -Dorg.gradle.workers.max=1"
 if ! gradle --no-daemon \

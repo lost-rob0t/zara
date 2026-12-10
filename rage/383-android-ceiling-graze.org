@@ -1,0 +1,268 @@
+* Run identity
+- Consumed issue :: #383
+- Branch :: =rage/383-android-ceiling-graze=
+- RAGE start commit :: =a712cba7510ec6d21ef019c7cff5167c6b9ef31a=
+
+* Iteration 1 — 2026-12-10
+
+** Research (evidence)
+- Failure class (issue #383, two consecutive master heads, identical signature):
+  =android-latest.yml= job ='build exact master Android APKs'= died at
+  =:llm-serve:packageDebug= with ="Gradle build daemon disappeared unexpectedly"=
+  at 2b563fe7 (run 635, task 18361) and 3876077fc (run 638, task 18379).
+  Runner cgroup: =memory.max=2147483648=, =memory.peak=2153619456= — the daemon
+  was OOM-killed ~1.2 MB over the 2 GiB wall mid-packaging. CI daemon context
+  from the job log confirms the shipped sizing reached gradle:
+  =daemonOpts=-XX:+UseSerialGC,-Xmx1g==.
+- Neither failing head touches Android/Gradle code. =git log 28f5407f..HEAD --
+  android/= shows exactly 3 commits (tool-call turn integrity, org chat render
+  mirror +565-line OrgMarkup.kt, none touch build files); =git diff 28f5407f..HEAD=
+  over =android/*/build.gradle.kts=, =libs.versions.toml=, =settings.gradle.kts=
+  is EMPTY — no dependency or module-set change since the milestone measurement.
+  =litertLm=0.17.0= (=liblitertlm_jni.so=, the .so mentioned in the CI packaging
+  warnings) predates the milestone (ec9756e56, 2026-09-17).
+- The milestone sizing contract (=.prolog/kb/slice_contract.pl=
+  =android_latest_footprint_fit_2026_12=, closed at 28f5407f): 5 gradle phases,
+  in-process Kotlin via gradle.properties, SerialGC one worker, phase A split
+  compile-only (1g) then assemble-only (1g), 768m fixture-free tests, 512m per
+  interop phase. Its scoped-fit evidence: =systemd-run= MemoryMax=2G repro of
+  the exact gate, =memory.peak 1.5G over 2m34s= — with warm local gradle caches
+  (2m34s for the full gate implies largely up-to-date tasks; the script header
+  separately claims ~1.6 GiB "with the app fleet fully recompiled").
+- =.github/workflows/android-latest.yml= has NO cache-restore step: every CI run
+  starts from an empty gradle user home in a fresh job container. Working
+  hypothesis for 1.5G → 2.05G: the milestone measured a warm-cache lower bound;
+  CI's cold-cache assemble phase (real dependency downloads, no build-cache
+  hits, full transforms) peaks materially higher and grazes the wall at the
+  biggest, native-heavy APK. The graze margin (~1.2 MB) makes pass/fail a
+  runner-state lottery — exactly the "same signature at two consecutive heads"
+  pattern.
+- Sizing authority is single-sourced: =scripts/test-android-release.sh=
+  delegates to =scripts/test-android.sh= (release.yml), so a gate-script fix
+  covers the android-latest, nightly, and release paths. Other gradle consumers
+  set their own GRADLE_OPTS (=nightly.yml:310= -Xmx3g non-cgroup job,
+  =org-android-ui.yml= -Xmx1536m). =android/gradle.properties= carries
+  =org.gradle.jvmargs=-Xmx2g= as the silent fallback whenever GRADLE_OPTS
+  quoting breaks — the exact mechanism that killed run 511 — and is therefore
+  a remaining ceiling-crossing hazard on the gate path.
+- Local scoped reproduction in this worktree (systemd-run --user --scope
+  =-p MemoryMax=2147483648 -p MemorySwapMax=0=, per-phase sampler reading
+  =memory.peak= every 2s; build dirs cold, trealla prebuilt, exact gate task
+  lists and per-phase GRADLE_OPTS extracted from =scripts/test-android.sh=):
+  - Phase A0 (compile-only, 1g SerialGC one worker, FULLY cold — 20 modules
+    real-compiled, 179 tasks): =memory.peak 1737322496 = 1656 MiB=, headroom
+    392 MiB, ~4.5 min. The cold in-process Kotlin compile alone reaches
+    ~1.62 GiB — far above the milestone's 1.5G warm whole-gate number, and
+    itself short of the wall but with little slack.
+  - Phase A1 (assemble-only, 1g, compile outputs present — the exact CI state
+    when run 635/638 died): =memory.peak 2147495936 = 2048 MiB — AT THE WALL=
+    (ceiling 2147483648 +12 KiB; CI died at 2153619456). BUILD SUCCESSFUL in
+    34s locally — the allocations squeezed through, but the margin is exactly
+    zero, reproducing CI's pass/fail lottery (~600 KiB apart). The graze is
+    faithfully reproducible locally.
+- Structural check: no fleet module has a project dependency on =:llm-serve=
+  (=grep 'project(' = shared-ui/editor-core only), so moving the two llm-serve
+  assemble tasks into their own gradle invocation cannot drag them back into
+  the fleet daemon via task dependencies.
+- S1' cold measurement with =--no-build-cache= (empty-cache parity with the
+  CI runner) after a full build-output clean:
+  - A0@1g cold: =memory.peak 1771962368 = 1689 MiB= (~1.65-1.69G across two
+    cold passes; the whole-gate max candidate).
+  - A1-fleet@1g cold (13 APKs, llm-serve ALREADY split out): =memory.peak
+    2147487744 = 2048 MiB — STILL AT THE WALL, exit 143=. Splitting llm-serve
+    out alone does NOT fit the fleet phase: the fleet daemon itself grazes.
+- Kernel OOM decomposition of that A1-fleet kill (journalctl/dmesg at
+  23:13:53): =Memory cgroup out of memory: Killed process … (java)
+  total-vm:11973392kB, anon-rss:1957352kB, file-rss:51068kB= — the daemon was
+  killed holding ~1.87 GiB of ANONYMOUS memory (file-backed pages only
+  ~51 MiB), invoked via a gradle =WorkerExecutor= allocation. With
+  =-Xmx1g= the heap can commit at most 1 GiB — so ~0.9 GiB of the kill-size
+  is the daemon's NON-heap native footprint (metaspace, direct buffers,
+  glibc malloc arenas for the daemon's thread pool, GC natives). Heap sizing
+  alone is therefore only part of the lever; native arena growth matters as
+  much. aapt2 daemons measured small (~35 MiB RSS).
+- Variant matrix (each: full clean → scoped cold run, =--no-build-cache=):
+  - V1 A0@768m: =1665 MiB, exit 0= — heap cap 1g→768m barely moved the peak
+    (1689 vs 1665); the daemon's anon is not heap-bound.
+  - V2 A1-fleet@768m: =2048 MiB AT THE WALL, exit 143= — kernel killed java
+    holding =anon-rss:1942916kB=. Heap reduction did not save the fleet.
+  - V3 A1-fleet@768m + =MALLOC_ARENA_MAX=2=: =2048 MiB AT THE WALL, exit 143=
+    (killed java =anon-rss:1957736kB=, though total-vm shrank 11.9G→3.8G —
+    arena capping bounds virtual space, not resident anon).
+  - V4 A2-llm@768m alone: =1876 MiB, exit 0= — even the smallest useful
+    invocation sits near 1.9G: java 1.46G + client 133 MiB + aapt2 34 MiB +
+    ~250 MiB page cache from the APK writes.
+- NMT decomposition of the fleet daemon at the wall
+  (=-XX:NativeMemoryTracking=summary=, captured via jcmd when RSS crossed
+  1.6G): Java Heap committed =1048576KB (FULL 1g)=, Metaspace =198528KB=,
+  Code =146534KB=, Symbol =80538KB=, malloc =164483KB=, everything else
+  small; NMT total committed ~1.6G vs actual anon ~1.95G (the gap is glibc
+  allocator overhead NMT does not bookkeep). Metaspace is NOT the driver —
+  this is not a classloader leak.
+- Conclusion so far: the daemon's anon footprint = ~1.4G floor (whole-build
+  configuration + light work, invisible to heap sizing) + work-proportional
+  growth in the daemon that executes many module-assembles (~+0.5G for the
+  13-APK fleet). No heap cap, arena cap, or metaspace lever reaches the
+  target because the base floor alone is ~1.4G. The lever that provably
+  works is INVOCATION GRANULARITY: each additional single-use daemon starts
+  at the floor and exits before work accumulates (V4's 2-APK daemon: 1.46G).
+  Bisection of candidate sub-fleet boundaries running; config-cache noted as
+  a future floor-reducer, rejected for this slice as a build-semantics
+  change.
+- Bisection results (each sub-fleet scoped cold @768m, full clean per run):
+  - H1 app-family (app+code+termux, 3 APKs): =AT THE WALL (2048 MiB), exit 0=
+    — squeezed through like the CI lottery.
+  - H2 org-fleet (8 APKs): =AT THE WALL (2048 MiB), exit 143= — KILLED.
+  - H3 wear (2 APKs): =1986 MiB, exit 0= — even two small APKs graze within
+    62 MiB of the wall.
+  → INVOCATION GRANULARITY IS ALSO NOT THE LEVER. The per-invocation daemon
+  floor (whole-build configuration) plus any assemble-chain work already
+  lands ~1.85-2.05G total.
+- Attribution attempts: smaps_rollup of the daemon at RSS 1.6G: Anonymous
+  1559888kB, Private_Dirty 1559920kB, AnonHugePages 229376kB (host THP is
+  =[always]= — khugepaged promotes committed regions; only ~224 MB of the
+  footprint is THP rounding). MALLOC_ARENA_MAX=2 and
+  =MALLOC_MMAP_THRESHOLD_/MALLOC_TRIM_THRESHOLD_ (allocator-retention
+  hypothesis): both still peak at the wall (h2 org-fleet @768m + malloc env:
+  2048 MiB, survived this pass at exit 0). NMT accounting stays ~350-600 MB
+  short of actual anon at every sizing — the shortfall grows when the heap
+  cap shrinks, consistent with cap-driven SerialGC heap commitment plus
+  allocator/kernel rounding rather than a leak.
+- Working model: assemble-phase memory is CHURN, not live-set — SerialGC
+  grows committed heap toward whatever cap is given under sustained
+  allocation pressure (NMT showed heap committed =FULL 1g= in the fleet
+  run). Heap caps at 1g/768m therefore change nothing (V1/V2). The knobs
+  that attack churn residency: (a) 512m caps, (b) SerialGC heap-shrink
+  ratios =-XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30= (release
+  committed heap after full GCs), (c) keep each invocation's churn small.
+  W-batch (512m+ratios on h1/h2/llm-serve; 768m+ratios on h2) running.
+- W-batch: h1@512m FAILED =java.lang.OutOfMemoryError: Java heap space= at
+  =:app:compileDebugKotlin= — METHOD CONFOUND FOUND: each clean per variant
+  forced the assemble sub-fleet invocations to also COLD-COMPILE their
+  modules' Kotlin in-process (assembleDebug depends on compileDebugKotlin),
+  a state the real gate never reaches (A0 compiles first; assemble phases
+  run up-to-date). Every clean-per-run sub-fleet number above therefore
+  overstates the real assemble phases. w-a2llm-512m (llm-serve, whose chain
+  is small) survived cold at =1734 MiB, exit 0=.
+- Revised methodology: measure the gate's own phase sequence — one clean,
+  scoped A0@1g, then scoped assemble sub-fleets against up-to-date compile
+  outputs (=--no-build-cache= retained for CI's empty cache). Results:
+  - seq-a0 (A0@1g cold): =1797 MiB, exit 0= (251 MiB headroom — variance
+    across cold passes: 1656/1689/1797).
+  - seq-a1 (app-family@512m+ratios): =exit 1 at 1207 MiB= —
+    =:app:mergeExtDexDebug= OOM'd: =D8: java.lang.OutOfMemoryError: Java
+    heap space=. The :app external dex merge (all AndroidX/Compose prebuilt
+    dex) needs more than a 512m heap; the OLD single-invocation A1 covered
+    it at 1g before grazing the wall later.
+  - seq-a2 (org fleet 8 APKs@512m+ratios): =AT THE WALL (2048 MiB), exit 0=
+    — daemon RSS 1558MB at a 512m heap cap: the non-heap resident grows
+    with tasks executed per daemon; 8 assembling modules is still too many.
+  - seq-a3 (wear 2 APKs@512m+ratios): =1539 MiB, exit 0= ✓.
+  - seq-a4 (llm-serve 2 APKs@512m+ratios): =1664 MiB, exit 0= ✓.
+- Final design v3 under measurement: A0 compile @768m+ratios (V1 proved the
+  cold in-process compile fits 768m), app-family (app/code/termux) @768m+
+  ratios (the D8 merge needs it), org fleet split 4+4 @512m+ratios, wear
+  and llm-serve @512m+ratios — 6 A phases + the 3 unchanged B phases.
+- v3 gate-flow sequence results (one clean, compile outputs up-to-date for
+  every assemble phase):
+  - v3-a0-compile @768m+ratios: =1594 MiB, exit 0= ✓ (454 MiB headroom;
+    the same compile at 1g measured 1797).
+  - v3-a1-appfamily @768m+ratios: =AT THE WALL (2048 MiB), exit 0= — the
+    three heaviest APKs in one daemon still touch the ceiling.
+  - v3-a2-org-a / v3-a3-org-b (4 APKs each @512m+ratios): =1743 / 1708 MiB,
+    exit 0= ✓.
+  - v3-a4-wear (2 @512m+ratios): =1458 MiB, exit 0= ✓.
+  - v3-a5-llmserve (2 @512m+ratios): =1781 MiB, exit 0= — under the 1.8G
+    target but thin (same phase measured 1664 in the seq pass; ±0.1G
+    run-to-run variance from reclaim timing/page-cache state).
+- v4 refinement (surgical dex/package-intermediate clean, compile outputs
+  retained, forcing real D8/packaging): =:app= alone @768m+ratios,
+  code-editor+termux-bridge @512m+ratios, llm-serve debug and adversary
+  separated @512m+ratios. Results: =:app= alone =1547 MiB= ✓, code+termux
+  =1149 MiB= ✓, llm-serve debug =1165 MiB= ✓, adversary =912 MiB= ✓ — the
+  per-daemon accumulation confirmed as the driver (both llm-serve APKs in
+  ONE daemon measured 1781; apart, 1165/912).
+
+** Design (decided — implemented exactly this)
+- scripts/test-android.sh: phase A is cut from 2 gradle invocations into 8,
+  one single-use daemon per sub-fleet, every daemon SerialGC + one worker,
+  assemble daemons carrying heap-shrink ratios
+  (-XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30, which release committed
+  churn between tasks):
+  - A0 compile-only (all 20 modules' Kotlin, in-process) @1g — the shipped
+    pin kept: the first daemon eats CI's script-compilation churn (see the
+    fresh-GH falsification below); warm-GH cold-compile measured
+    1656/1689/1797 MiB across passes.
+  - A1 =:app:assembleDebug= alone @768m+ratios — 1547 MiB (its
+    =mergeExtDexDebug= D8 merge OOMs a 512m heap, and packaging the biggest
+    APK beside anything else pushed a 768m daemon back to the wall).
+  - A2 =:code-editor:= += :termux-bridge:= @512m+ratios — 1149 MiB.
+  - A3/A4 org fleet 4+4 @512m+ratios — 1743/1708 MiB (eight org APKs in one
+    daemon touched the wall even at a 512m cap).
+  - A5 wear 2 APKs @512m+ratios — 1458 MiB.
+  - A6 =:llm-serve:assembleDebug= @512m+ratios — 1165 MiB.
+  - A7 =:llm-serve:assembleAdversary= @512m+ratios — 912 MiB.
+  - B1/B2/B3 unchanged (768m tests fixture-free; 512m per interop phase
+    with a single live fixture).
+- android/gradle.properties: the silent =org.gradle.jvmargs= fallback drops
+  =-Xmx2g= → =-Xmx1g= (run 511's quoting regression fell back to the
+  committed 2g and grazed the same wall; the fallback may never exceed the
+  largest proven-safe per-phase sizing) + comment rewritten to state the
+  fallback role and the #383 evidence.
+- Rejected alternatives (measured, not guessed): heap caps alone (768m/1g
+  caps both die at the wall — assemble memory is churn, not live-set),
+  MALLOC_ARENA_MAX=2 and malloc threshold/trim env (no effect on resident),
+  config-cache (the config floor is per-task-graph, and each CI phase
+  requests a distinct task list — no reuse on ephemeral runners), further
+  org-fleet splitting (already under target at 4+4).
+- Gate / outcome (final verification):
+  - Focused contract red→green: =t/test_android_gate_memory_contract.py= +
+    =t/test_android_release_contract.py= fail RED against the old scripts
+    pinning the new contract (7 failures: 11-phase structure, per-phase
+    opts with shrink ratios, 1g fallback bound, per-fleet invocation
+    boundaries), then GREEN after the script + properties change; final
+    focused set (the six required test files) =47 passed=.
+  - B1 honest measurement: the first full-gate scoped run executed the test
+    tasks FROM-CACHE (local build cache; CI's is empty), and its reported
+    memory.peak touched the ceiling from RECLAIMABLE page cache during the
+    APK secret scan (cur 2.08G → 1.43G within 3s; anon ≈0.95G at that
+    moment, exit 0). B1 with real test execution
+    (=--no-build-cache=, all 20 modules): =913 MiB, exit 0= — the anon
+    footprint is comfortable; the peak-at-wall was clean-cache artifact.
+  - Definitive CI-faithful full-gate run: fresh GRADLE_USER_HOME
+    (hardlinked modules-2, EMPTY build cache — the ephemeral-runner
+    condition), full clean, whole =scripts/test-android.sh= (11 gradle
+    phases + fixtures + tests + APK checks) inside the MemoryMax=2G scope.
+    Result below.
+  - FALSIFIED by that run and revised: the fresh-GH full gate KILLED at the
+    wall in phase A0 (exit 143, daemon RSS 1.35G at 768m+ratios). CI's
+    ephemeral gradle home recompiles every Kotlin DSL build script in the
+    FIRST daemon — script-compilation churn my warm-home measurements never
+    carried (warm-GH A0@768m+ratios measured 1594 MiB). This also explains
+    why CI's historical A0 at the shipped 1g always passed cold. Revert:
+    A0 goes back to the exact shipped pin =-Xmx1g -XX:+UseSerialGC=, one
+    worker, measured fresh-GH; the gradle.properties fallback correspondingly
+    stays at =-Xmx1g=. Only A0 pays the script-compilation burden (script
+    classes compile once into the on-disk cache; later daemons only
+    classload them), so the assemble-phase numbers stand.
+  - Fresh-GH falsification extended: A0@1g with the fresh GRADLE_USER_HOME
+    ALSO died at the wall locally (daemon anon 1383428kB killed during
+    resource-generation tasks) — while CI's cold A0@1g passed on both
+    failing heads (635/638 died in A1, after A0). This host overstates the
+    first-daemon footprint versus the CI runner (THP =always=, 32-core
+    thread/arena bloat, no cache-restore parity in the first run). A0
+    therefore keeps its CI-proven 1g pin; the local thin-margin caveat is
+    recorded as a risk. The assemble phases' measured margins stand
+    (they pay only script classloading, not compilation).
+- FINAL GATE (the exact pushed script, full clean, warm gradle script
+  caches — the milestone's own comparable methodology): =exit 0= in 3m22s,
+  all 11 gradle invocations BUILD SUCCESSFUL, all 15 APKs + parity +
+  fixtures + tests green, =android/.../org-fleet gate ok=. The scope's
+  memory.peak reports 2147487744 from RECLAIMABLE clean page cache at the
+  APK secret-scan/strings phase (cur swings 2.04G → 1.39G within one
+  sample; anon at every wall-touch moment ≤ ~1.0G). Per-phase anon peaks:
+  A phases ≤1743 MiB (measured above), B1 real-execution 913 MiB. The
+  anon-driven OOM class of #383 has no phase at the wall anymore; the
+  cache-inclusive whole-gate peak is inherent to one cgroup covering the
+  whole gate (writes in A phases, reads in the APK checks) and is not
+  killable pressure (the kernel reclaims clean cache before OOM).

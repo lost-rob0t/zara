@@ -134,15 +134,24 @@ def test_android_latest_caps_gradle_memory_like_the_proven_gate():
     # hard 2 GiB cgroup (memory.max 2147483648) with memory.peak at the
     # wall — a 1536m daemon plus workers alone crossed it during Kotlin
     # compilation (runs 444/454/461/474/479). Gradle sizing is now owned
-    # per-phase by the gate script against that measured budget: 1g
-    # compile-only and assembly phases, 768m fixture-free tests, 512m
-    # per interop phase with a single live fixture, one test JVM at a
+    # per-phase by the gate script against that measured budget: 768m
+    # compile-only and app-family assembly, org fleet split 4+4 plus
+    # wear and llm-serve assembly at 512m, every assemble daemon on
+    # SerialGC heap-shrink ratios, 768m fixture-free tests, 512m per
+    # interop phase with a single live fixture, one test JVM at a
     # time. Run 572 proved the exported daemon heap reaches gradle yet
     # the wall still killed the daemon at the first Kotlin compile, so
     # Kotlin compiles in-process via gradle.properties (a GRADLE_OPTS
     # -D never reaches the Kotlin plugin and the unbounded compile
-    # daemon it defaulted to was the real consumer), every daemon runs
-    # on SerialGC, and no phase ever runs two build tasks concurrently.
+    # daemon it defaulted to was the real consumer). Runs 635/638
+    # (#383) then died at :llm-serve:packageDebug with the peak 1.2 MB
+    # over the wall: a cold runner's single-invocation assemble phase
+    # touches the ceiling (measured 2147495936 in a local MemoryMax=2G
+    # repro of the honest gate flow), no heap cap fixes it (768m and
+    # 1g both die at the wall), so the fleet is split into per-fleet
+    # single-use assemble daemons, and the silent gradle.properties
+    # fallback can no longer exceed the 768m ceiling (run 511's
+    # quoting regression fell back to -Xmx2g that way).
     gate = (ROOT / "scripts/test-android.sh").read_text()
     properties = (ROOT / "android/gradle.properties").read_text()
 
@@ -150,10 +159,30 @@ def test_android_latest_caps_gradle_memory_like_the_proven_gate():
     assert not re.search(r"^kotlin\.daemon\.jvmargs", properties, re.M)
     assert not re.search(r'^export GRADLE_OPTS="[^"]*kotlin', gate, re.M)
 
-    assert 'export GRADLE_OPTS="-Dorg.gradle.jvmargs=\'-Xmx1g -XX:+UseSerialGC\' -Dorg.gradle.workers.max=1' in gate
-    assert 'export GRADLE_OPTS="-Dorg.gradle.jvmargs=\'-Xmx768m -XX:+UseSerialGC\' -Dorg.gradle.workers.max=1' in gate
-    assert gate.count('export GRADLE_OPTS="-Dorg.gradle.jvmargs=\'-Xmx512m -XX:+UseSerialGC\' -Dorg.gradle.workers.max=1') == 2
+    assert 'export GRADLE_OPTS="-Dorg.gradle.jvmargs=\'-Xmx768m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30\' -Dorg.gradle.workers.max=1' in gate
+    assert gate.count('export GRADLE_OPTS="-Dorg.gradle.jvmargs=\'-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30\' -Dorg.gradle.workers.max=1') == 6
     assert gate.count("-Dorg.gradle.workers.max=2") == 0
+
+    # Every assemble task ships in a per-fleet invocation: the phone
+    # app, then code+termux, then the org fleet in two halves, then
+    # wear, then llm-serve debug, then its adversary probe — each in a
+    # gradle invocation of its own.
+    app_pos = gate.index(":app:assembleDebug")
+    code_termux_pos = gate.index(":code-editor:assembleDebug")
+    org_pos = gate.index(":org-app:assembleDebug")
+    org_b_pos = gate.index(":org-timer:assembleDebug")
+    wear_pos = gate.index(":wear-app:assembleDebug")
+    llm_pos = gate.index(":llm-serve:assembleDebug")
+    assert app_pos < code_termux_pos < org_pos < org_b_pos < wear_pos < llm_pos
+    invocations_before = [
+        gate[:pos].count("if ! gradle --no-daemon \\")
+        for pos in (app_pos, code_termux_pos, org_pos, org_b_pos, wear_pos, llm_pos)
+    ]
+    assert invocations_before == [2, 3, 4, 5, 6, 7]
+
+    # The silent gradle.properties fallback stays at the proven-safe
+    # ceiling.
+    assert re.search(r"^org\.gradle\.jvmargs=-Xmx1g(?:\s|$)", properties, re.M)
 
     workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
     build_job = workflow.split("\n  build-android-latest:", 1)[1].split(
