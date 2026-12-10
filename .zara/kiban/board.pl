@@ -260,6 +260,16 @@ kiban_card(458, p2, 46, 'enhancement: Android parity for the desktop chat/UI bat
 kiban_card(453, triage, 18, 'deep research plugin — multi-source, multi-step research runs with citations (needs design)').
 kiban_card(455, triage, 19, 'epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design)').
 
+% ---- cards (semantic-first refusal triage 2026-12-09, issue #460) --------------
+% Operator-reported refusal bug, filed as Forgejo #460. #459 surfaced during
+% the same mirror refresh — untriaged newcomer, parked at the next free rank.
+
+% p1 (49 cards + 1)
+kiban_card(460, p1, 50, 'bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat').
+
+% triage (19 cards + 1)
+kiban_card(459, triage, 20, 'Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror)').
+
 % ---- effective board view (kiban_move/5 replay) --------------------------------
 
 % The current position of a card is its authored position replayed through

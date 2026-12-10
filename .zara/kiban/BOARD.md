@@ -2,7 +2,7 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-09T23:54:02Z — 221 issues (133 open, 88 closed)
+synced: forgejo nsaspy/zara 2026-12-10T00:10:03Z — 223 issues (135 open, 88 closed)
 
 Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' falls into list_todos [p0, rank 9, bug]
 > bug: clear-all-todos intent falls into list_todos
@@ -30,6 +30,7 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 | 17 | #439 | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) | - | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) |
 | 18 | #453 | deep research plugin — multi-source, multi-step research runs with citations | - | deep research plugin — multi-source, multi-step research runs with citations (needs design) |
 | 19 | #455 | [EPIC] Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools | - | epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design) |
+| 20 | #459 | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) | - | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) |
 
 ## update issues (`update`)
 
@@ -112,6 +113,7 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 | 47 | #448 | bug: agent toolset has no bash/shell tool — no command execution at all | bug | bug: agent toolset has no bash/shell tool — no command execution at all |
 | 48 | #454 | bug: Plugins settings page — "Plugin runtime state is unavailable: AttributeError" with the real error swallowed | bug | bug: Plugins settings page — "Plugin runtime state is unavailable: AttributeError" with the real error swallowed |
 | 49 | #457 | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop | bug | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop |
+| 50 | #460 | bug: semantic-first fail-closed refusal leaks plumbing text and dead-ends ordinary questions ("I did not send it to the LLM") | bug | bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat |
 
 ## P2 backlog (`p2`)
 
@@ -184,10 +186,10 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 
 | column | cards |
 |--------|-------|
-| triage | 19 |
+| triage | 20 |
 | update | 5 |
 | p0 | 13 |
-| p1 | 49 |
+| p1 | 50 |
 | p2 | 46 |
 | working | 0 |
 | validate | 1 |
