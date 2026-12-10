@@ -181,6 +181,20 @@ Acceptance mapping (issue #464 tests + mandate coverage):
 
 ** Outcome
 
+Implementation commit :: =732b52a1f0bf1383c90ce1364c89a61f0ec2f569= on
+=rage/464-history-commit-on-failure= (parent =3876077f=, the supplied base).
+
+Machine-observed gates at that exact head (recorded via =prolog-verify
+observe=; =prolog-verify check= =verification passed=, research not
+required):
+
+- =t/test_agent_turn_failure_history.py= — 6 passed.
+- 16 agent history/context/tool/cancellation suites — 236 passed.
+- 8 adjacent =process_async=/=cancel_turn=/LLM-path suites — 98 passed.
+
+Local-only verification state under =.prolog/= (=facts.kb=, =verify.pl=,
+=runs/=) is gitignored and stays untracked per the run contract.
+
 Files changed on =rage/464-history-commit-on-failure=:
 
 - =zara/agent/context.py= — provider-activity recording, =commit_failed_turn=.
