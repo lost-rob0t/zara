@@ -21,6 +21,7 @@ from zara.runtime.commands import (
     CancelTurn,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
+    FetchFileAccess,
     PluginCatalogReceipt,
     RejectTool,
     RevokeTextContext,
@@ -28,6 +29,7 @@ from zara.runtime.commands import (
     RunPrologQuery,
     RuntimeCommand,
     SetChatApprovalPolicy,
+    SetFileAccess,
     SubmitTurn,
 )
 
@@ -227,6 +229,22 @@ def command_from_message(message: ProtocolMessage) -> RuntimeCommand:
             conversation_id=conversation_id,
             tool_name=tool_name,
             tool_run_id=tool_run_id,
+        )
+
+    if message.type == "file.access":
+        conversation_id = message.conversation_id
+        if not isinstance(conversation_id, str) or not conversation_id:
+            raise RuntimeCodecError("file.access conversation_id must be a non-empty string")
+        body = _closed_body(message, allowed=frozenset({"mode"}))
+        mode = body.get("mode")
+        if mode is None:
+            return FetchFileAccess(request_id=message.id, conversation_id=conversation_id)
+        if not isinstance(mode, str) or mode not in ("readonly", "ask", "sandbox", "full"):
+            raise RuntimeCodecError("file.access mode must be one of readonly, ask, sandbox, full")
+        return SetFileAccess(
+            request_id=message.id,
+            conversation_id=conversation_id,
+            mode=mode,
         )
 
     if message.type == "approval.inputs":

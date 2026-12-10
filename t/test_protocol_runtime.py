@@ -28,9 +28,11 @@ from zara.runtime.commands import (
     CancelTurn,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
+    FetchFileAccess,
     RejectTool,
     RunPrologQuery,
     SetChatApprovalPolicy,
+    SetFileAccess,
     SubmitTurn,
 )
 
@@ -830,3 +832,23 @@ def test_approval_inputs_maps_to_fetch_command():
     assert command == FetchApprovalInputs(request_id="req-123", tool_run_id="call-9")
     with pytest.raises(RuntimeCodecError):
         command_from_message(protocol_message("approval.inputs", body={}))
+
+
+def test_file_access_fetch_maps_without_body_mode():
+    message = protocol_message("file.access", conversation_id="conv-21", body={})
+
+    command = command_from_message(message)
+
+    assert command == FetchFileAccess(request_id="req-123", conversation_id="conv-21")
+
+
+def test_file_access_set_maps_and_validates_mode():
+    message = protocol_message("file.access", conversation_id="conv-21", body={"mode": "readonly"})
+
+    command = command_from_message(message)
+
+    assert command == SetFileAccess(request_id="req-123", conversation_id="conv-21", mode="readonly")
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(protocol_message("file.access", conversation_id="conv-21", body={"mode": "chaos"}))
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(protocol_message("file.access", body={"mode": "ask"}))

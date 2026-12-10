@@ -39,6 +39,7 @@ from .commands import (
     ContextRevokedReceipt,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
+    FetchFileAccess,
     MuteSpeech,
     PluginCatalogReceipt,
     PrologQueryReceipt,
@@ -49,6 +50,7 @@ from .commands import (
     RuntimeCommand,
     RunPrologQuery,
     SetChatApprovalPolicy,
+    SetFileAccess,
     ShutdownRuntime,
     StartVoice,
     StopVoice,
@@ -935,6 +937,30 @@ class RuntimeHost:
                     detail="approval inputs",
                     tool_name=tool_name,
                     inputs=inputs,
+                )
+            if isinstance(command, FetchFileAccess):
+                mode, revision = self._require_backend().file_access_state(
+                    command.conversation_id
+                )
+                return FileAccessReceipt(
+                    request_id=command.request_id,
+                    detail="file access",
+                    conversation_id=command.conversation_id,
+                    mode=mode,
+                    revision=revision,
+                )
+            if isinstance(command, SetFileAccess):
+                mode, revision = self._require_backend().set_file_access(
+                    command.conversation_id,
+                    command.mode,
+                    expected_revision=command.expected_revision,
+                )
+                return FileAccessReceipt(
+                    request_id=command.request_id,
+                    detail="file access set",
+                    conversation_id=command.conversation_id,
+                    mode=mode,
+                    revision=revision,
                 )
             if isinstance(command, RunPrologQuery):
                 solutions = await self._require_backend().query_prolog(

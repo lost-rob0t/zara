@@ -38,6 +38,7 @@ CLIENT_MESSAGE_TYPES = frozenset(
         "approval.policy",
         "approval.always",
         "approval.inputs",
+        "file.access",
         "prolog.query",
         "plugin.catalog",
         "context.text.acquire",
@@ -65,6 +66,7 @@ SERVER_MESSAGE_TYPES = frozenset(
         "approval.policy.accepted",
         "approval.always.accepted",
         "approval.inputs.accepted",
+        "file.access.accepted",
         "prolog.query.completed",
         "plugin.catalog.completed",
         "context.text.acquired",
@@ -662,6 +664,40 @@ def _validate_tool_envelope(message: ProtocolMessage) -> None:
             raise ProtocolValidationError(f"{message.type} body has invalid fields")
         _bounded_safe_text("tool_name", body["tool_name"], max_bytes=256)
         _bounded_safe_text("inputs", body["inputs"], max_bytes=1024)
+        return
+
+    if message.type == "file.access":
+        _validate_tool_common(message)
+        if message.session_id is None or not message.conversation_id:
+            raise ProtocolValidationError(f"{message.type} requires session and conversation correlation")
+        if message.reply_to is not None or message.turn_id is not None or message.seq is not None:
+            raise ProtocolValidationError(f"{message.type} accepts only session correlation")
+        body = dict(message.body or {})
+        if set(body) - {"mode"}:
+            raise ProtocolValidationError(f"{message.type} body has invalid fields")
+        if "mode" in body and (
+            not isinstance(body["mode"], str)
+            or body["mode"] not in {"readonly", "ask", "sandbox", "full"}
+        ):
+            raise ProtocolValidationError(f"{message.type} mode must be one of readonly, ask, sandbox, full")
+        return
+
+    if message.type == "file.access.accepted":
+        _validate_tool_common(message)
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError(f"{message.type} requires reply and session correlation")
+        if message.turn_id is not None or message.seq is not None:
+            raise ProtocolValidationError(f"{message.type} accepts only reply correlation")
+        body = dict(message.body or {})
+        if set(body) != {"conversation_id", "mode", "revision"}:
+            raise ProtocolValidationError(f"{message.type} body has invalid fields")
+        if not isinstance(body["conversation_id"], str) or not body["conversation_id"]:
+            raise ProtocolValidationError(f"{message.type} conversation_id must be a non-empty string")
+        if not isinstance(body["mode"], str) or body["mode"] not in {"readonly", "ask", "sandbox", "full"}:
+            raise ProtocolValidationError(f"{message.type} mode must be one of readonly, ask, sandbox, full")
+        revision = body["revision"]
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            raise ProtocolValidationError(f"{message.type} revision must be a non-negative integer")
         return
 
     required_body = _TOOL_EVENT_BODY_FIELDS.get(message.type)

@@ -60,6 +60,8 @@ from zara.runtime.commands import (
     ContextRevokedReceipt,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
+    FetchFileAccess,
+    FileAccessReceipt,
     PluginCatalogReceipt,
     PrologQueryReceipt,
     RejectTool,
@@ -916,6 +918,7 @@ class ZaraZmqGateway:
             "approval.policy",
             "approval.always",
             "approval.inputs",
+            "file.access",
             "prolog.query",
             "plugin.catalog",
             "context.text.acquire",
@@ -1432,6 +1435,7 @@ class ZaraZmqGateway:
                     "approval.policy": "approval.policy.accepted",
                     "approval.always": "approval.always.accepted",
                     "approval.inputs": "approval.inputs.accepted",
+                    "file.access": "file.access.accepted",
                     "prolog.query": "prolog.query.completed",
                     "plugin.catalog": "plugin.catalog.completed",
                     "context.text.acquire": "context.text.acquired",
@@ -1456,6 +1460,12 @@ class ZaraZmqGateway:
                     response_body = {
                         "tool_name": receipt.tool_name,
                         "inputs": receipt.inputs,
+                    }
+                elif isinstance(receipt, FileAccessReceipt):
+                    response_body = {
+                        "conversation_id": receipt.conversation_id,
+                        "mode": receipt.mode,
+                        "revision": receipt.revision,
                     }
                 if isinstance(receipt, PrologQueryReceipt):
                     response_body = {"solutions": list(receipt.solutions)}
@@ -2277,6 +2287,7 @@ class ZmqZaraClient(ZaraClient):
                 "approval.policy.accepted",
                 "approval.always.accepted",
                 "approval.inputs.accepted",
+                "file.access.accepted",
                 "prolog.query.completed",
                 "plugin.catalog.completed",
                 "context.text.acquired",
@@ -2326,6 +2337,29 @@ class ZmqZaraClient(ZaraClient):
                                 allowed_tools=tuple(
                                     tool for tool in allowed_tools if isinstance(tool, str)
                                 ),
+                            )
+                        )
+                elif message.type == "file.access.accepted":
+                    body = message.body or {}
+                    mode = body.get("mode")
+                    revision = body.get("revision")
+                    conversation_id = body.get("conversation_id")
+                    if (
+                        not isinstance(mode, str)
+                        or not isinstance(conversation_id, str)
+                        or isinstance(revision, bool)
+                        or not isinstance(revision, int)
+                    ):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid file access response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            FileAccessReceipt(
+                                request_id=message.reply_to or "",
+                                conversation_id=conversation_id,
+                                mode=mode,
+                                revision=revision,
                             )
                         )
                 elif message.type == "approval.inputs.accepted":
@@ -2753,6 +2787,27 @@ class ZmqZaraClient(ZaraClient):
                 timestamp_ns=_now_ns(),
                 payload_count=0,
                 body={"tool_run_id": command.tool_run_id},
+            )
+        elif isinstance(command, FetchFileAccess):
+            message = ProtocolMessage(
+                type="file.access",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={},
+            )
+        elif isinstance(command, SetFileAccess):
+            body = {"mode": command.mode}
+            message = ProtocolMessage(
+                type="file.access",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body=body,
             )
         elif isinstance(command, RunPrologQuery):
             message = ProtocolMessage(

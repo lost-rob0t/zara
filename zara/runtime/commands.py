@@ -257,3 +257,36 @@ class ApprovalPolicyReceipt(CommandReceipt):
 class ApprovalInputsReceipt(CommandReceipt):
     tool_name: str = ""
     inputs: str = ""
+
+
+@dataclass(frozen=True)
+class FileAccessReceipt(CommandReceipt):
+    conversation_id: str = ""
+    mode: str = ""
+    revision: int = 0
+
+
+@dataclass(frozen=True)
+class FetchFileAccess(RuntimeCommand):
+    conversation_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.conversation_id, str) or not self.conversation_id.strip():
+            raise ValueError("conversation_id must be a non-empty string")
+
+
+@dataclass(frozen=True)
+class SetFileAccess(RuntimeCommand):
+    conversation_id: str
+    mode: str
+    expected_revision: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.conversation_id, str) or not self.conversation_id.strip():
+            raise ValueError("conversation_id must be a non-empty string")
+        if self.mode not in ("readonly", "ask", "sandbox", "full"):
+            raise ValueError("mode must be one of: readonly, ask, sandbox, full")
+        if self.expected_revision is not None and (
+            isinstance(self.expected_revision, bool) or not isinstance(self.expected_revision, int)
+        ):
+            raise ValueError("expected_revision must be an integer when set")
