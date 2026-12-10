@@ -158,7 +158,7 @@ behavior was altered to appease the stubs.
   =load_builtin_tools= signature in principal wiring stubs. Final head
   for this slice.
 
-** Gates at final head 139f67a49dc6101417c2fc23e9a27006e0bc17b1
+** Gates at final head dbbcd98c55b1c1d58a792fee80fc81bff336b792
 
 All machine-observed through =prolog-verify observe= (argv, exit,
 output digest, HEAD, worktree digest recorded in =.prolog/runs/=,
