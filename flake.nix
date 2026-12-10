@@ -831,16 +831,19 @@ AAPT2_OVERRIDE
 
       perSystemOutputs = eachSystem mkSystem;
 
-      # The Hydra build surface consumed by the StarIntel control plane.
+      # The hydra build surface consumed by the StarIntel control plane.
       # Only x86_64-linux is declared: the source-build host has no aarch64
       # builder, and a silently queued aarch64 fleet would stay unbuilt
-      # forever. The android APK fleet derivation carries the update-key
-      # secret path and gradle network access (__noChroot), so it builds
-      # only on hosts where the hydra queue runner is a trusted nix user.
+      # forever. checks.pytest is excluded: it runs the network-bound test
+      # suite, which the hydra build sandbox cannot serve (CI owns that
+      # gate inside nix develop). The android APK fleet derivation carries
+      # the update-key secret path and gradle network access (__noChroot),
+      # so it builds only on hosts where the hydra queue runner is a
+      # trusted nix user and the daemon sandbox is relaxed.
       hydraJobs = {
         "x86_64-linux" = {
           packages = removeAttrs perSystemOutputs."x86_64-linux".packages [ "default" ];
-          checks = perSystemOutputs."x86_64-linux".checks;
+          checks = removeAttrs perSystemOutputs."x86_64-linux".checks [ "pytest" ];
           android-apks = perSystemOutputs."x86_64-linux".packages.zara-android-apks;
         };
       };
