@@ -356,10 +356,32 @@ def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_
         turn_id = state.get("turn_id")
         conversation_id = state.get("conversation_id")
         msgs = state.get("messages", [])
-        from .context import StaleContextTurn, check_provider_context
+        from .context import (
+            ContextBudgetError,
+            StaleContextTurn,
+            check_provider_context,
+            trim_provider_context,
+        )
         try:
             assert isinstance(msgs, list), "state['messages'] must be a list"
-            check_provider_context(msgs)
+            try:
+                check_provider_context(msgs)
+            except ContextBudgetError:
+                # Tool legs append provider-visible messages after the turn was
+                # built to fit, so a follow-up leg can exceed the budget through
+                # no user fault. Trim this leg's view instead of killing the
+                # turn; give up loudly when nothing can fit.
+                trimmed = trim_provider_context(msgs)
+                if trimmed is None:
+                    raise
+                logger.warning(
+                    "[AgentNode] provider context exceeded budget mid-turn; "
+                    "trimmed %d to %d messages for this leg",
+                    len(msgs),
+                    len(trimmed),
+                )
+                msgs = trimmed
+                check_provider_context(msgs)
         except asyncio.CancelledError:
             raise
         except StaleContextTurn:

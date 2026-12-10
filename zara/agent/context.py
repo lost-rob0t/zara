@@ -56,6 +56,84 @@ def check_provider_context(messages):
             raise ContextError("invalid tool-call/result ordering")
 
 
+_LEG_TOOL_FLOOR = 40
+_LEG_TOOL_TRUNCATION_SUFFIX = "\n[truncated]"
+
+
+def trim_provider_context(messages, *, tool_floor: int = _LEG_TOOL_FLOOR):
+    """Build a leg-local message view under the provider budget.
+
+    Tool legs append provider-visible messages after the turn was built to
+    fit, so a follow-up leg can exceed the budget through no user fault.
+    Instead of killing the turn, the agent trims its own view with the
+    least destructive reduction that fits:
+
+    1. drop oldest completed human-led turn groups (the trailing in-flight
+       group survives whole so tool_call/result pairing stays valid);
+    2. clip oldest tool outputs toward the budget, keeping a bounded floor;
+    3. drop per-turn transient and skill context (base prompt and summary
+       survive).
+
+    Returns ``None`` when no reduction can fit; the caller must then fail
+    loudly. The returned view is never persisted: trimming shapes one LLM
+    request, not the conversation history.
+    """
+    active = _PROVIDER_CONTEXT.get()
+    if active is None or not messages:
+        return None
+    manager, _lease = active
+    budget = int(manager.config.max_tokens)
+    if manager._count(messages) <= budget:
+        return None
+
+    from langchain_core.messages import ToolMessage
+
+    split = len(messages)
+    for index, message in enumerate(messages):
+        if not isinstance(message, SystemMessage):
+            split = index
+            break
+    lead = list(messages[:split])
+    groups = _turn_groups(messages[split:])
+    if not groups or not lead or getattr(lead[0], "id", None) != _CONTEXT_BASE_ID:
+        return None
+
+    def count(items):
+        return manager._count(list(items))
+
+    while len(groups) > 1 and count(lead + [m for group in groups for m in group]) > budget:
+        groups = groups[1:]
+    body = [message for group in groups for message in group]
+
+    if count(lead + body) > budget:
+        overflow = count(lead + body) - budget
+        suffix_length = len(_LEG_TOOL_TRUNCATION_SUFFIX)
+        for index, message in enumerate(body):
+            if overflow <= 0:
+                break
+            if not isinstance(message, ToolMessage) or not isinstance(message.content, str):
+                continue
+            if len(message.content) <= tool_floor:
+                continue
+            keep = max(tool_floor, len(message.content) - overflow - suffix_length)
+            overflow -= len(message.content) - keep
+            body[index] = message.model_copy(
+                update={"content": message.content[:keep] + _LEG_TOOL_TRUNCATION_SUFFIX}
+            )
+
+    if count(lead + body) > budget:
+        essential_ids = (_CONTEXT_BASE_ID, _CONTEXT_SUMMARY_ID)
+        reduced = [message for message in lead if getattr(message, "id", None) in essential_ids]
+        if len(reduced) == len(lead) or count(reduced + body) > budget:
+            return None
+        lead = reduced
+
+    result = lead + body
+    if count(result) > budget:
+        return None
+    return result
+
+
 class ContextError(RuntimeError):
     pass
 
