@@ -155,4 +155,19 @@ class ApprovalDecisionSupport:
         chip.show()
 
 
+    def resync_permissions_when_unprimed(self) -> None:
+        """Retry daemon priming cheaply on status changes until receipts land."""
+        for control in (
+            getattr(self, "_approvals", None),
+            getattr(self, "_file_access", None),
+        ):
+            if (
+                control is not None
+                and hasattr(control, "needs_prime")
+                and control.needs_prime(self.current_conversation_id)
+            ):
+                self.sync_permission_scopes()
+                return
+
+
 __all__ = ["ApprovalDecisionSupport"]

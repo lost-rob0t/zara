@@ -428,3 +428,68 @@ def test_window_ingests_remote_file_receipt(tmp_path):
     window.close()
     window.deleteLater()
     application.processEvents()
+
+
+class DyingClient:
+    """A daemon client whose handshake is not ready yet."""
+
+    def __init__(self) -> None:
+        from zara.zmq_transport import ClientNotReady
+
+        self._error = ClientNotReady("client handshake is not ready")
+        self.submitted: list[object] = []
+
+    def submit(self, command):
+        self.submitted.append(command)
+        raise self._error
+
+
+def test_remote_controls_survive_unready_client_and_retry():
+    from zara.desktop.permissions import RemoteApprovalControl, RemoteFileAccessControl
+
+    client = DyingClient()
+    approvals = RemoteApprovalControl(client)
+    approvals.prime("conv-1")
+    assert approvals.policy_for("conv-1") == "ask"
+    # The failed prime stays retryable.
+    assert approvals.needs_prime("conv-1")
+
+    assert approvals.set_policy("conv-1", "allow_all") != ""
+    assert approvals.policy_for("conv-1") == "ask"
+
+    files = RemoteFileAccessControl(client)
+    files.prime("conv-1")
+    assert files.mode_for("conv-1") == "sandbox"
+    assert files.needs_prime("conv-1")
+    assert files.set_mode("conv-1", "full") != ""
+    assert files.mode_for("conv-1") == "sandbox"
+
+
+def test_window_ctor_survives_unready_daemon(tmp_path):
+    application = qt_app()
+    from zara.desktop.conversation import ConversationService, ConversationStore
+    from zara.database import DatabaseManager
+    from zara.desktop.permissions import (
+        RemoteApprovalControl,
+        RemoteFileAccessControl,
+    )
+    from zara.desktop.windows import CopilotWindow
+
+    client = DyingClient()
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "unready.db"))
+    )
+    window = CopilotWindow(
+        client,
+        service,
+        approvals=RemoteApprovalControl(client),
+        file_access=RemoteFileAccessControl(client),
+    )
+    window.show()
+    application.processEvents()
+    assert not window.permission_chip.isHidden()
+    window.set_status(window.status)
+    application.processEvents()
+    window.close()
+    window.deleteLater()
+    application.processEvents()

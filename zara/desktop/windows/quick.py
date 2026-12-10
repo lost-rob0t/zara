@@ -505,6 +505,7 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         self.status_frame.setToolTip(status.detail or "Zara is ready.")
         refresh_dynamic_style(self.status_lamp)
         refresh_dynamic_style(self.runtime_status_label)
+        self.resync_permissions_when_unprimed()
 
     def sync_from_shared_state(self, _event: object = None) -> None:
         state = self.conversations.get_state(self.current_conversation_id)

@@ -83,8 +83,10 @@ class RemoteApprovalControl:
     The cache seeds at ``ask`` and corrects itself: every conversation bind
     primes a fetch, receipts ingest through :meth:`ingest_receipt`, and failed
     mutations revert the optimistic write through :meth:`handle_failure`.
-    Nothing here touches Qt; windows ingest receipts on the GUI thread through
-    the shared receipt path.
+    Submits against a not-ready daemon client are swallowed and retried on the
+    next sync — startup ordering must never crash a surface. Nothing here
+    touches Qt; windows ingest receipts on the GUI thread through the shared
+    receipt path.
     """
 
     DEFAULT_POLICY = "ask"
@@ -95,6 +97,13 @@ class RemoteApprovalControl:
         self._allowed: dict[str, tuple[str, ...]] = {}
         self._pending: dict[str, str] = {}
         self._primed: set[str] = set()
+
+    def _submit(self, command) -> str:
+        try:
+            self._client.submit(command)
+        except Exception:
+            return "Zara runtime is not connected yet; try again once it is ready"
+        return ""
 
     def available(self) -> bool:
         return True
@@ -113,7 +122,10 @@ class RemoteApprovalControl:
         )
         self._pending[command.request_id] = (conversation_id, self.policy_for(conversation_id))
         self._policies[conversation_id] = policy
-        self._client.submit(command)
+        error = self._submit(command)
+        if error:
+            self._policies[conversation_id] = self._pending.pop(command.request_id)[1]
+            return error
         return ""
 
     def known(self, conversation_id: str) -> bool:
@@ -123,8 +135,10 @@ class RemoteApprovalControl:
         return conversation_id not in self._primed
 
     def prime(self, conversation_id: str) -> None:
+        command = FetchChatApprovalPolicy(conversation_id=conversation_id)
+        if self._submit(command):
+            return
         self._primed.add(conversation_id)
-        self._client.submit(FetchChatApprovalPolicy(conversation_id=conversation_id))
 
     def ingest_receipt(self, receipt) -> bool:
         if not isinstance(receipt, ApprovalPolicyReceipt):
@@ -162,6 +176,13 @@ class RemoteFileAccessControl:
         self._pending: dict[str, str] = {}
         self._primed: set[str] = set()
 
+    def _submit(self, command) -> str:
+        try:
+            self._client.submit(command)
+        except Exception:
+            return "Zara runtime is not connected yet; try again once it is ready"
+        return ""
+
     def available(self) -> bool:
         return True
 
@@ -174,7 +195,10 @@ class RemoteFileAccessControl:
         command = SetFileAccess(conversation_id=conversation_id, mode=mode)
         self._pending[command.request_id] = (conversation_id, self.mode_for(conversation_id))
         self._modes[conversation_id] = mode
-        self._client.submit(command)
+        error = self._submit(command)
+        if error:
+            self._modes[conversation_id] = self._pending.pop(command.request_id)[1]
+            return error
         return ""
 
     def known(self, conversation_id: str) -> bool:
@@ -184,8 +208,10 @@ class RemoteFileAccessControl:
         return conversation_id not in self._primed
 
     def prime(self, conversation_id: str) -> None:
+        command = FetchFileAccess(conversation_id=conversation_id)
+        if self._submit(command):
+            return
         self._primed.add(conversation_id)
-        self._client.submit(FetchFileAccess(conversation_id=conversation_id))
 
     def ingest_receipt(self, receipt) -> bool:
         if not isinstance(receipt, FileAccessReceipt):

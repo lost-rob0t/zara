@@ -319,6 +319,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport):
         self.restart_button.setEnabled(state_value != "starting")
         refresh_dynamic_style(self.status_lamp)
         refresh_dynamic_style(self.runtime_status_label)
+        self.resync_permissions_when_unprimed()
 
     def show_raised(self) -> None:
         self.show()
