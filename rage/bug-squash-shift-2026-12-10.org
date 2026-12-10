@@ -38,3 +38,48 @@
   run 17476 job 24841.
 - 2026-12-10T14:17:23Z: fixer spawned for #448 p1 in worktree
   zarathushtra-fix-448-bash-tool (branch fix/448-bash-tool).
+- 2026-12-10T18:21:08Z: integration bookkeeping pass in worktree
+  zarathushtra-triage-kiban-day-shift: mirror refresh confirmed #448/#392
+  closed on Forgejo (135 open / 115 closed, 250 total); authored cards
+  removed and p0/p1 renumbered for contiguity; finished moves recorded for
+  both; BOARD.md re-rendered; gate green (24 passed).
+
+** Merges (2026-12-10, reviewer-gated integrations)
+- #448 p1 (agent toolset has no bash/shell tool):
+  - Fix branch fix/448-bash-tool, final head 029acbea9 ("kb: restore
+    chat_hub_seam_methods fact + correct evidence count (review)").
+  - Review rounds: Reviewer C NO -> two KB repairs on the fix branch ->
+    Reviewer C YES.
+  - Merged as PR #503, merge SHA 3e08346ce ("Merge pull request 'fix(448):
+    bash command-execution tool behind the tool-approval boundary'").
+  - Issue closed on Forgejo; CI run queued on merge SHA 3e08346ce.
+- #392 p0 (fix nightly ci):
+  - Fix branch fix/392-nightly-ci, final head e2719c952 ("docs: correct the
+    run-665 attribution - deep-regression failed on tee, not OOM").
+  - Review rounds: Reviewer B NO (deep-regression tee bug + falsified OOM
+    attribution) -> fix (deb460d43 mkdir-before-tee, e2719c952 attribution
+    correction) -> Reviewer B YES.
+  - Established facts: deep-regression failed on the tee/missing artifact
+    dir (suite green both seeds, 4591 passed), NOT OOM; the flake-gates OOM
+    was concurrency-driven (max-jobs=auto, ~10 builders in 2 GiB). Fix =
+    pytest-0..5 shards at eval time + --max-jobs 1 + mkdir-before-tee pins.
+  - Merged as PR #505, merge SHA a847e63e5 ("Merge pull request 'fix(392):
+    nightly flake-gates OOM - shard the pytest check, bound concurrent
+    builders; repair deep-regression artifact dir'").
+  - Issue closed on Forgejo; CI run queued on merge SHA a847e63e5.
+- #416 p0 (pyswip teardown) is still in flight: Reviewer A YES conditional
+  on the battery; NOT merged — its p0 card is untouched and remains the
+  bug-first pick.
+
+** Incidents
+- 2026-12-10 (day squash, primary checkout): a fixer's verifier ran
+  =prolog-verify init --force= in the PRIMARY checkout (agent-unwritable
+  this session), replacing the active pytest-master task controls with
+  nightly-flake-oom state. The archived pre-accident originals are at
+  =.prolog/runs/d68e8f7e5cd042fdad5cbf58e2551867/controls/6417265865b54d149c8d869e327bf755/=
+  (=facts.kb=, =verify.pl=, =result.json=). One-shot restore for a session
+  with primary write access: copy those three files to
+  =.prolog/{facts.kb,verify.pl,result.json}= and
+  =rm -rf .prolog/runs/2743358d76e245f0993ce328749cef81=. Not restored by
+  this pass — this bookkeeping session is worktree-guarded and must not
+  write the primary checkout.

@@ -87,7 +87,7 @@ kiban_card_labels(364, [bug]).
 % tier; every other remote card already matches its new column.
 kiban_move('2026-12-08T00:00:00Z', 417, uncategorized, p1, 'initial triage 2026-12-08: remote Uncategorized card moved onto the p1 tier').
 kiban_move('2026-12-08T00:00:00Z', 418, uncategorized, p1, 'initial triage 2026-12-08: remote Uncategorized card moved onto the p1 tier').
-% p0 (11 cards)
+% p0 (9 cards; stale #392 card removed 2026-12-10 — issue closed upstream)
 kiban_card(403, p0, 1, 'P0 release gate: daemon replaces the core ChatGPT Voice workflow (newer thread; #134 is the older twin)').
 kiban_card(359, p0, 2, 'P0: collapse Quick/Full Chat into one adaptive Copilot + screenshot CI').
 kiban_card(206, p0, 3, 'P0 hardware release: real Samsung acceptance + exact downloadable APK').
@@ -97,7 +97,7 @@ kiban_card(319, p0, 6, 'P0 Android Chat: symbolic empty state, active conversati
 kiban_card(318, p0, 7, 'P0 Android Logic: Logic browser + Prolog source/runtime inspection').
 kiban_card(122, p0, 8, 'P0: harden bounded utterance rewriter on the prolog-rlm direct-mode path').
 kiban_card(416, p0, 9, 'bug: pyswip teardown — prolog-rlm async threads survive interpreter exit').
-kiban_card(392, p0, 10, 'bug: nightly CI broken (heavy battery tier)').
+
 
 % p1 (44 cards)
 kiban_card(417, p1, 1, 'prolog-rlm migration step 1 (handoff next action): bind skill execution to ZARA-RUNTIME/1 sidecar').
@@ -235,8 +235,8 @@ kiban_card(439, triage, 16, 'Multi-provider 8/8 — UI: catalog model management
 % Second desktop chat + tooling triage wave, filed as Forgejo #447-#458.
 % #456 closed as duplicate of #364 — no card.
 
-% p1 (46 cards + 3)
-kiban_card(448, p1, 45, 'bug: agent toolset has no bash/shell tool — no command execution at all').
+% p1 (46 cards + 1; stale #448 card removed 2026-12-10 — issue closed
+% upstream, merged as PR #503; the remaining ranks renumbered for contiguity)
 
 % p2 (40 cards + 6)
 kiban_card(447, p2, 38, 'enhancement: split chat history into Search (icon, Ctrl-F) and History (toggle) buttons; fix literal-text search').
@@ -260,8 +260,8 @@ kiban_card(455, triage, 18, 'epic: Prolog IDE — modern agentic IDE (Cursor-lik
 % Operator-reported refusal bug, filed as Forgejo #460. #459 surfaced during
 % the same mirror refresh — untriaged newcomer, parked at the next free rank.
 
-% p1 (49 cards + 1)
-kiban_card(460, p1, 46, 'bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat').
+% p1 (49 cards + 1; #460 renumbered 46 -> 45 after the #448 card removal)
+kiban_card(460, p1, 45, 'bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat').
 
 % triage (19 cards + 1)
 kiban_card(459, triage, 19, 'Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror)').
@@ -464,3 +464,10 @@ kiban_move('2026-12-10T04:20:35Z', 415, p0, finished, 'night squash 2026-12-10 r
 % tracked in rage/bug-squash-shift-2026-12-10.org, not here: the committed
 % working column stays empty (the move-replay gate requires it) and cards
 % move to finished only on reviewer PASS.
+
+% Day squash 2026-12-10 (integration): #448 and #392 finished — reviewer
+% PASS after one NO round each, merged to master, issues closed on Forgejo
+% (confirmed by the mirror refresh above). Authored cards removed with the
+% refresh; finished state recorded here, matching the night-squash precedent.
+kiban_move('2026-12-10T18:19:50Z', 448, p1, finished, 'day squash 2026-12-10: bash tool behind the tool-approval boundary merged as PR #503 (3e08346ce), Reviewer C PASS after KB-repair round; issue closed on Forgejo').
+kiban_move('2026-12-10T18:19:50Z', 392, p0, finished, 'day squash 2026-12-10: nightly sharded + max-jobs 1 + deep-regression mkdir repair merged as PR #505 (a847e63e5), Reviewer B PASS after tee-bug/attribution round; issue closed on Forgejo').

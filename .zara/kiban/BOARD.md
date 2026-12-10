@@ -2,7 +2,7 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-10T14:14:34Z — 250 issues (137 open, 113 closed)
+synced: forgejo nsaspy/zara 2026-12-10T18:18:48Z — 250 issues (135 open, 115 closed)
 
 Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads) [p0, rank 9, bug]
 > bug: pyswip teardown — prolog-rlm async threads survive interpreter exit
@@ -66,7 +66,6 @@ Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive int
 | 7 | #318 | [P0][Android Logic] Add first-class Logic browser and Prolog source/runtime inspection | - | P0 Android Logic: Logic browser + Prolog source/runtime inspection |
 | 8 | #122 | P0 — harden the bounded utterance rewriter on the current Prolog-RLM direct-mode path | - | P0: harden bounded utterance rewriter on the prolog-rlm direct-mode path |
 | 9 | #416 | pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads) | bug | bug: pyswip teardown — prolog-rlm async threads survive interpreter exit |
-| 10 | #392 | Fix nightly ci | bug | bug: nightly CI broken (heavy battery tier) |
 
 ## P1 backlog (`p1`)
 
@@ -116,8 +115,7 @@ Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive int
 | 42 | #194 | EPIC — Samsung Galaxy system-assistant, native application integrations, and SmartThings | - | EPIC container: Samsung system-assistant + SmartThings |
 | 43 | #321 | [EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes | - | EPIC container: Android UI/UX overhaul (children #316-#320 carded above) |
 | 44 | #399 | [EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement | - | EPIC container: daemon/ZMQ/multi-user/voice (older twin #127) |
-| 45 | #448 | bug: agent toolset has no bash/shell tool — no command execution at all | bug | bug: agent toolset has no bash/shell tool — no command execution at all |
-| 46 | #460 | bug: semantic-first fail-closed refusal leaks plumbing text and dead-ends ordinary questions ("I did not send it to the LLM") | bug | bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat |
+| 45 | #460 | bug: semantic-first fail-closed refusal leaks plumbing text and dead-ends ordinary questions ("I did not send it to the LLM") | bug | bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat |
 
 ## P2 backlog (`p2`)
 
@@ -190,8 +188,8 @@ Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive int
 |--------|-------|
 | triage | 31 |
 | update | 5 |
-| p0 | 10 |
-| p1 | 46 |
+| p0 | 9 |
+| p1 | 45 |
 | p2 | 44 |
 | working | 0 |
 | validate | 1 |
