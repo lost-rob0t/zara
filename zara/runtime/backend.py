@@ -203,6 +203,21 @@ class RuntimeBackend:
             "approval policy is not available in this runtime backend"
         )
 
+    def file_access_state(self, conversation_id: str) -> tuple[str, int]:
+        raise UnsupportedRuntimeCommand(
+            "file access state is not available in this runtime backend"
+        )
+
+    def set_file_access(
+        self,
+        conversation_id: str,
+        mode: str,
+        expected_revision: Optional[int] = None,
+    ) -> tuple[str, int]:
+        raise UnsupportedRuntimeCommand(
+            "file access mutation is not available in this runtime backend"
+        )
+
     def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
         raise UnsupportedRuntimeCommand(
             "approval inputs are not available in this runtime backend"
@@ -320,6 +335,32 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         policy_store.allow_tool_always(conversation_id, tool_name, actor="desktop")
         if tool_run_id:
             await self.approve_tool(tool_run_id)
+
+    def file_access_state(self, conversation_id: str) -> tuple[str, int]:
+        policy = self.file_access_policy
+        if policy is None:
+            raise UnsupportedRuntimeCommand(
+                "file access is not available in this runtime backend"
+            )
+        return policy.effective_mode(conversation_id).value, policy.revision(conversation_id)
+
+    def set_file_access(
+        self,
+        conversation_id: str,
+        mode: str,
+        expected_revision: Optional[int] = None,
+    ) -> tuple[str, int]:
+        policy = self.file_access_policy
+        if policy is None:
+            raise UnsupportedRuntimeCommand(
+                "file access is not available in this runtime backend"
+            )
+        if expected_revision is None:
+            expected_revision = policy.revision(conversation_id)
+        applied = policy.set_mode(
+            conversation_id, mode, expected_revision=expected_revision, actor="desktop"
+        )
+        return applied.value, policy.revision(conversation_id)
 
     def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
         manager = self._manager
@@ -1113,6 +1154,19 @@ class AgentRuntimeBackend(RuntimeBackend):
 
     def chat_approval_policy(self, conversation_id: str) -> tuple[str, tuple[str, ...]]:
         return self._delegate.chat_approval_policy(conversation_id)
+
+    def file_access_state(self, conversation_id: str) -> tuple[str, int]:
+        return self._delegate.file_access_state(conversation_id)
+
+    def set_file_access(
+        self,
+        conversation_id: str,
+        mode: str,
+        expected_revision: Optional[int] = None,
+    ) -> tuple[str, int]:
+        return self._delegate.set_file_access(
+            conversation_id, mode, expected_revision=expected_revision
+        )
 
     def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
         return self._delegate.approval_inputs(tool_run_id)

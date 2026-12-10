@@ -40,6 +40,7 @@ from .commands import (
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
     FetchFileAccess,
+    FileAccessReceipt,
     MuteSpeech,
     PluginCatalogReceipt,
     PrologQueryReceipt,

@@ -24,8 +24,11 @@ from zara.runtime.commands import (
     CommandReceipt,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
+    FetchFileAccess,
+    FileAccessReceipt,
     RejectTool,
     SetChatApprovalPolicy,
+    SetFileAccess,
     SubmitTurn,
 )
 from zara.runtime.host import RuntimeHost, RuntimeHostState
@@ -106,6 +109,9 @@ class ApprovalConfig:
 
     def get_approval_policy_config(self):
         return {"approvals_enabled": True}
+
+    def get_file_access_config(self):
+        return {"default_mode": "sandbox", "guest_ceiling": "readonly"}
 
     def get_experts_config(self):
         return {"enabled": False, "extra_roots": []}
@@ -1026,3 +1032,63 @@ def test_second_session_cannot_allow_always_another_sessions_pending_run(
         first.close(timeout=1.0)
         second.close(timeout=1.0)
         service.close(timeout=1.0)
+
+
+def test_file_access_round_trip_over_zara1(
+    zmq_context,
+    transport_config,
+    monkeypatch,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    registry = SecurityRegistry()
+    principal = PrincipalContext("user:fileaccess", kind="authenticated")
+    public, secret = enroll(registry, principal, "file-client")
+    host, bus, _effects = build_production_host(monkeypatch, principal, "unused-secret")
+    supervisor = HostSupervisor(principal, host, bus)
+    service = make_gateway(
+        endpoint,
+        zmq_context,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    client = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=public,
+        secret=secret,
+        server_public=server_public,
+    )
+    host.start().result(timeout=60.0)
+    service.start().result(timeout=30.0)
+    client.start().result(timeout=30.0)
+
+    try:
+        fetched = client.submit(
+            FetchFileAccess(conversation_id="conversation-1")
+        ).result(timeout=30.0)
+        assert isinstance(fetched, FileAccessReceipt)
+        assert fetched.conversation_id == "conversation-1"
+        assert fetched.mode == "sandbox"
+        assert fetched.revision == 0
+
+        changed = client.submit(
+            SetFileAccess(conversation_id="conversation-1", mode="readonly")
+        ).result(timeout=30.0)
+        assert isinstance(changed, FileAccessReceipt)
+        assert changed.mode == "readonly"
+        assert changed.revision == 1
+
+        refetched = client.submit(
+            FetchFileAccess(conversation_id="conversation-1")
+        ).result(timeout=30.0)
+        assert refetched.mode == "readonly"
+        assert refetched.revision == 1
+    finally:
+        client.close(timeout=1.0)
+        service.close(timeout=1.0)
+        stop_host(host)

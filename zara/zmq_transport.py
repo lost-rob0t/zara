@@ -70,6 +70,7 @@ from zara.runtime.commands import (
     RuntimeCommand,
     RunPrologQuery,
     SetChatApprovalPolicy,
+    SetFileAccess,
     SubmitTurn,
 )
 from zara.security_transport import CurveClientConfig, configure_curve_client_socket
