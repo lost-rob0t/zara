@@ -50,3 +50,16 @@ invariant(flake_partition_equivalence_requires_committed_head).
 % (__structuredAttrs = false), so PYTEST_FILES exports into the builder
 % environment and the shard builder runs pytest on the file list.
 invariant(pytest_shard_builder_uses_exported_pytest_files_env).
+
+% The suite stays network-bound: t/test_web_tools.py dials 8.8.8.8:443
+% directly, so inside a sealed build sandbox that one test fails
+% (KeyError: 'server_hostname' - create_connection dies before the
+% recording wrapper) while the other 812 tests of its shard pass. This
+% is the pre-existing property the hydraJobs exclusion documents ("the
+% network-bound test suite"); CI owns the network gate inside nix
+% develop, and the nightly runner auto-disables sandboxing (run 665
+% log), so the shards gate with network exactly where the nightly runs.
+network_bound('t/test_web_tools.py::test_pinned_https_connection_keeps_tls_identity_on_hostname', external_probe_8_8_8_8_443).
+sandbox_property(nightly_runner, auto_disabled, run_665_log_line_485).
+sandboxed_local_flake_check(single_known_failure, pytest_2_web_tools_only).
+
