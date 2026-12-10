@@ -204,7 +204,49 @@ appears to brick the next Prolog start on affected machines. Deserves
 its own Forgejo issue; do not fix here (one RAGE iteration = one issue).
 
 ** Gate
-TODO: record focused gates and full battery results.
+Branch head (code + tests + rage log + changelog):
+- efa2b552c fix(desktop): show the real plugins-settings error and fix the
+  catalog provider shape
+- bf570b689 docs(changelog): note the plugins-settings error surfacing
+  and catalog provider fix
+
+Rebase: origin/master moved c46af5e63 → d540a8e1b (two kiban triage
+commits, no file overlap); branch rebased cleanly, focused gates rerun
+green (33 passed: plugins settings + settings window + launch surface);
+=t/test_prolog_todo_contract.py= + =t/test_kiban_board.py= green on the
+rebased head (27 passed) — the branch inherits master's closed
+milestones.
+
+Focused gates at head (after final content):
+: nix develop -c python -m pytest -q t/test_desktop_plugins_settings.py
+: 10 passed in 4.12s
+: nix develop -c python -m pytest -q t/test_desktop_settings_window.py t/test_desktop_launch_surface.py
+: 23 passed in 5.55s
+: nix develop -c python -m pytest -q t/test_changelog.py
+: 3 passed in 0.08s
+
+Full battery at bf570b689 (isolated HOME/XDG, ZARA-021 gate):
+: nix develop -c bash scripts/test-all.sh
+: PASS: Python compile/import checks
+: PASS: Generate audio fixtures
+: PASS: Prolog module load
+: PASS: Prolog resolver corpus
+: PASS: Capability plan selection
+: PASS: Server api_service providers
+: PASS: ZARA/1 protocol and transport
+: PASS: Runtime tool approvals
+: PASS: S1-mini transcript normalizer
+: PASS: Pytest suite
+: PASS: Config/process/file-tool security scripts
+: PASS: Deterministic latency budgets
+: PASS: Packaging/Nix checks
+: ALL PHASES PASSED
+: BATTERY EXIT: 0
+
+Coverage note: no =coverage-baseline.json= or coverage script exists in
+this tree; every reachable new branch is behavior-tested (embedded direct
+call, client submit projection, typed timeout, malformed-entry skip,
+optional-field defaults, traceback logging).
 
 ** Outcome
 TODO: record PR, CI verdict, merge SHA.
