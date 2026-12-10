@@ -54,6 +54,7 @@
 - Second rebase :: origin/master advanced again (=ad4d0a8e1=, #477 plugins-settings). Rebased onto it; only =CHANGELOG.md= conflicted. Resolution also fixed a defect in my own changelog commit: its edit had inserted a duplicate =### Changed= header that would misfile the =Unreleased → Added= entries; the resolved file keeps exactly one =### Added= (master's resolver-trace entry + my org entry) and one =### Changed=. Focused gates at the rebased head: =56 passed= (=t/test_desktop_org_render.py t/test_reply_format.py t/test_desktop_mobile_parity.py t/test_desktop_plugins_settings.py=).
 - Final SHAs :: red =14c7e53c9=, desktop =7943446ce=, android =eb78460cf=, changelog =9eda53a0e=, rage log =50bfeec83=.
 - Full battery at pushed head :: rerun required after the unexplained hook failure; result recorded below.
+- Full battery at =88d91c518= :: 13/13 phases PASS, =ALL PHASES PASSED=; Phase 10 =4414 passed, 183 warnings, 8 subtests passed in 595.54s= (now includes #477's plugins-settings tests). Log: =/tmp/opencode/battery-final.log=.
 
 ** TDD / implementation log
 - RED :: t/test_desktop_org_render.py written first against the c46af5e63 implementation; failing run recorded below.
