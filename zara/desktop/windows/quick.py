@@ -18,18 +18,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from zara.desktop.approval_actions import ApprovalDecisionSupport
 from zara.desktop.chat_widgets import (
+    ApprovalBar,
     AttachmentBar,
     BottomPinScroller,
     ChatComposer,
     ComposerActionButton,
     MessageWidget,
+    PermissionMenuButton,
     SteeringQueueBar,
 )
 from zara.desktop.conversation import ConversationService, ConversationUpdate, MessageRole
-from zara.desktop.chat_widgets import ChatComposer, ComposerActionButton, MessageWidget
-from zara.desktop.conversation import ConversationService, ConversationUpdate
-from zara.desktop.file_access import FILE_ACCESS_MODE_ITEMS, FileAccessControl
+from zara.desktop.file_access import FileAccessControl
+from zara.desktop.permissions import ApprovalControl
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.icons import (
     SpinnerIcon,
@@ -112,7 +114,7 @@ class QuickComposer(ChatComposer):
         super().keyPressEvent(event)
 
 
-class QuickCopilotWindow(QWidget):
+class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
     """Keyboard-first projection over the shared ConversationService."""
 
     expand_requested = Signal(str)
@@ -127,6 +129,7 @@ class QuickCopilotWindow(QWidget):
         initial_conversation_id: Optional[str] = None,
         settings: Optional[QSettings] = None,
         file_access: Optional[FileAccessControl] = None,
+        approvals: Optional[ApprovalControl] = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -134,7 +137,7 @@ class QuickCopilotWindow(QWidget):
         self.conversations = conversations
         self._settings = settings or QSettings()
         self._file_access = file_access
-        self._file_access_sync = False
+        self._approvals = approvals
         self._status = INITIAL_STATUS
         self._allow_close = False
         self._conversation_id = self._resolve_initial_conversation(initial_conversation_id)
@@ -191,17 +194,6 @@ class QuickCopilotWindow(QWidget):
         header.addWidget(self.title_label)
         header.addStretch(1)
         header.addWidget(self.provider_label)
-        self.file_access_combo = QComboBox()
-        self.file_access_combo.setObjectName("zaraFileAccessMode")
-        self.file_access_combo.setAccessibleName("File access mode for this chat")
-        self.file_access_combo.setToolTip(
-            "File permission for this chat: Ask prompts before writes, "
-            "Sandbox confines paths, Read-only refuses writes, Full access lifts confinement."
-        )
-        for mode_value, mode_label in FILE_ACCESS_MODE_ITEMS:
-            self.file_access_combo.addItem(mode_label, mode_value)
-        self.file_access_combo.setVisible(self._file_access is not None)
-        header.addWidget(self.file_access_combo)
         header.addWidget(self.new_chat_button)
         header.addWidget(self.expand_button)
         header.addWidget(self.thoughts_button)
@@ -273,6 +265,11 @@ class QuickCopilotWindow(QWidget):
         self.attach_bar.error_reported.connect(self._show_command_error)
         self.steering_bar = SteeringQueueBar()
         self.steering_bar.removal_requested.connect(self._remove_steering_entry)
+        self.approval_bar = ApprovalBar()
+        self.approval_bar.approval_decided.connect(self._decide_approval)
+        self.permission_chip = PermissionMenuButton()
+        self.permission_chip.approval_policy_selected.connect(self.set_approval_policy)
+        self.permission_chip.file_mode_selected.connect(self.set_file_mode)
 
         buttons = QVBoxLayout()
         buttons.addWidget(self.action_button)
@@ -287,6 +284,7 @@ class QuickCopilotWindow(QWidget):
         shell_layout.addWidget(self.attach_bar)
         composer_row = QHBoxLayout()
         composer_row.setSpacing(8)
+        composer_row.addWidget(self.permission_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         composer_row.addWidget(
             self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
@@ -300,6 +298,7 @@ class QuickCopilotWindow(QWidget):
         layout.addWidget(self.header_frame)
         layout.addWidget(self.command_error_label)
         layout.addWidget(self.message_scroll, 1)
+        layout.addWidget(self.approval_bar)
         layout.addWidget(self.steering_bar)
         layout.addWidget(self.composer_shell)
 
@@ -311,13 +310,10 @@ class QuickCopilotWindow(QWidget):
         self.expand_button.clicked.connect(self._request_expand)
         self.thoughts_button.clicked.connect(self.toggle_all_tool_activity)
         self.settings_button.clicked.connect(self.settings_requested.emit)
-        self.file_access_combo.currentIndexChanged.connect(
-            self._on_file_access_mode_changed
-        )
-
         self.set_status(INITIAL_STATUS)
+        self._init_approval_decisions()
         self.sync_from_shared_state()
-        self._sync_file_access_mode()
+        self.sync_permission_scopes()
         self._apply_header_density()
 
     @property
@@ -339,32 +335,7 @@ class QuickCopilotWindow(QWidget):
         self._rendered_message_ids = None
         self.sync_from_shared_state()
         self._scroll_to_bottom()
-        self._sync_file_access_mode()
-
-    def _on_file_access_mode_changed(self, index: int) -> None:
-        if self._file_access is None or self._file_access_sync:
-            return
-        mode = self.file_access_combo.itemData(index)
-        error = self._file_access.set_mode(self.current_conversation_id, mode)
-        if error:
-            self.command_error_label.setText(error)
-            self.command_error_label.show()
-            self._sync_file_access_mode()
-            return
-        self._sync_file_access_mode()
-
-    def _sync_file_access_mode(self) -> None:
-        if self._file_access is None:
-            return
-        mode = self._file_access.mode_for(self.current_conversation_id)
-        index = self.file_access_combo.findData(mode)
-        if index < 0:
-            return
-        self._file_access_sync = True
-        try:
-            self.file_access_combo.setCurrentIndex(index)
-        finally:
-            self._file_access_sync = False
+        self.sync_permission_scopes()
 
     def new_chat(self) -> None:
         state = self.conversations.create_conversation()
@@ -547,6 +518,7 @@ class QuickCopilotWindow(QWidget):
                 if widget is not None:
                     widget.set_message(message)
         self._update_provider_label()
+        self._refresh_approval_bar()
         self._refresh_steering_bar()
         self._sync_controls()
         self._flush_steering_when_idle()
@@ -557,6 +529,7 @@ class QuickCopilotWindow(QWidget):
             self._clear_owned_cancellation()
         if request_id == self._submit_request_id:
             self._submit_request_id = None
+        self._handle_approval_receipt(receipt)
         self.sync_from_shared_state()
 
     def handle_command_failed(self, request_id: str, message: str) -> None:
@@ -567,6 +540,9 @@ class QuickCopilotWindow(QWidget):
         if request_id == self._submit_request_id:
             self._submit_request_id = None
             relevant = True
+        if self._handle_approval_failure(request_id, message):
+            self.sync_from_shared_state()
+            return
         if relevant:
             self.command_error_label.setText(message or "Runtime command failed")
             self.command_error_label.show()

@@ -1,0 +1,230 @@
+"""Prompt-area permission menu: lock+person chip scoped to the current chat."""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication
+
+from zara.agent.approval_policy import ChatApprovalPolicy
+from zara.agent.tools.file_access import FileAccessPolicy
+from zara.desktop.chat_widgets import PermissionMenuButton
+from zara.desktop.file_access import InProcessFileAccessControl
+from zara.desktop.permissions import (
+    APPROVAL_POLICY_DESCRIPTIONS,
+    APPROVAL_POLICY_ITEMS,
+    ApprovalControl,
+    InProcessApprovalControl,
+    approval_control_for_host,
+)
+from zara.desktop.windows import CopilotWindow
+from zara.desktop.windows.chat import FullChatWindow
+
+
+class FakeBridge:
+    def submit(self, command):
+        raise AssertionError("permission scopes must not submit runtime commands")
+
+    runtime_event = None
+    command_completed = None
+    command_failed = None
+
+
+def qt_app():
+    instance = QApplication.instance()
+    assert instance is None or isinstance(instance, QApplication)
+    return instance or QApplication([])
+
+
+class _FakeHost:
+    def __init__(self, backend) -> None:
+        self.backend = backend
+
+
+class _FakeBackend:
+    def __init__(self, approval=None, file_access=None) -> None:
+        self.approval_policy = approval
+        self.file_access_policy = file_access
+
+
+def test_policy_menu_items_and_descriptions_exist():
+    assert APPROVAL_POLICY_ITEMS == (("ask", "Ask"), ("allow_all", "Allow all"))
+    assert set(APPROVAL_POLICY_DESCRIPTIONS) == {"ask", "allow_all"}
+    for policy, _label in APPROVAL_POLICY_ITEMS:
+        assert APPROVAL_POLICY_DESCRIPTIONS[policy]
+
+
+def test_in_process_control_reads_and_sets_policy():
+    policy = ChatApprovalPolicy(default_enabled=True)
+    control = InProcessApprovalControl(policy)
+    assert control.available()
+    assert control.policy_for("chat-1") == "ask"
+    assert control.set_policy("chat-1", "allow_all") == ""
+    assert control.policy_for("chat-1") == "allow_all"
+    assert control.policy_for("chat-2") == "ask"
+    assert "must be" in control.set_policy("chat-1", "chaos").lower()
+    assert control.policy_for("chat-1") == "allow_all"
+
+
+def test_approval_control_for_host_resolves_from_backend():
+    policy = ChatApprovalPolicy()
+    host = _FakeHost(_FakeBackend(approval=policy))
+    control = approval_control_for_host(host)
+    assert isinstance(control, InProcessApprovalControl)
+
+    assert approval_control_for_host(_FakeHost(_FakeBackend())) is None
+    assert approval_control_for_host(object()) is None
+
+
+def test_chip_icon_and_menu_list_both_scopes():
+    application = qt_app()
+    chip = PermissionMenuButton()
+    assert chip.icon().isNull() is False
+    chip.set_scopes(approval_policy="ask", file_mode="sandbox", allowed_count=0)
+    menu = chip.build_menu()
+    texts = [action.text() for action in menu.actions() if action.text()]
+    assert any("Ask" in text for text in texts)
+    assert any("Allow all" in text for text in texts)
+    assert any("Sandbox" in text for text in texts)
+    assert any("Read-only" in text for text in texts)
+    ask_action = next(a for a in menu.actions() if a.text().startswith("Ask"))
+    allow_action = next(a for a in menu.actions() if a.text().startswith("Allow all"))
+    sandbox_action = next(a for a in menu.actions() if a.text().startswith("Sandbox"))
+    assert ask_action.isChecked()
+    assert not allow_action.isChecked()
+    assert sandbox_action.isChecked()
+    assert chip.accessibleName().startswith("Permissions")
+
+
+def test_chip_emits_scope_selections():
+    application = qt_app()
+    chip = PermissionMenuButton()
+    policies: list[str] = []
+    modes: list[str] = []
+    chip.approval_policy_selected.connect(policies.append)
+    chip.file_mode_selected.connect(modes.append)
+    chip.set_scopes(approval_policy="ask", file_mode="sandbox", allowed_count=0)
+    menu = chip.build_menu()
+    next(a for a in menu.actions() if a.text().startswith("Allow all")).trigger()
+    next(a for a in menu.actions() if a.text().startswith("Full access")).trigger()
+    assert policies == ["allow_all"]
+    assert modes == ["full"]
+
+
+def test_chip_shows_allow_always_count_in_accessible_name():
+    application = qt_app()
+    chip = PermissionMenuButton()
+    chip.set_scopes(approval_policy="ask", file_mode="ask", allowed_count=2)
+    assert "2" in chip.accessibleName()
+    chip.set_scopes(approval_policy="allow_all", file_mode="full", allowed_count=0)
+    assert "Allow all" in chip.accessibleName()
+
+
+def make_window(tmp_path, approval=None, file_access=None):
+    application = qt_app()
+    from zara.desktop.conversation import ConversationService, ConversationStore
+    from zara.database import DatabaseManager
+
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "perm-chat.db"))
+    )
+    window = CopilotWindow(
+        FakeBridge(), service, file_access=file_access, approvals=approval
+    )
+    window.show()
+    application.processEvents()
+    return application, service, window
+
+
+def close_window(window) -> None:
+    window.close()
+    window.deleteLater()
+    qt_app().processEvents()
+
+
+def test_copilot_window_shows_scoped_chip_when_authority_exists(tmp_path):
+    policy = ChatApprovalPolicy(default_enabled=True)
+    file_policy = FileAccessPolicy(default_mode="sandbox")
+    application, service, window = make_window(
+        tmp_path,
+        approval=InProcessApprovalControl(policy),
+        file_access=InProcessFileAccessControl(file_policy),
+    )
+    assert not window.permission_chip.isHidden()
+    assert "Ask" in window.permission_chip.accessibleName()
+    close_window(window)
+
+
+def test_copilot_window_hides_chip_without_authority(tmp_path):
+    application, service, window = make_window(tmp_path)
+    assert window.permission_chip.isHidden()
+    close_window(window)
+
+
+def test_copilot_window_menu_selection_applies_per_chat(tmp_path):
+    policy = ChatApprovalPolicy(default_enabled=True)
+    file_policy = FileAccessPolicy(default_mode="sandbox")
+    control = InProcessApprovalControl(policy)
+    application, service, window = make_window(
+        tmp_path,
+        approval=control,
+        file_access=InProcessFileAccessControl(file_policy),
+    )
+    conversation_id = window.current_conversation_id
+    window.permission_chip.approval_policy_selected.emit("allow_all")
+    application.processEvents()
+    assert control.policy_for(conversation_id) == "allow_all"
+
+    window.permission_chip.file_mode_selected.emit("readonly")
+    application.processEvents()
+    assert file_policy.effective_mode(conversation_id).value == "readonly"
+    close_window(window)
+
+
+def test_chip_follows_conversation_switch(tmp_path):
+    policy = ChatApprovalPolicy(default_enabled=True)
+    control = InProcessApprovalControl(policy)
+    application, service, window = make_window(tmp_path, approval=control)
+    first = window.current_conversation_id
+    control.set_policy(first, "allow_all")
+    second = service.create_conversation()
+    window.bind_conversation(second.conversation.id)
+    application.processEvents()
+    assert "Ask" in window.permission_chip.accessibleName()
+    window.bind_conversation(first)
+    application.processEvents()
+    assert "Allow all" in window.permission_chip.accessibleName()
+    close_window(window)
+
+
+def test_full_chat_window_chip_hides_without_ports(tmp_path):
+    application = qt_app()
+    from zara.desktop.conversation import ConversationService, ConversationStore
+    from zara.database import DatabaseManager
+    from PySide6.QtCore import QObject, Signal
+
+    class _Bridge(QObject):
+        runtime_event = Signal(object)
+        command_completed = Signal(object)
+        command_failed = Signal(str, str)
+
+        def submit(self, command):
+            raise AssertionError("no commands from a scope-less window")
+
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "full-perm.db"))
+    )
+    window = FullChatWindow(_Bridge(), service)
+    window.show()
+    application.processEvents()
+    assert window.permission_chip.isHidden()
+    window.close()
+    window.deleteLater()
+    application.processEvents()
+
+
+def test_file_access_control_is_a_protocol_shape():
+    assert hasattr(ApprovalControl, "policy_for")
+    assert hasattr(ApprovalControl, "set_policy")

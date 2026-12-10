@@ -37,6 +37,7 @@ _REQUIRED = (
     "spark",
     "question",
     "plug",
+    "permissions",
 )
 
 
@@ -257,6 +258,25 @@ def _draw_plug(painter, rect, color):
         p.lineTo(rect.center().x(), rect.top() + 11)))
 
 
+def _draw_permissions(painter, rect, color):
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 4.5, rect.top() + 6),
+        p.lineTo(rect.left() + 4.5, rect.top() + 4.5),
+        p.cubicTo(rect.left() + 4.5, rect.top() + 2.5,
+                  rect.left() + 8.5, rect.top() + 2.5,
+                  rect.left() + 8.5, rect.top() + 4.5),
+        p.lineTo(rect.left() + 8.5, rect.top() + 6)))
+    _path(painter, color, lambda p: p.addRoundedRect(
+        rect.left() + 3, rect.top() + 6, 7, 5.5, 1.5, 1.5))
+    _path(painter, color, lambda p: p.addEllipse(
+        rect.left() + 10.5, rect.top() + 6.5, 3.4, 3.4))
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 10, rect.top() + 13.5),
+        p.cubicTo(rect.left() + 10, rect.top() + 10.5,
+                  rect.right() - 1.5, rect.top() + 10.5,
+                  rect.right() - 1.5, rect.top() + 13.5)))
+
+
 _GLYPHS = {
     "mic": _draw_mic,
     "send": _draw_send,
@@ -276,6 +296,7 @@ _GLYPHS = {
     "spark": _draw_spark,
     "question": _draw_question,
     "plug": _draw_plug,
+    "permissions": _draw_permissions,
 }
 
 _STATE_GLYPHS = {

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
     QSizePolicy,
@@ -26,9 +27,17 @@ from PySide6.QtWidgets import (
 )
 
 from zara.desktop.attachments import MAX_ATTACHMENT_BYTES, MAX_ATTACHMENT_FILES, compose_turn_text
-from zara.desktop.conversation import MessageRecord, MessageRole, MessageStatus, SteeringEntry
-from zara.desktop.org_markup import detect_markup, highlight_code, org_to_html, split_org_blocks
+from zara.desktop.conversation import (
+    ApprovalRequest,
+    MessageRecord,
+    MessageRole,
+    MessageStatus,
+    SteeringEntry,
+)
+from zara.desktop.file_access import FILE_ACCESS_MODE_ITEMS
 from zara.desktop.icons import icon, make_icon_button
+from zara.desktop.org_markup import detect_markup, highlight_code, org_to_html, split_org_blocks
+from zara.desktop.permissions import APPROVAL_POLICY_DESCRIPTIONS, APPROVAL_POLICY_ITEMS
 from zara.desktop.theme import refresh_dynamic_style
 
 _FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
@@ -474,6 +483,268 @@ class SteeringQueueBar(QFrame):
         else:
             self.queue_label.clear()
             self.setVisible(False)
+
+
+class ApprovalBar(QFrame):
+    """Pending runtime approvals, stacked directly above the prompt.
+
+    Each request renders one row: tool name and prompt, an expandable
+    on-demand inputs section, and the two operator decisions. There is no
+    deny action; the watchdog timeout still bounds neglected requests. The
+    bar hides itself while nothing is pending so the prompt area keeps its
+    density.
+    """
+
+    approval_decided = Signal(str, str)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("zaraApprovalBar")
+        self._requests: tuple[ApprovalRequest, ...] = ()
+        self._rows: dict[str, QWidget] = {}
+        self._allow_buttons: dict[str, QPushButton] = {}
+        self._always_buttons: dict[str, QPushButton] = {}
+        self._expand_buttons: dict[str, QPushButton] = {}
+        self._inputs_bodies: dict[str, QLabel] = {}
+        self._inputs: dict[str, str] = {}
+        self._expanded: dict[str, bool] = {}
+
+        self.rows_host = QWidget(self)
+        self.rows_layout = QVBoxLayout(self.rows_host)
+        self.rows_layout.setContentsMargins(0, 0, 0, 0)
+        self.rows_layout.setSpacing(4)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(6)
+        layout.addWidget(self.rows_host)
+        self._sync_visibility()
+
+    def allow_button(self, tool_run_id: str) -> QPushButton:
+        return self._allow_buttons[tool_run_id]
+
+    def always_button(self, tool_run_id: str) -> QPushButton:
+        return self._always_buttons[tool_run_id]
+
+    def expand_button(self, tool_run_id: str) -> QPushButton:
+        return self._expand_buttons[tool_run_id]
+
+    def inputs_visible(self, tool_run_id: str) -> bool:
+        body = self._inputs_bodies.get(tool_run_id)
+        return body is not None and body.isVisible()
+
+    def inputs_text(self, tool_run_id: str) -> str:
+        return self._inputs.get(tool_run_id, "")
+
+    def set_inputs(self, tool_run_id: str, inputs: str) -> None:
+        self._inputs[tool_run_id] = inputs
+        body = self._inputs_bodies.get(tool_run_id)
+        if body is not None:
+            body.setText(inputs or "No inputs recorded")
+        if self._expanded.get(tool_run_id):
+            self._sync_visibility()
+
+    def set_requests(self, requests, *, force: bool = False) -> None:
+        requests = tuple(requests)
+        if requests == self._requests and not force:
+            return
+        self._requests = requests
+        for button in self._allow_buttons.values():
+            button.deleteLater()
+        for button in self._always_buttons.values():
+            button.deleteLater()
+        for button in self._expand_buttons.values():
+            button.deleteLater()
+        for label in self._inputs_bodies.values():
+            label.deleteLater()
+        for row in self._rows.values():
+            row.deleteLater()
+        self._rows.clear()
+        self._allow_buttons.clear()
+        self._always_buttons.clear()
+        self._expand_buttons.clear()
+        self._inputs_bodies.clear()
+        for request in self._requests:
+            self._build_row(request)
+        self._sync_visibility()
+
+    def _build_row(self, request: ApprovalRequest) -> None:
+        row = QWidget(self.rows_host)
+        row_layout = QVBoxLayout(row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(3)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
+        top.setSpacing(6)
+
+        prompt_text = f"{request.tool_name}: {request.prompt or 'Approve this tool?'}"
+        text_label = QLabel(prompt_text)
+        text_label.setObjectName("zaraApprovalText")
+        metrics = QFontMetrics(text_label.font())
+        text_label.setText(metrics.elidedText(prompt_text, Qt.TextElideMode.ElideRight, 420))
+        text_label.setToolTip(prompt_text)
+        top.addWidget(text_label, 1)
+
+        expand = QPushButton()
+        expand.setObjectName("zaraApprovalExpand")
+        expand.setAccessibleName(f"Show tool inputs for {request.tool_name}")
+        expand.setToolTip("Show the inputs this tool would run with")
+        make_icon_button(expand, "chevron-down")
+        expand.clicked.connect(
+            lambda _checked=False, run_id=request.tool_run_id: self._toggle_expand(run_id)
+        )
+        self._expand_buttons[request.tool_run_id] = expand
+        top.addWidget(expand)
+
+        allow = QPushButton("Allow once")
+        allow.setObjectName("zaraApprovalAllow")
+        allow.setAccessibleName(f"Allow once {request.tool_name}")
+        allow.setToolTip("Run this tool one time")
+        allow.clicked.connect(
+            lambda _checked=False, run_id=request.tool_run_id: self._decide(run_id, "once")
+        )
+        self._allow_buttons[request.tool_run_id] = allow
+        top.addWidget(allow)
+
+        always = QPushButton("Always allow")
+        always.setObjectName("zaraApprovalAlways")
+        always.setAccessibleName(f"Always allow {request.tool_name}")
+        always.setToolTip(
+            f"Run {request.tool_name} without asking again in this chat"
+        )
+        always.clicked.connect(
+            lambda _checked=False, run_id=request.tool_run_id: self._decide(run_id, "always")
+        )
+        self._always_buttons[request.tool_run_id] = always
+        top.addWidget(always)
+
+        body = QLabel()
+        body.setObjectName("zaraApprovalInputs")
+        body.setWordWrap(True)
+        body.setText(self._inputs.get(request.tool_run_id, "Inputs not fetched yet"))
+        body.hide()
+        self._inputs_bodies[request.tool_run_id] = body
+
+        row_layout.addLayout(top)
+        row_layout.addWidget(body)
+        self._rows[request.tool_run_id] = row
+        self.rows_layout.addWidget(row)
+        refresh_dynamic_style(body)
+
+    def _decide(self, tool_run_id: str, decision: str) -> None:
+        allow = self._allow_buttons.get(tool_run_id)
+        always = self._always_buttons.get(tool_run_id)
+        if allow is not None:
+            allow.setEnabled(False)
+        if always is not None:
+            always.setEnabled(False)
+        self.approval_decided.emit(tool_run_id, decision)
+
+    def _toggle_expand(self, tool_run_id: str) -> None:
+        expanded = not self._expanded.get(tool_run_id)
+        self._expanded[tool_run_id] = expanded
+        body = self._inputs_bodies.get(tool_run_id)
+        button = self._expand_buttons.get(tool_run_id)
+        if body is not None:
+            body.setVisible(expanded)
+        if button is not None:
+            make_icon_button(button, "chevron-up" if expanded else "chevron-down")
+            button.setAccessibleName(
+                "Hide tool inputs" if expanded else "Show tool inputs"
+            )
+
+    def _sync_visibility(self) -> None:
+        for tool_run_id, expanded in self._expanded.items():
+            body = self._inputs_bodies.get(tool_run_id)
+            if body is not None:
+                body.setVisible(expanded)
+        if self._requests:
+            self.setVisible(True)
+        else:
+            self.setVisible(False)
+
+
+class PermissionMenuButton(QPushButton):
+    """Lock+person chip opening the per-chat permission scopes.
+
+    The menu carries two scoped sections: the per-chat approval policy
+    (Ask / Allow all) and the per-chat file access mode. Both bind to the
+    conversation the chip currently belongs to; switching chats re-syncs
+    the checks.
+    """
+
+    approval_policy_selected = Signal(str)
+    file_mode_selected = Signal(str)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("zaraPermissionChip")
+        self.setIconSize(QSize(17, 17))
+        self.setIcon(icon("permissions"))
+        self._approval_policy = "ask"
+        self._file_mode: Optional[str] = None
+        self._allowed_count = 0
+        self._sync_chip()
+
+    def build_menu(self) -> QMenu:
+        menu = QMenu(self)
+        approvals_header = menu.addAction("Approvals for this chat")
+        approvals_header.setEnabled(False)
+        for policy, label in APPROVAL_POLICY_ITEMS:
+            action = menu.addAction(f"{label} — {APPROVAL_POLICY_DESCRIPTIONS[policy]}")
+            action.setCheckable(True)
+            action.setChecked(policy == self._approval_policy)
+            action.triggered.connect(
+                lambda _checked=False, value=policy: self.approval_policy_selected.emit(value)
+            )
+        if self._file_mode is not None:
+            menu.addSeparator()
+            files_header = menu.addAction("File access for this chat")
+            files_header.setEnabled(False)
+            for mode, label in FILE_ACCESS_MODE_ITEMS:
+                action = menu.addAction(label)
+                action.setCheckable(True)
+                action.setChecked(mode == self._file_mode)
+                action.triggered.connect(
+                    lambda _checked=False, value=mode: self.file_mode_selected.emit(value)
+                )
+        return menu
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        menu = self.build_menu()
+        menu.exec(self.mapToGlobal(QPoint(0, self.height())))
+        super().mousePressEvent(event)
+
+    def set_scopes(
+        self,
+        *,
+        approval_policy: str,
+        file_mode: Optional[str],
+        allowed_count: int,
+    ) -> None:
+        self._approval_policy = approval_policy
+        self._file_mode = file_mode
+        self._allowed_count = allowed_count
+        self._sync_chip()
+
+    def _sync_chip(self) -> None:
+        policy_label = dict(APPROVAL_POLICY_ITEMS).get(
+            self._approval_policy, self._approval_policy
+        )
+        if self._allowed_count:
+            summary = (
+                f"Permissions: {policy_label} — "
+                f"{self._allowed_count} tool(s) always allowed"
+            )
+        else:
+            summary = f"Permissions: {policy_label}"
+        if self._file_mode is not None:
+            file_label = dict(FILE_ACCESS_MODE_ITEMS).get(self._file_mode)
+            if file_label:
+                summary += f" — files: {file_label}"
+        self.setToolTip(summary)
+        self.setAccessibleName(summary)
+        refresh_dynamic_style(self)
 
 
 class ComposerActionButton(QPushButton):
