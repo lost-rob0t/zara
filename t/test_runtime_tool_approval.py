@@ -393,7 +393,7 @@ def test_all_approvals_are_collected_before_any_tool_runs(monkeypatch):
         stop_host(host)
 
 
-def test_duplicate_tool_call_ids_fail_before_waiting_or_execution(monkeypatch):
+def test_duplicate_tool_call_ids_degrade_per_call_and_complete(monkeypatch):
     host, recorder, _manager, effects = build_runtime(
         monkeypatch,
         llm=MultipleApprovalLLM(duplicate_ids=True),
@@ -404,11 +404,17 @@ def test_duplicate_tool_call_ids_fail_before_waiting_or_execution(monkeypatch):
         receipt = host.submit(SubmitTurn(text="invalid duplicate calls")).result(timeout=5)
         assert receipt.turn_id is not None
         assert wait_for_tool_event(
-            recorder, events.AgentFailed, None
+            recorder, events.ToolWaitingForUser, "approval-call-1"
         )
-        assert effects == []
+        host.submit(ApproveTool(tool_run_id="approval-call-1")).result(timeout=5)
+        assert recorder.output_ready.wait(timeout=5)
+        assert effects == ["first"]
+        assert not any(
+            isinstance(event, events.AgentFailed) for event in recorder.events
+        )
         assert not any(
             isinstance(event, events.ToolWaitingForUser)
+            and event.tool_run_id != "approval-call-1"
             for event in recorder.events
         )
     finally:

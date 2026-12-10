@@ -47,6 +47,36 @@ rlm_tool:tool_invoke(Registry, [tool(echo)], echo, _{text:"hi"}, [],
   and reports inactive; the skill system and =main.pl= are unaffected.
   The gate script pins both modes.
 
+* Engine shutdown (rlm async teardown)
+
+The first =rlm_tool:tool_invoke/7= submits through =rlm_async=, whose
+lazily created runtime is one message queue plus eight detached worker
+threads. SWI's cleanup-time stop cannot kill those detached workers:
+without help, every process that exercised the bridge ended with
+=WARNING: Failed to stop Prolog threads= at interpreter exit. In the
+vendored worker loop, abort-class exceptions (=abort=/=$aborted=) end a
+worker rather than resume it, and the loop's other clean exit is a
+=stop= message that nothing in the pack ever delivers.
+
+The documented shutdown path is =PrologEngine.shutdown()=
+(=zara/prolog_engine.py=), which runs
+=skill_rlm_bridge:shutdown_rlm_async/1=: deliver one =stop= message per
+worker (the worker loop's own poison pill), wait until the detached
+workers exit, destroy the queue and retract the =rlm_async:async_runtime/3=
+fact. It reports =inactive= (no runtime), =stopped(WorkerCount)= or
+=timeout(Remaining)= (workers still alive after the deadline; the runtime
+stays intact for a retry). A later =rlm_async_submit= lazily recreates the
+runtime, so shutdown is safe while the engine stays up.
+
+=PrologEngine= registers =shutdown()= once, at first construction, as a
+Python =atexit= hook. pyswip registers its =PL_cleanup= handler at pyswip
+import time, and =atexit= runs in reverse registration order, so the hook
+always fires before SWI cleanup and the interpreter exits without the
+thread warning. Upstream prolog-rlm has no exported shutdown predicate;
+=shutdown_rlm_async/1= reaches only the pack's own dynamic
+=async_runtime/3= state and the =stop= message the worker loop already
+recognizes, so no vendored code is modified.
+
 * Contract
 
 The portable codec is =modules/skill_registry.pl=, pinned by

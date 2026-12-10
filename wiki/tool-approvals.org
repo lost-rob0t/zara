@@ -81,7 +81,13 @@ Approval resumes only that pending call. Rejection returns a matching failed
 cancelled, duplicate, malformed and replayed ids fail closed. Multiple tool
 calls collect every required decision before the executor starts any of them.
 Approved calls still execute through LangGraph's existing =ToolNode=; Zara does
-not maintain a second executor.
+not maintain a second executor. Malformed model-side metadata (a tool name
+outside the registry identifier pattern, or an over-long call id) degrades per
+call instead of aborting the turn: the executor returns an error =ToolMessage=
+for the offending call and any valid sibling calls still run. Duplicate and
+empty call ids are refused without execution, their entries are removed from
+the assistant message before the next model leg, and the approval gate never
+interrupts for them.
 
 The principal runtime bus publishes =UserResponded= followed by
 =ToolStarted=/=ToolCompleted= for an approved call, or =ToolCancelled= for

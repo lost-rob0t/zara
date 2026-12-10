@@ -7,7 +7,7 @@
         <package android:name="com.termux" />
     </queries>
 
-    <application
+    <application android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:label="Zara Termux Bridge"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">

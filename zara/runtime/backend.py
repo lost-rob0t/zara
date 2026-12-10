@@ -21,13 +21,31 @@ from . import events
 
 logger = logging.getLogger(__name__)
 
-DETERMINISTIC_COMMAND_UNAVAILABLE = (
-    "I couldn't run that command because Zara's deterministic command router "
-    "is unavailable."
+SYMBOLIC_COMMAND_UNAVAILABLE = (
+    "I can't handle commands right now: symbolic mode is active and its "
+    "command handling is unavailable. Try again in a moment, or switch "
+    "Zara's conversation execution policy to standard mode."
 )
-DETERMINISTIC_COMMAND_FAILED = (
-    "I couldn't complete that deterministic command. I did not send it to the LLM."
+SYMBOLIC_COMMAND_REFUSED = (
+    "I couldn't complete that command while symbolic mode is active. Try "
+    "rephrasing it as a direct command, or switch Zara's conversation "
+    "execution policy to standard mode."
 )
+
+
+def conversation_policy_fail_closed(config=None) -> bool:
+    """True when the configured conversation policy forbids the model fallback.
+
+    The fail-closed LLM-fallback refusal applies only to the explicitly
+    configured symbolic mode (``[conversation].execution_policy = "pure_symbolic"``);
+    normal mode falls back to the LLM conversation path on deterministic misses.
+    """
+    if config is None:
+        from zara.config import get_config
+
+        config = get_config()
+    policy = str(config.get("conversation", "execution_policy", "standard"))
+    return policy.strip().lower() == "pure_symbolic"
 
 
 class UnsupportedRuntimeCommand(RuntimeError):
@@ -192,12 +210,14 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         router=None,
         semantic_first: bool = False,
         attachment_store: Optional[ContextAttachmentStore] = None,
+        fail_closed: bool = False,
     ) -> None:
         self._manager_factory = manager_factory
         self._manager = None
         self._publisher = None
         self._router = router
         self._semantic_first = bool(semantic_first)
+        self._fail_closed = bool(fail_closed)
         self._memory_session: Optional[str] = None
         if attachment_store is not None and not isinstance(attachment_store, ContextAttachmentStore):
             raise TypeError("attachment_store must be a ContextAttachmentStore")
@@ -362,14 +382,20 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             and self._router is None
             and command_like
         ):
-            logger.error(
-                "Refusing LLM fallback for deterministic command because the "
+            if self._fail_closed:
+                logger.warning(
+                    "Symbolic mode refuses the model fallback because the "
+                    "semantic router is unavailable: %r",
+                    text,
+                )
+                return RuntimeTurnResult(
+                    response=SYMBOLIC_COMMAND_UNAVAILABLE,
+                    metadata={"route": "deterministic_unavailable"},
+                )
+            logger.info(
+                "Command-shaped turn falls back to the model because the "
                 "semantic router is unavailable: %r",
                 text,
-            )
-            return RuntimeTurnResult(
-                response=DETERMINISTIC_COMMAND_UNAVAILABLE,
-                metadata={"route": "deterministic_unavailable"},
             )
 
         if self._router is not None and not task_turn:
@@ -406,15 +432,21 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 and decision.action == "delegate"
                 and command_like
             ):
-                logger.error(
-                    "Refusing LLM fallback after deterministic command routing "
-                    "did not complete: %r",
+                if self._fail_closed:
+                    logger.warning(
+                        "Symbolic mode refuses the model fallback after "
+                        "deterministic command routing did not complete: %r",
+                        text,
+                    )
+                    await self._persist_turn(text, SYMBOLIC_COMMAND_REFUSED)
+                    return RuntimeTurnResult(
+                        response=SYMBOLIC_COMMAND_REFUSED,
+                        metadata={"route": "deterministic_failed"},
+                    )
+                logger.info(
+                    "Deterministic command routing did not complete; "
+                    "falling back to the model: %r",
                     text,
-                )
-                await self._persist_turn(text, DETERMINISTIC_COMMAND_FAILED)
-                return RuntimeTurnResult(
-                    response=DETERMINISTIC_COMMAND_FAILED,
-                    metadata={"route": "deterministic_failed"},
                 )
             if not in_conversation:
                 conversation_manager.enter_conversation()
@@ -767,7 +799,12 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             manager.exit_conversation()
 
 
-def create_runtime_backend(config=None, *, semantic_first: bool = False) -> RuntimeBackend:
+def create_runtime_backend(
+    config=None,
+    *,
+    semantic_first: bool = False,
+    fail_closed: Optional[bool] = None,
+) -> RuntimeBackend:
     """Create Zara's canonical conversational backend."""
 
     if config is None:
@@ -800,6 +837,11 @@ def create_runtime_backend(config=None, *, semantic_first: bool = False) -> Runt
     return LangGraphRuntimeBackend(
         manager_factory,
         semantic_first=semantic_first,
+        fail_closed=(
+            conversation_policy_fail_closed(config)
+            if fail_closed is None
+            else bool(fail_closed)
+        ),
     )
 
 
@@ -819,17 +861,20 @@ class AgentRuntimeBackend(RuntimeBackend):
         config=None,
         router=None,
         semantic_first: bool = True,
+        fail_closed: Optional[bool] = None,
     ) -> None:
         if manager_factory is not None:
             self._delegate: RuntimeBackend = LangGraphRuntimeBackend(
                 manager_factory,
                 router=router,
                 semantic_first=semantic_first,
+                fail_closed=bool(fail_closed) if fail_closed is not None else False,
             )
         else:
             self._delegate = create_runtime_backend(
                 config,
                 semantic_first=semantic_first,
+                fail_closed=fail_closed,
             )
 
     @property
@@ -954,5 +999,6 @@ __all__ = [
     "RuntimeBackend",
     "RuntimeTurnResult",
     "UnsupportedRuntimeCommand",
+    "conversation_policy_fail_closed",
     "create_runtime_backend",
 ]

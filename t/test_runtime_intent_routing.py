@@ -17,7 +17,7 @@ from zara.agent.context import (
 from zara.agent.conversation import ConversationManager
 from zara.runtime.backend import (
     AgentRuntimeBackend,
-    DETERMINISTIC_COMMAND_UNAVAILABLE,
+    SYMBOLIC_COMMAND_UNAVAILABLE,
 )
 from zara.runtime.intent_router import RouteDecision
 
@@ -161,14 +161,26 @@ async def test_router_state_follows_conversation_mode():
 
 
 @pytest.mark.asyncio
-async def test_command_fails_closed_when_semantic_router_is_absent():
+async def test_routerless_command_falls_back_to_llm_in_normal_mode():
     manager = build_manager()
     backend = AgentRuntimeBackend(lambda: manager)
     await backend.start()
 
     result = await backend.submit_turn("open firefox", turn_id="turn-0007")
 
-    assert result.response == DETERMINISTIC_COMMAND_UNAVAILABLE
+    assert result.response == "agent reply"
+    manager.process_async.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_routerless_command_fails_closed_in_symbolic_mode():
+    manager = build_manager()
+    backend = AgentRuntimeBackend(lambda: manager, fail_closed=True)
+    await backend.start()
+
+    result = await backend.submit_turn("open firefox", turn_id="turn-0008")
+
+    assert result.response == SYMBOLIC_COMMAND_UNAVAILABLE
     assert result.metadata["route"] == "deterministic_unavailable"
     manager.process_async.assert_not_awaited()
 

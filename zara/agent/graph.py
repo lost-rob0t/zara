@@ -110,6 +110,21 @@ def _tool_call_name(tool_call: Any) -> Optional[str]:
     return getattr(tool_call, "name", None)
 
 
+def _tool_call_metadata_error(
+    tool_name: Any,
+    tool_run_id: Any,
+    seen_ids: set,
+) -> Optional[str]:
+    """Return the per-call rejection reason for malformed metadata, else None."""
+    if not valid_tool_name(tool_name):
+        return "Tool call metadata is invalid."
+    if not tool_run_id or len(tool_run_id) > MAX_TOOL_RUN_ID_LENGTH:
+        return "Tool call metadata is invalid."
+    if tool_run_id in seen_ids:
+        return f"Duplicate tool call id {tool_run_id}."
+    return None
+
+
 def validate_and_clean_messages(messages: List[BaseMessage]) -> List[BaseMessage]:
     """Preserve valid contiguous tool-result groups and drop invalid results."""
     cleaned: List[BaseMessage] = []
@@ -463,27 +478,26 @@ def create_approval_node(tool_registry):
             raise ValueError("approval gate requires a pending assistant tool call")
 
         tool_calls = messages[-1].tool_calls
-        tool_run_ids = [_tool_call_id(tool_call) for tool_call in tool_calls]
-        tool_names = [_tool_call_name(tool_call) for tool_call in tool_calls]
         conversation_id = state.get("conversation_id")
-        if (
-            any(
-                not tool_run_id or len(tool_run_id) > MAX_TOOL_RUN_ID_LENGTH
-                for tool_run_id in tool_run_ids
-            )
-            or len(set(tool_run_ids)) != len(tool_run_ids)
-            or any(not valid_tool_name(tool_name) for tool_name in tool_names)
-        ):
-            raise ValueError("tool call metadata is invalid")
-
         decisions: Dict[str, Dict[str, str]] = {}
+        seen_ids: set = set()
         for tool_call in tool_calls:
             tool_name = _tool_call_name(tool_call)
+            tool_run_id = _tool_call_id(tool_call)
+            if _tool_call_metadata_error(tool_name, tool_run_id, seen_ids) is not None:
+                logger.warning(
+                    "[ApprovalNode] invalid tool call metadata name=%r id=%r",
+                    tool_name,
+                    tool_run_id,
+                )
+                if tool_run_id:
+                    seen_ids.add(tool_run_id)
+                continue
+            seen_ids.add(tool_run_id)
             if not tool_name or not tool_registry.requires_approval(
                 tool_name, conversation_id=conversation_id
             ):
                 continue
-            tool_run_id = _tool_call_id(tool_call)
             resolution = interrupt(
                 {
                     "tool_run_id": tool_run_id,
@@ -590,8 +604,12 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
         results: List[ToolMessage] = []
         turn_id = state.get("turn_id")
         conversation_id = state.get("conversation_id")
+        assistant_message = messages[-1]
+        removed_calls = False
+        kept_calls: List[Any] = []
+        seen_ids: set = set()
 
-        def fail_tool(tool_name, tool_run_id, detail: str) -> None:
+        def fail_tool(tool_name, tool_run_id, detail: str, *, keyed: bool = True) -> None:
             publish(
                 events.ToolFailed(
                     turn_id=turn_id,
@@ -602,7 +620,7 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                     reason=detail,
                 )
             )
-            if not tool_run_id:
+            if not keyed or not tool_run_id:
                 return
             results.append(
                 ToolMessage(
@@ -614,17 +632,26 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
             )
             publish_tool_result(tool_name or "", tool_run_id)
 
-        for tool_call in messages[-1].tool_calls:
+        for tool_call in assistant_message.tool_calls:
             tool_name = _tool_call_name(tool_call)
             tool_run_id = _tool_call_id(tool_call)
-            if not tool_name or not tool_run_id:
+            metadata_error = _tool_call_metadata_error(tool_name, tool_run_id, seen_ids)
+            if metadata_error is not None:
                 logger.warning(
                     "[ToolsNode] invalid tool call metadata name=%r id=%r",
                     tool_name,
                     tool_run_id,
                 )
-                fail_tool(tool_name, tool_run_id, "Tool call metadata is invalid.")
+                if not tool_run_id or tool_run_id in seen_ids:
+                    removed_calls = True
+                    fail_tool(tool_name, tool_run_id, metadata_error, keyed=False)
+                else:
+                    kept_calls.append(tool_call)
+                    seen_ids.add(tool_run_id)
+                    fail_tool(tool_name, tool_run_id, metadata_error)
                 continue
+            seen_ids.add(tool_run_id)
+            kept_calls.append(tool_call)
 
             if tool_registry.requires_approval(
                 tool_name, conversation_id=conversation_id
@@ -724,6 +751,19 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                         success=True,
                     )
                 )
+        if removed_calls and getattr(assistant_message, "id", None):
+            results.insert(
+                0,
+                AIMessage(
+                    content=assistant_message.content,
+                    additional_kwargs=assistant_message.additional_kwargs,
+                    tool_calls=kept_calls,
+                    id=assistant_message.id,
+                    response_metadata=getattr(
+                        assistant_message, "response_metadata", None
+                    ),
+                ),
+            )
         return {"messages": results, "tool_decisions": {}}
 
     return gated_tools_node
