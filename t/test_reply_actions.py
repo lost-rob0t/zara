@@ -415,6 +415,45 @@ def test_quick_copilot_fork_binds_the_new_conversation(tmp_path):
         dispose(window)
 
 
+def test_fork_truncates_long_titles(tmp_path):
+    service, conversation_id = make_fork_service(tmp_path)
+    service.rename_conversation(
+        conversation_id, "A very long conversation title that definitely exceeds sixty characters in total length"
+    )
+    add_turn(service, conversation_id, "one", "answer one",
+             request_id="req-1", turn_id="turn-1")
+    first_user = service.get_state(conversation_id).messages[0]
+
+    forked = service.fork_conversation(conversation_id, first_user.id)
+
+    assert forked.conversation.title.startswith("Fork: ")
+    assert len(forked.conversation.title) <= 60
+
+
+def test_fork_with_unknown_message_is_a_no_op_at_window_level(tmp_path):
+    qt_app, bridge, service, window = make_window(FullChatWindow, tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        window.fork_from_message("bogus-message-id")
+        qt_app.processEvents()
+        assert window.current_conversation_id == conversation_id
+        assert bridge.commands == []
+    finally:
+        dispose(window)
+
+
+def test_copy_code_in_range_index_still_copies():
+    qt_app = app()
+    widget = MessageWidget(record(content="```python\nprint(1)\n```"))
+    try:
+        widget.copy_code(0)
+        qt_app.processEvents()
+        assert QApplication.clipboard().text() == "print(1)\n"
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
 def test_regenerate_button_emits_message_id():
     qt_app = app()
     widget = MessageWidget(record(id="assistant-7"))
