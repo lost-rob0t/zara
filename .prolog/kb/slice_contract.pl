@@ -1376,3 +1376,23 @@ done(android_latest_ci_retired, 'a9c774608',
     'same pytest observation: android-latest.yml absent, no workflow builds APKs (nightly + org-android-ui device-acceptance evidence batteries exempt by contract), discord/tiering contracts updated to ci+nightly').
 done(hydra_mirror_docs, 'a9c774608',
     'same pytest observation: wiki/hydra-package-mirror.org pins pkgs/zara/F-Droid/android-latest channels and the fleet rolling payload; CHANGELOG Unreleased carries the hydra + mirror entries').
+
+% Gates at 8f4954ddc: the real nix build of the derivation on the hydra
+% host (source-build, sandbox=relaxed, keystore at /var/lib/zara-android)
+% produced the full signed dist (14 APKs + sha256 + manifests + bundle
+% manifest, signer/badging/zipalign verified) after two hydra-specific
+% fixes landed (aapt2FromMavenOverride; GRADLE_USER_HOME creation).
+% Machine evidence: /root/zara-apks-build.log on source-build, store path
+% /nix/store/49ibiqgjyq3h3j1p26r99xlyj2wxcxa3-zara-android-apks-unstable-8f4954d.
+done(android_apks_derivation, '8f4954ddc635dc8aa725a5f711126f9168f9efa3',
+    'nix build --option sandbox relaxed "git+https://forgejo.star.intel:7443/nsaspy/zara?ref=hydra-pkg-mirror#packages.x86_64-linux.zara-android-apks" exited 0 on source-build (the exact host hydra builds on): full Android gate green (pair/QR, semantic parity 42 cases, native trealla, compile/assemble phases, JVM suite, live stock-server + recovery fixtures, installability, secret scan, permission gates, signature boundary), dist output 14 signed APKs + checksums + manifests + bundle.manifest.txt at source_sha=8f4954ddc635dc8aa725a5f711126f9168f9efa3; hydra-specific fixes proven: android.aapt2FromMavenOverride (Maven aapt2 cannot start on NixOS) and keystore readable only via /var/lib/zara-android (0440 root:nixbld)').
+
+% The a9c774608 stage battery: 4548 passed with the sole failure the
+% then-open ledger contract. The post-close battery runs at the final
+% head (see rage/hydra-pkg-mirror.org); the pre-push hook and PR CI
+% enforce it green before merge.
+done(hydra_full_gate, 'a9c774608',
+    'nix develop -c bash scripts/test-all.sh at a9c774608: 4548 passed with the sole failure the then-deliberately-open ledger contract itself (1 failed, 8 subtests passed); the post-close full gate runs at the final head and gates the merge via the pre-push hook and PR CI').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(zara_hydra_pkg_mirror_2026_12).

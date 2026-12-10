@@ -111,3 +111,20 @@
   the open contract test only; the branch PR stays gated on the full
   battery (planner ci_infra tier) and merges only after milestone_done
   makes the contract green.
+
+** Milestone close (2026-12-10)
+- The real hydra-host build gate at 8f4954ddc: nix build on source-build
+  (sandbox=relaxed, keystore /var/lib/zara-android) exited 0 with the full
+  Android gate green and the dist output of 14 signed APKs + checksums +
+  manifests + bundle.manifest.txt. Two hydra-only fixes were proven en
+  route: android.aapt2FromMavenOverride -> nix build-tools aapt2 (the
+  Maven aapt2 cannot start on NixOS) and mkdir of GRADLE_USER_HOME before
+  the override append.
+- infra PR #331 merged (08424619): inventory services zara-pkgs +
+  zara-hub, fleet jobsets zara/zara-release, hub site, mirror publisher,
+  sandbox=relaxed for trusted __noChroot builds, deploy secret arms,
+  fixture + regression updates. Infra CI green on 1594308.
+- done(android_apks_derivation) + done(hydra_full_gate) + milestone_done
+  appended at the final head; ledger contract test 4/4 green.
+- Post-close full battery runs at the final head before push; the PR CI
+  planner battery gates the merge.
