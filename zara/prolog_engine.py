@@ -356,7 +356,7 @@ class PrologEngine:
         atexit.register(self.shutdown)
         type(self)._shutdown_hook_installed = True
 
-    def shutdown(self) -> Optional[str]:
+    def shutdown(self, lock_timeout: float = 2.0) -> Optional[str]:
         """Stop the prolog-rlm async workers before interpreter exit.
 
         pyswip cleans up the one process-wide SWI runtime through an
@@ -369,20 +369,31 @@ class PrologEngine:
         Returns the bridge status string (``inactive``, ``stopped(N)``,
         ``timeout([...])``); ``None`` means the bridge (or the engine)
         has no shutdown predicate available, which is the normal state
-        outside the flake environment. Safe to call repeatedly; a later
+        outside the flake environment. The serialized runtime lock is
+        acquired with ``lock_timeout`` and a daemon thread still
+        mid-query at exit makes the hook give up quietly instead of
+        hanging the interpreter. Safe to call repeatedly; a later
         submit lazily recreates the async runtime.
         """
-        try:
-            row = self.query_once(
-                "current_predicate(skill_rlm_bridge:shutdown_rlm_async/1), "
-                "skill_rlm_bridge:shutdown_rlm_async(Status)"
+        if not self._runtime_lock.acquire(timeout=lock_timeout):
+            self.logger.warning(
+                "Prolog engine shutdown skipped: SWI runtime busy"
             )
-        except Exception as error:
-            self.logger.warning("Prolog engine shutdown failed: %s", error)
             return None
-        if row is None:
+        try:
+            try:
+                rows = self._run_internal_query(
+                    "current_predicate(skill_rlm_bridge:shutdown_rlm_async/1), "
+                    "skill_rlm_bridge:shutdown_rlm_async(Status)"
+                )
+            except Exception as error:
+                self.logger.warning("Prolog engine shutdown failed: %s", error)
+                return None
+        finally:
+            self._runtime_lock.release()
+        if not rows:
             return None
-        status = str(row.get("Status"))
+        status = str(rows[0].get("Status"))
         if status.startswith("timeout"):
             self.logger.warning(
                 "Prolog engine shutdown left rlm async workers: %s", status

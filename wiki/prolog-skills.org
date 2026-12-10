@@ -51,10 +51,12 @@ rlm_tool:tool_invoke(Registry, [tool(echo)], echo, _{text:"hi"}, [],
 
 The first =rlm_tool:tool_invoke/7= submits through =rlm_async=, whose
 lazily created runtime is one message queue plus eight detached worker
-threads. Those workers catch =abort=/=$aborted= and resume waiting, so
-SWI's cleanup-time stop request cannot kill them: without help, every
-process that exercised the bridge ended with
-=WARNING: Failed to stop Prolog threads= at interpreter exit.
+threads. SWI's cleanup-time stop cannot kill those detached workers:
+without help, every process that exercised the bridge ended with
+=WARNING: Failed to stop Prolog threads= at interpreter exit. In the
+vendored worker loop, abort-class exceptions (=abort=/=$aborted=) end a
+worker rather than resume it, and the loop's other clean exit is a
+=stop= message that nothing in the pack ever delivers.
 
 The documented shutdown path is =PrologEngine.shutdown()=
 (=zara/prolog_engine.py=), which runs

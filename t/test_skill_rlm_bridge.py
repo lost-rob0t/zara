@@ -11,6 +11,7 @@ from __future__ import annotations
 import pathlib
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -166,15 +167,23 @@ def test_shutdown_stops_rlm_async_workers(skill_registry: PrologSkillRegistry):
 
 def test_shutdown_joins_workers_mid_task(skill_registry: PrologSkillRegistry):
     engine = get_runtime_engine()
-    engine.query_once("rlm_async:rlm_async_submit(sleep(1), _)")
+    engine.query_once(
+        "retractall(user:slow_value(_)), "
+        "assertz((user:slow_value(Value) :- sleep(1), Value = done))"
+    )
+    engine.query_once("rlm_async:rlm_async_submit(user:slow_value, _)")
+    started = time.monotonic()
     status = engine.shutdown()
+    elapsed = time.monotonic() - started
     assert status == "stopped(8)"
     assert not async_workers_present(engine)
+    assert elapsed >= 0.5, f"shutdown did not block on the busy worker: {elapsed:.3f}s"
 
 
 def test_shutdown_is_idempotent(skill_registry: PrologSkillRegistry):
     engine = get_runtime_engine()
-    engine.shutdown()
+    engine.query_once("rlm_async:rlm_async_submit(true, _)")
+    assert engine.shutdown() == "stopped(8)"
     assert engine.shutdown() == "inactive"
 
 
@@ -182,6 +191,22 @@ def test_shutdown_without_rlm_runtime_reports_inactive():
     engine = PrologEngine(REPO_ROOT / "modules" / "skill_registry.pl")
     engine.consult(REPO_ROOT / "modules" / "skill_rlm_bridge.pl")
     assert engine.shutdown() == "inactive"
+
+
+def test_shutdown_gives_up_quietly_when_runtime_is_busy(
+    skill_registry: PrologSkillRegistry,
+):
+    engine = get_runtime_engine()
+    engine.query_once("rlm_async:rlm_async_submit(true, _)")
+    assert engine._runtime_lock.acquire(timeout=5.0)
+    try:
+        started = time.monotonic()
+        status = engine.shutdown(lock_timeout=0.05)
+        elapsed = time.monotonic() - started
+    finally:
+        engine._runtime_lock.release()
+    assert status is None
+    assert elapsed < 2.0, f"shutdown did not give up on the busy lock: {elapsed:.3f}s"
 
 
 def test_shutdown_without_bridge_module_returns_none(tmp_path: pathlib.Path):

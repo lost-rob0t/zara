@@ -78,4 +78,8 @@ values = engine.query_iter("intent_resolver:value(Value)")
 assert next(values) == {"Value": 1}
 values.close()
 assert engine.query_once("true") == {}
+
+# Issue #416 pin: an engine whose process never loaded the skill bridge
+# shuts down quietly (no shutdown predicate, no warning, no exception).
+assert engine.shutdown() is None
 PY

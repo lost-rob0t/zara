@@ -167,14 +167,15 @@ skill_tool_handler(SkillName, _, _) :-
 % --- engine shutdown ---------------------------------------------------------------------
 %
 % rlm_tool:tool_invoke/7 submits through rlm_async, whose lazily created
-% runtime is one message queue plus eight detached worker threads. The
-% workers catch abort/$aborted and resume waiting, so SWI's cleanup-time
-% stop request cannot kill them and interpreter exit ends in
-% "WARNING: Failed to stop Prolog threads. Not reclaiming memory."
-% (issue #416). The worker loop already recognizes a stop message but
-% nothing in the pack delivers one, so this predicate delivers it: send
-% one stop per worker, wait for the detached workers to exit, destroy the
-% queue and retract the runtime fact. Status is inactive (no runtime),
+% runtime is one message queue plus eight detached worker threads. SWI's
+% cleanup-time stop cannot kill those detached workers, so interpreter
+% exit ends in "WARNING: Failed to stop Prolog threads. Not reclaiming
+% memory." (issue #416). In the vendored worker loop, abort-class
+% exceptions ($aborted/abort) end a worker rather than resume it, and
+% the loop's other clean exit is a stop message that nothing in the
+% pack ever delivers, so this predicate delivers it: send one stop per
+% worker, wait for the detached workers to exit, destroy the queue and
+% retract the runtime fact. Status is inactive (no runtime),
 % stopped(WorkerCount) (all workers exited) or timeout(Remaining) (the
 % deadline passed with workers still alive; the runtime is left intact
 % so a later shutdown can retry). A later rlm_async_submit lazily
