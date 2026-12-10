@@ -1962,6 +1962,8 @@ class ZmqZaraClient(ZaraClient):
         self._started: concurrent.futures.Future = concurrent.futures.Future()
         self._active_voice_outputs: dict[str, dict[str, object]] = {}
         self._cancelled_voice_turns: OrderedDict[str, None] = OrderedDict()
+        self._handshake_queue: list[tuple[RuntimeCommand, concurrent.futures.Future]] = []
+        self._handshake_lock = threading.RLock()
 
     @property
     def state(self) -> ZaraClientState:
@@ -2047,12 +2049,14 @@ class ZmqZaraClient(ZaraClient):
         except BaseException as error:
             if not self._started.done():
                 self._started.set_exception(error)
+            self._fail_handshake_queue(error)
             with self._state_lock:
                 if self._state is not ZaraClientState.STOPPING:
                     self._state = ZaraClientState.FAILED
         finally:
             socket.close(self._config.linger_ms)
             self._fail_pending(ClientDisconnected("client transport stopped"))
+            self._fail_handshake_queue(ClientDisconnected("client transport stopped"))
             with self._state_lock:
                 if self._state is ZaraClientState.STOPPING:
                     self._state = ZaraClientState.STOPPED
@@ -2066,6 +2070,7 @@ class ZmqZaraClient(ZaraClient):
         with self._state_lock:
             self._state = ZaraClientState.FAILED
         self._stop.set()
+        self._fail_handshake_queue(ClientNotReady("client handshake is not ready"))
 
     def _drain_client_outbound(self, socket: zmq.Socket) -> None:
         for _ in range(32):
@@ -2217,6 +2222,7 @@ class ZmqZaraClient(ZaraClient):
             with self._state_lock:
                 self._state = ZaraClientState.READY
             pending.future.set_result(True)
+            self._flush_handshake_queue()
             return
         if pending.kind is _PendingKind.PING:
             if message.type != "pong":
@@ -2576,7 +2582,10 @@ class ZmqZaraClient(ZaraClient):
         )
 
     def submit(self, command: RuntimeCommand) -> concurrent.futures.Future:
-        if self.state is not ZaraClientState.READY:
+        state = self.state
+        if state is ZaraClientState.STARTING:
+            return self._enqueue_handshake_command(command)
+        if state is not ZaraClientState.READY:
             raise ClientNotReady("client handshake is not ready")
         if isinstance(command, SubmitTurn):
             body = {"text": command.text, "context_ids": list(command.context_ids)}
@@ -2658,6 +2667,56 @@ class ZmqZaraClient(ZaraClient):
                 "ZmqZaraClient does not support this runtime command in ZARA/1 v1"
             )
         return self._request(message, _PendingKind.COMMAND)
+
+    def _enqueue_handshake_command(
+        self,
+        command: RuntimeCommand,
+    ) -> concurrent.futures.Future:
+        future = concurrent.futures.Future()
+        with self._handshake_lock:
+            if self.state is not ZaraClientState.STARTING:
+                return self.submit(command)
+            if len(self._handshake_queue) >= self._config.pending_request_limit:
+                raise ClientBackpressureError("client handshake queue is full")
+            self._handshake_queue.append((command, future))
+        return future
+
+    def _flush_handshake_queue(self) -> None:
+        with self._handshake_lock:
+            queued = self._handshake_queue
+            self._handshake_queue = []
+        for command, future in queued:
+            self._settle_handshake_command(command, future)
+
+    def _settle_handshake_command(
+        self,
+        command: RuntimeCommand,
+        future: concurrent.futures.Future,
+    ) -> None:
+        try:
+            request_future = self.submit(command)
+        except Exception as error:
+            future.set_exception(error)
+            return
+
+        def relay(done: concurrent.futures.Future) -> None:
+            if future.done():
+                return
+            error = done.exception()
+            if error is not None:
+                future.set_exception(error)
+            else:
+                future.set_result(done.result())
+
+        request_future.add_done_callback(relay)
+
+    def _fail_handshake_queue(self, error: BaseException) -> None:
+        with self._handshake_lock:
+            queued = self._handshake_queue
+            self._handshake_queue = []
+        for _, future in queued:
+            if not future.done():
+                future.set_exception(error)
 
     def subscribe(self, *, maxsize: int = 0) -> bridge.RuntimeEventSubscription:
         subscription = self._bus.subscribe(maxsize=maxsize)

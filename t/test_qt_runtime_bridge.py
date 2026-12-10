@@ -17,6 +17,7 @@ from zara.runtime import events
 from zara.runtime.backend import RuntimeBackend, RuntimeTurnResult
 from zara.runtime.commands import CommandReceipt, StartVoice, SubmitTurn
 from zara.runtime.host import RuntimeHost, RuntimeHostState
+from zara.zmq_transport import ClientNotReady
 
 
 class FakeBackend(RuntimeBackend):
@@ -221,3 +222,37 @@ def test_qt_bridge_close_stops_delivery(monkeypatch):
 
     assert qt_bridge.closed is True
     assert receiver.events == []
+
+
+class RaisingHost:
+    def __init__(self, error: Exception) -> None:
+        self.error = error
+
+    def submit(self, command):
+        raise self.error
+
+
+def test_qt_bridge_converts_synchronous_submit_failure_to_failed_future(monkeypatch):
+    qt_app = app()
+    bus = runtime_bridge.RuntimeEventBus()
+    monkeypatch.setattr(runtime_bridge, "subscribe", bus.subscribe)
+    qt_bridge = QtRuntimeBridge(
+        RaisingHost(ClientNotReady("client handshake is not ready")),
+        auto_start_timer=False,
+    )
+    receiver = Receiver()
+    qt_bridge.command_failed.connect(receiver.on_failed)
+
+    try:
+        command = SubmitTurn(text="early", conversation_id="conversation-qt")
+        future = qt_bridge.submit(command)
+
+        with pytest.raises(ClientNotReady, match="handshake"):
+            future.result(timeout=1.0)
+        assert process_until(lambda: len(receiver.failures) == 1)
+        request_id, message = receiver.failures[0]
+        assert request_id == command.request_id
+        assert message == "client handshake is not ready"
+        assert receiver.failure_thread == qt_app.thread()
+    finally:
+        qt_bridge.close()
