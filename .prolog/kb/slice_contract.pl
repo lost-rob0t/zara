@@ -1405,3 +1405,10 @@ milestone_done(zara_hydra_pkg_mirror_2026_12).
 % head) before the merge landed on master.
 done(android_apks_derivation, 'ddae0a6f7',
     'nix build on source-build at the merged PR head ddae0a6f7 (per-fleet gradle isolation from master absorbed) exited 0: 14 signed APKs in /nix/store/ldb5pg8y462ibxfhyq2yq9jrr4k54jqy-zara-android-apks-unstable-ddae0a6/dist; the hydra master jobset will evaluate master at the merge commit 05205b7d17 whose android-apks derivation matches this content').
+
+% Post-close live-cycle evidence (2026-12-10): the hydra fleet built the
+% android-apks dist for merged master (PR #498 head 4d4f96996, which
+% excludes the network-bound checks.pytest from hydraJobs). The mirror
+% publisher transport fixes live in starintel-infra PR #335.
+done(android_apks_derivation, '4d4f96996',
+    'hydra fleet build 1724 (starintel-fleet:zara:x86_64-linux.packages.zara-android-apks) buildstatus=0 at master merge 4d4f969968: output /nix/store/yz4qxngbk5gfc235414h94vnvq0h579f-zara-android-apks-unstable-4d4f969 with dist bundle; closure pulled from cache.star.intel:5443 onto web in 3.5s and verified (APKs + checksums + bundle.manifest.txt)').

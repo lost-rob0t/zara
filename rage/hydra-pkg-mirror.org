@@ -128,3 +128,31 @@
   appended at the final head; ledger contract test 4/4 green.
 - Post-close full battery runs at the final head before push; the PR CI
   planner battery gates the merge.
+
+** Follow-up: first live hydra fleet cycle + publisher transport fixes (2026-12-10, post-close)
+- First fleet evaluation exposed two hydra-only defects, fixed in small PRs:
+  - Full-repo flake fetches blew the evaluator window (zara carries ~1.5 GB
+    of assets): fleet jobset flake URIs pinned shallow=1 (infra PR #334,
+    regression test updated in the same PR).
+  - checks.pytest exercised the network-bound suite inside the build
+    sandbox: 21 min then failed on hydra. Excluded from hydraJobs (CI owns
+    that gate in nix develop); sandbox-clean checks stayed and passed
+    (agentic-verify, latency, prolog-load, syntax, wrappers). zara PR #498
+    merged at 4d4f96996; hydra distribution contract test updated.
+- First green master evaluation on hydra: builds 1657-1731; android-apks
+  fleet buildstatus=0 (builds 1718 x86_64-linux.android-apks and 1724
+  x86_64-linux.packages.zara-android-apks) at merge sha 4d4f969968, output
+  /nix/store/yz4qxngbk5gfc235414h94vnvq0h579f-zara-android-apks-unstable-4d4f969.
+- Publisher on web failed every cycle with real traffic; live-observed
+  root causes (infra PR #335, merged 6381b80b):
+  - hydra.star.intel answers on its own Caddy identity port 7444; 7443 is
+    forgejo's identity and returns empty 200s for any hydra path.
+  - hydra serves HTML unless Accept: application/json is negotiated.
+  - web's system trust store lacks the StarIntel Internal CA: urllib and
+    git failed verification; the publisher now uses one ssl context from
+    ZARA_MIRROR_CA_FILE and GIT_SSL_CAINFO for the forgejo clone.
+- Transport pre-verification from web at the fix head: nix copy of build
+  1724's closure from cache.star.intel:5443 exited 0 in 3.5s with the
+  full dist bundle (APKs + checksums + bundle.manifest.txt); git
+  ls-remote via GIT_SSL_CAINFO saw master 4d4f969968.
+- Redesign request filed, non-blocking: zara issue #499, infra issue #336.
