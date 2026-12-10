@@ -4,7 +4,11 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-10
+
 ### Added
+
+- Every installable Zara Android app now ships the Zara launcher icon: the Code Editor, LLM Serve, Termux bridge, Wear and Wear Voice apps, and all nine Org apps previously fell back to the default system glyph (and showed no icon at all in the F-Droid repository). Each app module now carries the adaptive icon with its themed monochrome layer, and a source contract test (`t/test_android_app_icons.py`) pins every APK-producing module to declare and ship it.
 
 - The agent gains a real command-execution tool: `bash` runs one command line through `/bin/bash -c` and returns its stdout, stderr, and exit code (silent streams are marked `(empty)`), always pausing for operator approval through the existing tool-approval boundary — composed, non-interactive invocation is denied — because arbitrary commands carry Zara's own privileges. Runtime and output are bounded like the other tools: the timeout defaults to 60 seconds (argument-bounded 1–600s), stdout and stderr are capped separately at the 20,000-byte file-tool budget, and hitting either bound kills the whole process group (commands run in their own session with stdin closed) with an explicit truncation or timed-out notice; cancelling the turn kills the process group too. The default `[tools]` config lists `bash = true`, so operators can turn it off by name.
 - Zara now builds on the StarIntel Hydra control plane and publishes through a package mirror: two flake jobsets (`zara` = latest master, `zara-release` = promoted release versions) evaluate the new `hydraJobs` flake output — every Nix package, the full checks battery, and a `zara-android-apks` derivation that builds the complete signed Android APK fleet under the pinned Android toolchain with the full gate (semantic parity, native trealla, JVM suite, live stock-server and recovery interop fixtures, signer/installability/secret-scan checks). Releases propagate to hydra automatically: the release workflow promotes `refs/heads/release` to each minted tag, which is the ref the release jobset follows, so only new release versions trigger release builds.
