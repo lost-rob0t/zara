@@ -11,6 +11,7 @@ import asyncio
 import logging
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .. import command_gate
@@ -890,6 +891,27 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             manager.exit_conversation()
 
 
+def _prolog_rlm_approval_policy(config):
+    """Build the per-chat approval authority the sidecar shares with the registry.
+
+    Mirrors the AgentManager registry construction: same config section, same
+    persistent store file, so every surface in the process consults one
+    authority. Backends without the policy config keep the fail-closed
+    always-ask sidecar behavior.
+    """
+
+    approval_config = getattr(config, "get_approval_policy_config", None)
+    if not callable(approval_config):
+        return None
+    from ..agent.approval_policy import ChatApprovalPolicy
+
+    config_dir = getattr(config, "config_dir", None)
+    return ChatApprovalPolicy(
+        default_enabled=approval_config()["approvals_enabled"],
+        store_path=Path(config_dir) / "approval_policies.json" if config_dir else None,
+    )
+
+
 def create_runtime_backend(
     config=None,
     *,
@@ -914,6 +936,7 @@ def create_runtime_backend(
             principal=principal,
             attachment_store=ContextAttachmentStore(principal=principal),
             approval_watchdog_seconds=config.get("agent", "prolog_rlm_approval_watchdog_seconds", 120.0),
+            approval_policy=_prolog_rlm_approval_policy(config),
         )
     if backend_name != "langgraph":
         raise ValueError(
