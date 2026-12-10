@@ -1,0 +1,199 @@
+* Run identity
+- Consumed issue :: #465
+- Branch :: =rage/465-persisted-content-integrity=
+- RAGE start commit :: =3876077fcbbb0c923e33d328fe58016b6f9687b9=
+
+* Iteration 1 — re-verification at base 3876077f
+
+** Verdict: STILL REPRODUCES (structural dual-publication; not resolved-by-#442)
+
+#442/#476 (turn-integrity) fixed regenerate/retry duplication in the agent
+context (t/test_agent_turn_integrity.py) and premature leg completions, but
+#465's corruption seam is a different, still-live defect: the graph node
+publishes turn text through TWO channels.
+
+** Research: the two publication channels
+
+1. Direct bridge calls inside =zara/agent/graph.py=:
+   - =_streamed_response.publish_delta= → =runtime_bridge.model_streaming= →
+     =AssistantDelta= per RAW provider chunk onto the global module bus
+     (=zara/runtime/bridge.py= =_BUS=).
+   - =agent_node= → =model_started= / =model_completed= / =model_failed= →
+     =AssistantStarted= / =AssistantComplete(aggregate)= / =AssistantFailed=
+     on the same global bus.
+2. The injected =stream_publisher= (backend closure,
+   =zara/runtime/backend.py= =_stream_publisher=, lines 565-610):
+   =SentenceReady= → =AssistantDelta= (sentence-chunk pieces),
+   =Completed= → =AssistantComplete(=aggregate=)=, published to
+   =self._publisher= (the RuntimeHost bus).
+
+** Why the canonical zara-server topology masked the bug
+
+=zara/server_core.py= constructs =RuntimeHost(publisher=bus.publish,
+subscriber=bus.subscribe)= with a PER-PRINCIPAL =bridge.RuntimeEventBus()=
+(line 334). The ZMQ gateway subscribes via =_supervisor.subscribe= →
+per-principal bus only. Channel 1 (global =_BUS=) is invisible to wire
+clients, so the desktop receives ONE delta stream (sentence chunks) whose
+join equals the aggregate. The invariant accidentally holds there.
+
+** Why it still reproduces in a reachable topology
+
+- =RuntimeHost.__init__= defaults =publisher=bridge.publish= (host.py:106):
+  the legacy in-process-host construction publishes the backend closure
+  onto the GLOBAL bus too.
+- =zara/desktop/qt_bridge.py:44-47=: =RuntimeHost= has no =subscribe=
+  method, so =QtRuntimeBridge= falls back to =runtime_bridge.subscribe()= —
+  the global bus.
+- =create_application(argv, host=...)= (desktop/app.py) still supports the
+  legacy in-process host.
+- Result: ONE =ConversationService= receives BOTH delta streams and does
+  =message.content += event.text= for each (service.py:322) → every
+  sentence-sized block stored twice back-to-back — the exact #465 evidence
+  signature ("* Plugin surfaces — live status checks ... reachable." twice).
+
+** Corruption arithmetic at base (why stored diverges from displayed)
+
+For a streamed preamble with no sentence terminator until the final chunk:
+raw-chunk deltas accumulate BLOCK; the chunker flushes the same text as ONE
+=SentenceReady= → second =AssistantDelta(BLOCK)= → stored = BLOCK+BLOCK.
+Then =AssistantComplete(BLOCK)= hits service.py:341-348: prefix-mismatch →
+fallback =message.content += event.text= → stored = BLOCK×3. The =+=
+fallback is the "second append path" the issue names.
+
+** Abort path (required deterministic repro seam)
+
+=asyncio.CancelledError= → graph publishes =Cancelled= (backend closure
+drops it — only SentenceReady/Completed map) → re-raise. RuntimeHost
+=_cancel_turn= publishes =TurnCancelled=; desktop reduces it to CANCELLED
+preserving accumulated content (service.py:394-430) and fences late events
+(service.py:268-275). Late deltas after cancel cannot double content — the
+duplication happens DURING streaming, before the cancel lands.
+
+** Existing coverage found (t/)
+
+- t/test_llm_streaming.py::test_streaming_runtime_events_populate_desktop_conversation
+  — e2e raw-chunk stream (channel 1 only) → desktop content correct.
+- t/test_agent_turn_integrity.py — regenerate/retry context duplication
+  (#442): converges, no duplicate user/assistant turns in context.
+- t/test_desktop_turn_stream.py — mid-turn cancel fences late events;
+  single-delta content preserved; multi-leg per-call positions.
+- t/test_sentence_chunker.py — losslessness guarantee of the chunker.
+- NO test drives both channels onto one bus — the #465 seam is untested.
+
+** Design decision
+
+Single canonical accumulation path at the SOURCE: the graph node publishes
+text exclusively through the injected =stream_publisher=. The direct
+=runtime_bridge.model_streaming= call (raw-chunk second channel) is removed
+from =_streamed_response.publish_delta=. Every consumer surface — wire
+clients (backend closure mapping), legacy global-bus embedders, TTS, pets —
+now receives exactly ONE delta stream per turn.
+
+Kept intentionally unchanged:
+- =model_started= / =model_failed=: text-free, idempotent on the desktop
+  reducer (status/error setters); preserving them keeps failure visibility
+  on legacy global-bus surfaces.
+- =model_completed= (agent_node): still publishes the aggregate
+  =AssistantComplete= alongside the backend closure's mapping — two
+  identical completion events per leg; the desktop completion handler
+  REPLACES on prefix-match (service.py:341-346), so this is idempotent,
+  covered by tests, and NOT an append path. A terminal-dedup slice can
+  collapse it later if desired (not needed for #465).
+- Buffered/no-publisher path: =model_started= / =model_completed= /
+  =model_failed= notifications unchanged (the only notification channel
+  there).
+- Desktop reducer untouched: service.py/controller/store are correct once
+  one canonical stream exists; the completion =+= fallback remains as a
+  garble guard for legacy wire orders (regression-tested).
+
+#463 merge note: the graph.py delta is a 6-line deletion inside
+=_streamed_response.publish_delta=; no overlap with the guarded-entry /
+TurnFailed terminal areas.
+
+** TDD evidence
+
+RED at base 3876077f (=nix develop -c python -m pytest -q
+t/test_persisted_content_integrity.py=, before the fix):
+
+#+begin_example
+FAILED t/test_persisted_content_integrity.py::test_streamed_turn_stores_exactly_the_streamed_text_once
+FAILED t/test_persisted_content_integrity.py::test_streamed_preamble_then_mid_turn_abort_persists_exactly_the_displayed_text
+2 failed, 1 passed in 3.36s
+#+end_example
+
+Exact red assertion (invariant test):
+
+#+begin_example
+>       assert "".join(delta.text for delta in deltas) == aggregate
+E       AssertionError: assert '* Plugin sur...eachable.\n\n' == '* Plugin sur...eachable.\n\n'
+E         Skipping 106 identical leading characters in diff
+E         + * Plugin surfaces — live status checks
+E         + Now let me see which plugin backends are actually configured and reachable.
+#+end_example
+
+The delta join was the aggregate TWICE — the duplicated back-to-back block
+from the issue evidence, reproduced deterministically. The abort repro
+persisted the block twice (and the un-fixed completion path appended a
+third copy via the =+= fallback). The completion-replacement guard passed
+at base (regression guard, was already correct).
+
+GREEN after the fix: 3 passed in 3.16s (same file).
+
+Abort-path residue note: the chunker consumes one whitespace char after a
+sentence terminator, so a trailing "...\n\n" paragraph break leaves a "\n"
+residue pending; on COMPLETION flush() publishes it (join is lossless,
+asserted); on ABORT it is never published — persisted content equals the
+DISPLAYED delta join exactly, and cancellation fabricates nothing. The
+abort test therefore asserts stored === displayed deltas (the issue's
+invariant), not the provider aggregate.
+
+** Acceptance mapping (issue requirements → evidence)
+
+1. Deterministic repro: streamed preamble + mid-turn abort persists
+   exactly the displayed text, no duplicated segments
+   → t/test_persisted_content_integrity.py::test_streamed_preamble_then_mid_turn_abort_persists_exactly_the_displayed_text
+   (RED at base, GREEN after fix).
+2. Invariant: stored content === streamed content, single canonical
+   accumulation path, no second append path
+   → test_streamed_turn_stores_exactly_the_streamed_text_once (delta join
+   == aggregate == persisted content, one channel) +
+   test_assistant_completion_replaces_streamed_content_without_appending
+   (completion replaces, never appends).
+3. Retry UI note → tracked under #89/#442; out of scope here (no retry UI
+   work in this slice).
+
+** Gates
+
+- nix develop -c python -m pytest -q <29 seam suites> (streaming, turn
+  integrity, persistence, retry, TTS, protocol, desktop turn stream, …):
+  361 passed, 0 failed in 40.57s.
+- nix develop -c python -m pytest -q <9 persistence/retry/projection
+  suites>: 58 passed, 0 failed in 4.37s.
+- Focused suites only per orchestrator instruction; scripts/test-all.sh
+  NOT run (full battery stays with the merge worker).
+
+** Changed files
+
+- zara/agent/graph.py — removed the direct =runtime_bridge.model_streaming=
+  raw-chunk publication from =publish_delta= (6 deleted lines; deltas now
+  flow exclusively through the injected publisher).
+- t/test_persisted_content_integrity.py — NEW: repro + invariant + completion
+  replacement tests.
+- t/test_llm_streaming.py — 3 seam tests updated from the dual-publication
+  contract to the single-channel contract (turn correlation now asserted on
+  the backend-mapped channel; cancellation asserts no bus deltas; e2e
+  desktop-population test drives the canonical mapping).
+- CHANGELOG.md — one Unreleased/Fixed entry.
+
+** Risks
+
+- Any out-of-tree consumer that subscribed to the global bridge bus
+  expecting raw-chunk deltas from a publisher-equipped graph now receives
+  no deltas from the node directly; such a consumer necessarily received
+  doubled text before (the defect). In-repo consumers all use the
+  injected-publisher channel.
+- =runtime_bridge.model_streaming= stays defined (pets adapter delegates
+  to it); it is simply no longer called by the graph node.
+- AssistantComplete remains dual-published (closure + model_completed) in
+  publisher-equipped topologies; provably idempotent on the desktop
+  reducer and covered by tests.

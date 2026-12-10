@@ -226,12 +226,6 @@ def _streamed_response(
             first_sentence_recorded = True
 
     def publish_delta(text: str) -> None:
-        runtime_bridge.model_streaming(
-            label="llm",
-            text=text,
-            turn_id=turn_id,
-            conversation_id=conversation_id,
-        )
         publish(stream_events.TextDelta(text=text))
 
     async def consume():

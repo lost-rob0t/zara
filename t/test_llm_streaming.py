@@ -58,6 +58,7 @@ from zara.latency import LatencyTrace
 from zara.llm import LLMClient
 from zara.runtime import bridge as runtime_bridge
 from zara.runtime import events
+from t.test_persisted_content_integrity import backend_mapped_publisher
 
 
 # ---------------------------------------------------------------------------
@@ -171,9 +172,12 @@ async def test_first_text_delta_published_before_stream_completes():
 
 @pytest.mark.asyncio
 async def test_streaming_deltas_carry_turn_correlation_on_runtime_bus():
-    recorder = RecordingPublisher()
     llm = FakeStreamingLLM([chunk("One. "), chunk("Two.")])
-    node = create_agent_node(llm, FakeRegistry(), stream_publisher=recorder)
+    node = create_agent_node(
+        llm,
+        FakeRegistry(),
+        stream_publisher=backend_mapped_publisher("turn-77", "conv-7"),
+    )
     subscription = runtime_bridge.subscribe()
     try:
         await node(
@@ -193,7 +197,8 @@ async def test_streaming_deltas_carry_turn_correlation_on_runtime_bus():
     assert all(event.turn_id == "turn-77" for event in deltas)
     assert all(event.conversation_id == "conv-7" for event in deltas)
     completed = [event for event in emitted if isinstance(event, events.AssistantComplete)]
-    assert [event.text for event in completed] == ["One. Two."]
+    assert completed
+    assert {event.text for event in completed} == {"One. Two."}
 
 
 # ---------------------------------------------------------------------------
@@ -331,8 +336,7 @@ async def test_cancellation_mid_stream_emits_single_cancelled_and_closes_stream(
         for event in runtime_events
     )
     assert not any(isinstance(event, events.AssistantComplete) for event in runtime_events)
-    deltas = [event for event in runtime_events if isinstance(event, events.AssistantDelta)]
-    assert [event.text for event in deltas] == ["Partial "]
+    assert not any(isinstance(event, events.AssistantDelta) for event in runtime_events)
 
 
 # ---------------------------------------------------------------------------
@@ -968,13 +972,16 @@ async def test_content_block_payloads_surface_only_text_blocks():
 
 @pytest.mark.asyncio
 async def test_streaming_runtime_events_populate_desktop_conversation(tmp_path):
-    recorder = RecordingPublisher()
     service = ConversationService(
         ConversationStore(DatabaseManager(tmp_path / "conversation.db"))
     )
     state = service.create_conversation()
     llm = FakeStreamingLLM([chunk("Hello there. "), chunk("How are you?")])
-    node = create_agent_node(llm, FakeRegistry(), stream_publisher=recorder)
+    node = create_agent_node(
+        llm,
+        FakeRegistry(),
+        stream_publisher=backend_mapped_publisher("turn-e2e", state.conversation.id),
+    )
 
     subscription = runtime_bridge.subscribe()
     try:
