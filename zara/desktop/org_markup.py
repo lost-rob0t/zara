@@ -3,7 +3,8 @@
 The reply format is controlled by the ``reply_format/1`` Prolog fact in
 ``kb/config.pl``; the prompt tells the agent which markup to emit, and the
 desktop renderer accepts both so historical conversations stay readable.
-Rendering is deterministic, dependency-free, and escapes HTML first.
+Rendering is deterministic and escapes HTML first. Code highlighting uses
+Pygments when importable and falls back to a plain escaped ``<pre>``.
 """
 
 from __future__ import annotations
@@ -12,12 +13,26 @@ import html
 import re
 from typing import Optional
 
+try:
+    from pygments import highlight as _pygments_highlight
+    from pygments.formatters import HtmlFormatter
+    from pygments.lexers import get_lexer_by_name
+except ImportError:
+    _pygments_highlight = None
+
 _ORG_HEADING_RE = re.compile(r"^\*{1,6}\s+\S")
 _MD_HEADING_RE = re.compile(r"^#{1,6}\s+\S")
 _ORG_BLOCK_RE = re.compile(r"^\s*#\+", re.IGNORECASE)
 _ORG_LINK_RE = re.compile(r"\[\[([^\]\n]+)\]\[([^\]\n]+)\]\]")
+_ORG_TABLE_RE = re.compile(r"^\s*\|.+\|\s*$")
 _SRC_OPEN_RE = re.compile(r"^\s*#\+BEGIN_SRC\s+(\S*)", re.IGNORECASE)
 _SRC_CLOSE_RE = re.compile(r"^\s*#\+END_SRC\s*$", re.IGNORECASE)
+_EXAMPLE_OPEN_RE = re.compile(r"^\s*#\+BEGIN_EXAMPLE\s*$", re.IGNORECASE)
+_EXAMPLE_CLOSE_RE = re.compile(r"^\s*#\+END_EXAMPLE\s*$", re.IGNORECASE)
+_RESULTS_RE = re.compile(r"^\s*#\+RESULTS:?\s*(.*)$", re.IGNORECASE)
+_DRAWER_OPEN_RE = re.compile(r"^:\w+:$")
+_DRAWER_CLOSE_RE = re.compile(r"^:END:$", re.IGNORECASE)
+_SEPARATOR_CELL_RE = re.compile(r"^[-+ :]*$")
 
 _BOLD_RE = re.compile(r"(?<![\w*])\*([^*\n]+)\*(?![\w*])")
 _ITALIC_RE = re.compile(r"(?<![\w/])/([^/\n]+)/(?![\w/])")
@@ -35,6 +50,8 @@ def detect_markup(text: str) -> str:
         if _ORG_BLOCK_RE.match(line):
             return "org"
         if _ORG_HEADING_RE.match(line):
+            return "org"
+        if _ORG_TABLE_RE.match(line):
             return "org"
         if _ORG_LINK_RE.search(line):
             return "org"
@@ -102,11 +119,32 @@ def org_to_html(text: str) -> str:
     return "\n".join(parts)
 
 
+def highlight_code(code: str, language: str) -> str:
+    """Render code as Pygments HTML with a plain escaped ``<pre>`` fallback."""
+
+    plain = f"<pre>{html.escape(code or '', quote=True)}</pre>"
+    if _pygments_highlight is None or not code:
+        return plain
+    formatter = HtmlFormatter(noclasses=True, style="default")
+    try:
+        lexer = get_lexer_by_name(language or "")
+    except Exception:
+        return plain
+    try:
+        return _pygments_highlight(code, lexer, formatter)
+    except Exception:
+        return plain
+
+
 def _render_text_segment(text: str) -> str:
     out: list[str] = []
     list_open: Optional[str] = None
     table_rows: list[str] = []
+    table_header_done = False
     paragraph: list[str] = []
+    pre_lines: list[str] = []
+    pre_mode: Optional[str] = None
+    drawer_open = False
 
     def close_list() -> None:
         nonlocal list_open
@@ -115,21 +153,89 @@ def _render_text_segment(text: str) -> str:
             list_open = None
 
     def close_table() -> None:
+        nonlocal table_header_done
         if table_rows:
             out.append("<table>" + "".join(table_rows) + "</table>")
             table_rows.clear()
+            table_header_done = False
 
     def close_paragraph() -> None:
         if paragraph:
             out.append(f"<p>{'<br>'.join(paragraph)}</p>")
             paragraph.clear()
 
+    def flush_pre() -> None:
+        nonlocal pre_mode, pre_lines
+        close_list()
+        close_table()
+        close_paragraph()
+        if pre_lines:
+            content = "\n".join(pre_lines)
+            out.append(f"<pre>{html.escape(content, quote=True)}</pre>")
+        pre_lines = []
+        pre_mode = None
+
     for line in text.splitlines():
         stripped = line.strip()
+
+        if drawer_open:
+            if _DRAWER_CLOSE_RE.match(stripped) or not stripped:
+                drawer_open = False
+            continue
+
+        if pre_mode == "example":
+            if _EXAMPLE_CLOSE_RE.match(line):
+                flush_pre()
+            else:
+                pre_lines.append(line.rstrip())
+            continue
+
+        if pre_mode == "results":
+            if not stripped:
+                flush_pre()
+                continue
+            if (
+                _ORG_HEADING_RE.match(line)
+                or _ORG_BLOCK_RE.match(line)
+                or _DRAWER_OPEN_RE.match(stripped)
+            ):
+                flush_pre()
+            else:
+                content = stripped[2:] if stripped.startswith(": ") else stripped
+                pre_lines.append(content)
+                continue
+
         if not stripped:
             close_list()
             close_table()
             close_paragraph()
+            continue
+
+        if _DRAWER_CLOSE_RE.match(stripped):
+            continue
+
+        if _DRAWER_OPEN_RE.match(stripped):
+            close_list()
+            close_table()
+            close_paragraph()
+            drawer_open = True
+            continue
+
+        if _EXAMPLE_OPEN_RE.match(line):
+            flush_pre()
+            pre_mode = "example"
+            continue
+
+        if _EXAMPLE_CLOSE_RE.match(line):
+            continue
+
+        results_match = _RESULTS_RE.match(line)
+        if results_match:
+            flush_pre()
+            pre_mode = "results"
+            seed = results_match.group(1).strip()
+            if seed:
+                pre_lines.append(seed)
             continue
 
         table_match = re.match(r"^\|(.*)\|$", stripped)
@@ -137,8 +243,12 @@ def _render_text_segment(text: str) -> str:
             close_list()
             close_paragraph()
             cells = [cell.strip() for cell in table_match.group(1).split("|")]
-            row = "".join(f"<td>{_inline(cell)}</td>" for cell in cells)
+            if all(_SEPARATOR_CELL_RE.match(cell) for cell in cells):
+                continue
+            tag = "th" if not table_header_done else "td"
+            row = "".join(f"<{tag}>{_inline(cell)}</{tag}>" for cell in cells)
             table_rows.append(f"<tr>{row}</tr>")
+            table_header_done = True
             continue
 
         heading_match = re.match(r"^(\*{1,6})\s+(.*)$", line)
@@ -176,14 +286,13 @@ def _render_text_segment(text: str) -> str:
         close_table()
         paragraph.append(_inline(line.strip()))
 
-    close_list()
-    close_table()
-    close_paragraph()
+    flush_pre()
     return "\n".join(out)
 
 
 __all__ = [
     "detect_markup",
+    "highlight_code",
     "org_to_html",
     "split_org_blocks",
 ]

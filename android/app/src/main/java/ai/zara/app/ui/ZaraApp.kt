@@ -339,6 +339,7 @@ fun ZaraApp(
     onRemoveSteering: (String) -> Unit = {},
     onCheckCloudConnection: () -> Unit = {},
     onCopyChatErrorDetails: (String) -> Boolean = { false },
+    onCopyCodeSnippet: (String) -> Boolean = { false },
     localSpeechState: LocalTtsState = LocalTtsState(LocalTtsPhase.STOPPED),
     onTestLocalSpeech: () -> Unit = {},
     onStopLocalSpeech: () -> Unit = {},
@@ -482,6 +483,7 @@ fun ZaraApp(
                                                     onReconnectRemote = onReconnectRemote,
                                                     onOpenDiagnostics = onOpenDiagnostics,
                                                     onCopyChatErrorDetails = onCopyChatErrorDetails,
+                                                    onCopyCodeSnippet = onCopyCodeSnippet,
                                                     onCancelTextReply = onCancelTextReply,
                                                     onVoiceMode = { navigation = navigation.selectRoute(AppRoute.Voice) },
                                                     symbolicMode = symbolicMode,
@@ -1267,6 +1269,7 @@ private fun ChatSurface(
     onReconnectRemote: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onCopyChatErrorDetails: (String) -> Boolean,
+    onCopyCodeSnippet: (String) -> Boolean,
     onCancelTextReply: () -> Unit,
     onVoiceMode: () -> Unit,
     symbolicMode: Boolean,
@@ -1363,6 +1366,7 @@ private fun ChatSurface(
                                         success = turn.success != false,
                                         activity = turn.activity,
                                         running = turn.success == null,
+                                        onCopyCodeSnippet = onCopyCodeSnippet,
                                     )
                                 turn.success == null -> Unit
                             }
@@ -1695,9 +1699,11 @@ private fun AssistantMessage(
     success: Boolean,
     activity: List<TurnActivityBlock> = emptyList(),
     running: Boolean = false,
+    onCopyCodeSnippet: (String) -> Boolean = { false },
 ) {
     val tokens = LocalZaraTokens.current
     val blocksState = remember(activity) { TurnActivityBlocksState(activity) }
+    val orgNodes = remember(text) { parseOrgDocument(text) }
     Surface(
         color = tokens.surface,
         border = BorderStroke(1.dp, if (success) tokens.border else tokens.error),
@@ -1716,7 +1722,11 @@ private fun AssistantMessage(
                     letterSpacing = 1.4.sp,
                 )
             }
-            Text(text, modifier = Modifier.padding(top = 12.dp), color = tokens.text)
+            OrgDocument(
+                nodes = orgNodes,
+                onCopyCodeSnippet = onCopyCodeSnippet,
+                modifier = Modifier.padding(top = 12.dp),
+            )
             if (blocksState.hasActivity) {
                 ActivityBlocks(
                     state = blocksState,
