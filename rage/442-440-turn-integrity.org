@@ -308,4 +308,26 @@ post-rebase; full battery re-run on the rebased head (see below).
 
 ** Gate results (final head)
 
-(append below)
+- Full battery run 1 (head 3db7954ce): FAILED at phase 10 (Pytest suite) —
+  4400 passed, 1 failed:
+  t/test_full_chat.py::test_fake_streaming_updates_one_message_widget_and_code_copy
+  asserted =action_mode == "send"= right after =AssistantComplete= without the
+  production =AgentCompleted= terminal (old contract). Not a flake: the test
+  sequence did not reflect production event ordering. Fixed by adding the
+  terminal event to the sequence (commit 18898da0a); the test's real purpose
+  (streaming widget identity, code-block copy) is unchanged and still green.
+- Full battery run 2 (head 18898da0a): ALL 13 PHASES PASSED
+  (=nix develop -c bash scripts/test-all.sh=, ~10 min; includes the Prolog
+  slice-contract gate, which passes because the branch inherits master's
+  closed milestones; no Qt flake observed on the rerun).
+- Focused gates re-run green after the rebase: desktop mission set (53
+  passed incl. t/test_desktop_mobile_parity.py), Kotlin
+  TurnIntegrityParityTest + ZaraTextCodecTest + ZaraTextCodecToolEventsTest
+  (BUILD SUCCESSFUL) and the full =:app:testDebugUnitTest= suite.
+
+** Outcome
+
+- Branch pushed as slice-2-turn-integrity; PR opened against master with
+  =Closes #440= / =Closes #442=; merged only on all-green CI for the exact
+  head SHA (recorded below when known).
+
