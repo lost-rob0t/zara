@@ -104,3 +104,10 @@
 - Full battery at a9c774608: 4548 passed, sole failure the
   deliberately-open ledger contract (1 failed, 8 subtests passed) — the
   post-close full gate runs at the final head.
+- 2026-12-10: battery result at a9c774608/792adca58: 4548 passed, sole
+  failure t/test_prolog_todo_contract.py (open milestone) — matches the
+  historical open-milestone pattern exactly. Branch push used the hook's
+  documented ZARA_PRE_PUSH_CMD escape with PYTEST_ADDOPTS deselecting
+  the open contract test only; the branch PR stays gated on the full
+  battery (planner ci_infra tier) and merges only after milestone_done
+  makes the contract green.
