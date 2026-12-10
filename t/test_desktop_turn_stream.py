@@ -301,6 +301,40 @@ def test_tool_only_failure_marks_error_and_clears_active_turn(tmp_path):
     assert state.active_turn_id is None
 
 
+def test_turn_failed_marks_error_and_clears_active_turn(tmp_path):
+    service, state = make_service(tmp_path)
+    conversation_id = state.conversation.id
+    start_bound_turn(service, state, conversation_id, "search the web", "req-f", "turn-f")
+
+    service.apply_event(
+        events.AssistantStarted(conversation_id=conversation_id, turn_id="turn-f")
+    )
+    service.apply_event(
+        events.ToolStarted(
+            conversation_id=conversation_id,
+            turn_id="turn-f",
+            tool_run_id="run-f",
+            tool_name="websearch",
+        )
+    )
+
+    failed_update = service.apply_event(
+        events.TurnFailed(
+            conversation_id=conversation_id,
+            turn_id="turn-f",
+            reason="ContextBudgetError: provider context exceeds configured budget",
+        )
+    )
+
+    assistant = state.latest_message(role=MessageRole.ASSISTANT, turn_id="turn-f")
+    assert failed_update is not None
+    assert failed_update.active_turn_changed
+    assert assistant.status is MessageStatus.ERROR
+    assert assistant.error == "ContextBudgetError: provider context exceeds configured budget"
+    assert assistant.content == "Zara could not complete this response."
+    assert state.active_turn_id is None
+
+
 def test_wire_failure_completion_decodes_as_agent_failed():
     """turn.completed{success:false} is a failure, not a completion: the
     desktop must reduce it through the AgentFailed terminal even when the

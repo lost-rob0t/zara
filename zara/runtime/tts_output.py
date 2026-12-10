@@ -251,7 +251,7 @@ class TtsOutputBridge:
             state = self._turns.pop(event.turn_id, None)
             if state is not None:
                 await self._cancel_turn_state(state)
-        elif type(event) is events.AgentFailed:
+        elif type(event) in {events.AgentFailed, events.TurnFailed}:
             state = self._turns.pop(event.turn_id, None)
             if state is not None:
                 await self._cancel_turn_state(state)

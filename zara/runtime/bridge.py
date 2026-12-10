@@ -229,6 +229,14 @@ def model_failed(reason: str = "", label: Optional[str] = None, *,
     ))
 
 
+def turn_failed(reason: str = "", label: Optional[str] = None, *,
+                turn_id: Optional[str] = None,
+                conversation_id: Optional[str] = None) -> EventEnvelope:
+    return publish(events.TurnFailed(
+        turn_id=turn_id, conversation_id=conversation_id, label=label, reason=reason,
+    ))
+
+
 def tool_started(label: Optional[str] = None, *, tool_run_id: Optional[str] = None,
                  turn_id: Optional[str] = None,
                  conversation_id: Optional[str] = None) -> EventEnvelope:

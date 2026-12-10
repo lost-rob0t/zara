@@ -56,6 +56,11 @@ class TurnCancelled(RuntimeEvent):
 
 
 @dataclass(frozen=True, kw_only=True)
+class TurnFailed(RuntimeEvent):
+    reason: str = ""
+
+
+@dataclass(frozen=True, kw_only=True)
 class AgentStarted(RuntimeEvent):
     pass
 

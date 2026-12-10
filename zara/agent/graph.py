@@ -347,9 +347,17 @@ def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_
         turn_id = state.get("turn_id")
         conversation_id = state.get("conversation_id")
         msgs = state.get("messages", [])
-        assert isinstance(msgs, list), "state['messages'] must be a list"
-        from .context import check_provider_context
-        check_provider_context(msgs)
+        from .context import StaleContextTurn, check_provider_context
+        try:
+            assert isinstance(msgs, list), "state['messages'] must be a list"
+            check_provider_context(msgs)
+        except asyncio.CancelledError:
+            raise
+        except StaleContextTurn:
+            raise
+        except Exception as error:
+            _signal_turn_entry_failure(error, turn_id, conversation_id, stream_publisher)
+            raise
         runtime_bridge.model_started(
             label="llm",
             turn_id=turn_id,
@@ -502,6 +510,7 @@ def create_approval_node(tool_registry):
 
 
 _TOOL_ERROR_TEXT_LIMIT = 400
+MODEL_HISTORY_TOOL_RESULT_CHARS = 16000
 _SECRET_PATTERN = re.compile(
     r"(?i)\b(bearer|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization)\b(\s*[=:]\s*|\s+)\S+"
 )
@@ -519,6 +528,35 @@ def _bounded_error_text(text: Any) -> str:
     if len(redacted) > _TOOL_ERROR_TEXT_LIMIT:
         redacted = redacted[: _TOOL_ERROR_TEXT_LIMIT - 3] + "..."
     return redacted
+
+
+def _bounded_tool_result_text(text: str) -> str:
+    limit = MODEL_HISTORY_TOOL_RESULT_CHARS
+    if len(text) > limit:
+        return text[: limit - 3] + "..."
+    return text
+
+
+def _signal_turn_entry_failure(
+    error: Exception,
+    turn_id: Optional[str],
+    conversation_id: Optional[str],
+    stream_publisher,
+) -> None:
+    reason = _bounded_error_text(f"{type(error).__name__}: {error}")
+    logger.error(
+        "[AgentNode] turn entry failed turn_id=%s: %s",
+        turn_id,
+        reason,
+    )
+    if stream_publisher is not None:
+        stream_publisher(stream_events.Failed(error_type=type(error).__name__))
+    runtime_bridge.turn_failed(
+        reason=reason,
+        label="agent",
+        turn_id=turn_id,
+        conversation_id=conversation_id,
+    )
 
 
 def _tool_error_summary(error: BaseException) -> str:
@@ -574,7 +612,7 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                 return
             results.append(
                 ToolMessage(
-                    content=detail,
+                    content=_bounded_tool_result_text(detail),
                     name=tool_name,
                     tool_call_id=tool_run_id,
                     status="error",
@@ -664,6 +702,8 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                 fail_tool(tool_name, tool_run_id, detail)
                 continue
             result = tool_messages[0]
+            if isinstance(result.content, str):
+                result.content = _bounded_tool_result_text(result.content)
             results.append(result)
             publish_tool_result(tool_name, tool_run_id)
             if getattr(result, "status", "success") == "error":
