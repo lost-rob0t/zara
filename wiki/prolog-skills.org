@@ -4,7 +4,11 @@ Zara runtime skills are [[file:../skills/runtime/word_count/skill.org][prolog-na
 agent runtimes: the skill logic lives entirely in SWI-Prolog, registered
 through multifile facts, and Python only marshals between the agent tool
 protocol and the Prolog contract. There is exactly one protocol tool pair:
-=skill_list= (catalog JSON) and =skill_run(name, args_json)=.
+=skill_list= (catalog JSON) and =skill_run(name, args_json)=. =skill_list=
+reports the union of this Prolog-native registry and the SKILL.md context
+registry (=zara/agent/skills.py=), labeled by =source=: =prolog= entries are
+invocable through =skill_run=, =skill_md= entries are prompt-context skills
+selected per turn and cannot be run.
 
 This is one step of many toward [[https://github.com/lost-rob0t/prolog-rlm][prolog-rlm]]: skills register the same way
 =rlm_tool_loader:tool_pack/2= packs do, so skill files consult unchanged

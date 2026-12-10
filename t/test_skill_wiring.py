@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 
 import pytest
 
+from zara.agent import AgentManager
+from zara.agent.skills import SkillRegistry
 from zara.agent.tools.registry import ToolRegistry
 from zara.config import DEFAULT_CONFIG_TOML, ZaraConfig
+from zara.principals import PrincipalContext
 from zara.prolog_engine import PrologEngine
 
 from test_prolog_skills import ECHO_SKILL, write_skill
@@ -15,6 +19,11 @@ from test_prolog_skills import ECHO_SKILL, write_skill
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 _ENGINE = None
+
+
+class _EmptyMemory:
+    def retrieve(self, _query, k=5):
+        return []
 
 
 def get_runtime_engine() -> PrologEngine:
@@ -238,3 +247,88 @@ def test_skill_tools_are_absent_without_an_engine(tmp_path, monkeypatch):
         "skill_list",
         "skill_run",
     }.isdisjoint(registry.list_tools())
+
+
+def test_load_builtin_tools_union_lists_context_skills(tmp_path, monkeypatch):
+    """The default deployment reaches skill_list with an empty prolog
+    catalog (trust_project_skills=false); the SKILL.md context registry
+    must still be reported, labeled by source (issue 467)."""
+
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(DEFAULT_CONFIG_TOML)
+    config = ZaraConfig(str(config_path))
+    skill_root = tmp_path / "context-skills"
+    _write_context_skill(skill_root)
+
+    registry = make_registry(tmp_path, monkeypatch, config)
+    context = SkillRegistry([skill_root])
+    context.discover()
+    registry.load_builtin_tools(context_skills_provider=lambda: context)
+
+    rendered = json.loads(
+        registry.invoke_composed_tool("skill_list", {"offset": 0, "limit": 100})
+    )
+    by_name = {entry["name"]: entry for entry in rendered["skills"]}
+    assert by_name["wiring-probe"]["source"] == "skill_md"
+    assert by_name["wiring-probe"]["invocable"] is False
+
+
+def _write_context_skill(root: pathlib.Path) -> None:
+    skill_dir = root / "wiring-probe"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "\n".join(
+            [
+                "---",
+                "name: wiring-probe",
+                "description: Union wiring probe skill. Use for registry union checks.",
+                "metadata:",
+                "  'zara-schema': '1'",
+                "  'zara-selectors': 'registryunionprobe'",
+                "---",
+                "Follow the probe workflow.",
+                "",
+            ]
+        )
+    )
+
+
+def test_agent_manager_skill_list_reports_context_skills(tmp_path, monkeypatch):
+    """Regression for issue 467: the incident state (SKILL.md skill text
+    selected into context while skill_list answers {"total": 0}) must be
+    impossible — the agent's authoritative listing carries the same
+    skills its context carries."""
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    (tmp_path / "home").mkdir()
+    (tmp_path / "xdg").mkdir()
+    skill_root = tmp_path / "context-skills"
+    _write_context_skill(skill_root)
+
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(DEFAULT_CONFIG_TOML)
+    config = ZaraConfig(str(config_path))
+    config._config["skills"]["search_paths"] = [str(skill_root)]
+
+    monkeypatch.setattr(
+        AgentManager, "_create_llm_client", lambda _self, _config: object()
+    )
+    manager = AgentManager(
+        config=config,
+        prolog_engine=get_runtime_engine(),
+        memory_manager=_EmptyMemory(),
+        principal=PrincipalContext("test:skill-union", kind="test"),
+    )
+
+    selection = manager.skill_registry.select("registryunionprobe audit")
+    assert selection.skills, "context must carry the selected skill text"
+
+    rendered = json.loads(
+        manager.tool_registry.invoke_composed_tool(
+            "skill_list", {"offset": 0, "limit": 100}
+        )
+    )
+    by_name = {entry["name"]: entry for entry in rendered["skills"]}
+    assert {skill.name for skill in selection.skills} <= set(by_name)
+    assert by_name["wiring-probe"]["source"] == "skill_md"
