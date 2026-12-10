@@ -17,3 +17,4 @@ dist/
 t/fixtures/audio/
 artifacts/
 .local/
+/zara-plugins
