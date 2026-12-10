@@ -121,3 +121,8 @@
 - *Merged candidate*: branch =slice-3-layout-ux=, 9 commits on the latest origin/master lineage, full battery green at the branch head (=b3d4833cd= docs close-out; implementation head =db7be2d4d=). No deviations in ship discipline: branch → PR → CI-verified merge-on-green only.
 - Per-issue outcomes: #444 delivered (full-width centered assistant column, no inner scrollbars, chat-tool-send bubble preserved, user layout untouched), #443 delivered (exact-text clipboard icon copy, stale-index repro pinned), #445 delivered (fork on user messages desktop+Android, prefix-copy semantics, original untouched), #446 delivered (prompts stop injecting the name; tone contractual). #458 mirrors for #444/#443/#445 landed in the same branch; #446 noted as the shared server-side fix needing no Android work.
 - Iteration boundary note: the battery's first run falsified my focused-run conclusion that the theme tests were fully adapted — one more test made the same assumption and was order-dependent. Treated as real evidence (not a flake): fixed with a bubble-class pin verified under all five themes, then the battery was rerun to green at the exact final head rather than dismissing the failure.
+
+* Ship evidence
+
+- PR: =https://git.starintel.actor/nsaspy/zara/pulls/496= (base master, head =slice-3-layout-ux=, body closes #444/#443/#445/#446).
+- CI verdict for head =1bcc7ff62= (polled via =/api/v1/repos/nsaspy/zara/actions/tasks?sha=…=, run 650): =prolog CI plan= *success*, =fast regression phases= *success*, =publish result to discord= *success* — planner-selected light tier, per the CI tiering contract; the authoritative per-change verification remains the full battery run green locally pre-push.
