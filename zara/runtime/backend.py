@@ -391,6 +391,14 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 await self._rotate_memory_session()
                 return RuntimeTurnResult(response=decision.response)
             if decision.action == "respond":
+                self._commit_symbolic_turn(
+                    text,
+                    decision.response,
+                    turn_id=turn_id,
+                    conversation_id=conversation_id,
+                    conversation_manager=conversation_manager,
+                    in_conversation=in_conversation,
+                )
                 await self._persist_turn(text, decision.response)
                 return RuntimeTurnResult(response=decision.response)
             if (
@@ -530,6 +538,46 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 raise ValueError("memory provider principal does not match runtime principal")
         finally:
             cls._memory_binding_lock.release()
+
+    def _commit_symbolic_turn(
+        self,
+        text: str,
+        response: str,
+        *,
+        turn_id: str,
+        conversation_id: Optional[str],
+        conversation_manager,
+        in_conversation: bool,
+    ) -> None:
+        if not response:
+            return
+        manager = self._manager
+        if manager is None:
+            return
+        context_owner = getattr(manager, "context_manager", None)
+        if context_owner is None or getattr(context_owner, "busy", False):
+            return
+        try:
+            if not in_conversation:
+                conversation_manager.enter_conversation()
+            if conversation_id != getattr(manager, "_context_conversation_id", None):
+                context_owner.clear()
+            manager._context_conversation_id = conversation_id
+            from langchain_core.messages import AIMessage, HumanMessage
+
+            messages = [
+                *context_owner.history,
+                HumanMessage(content=text),
+                AIMessage(content=response),
+            ]
+            lease = context_owner.begin_turn(turn_id)
+            context_owner.commit_result(lease, messages)
+        except Exception:
+            logger.warning(
+                "History commit failed for deterministic turn %s",
+                turn_id,
+                exc_info=True,
+            )
 
     async def _persist_turn(self, text: str, response: str) -> None:
         memory = self._memory_manager()
