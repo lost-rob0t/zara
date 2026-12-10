@@ -312,13 +312,19 @@ def test_chat_widgets_inherit_repaired_text_and_base_colors():
     apply_readable_palette(qt_app)
 
     composer = ChatComposer()
+    # The palette-inheritance assertion needs a widget that owns a painted
+    # surface: tool activity bubbles resolve their panel background and
+    # label colors coherently (theme QSS when a stylesheet is active,
+    # repaired palette otherwise). Assistant columns have no bubble surface
+    # (#444), so their labels float on the app ground and are covered by
+    # the every-theme readability test.
     message = MessageWidget(
         MessageRecord(
             id="message-1",
             conversation_id="conversation-1",
             sequence=1,
-            role=MessageRole.ASSISTANT,
-            content="Hello — I’m Zarathustra.",
+            role=MessageRole.TOOL,
+            content="calendar.sync: synced 3 events",
             status=MessageStatus.COMPLETE,
             created_at="2026-08-13T00:00:00Z",
             updated_at="2026-08-13T00:00:00Z",
