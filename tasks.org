@@ -43,3 +43,29 @@ zara-dev on
 #+begin_src sh :results output
 ~/.config/opencode/skills/discord-notify/scripts/discord-notify send "manual announce from tasks.org"
 #+end_src
+
+* Hydra and package mirror
+Status of the hydra build surface, the public cache, and the APK mirror.
+
+#+Name: Hydra fleet jobsets (zara, zara-release)
+#+begin_src sh :results output
+TOKEN=$(grep -A2 'name: git.starintel.actor' ~/.config/tea/config.yml | grep token: | awk '{print $2}')
+curl -s -u "zara-mirror:$(cat ~/.config/starinfra/zara-hydra-api-token)" \
+  https://hydra.star.intel:7443/jobset/starintel-fleet/zara/evals | head -c 300
+echo
+curl -s -u "zara-mirror:$(cat ~/.config/starinfra/zara-hydra-api-token)" \
+  https://hydra.star.intel:7443/jobset/starintel-fleet/zara-release/evals | head -c 300
+#+end_src
+
+#+Name: Public hosts (pkgs + zara hub)
+#+begin_src sh :results output
+curl -s -o /dev/null -w 'pkgs.starintel.actor: %{http_code}\n' https://pkgs.starintel.actor/nix-cache-info
+curl -s -o /dev/null -w 'zara.starintel.actor: %{http_code}\n' https://zara.starintel.actor/
+curl -s -o /dev/null -w 'apk stable index: %{http_code}\n' https://zara.starintel.actor/apk/stable/
+curl -s -o /dev/null -w 'fdroid index: %{http_code}\n' https://zara.starintel.actor/fdroid/repo/index.xml
+#+end_src
+
+#+Name: Run the mirror publisher now (web host)
+#+begin_src sh :results output
+ssh -o BatchMode=yes -J proxmox root@10.60.60.15 'systemctl start zara-mirror-publish.service && journalctl -u zara-mirror-publish.service --since "5 min ago" --no-pager | tail -20'
+#+end_src
