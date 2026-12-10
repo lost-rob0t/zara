@@ -178,6 +178,10 @@ jobs:
         id: suite
         run: |
           set -o pipefail
+          mkdir -p "$ARTIFACT_DIR"
+          # Without the mkdir the tee below dies with "No such file or
+          # directory" and pipefail fails the job even after a green
+          # suite (nightly run 665, both hash seeds).
           nix develop -c python -m pytest -q -o faulthandler_timeout=300 t/ 2>&1 | tee "$ARTIFACT_DIR/deep-regression.log"
 
       - name: Report failure summary

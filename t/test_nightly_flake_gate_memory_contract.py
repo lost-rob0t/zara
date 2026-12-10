@@ -6,11 +6,25 @@ container (a hard 2 GiB cgroup was measured in run 425) and
 ``scripts/install-nix-portable.sh`` sets ``max-jobs = auto``, so an
 unbounded flake check builds roughly ten derivations at once. At head
 0f9f0e90 (nightly run 665) that OOM-killed the monolithic pytest check
-(exit 137 at 59% of the suite) while the monolithic deep-regression
-matrix failed at both hash seeds; every six-way pytest shard passed on
-the same runner hours later (run 670).
+(exit 137 at 59% of the suite). Two distinct, independently verified
+failure modes are pinned here:
 
-The contract, so the nightly flake gate survives the budget without
+- flake-gates OOM (concurrency-driven): with ``max-jobs = auto`` the
+  container hosted ~10 builders and the fattest - the whole suite in
+  one process - was SIGKILLed at 59%, while the six-way ci.yml shard
+  execution passed on the same runner the same day (run 670). The
+  monolithic suite does fit solo (deep-regression passed both hash
+  seeds in the same run; ~1.7 GiB peak measured locally) but leaves no
+  headroom for even one concurrent builder, so the flake carries the
+  suite as six sharded checks and the nightly bounds the flake check
+  to one builder at a time (``--max-jobs 1``).
+- artifact reachability: the same run's deep-regression job passed the
+  whole suite at both hash seeds and still failed, because ``tee``
+  could not create ``$ARTIFACT_DIR/deep-regression.log`` under
+  ``pipefail``. Every tee into ``$ARTIFACT_DIR`` must be preceded by
+  its ``mkdir`` in the same step.
+
+The contract, so the nightly flake gate survives the runner without
 losing any regression coverage:
 
 - flake.nix carries the suite as six pytest shard checks that exactly
@@ -125,4 +139,36 @@ def test_nightly_keeps_the_formal_gates_and_drops_the_stale_check_name() -> None
     ).read_text(encoding="utf-8"), (
         "the monolithic check name is gone from the flake; the nightly "
         "comment must not keep pretending it exists"
+    )
+
+
+def test_every_artifact_tee_has_a_preceding_mkdir() -> None:
+    # Run 665's deep-regression job passed the whole suite at both hash
+    # seeds and still failed: `set -o pipefail` turned the tee's "No
+    # such file or directory" into exit 1 because the artifact
+    # directory was never created. Every tee into $ARTIFACT_DIR must be
+    # preceded by its mkdir in the same step.
+    for job_name, job in NIGHTLY["jobs"].items():
+        for step in job.get("steps", []):
+            script = step.get("run")
+            if not script or 'tee "$ARTIFACT_DIR/' not in script:
+                continue
+            prefix = script[: script.index('tee "$ARTIFACT_DIR/')]
+            assert 'mkdir -p "$ARTIFACT_DIR"' in prefix, (
+                f"{job_name}/{step.get('name')!r}: tee into $ARTIFACT_DIR "
+                "without a preceding mkdir -p (the run 665 deep-regression "
+                "failure mode)"
+            )
+
+
+def test_deep_regression_suite_step_writes_a_reachable_log() -> None:
+    step = next(
+        step
+        for step in NIGHTLY["jobs"]["deep-regression"]["steps"]
+        if step.get("name") == "Run full Python suite under adversarial runtime settings"
+    )
+    script = step["run"]
+    assert 'mkdir -p "$ARTIFACT_DIR"' in script
+    assert script.index('mkdir -p "$ARTIFACT_DIR"') < script.index(
+        'tee "$ARTIFACT_DIR/deep-regression.log"'
     )
