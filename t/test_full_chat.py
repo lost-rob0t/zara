@@ -223,6 +223,16 @@ def test_fake_streaming_updates_one_message_widget_and_code_copy(tmp_path):
                 text='Here is code:\n```python\nprint("hi")\n```',
             ),
         )
+        # The runtime host always follows the assistant completion with the
+        # turn terminal; only the terminal releases the active turn.
+        emit(
+            bridge,
+            events.AgentCompleted(
+                conversation_id=conversation_id,
+                turn_id="turn-stream",
+                success=True,
+            ),
+        )
 
         assistant = state.latest_message(role=MessageRole.ASSISTANT, turn_id="turn-stream")
         widget_after = window.message_widgets[assistant.id]

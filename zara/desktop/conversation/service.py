@@ -111,6 +111,35 @@ class ConversationService:
                 metadata_changed=metadata_changed,
             )
 
+    def resubmit_user_message(
+        self,
+        conversation_id: str,
+        user_message_id: str,
+        *,
+        request_id: str,
+    ) -> tuple[MessageRecord, ConversationUpdate]:
+        """Re-bind an existing user message for a regenerate/replay turn.
+
+        Replay must not insert a duplicate row: the existing message is reset
+        to COMPLETE and the pending request is registered exactly like
+        add_user_message does, so receipt binding and failure marking keep
+        working on the same record.
+        """
+        with self._lock:
+            state = self.get_state(conversation_id)
+            message = state.message_by_id(user_message_id)
+            if message is None or message.role is not MessageRole.USER:
+                raise ValueError("user message not found")
+            message.status = MessageStatus.COMPLETE
+            message.error = ""
+            self.store.save_message(message)
+            self._pending_requests[request_id] = (conversation_id, message.id)
+            self._last_active_conversation_id = conversation_id
+            return message, ConversationUpdate(
+                conversation_id=conversation_id,
+                message_ids=(message.id,),
+            )
+
     def owns_request(self, request_id: str) -> bool:
         with self._lock:
             return request_id in self._pending_requests
@@ -164,8 +193,20 @@ class ConversationService:
                 message.turn_id = receipt.turn_id
                 self.store.save_message(message)
                 changed_ids.append(message.id)
-                state.active_turn_id = receipt.turn_id
-                active_changed = True
+                # Under load the turn's events can be applied before the
+                # receipt arrives. Binding must not resurrect a turn that
+                # already reached a terminal state.
+                assistant = state.latest_message(
+                    role=MessageRole.ASSISTANT, turn_id=receipt.turn_id
+                )
+                turn_finished = assistant is not None and assistant.status in {
+                    MessageStatus.COMPLETE,
+                    MessageStatus.ERROR,
+                    MessageStatus.CANCELLED,
+                }
+                if not turn_finished:
+                    state.active_turn_id = receipt.turn_id
+                    active_changed = True
             return ConversationUpdate(
                 conversation_id=conversation_id,
                 message_ids=tuple(changed_ids),
@@ -288,12 +329,13 @@ class ConversationService:
                 if not event.success and not message.error:
                     message.error = "assistant generation failed"
                 self.store.save_message(message)
-                if state.active_turn_id == event.turn_id:
-                    state.active_turn_id = None
+                # An assistant completion is a leg boundary, not the turn
+                # terminal: later legs may stream into the same message. The
+                # active turn is cleared only by genuine terminals
+                # (AgentCompleted/AgentFailed/TurnCancelled).
                 return ConversationUpdate(
                     conversation_id=conversation_id,
                     message_ids=(message.id,),
-                    active_turn_changed=True,
                 )
 
             if isinstance(event, events.ResponseText):

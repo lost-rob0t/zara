@@ -54,6 +54,30 @@ def test_turn_submit_maps_to_existing_runtime_command_and_preserves_ids():
     )
 
 
+def test_turn_submit_regenerate_field_is_optional_and_parsed():
+    message = protocol_message(
+        "turn.submit",
+        conversation_id="conv-9",
+        body={"text": "retry me", "regenerate_of_turn": "turn-41"},
+    )
+    command = command_from_message(message)
+    assert command == SubmitTurn(
+        request_id="req-123",
+        text="retry me",
+        conversation_id="conv-9",
+        regenerate_of_turn="turn-41",
+    )
+
+
+def test_turn_submit_regenerate_field_is_rejected_when_malformed():
+    for body in (
+        {"text": "ok", "regenerate_of_turn": ""},
+        {"text": "ok", "regenerate_of_turn": 7},
+    ):
+        with pytest.raises(RuntimeCodecError):
+            command_from_message(protocol_message("turn.submit", body=body))
+
+
 def test_turn_cancel_preserves_canonical_turn_id():
     command = command_from_message(
         protocol_message("turn.cancel", turn_id="turn-canonical")

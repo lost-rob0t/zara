@@ -2319,7 +2319,10 @@ class ZmqZaraClient(ZaraClient):
         elif message.type == "turn.cancelled":
             event = events.TurnCancelled(reason=str(body.get("reason", "")), **common)
         elif message.type == "turn.completed":
-            event = events.AgentCompleted(success=bool(body.get("success", False)), **common)
+            if bool(body.get("success", False)):
+                event = events.AgentCompleted(success=True, **common)
+            else:
+                event = events.AgentFailed(**common)
         elif message.type == "assistant.started":
             event = events.AssistantStarted(**common)
         elif message.type == "assistant.delta":
@@ -2576,6 +2579,9 @@ class ZmqZaraClient(ZaraClient):
         if self.state is not ZaraClientState.READY:
             raise ClientNotReady("client handshake is not ready")
         if isinstance(command, SubmitTurn):
+            body = {"text": command.text, "context_ids": list(command.context_ids)}
+            if command.regenerate_of_turn is not None:
+                body["regenerate_of_turn"] = command.regenerate_of_turn
             message = ProtocolMessage(
                 type="turn.submit",
                 id=command.request_id,
@@ -2583,7 +2589,7 @@ class ZmqZaraClient(ZaraClient):
                 conversation_id=command.conversation_id,
                 timestamp_ns=_now_ns(),
                 payload_count=0,
-                body={"text": command.text, "context_ids": list(command.context_ids)},
+                body=body,
             )
         elif isinstance(command, (AcquireTextContext, RevokeTextContext)):
             acquire = isinstance(command, AcquireTextContext)

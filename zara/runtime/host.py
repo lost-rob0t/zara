@@ -993,6 +993,7 @@ class RuntimeHost:
                         conversation_id=command.conversation_id,
                         context_ids=command.context_ids,
                         latency_trace=latency_trace,
+                        regenerate_of_turn=command.regenerate_of_turn,
                     )
             except asyncio.CancelledError:
                 raise

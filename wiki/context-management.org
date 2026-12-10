@@ -53,6 +53,18 @@ serialized. An overlarge current tool turn fails closed rather than splitting
 its calls/results. A completed output cannot expand active history beyond twice
 the configured input budget; the next input assembles within the input budget.
 
+Regenerate replay assembles with =build_messages(..., regenerate=True)=: the
+staged history is truncated at the last =HumanMessage= (that user message and
+everything after it is dropped, any summary is kept) before the fresh replay
+input is appended, so the replayed message exists exactly once in the assembled
+context. Repeated retries converge because each replay truncates the same tail
+and =commit_result= persists only the truncated assembly. A replay whose turn
+id is not in retained history still replays the latest user turn; history with
+no =HumanMessage= or an empty history assembles unchanged. On the wire this is
+an optional =regenerate_of_turn= field on ZARA/1 =turn.submit=, parsed
+backwards-compatibly (absent = normal submit) and carried through RuntimeHost,
+every runtime backend, and =AgentManager.process_async=.
+
 * Retention and explicit Compact
 
 =truncate= removes only complete oldest groups, retaining the configured recent

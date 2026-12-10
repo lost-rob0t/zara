@@ -259,8 +259,8 @@ async def test_tool_call_chunks_never_become_text_and_emit_lifecycle_events():
     assert recorder.of(ToolResult) == [ToolResult(name="calc", id="call-1")]
 
     completions = recorder.of(Completed)
+    # The tool leg is not a turn terminal: only the final text leg completes.
     assert [event.full_text for event in completions] == [
-        "Let me check. ",
         "The answer is 24.",
     ]
 

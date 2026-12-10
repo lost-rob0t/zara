@@ -87,6 +87,11 @@ def complete_turn(service, conversation_id: str, turn_id: str, text: str = "repl
     service.apply_event(
         events.AssistantComplete(turn_id=turn_id, conversation_id=conversation_id, text=text)
     )
+    # The runtime host always follows the assistant completion with the turn
+    # terminal; the active turn is released by the terminal, not the leg.
+    service.apply_event(
+        events.AgentCompleted(turn_id=turn_id, conversation_id=conversation_id, success=True)
+    )
 
 
 def submitted_texts(bridge) -> list[str]:
@@ -236,6 +241,11 @@ def test_copilot_submits_directly_when_only_the_receipt_is_stale(tmp_path) -> No
         service.apply_event(
             events.AssistantComplete(
                 turn_id="turn-1", conversation_id=conversation_id, text="reply"
+            )
+        )
+        service.apply_event(
+            events.AgentCompleted(
+                turn_id="turn-1", conversation_id=conversation_id, success=True
             )
         )
         window.sync_from_shared_state()

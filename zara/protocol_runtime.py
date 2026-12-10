@@ -108,17 +108,25 @@ def command_from_message(message: ProtocolMessage) -> RuntimeCommand:
     if message.type == "turn.submit":
         body = _closed_body(
             message,
-            allowed=frozenset({"text", "context_ids"}),
+            allowed=frozenset({"text", "context_ids", "regenerate_of_turn"}),
             required=frozenset({"text"}),
         )
         text = body["text"]
         if not isinstance(text, str) or not text.strip():
             raise RuntimeCodecError("turn.submit text must be a non-empty string")
+        regenerate_of_turn = body.get("regenerate_of_turn")
+        if regenerate_of_turn is not None and (
+            not isinstance(regenerate_of_turn, str) or not regenerate_of_turn.strip()
+        ):
+            raise RuntimeCodecError(
+                "turn.submit regenerate_of_turn must be a non-empty string when present"
+            )
         return SubmitTurn(
             request_id=message.id,
             text=text,
             conversation_id=message.conversation_id,
             context_ids=_context_ids(body.get("context_ids")),
+            regenerate_of_turn=regenerate_of_turn,
         )
 
     if message.type == "turn.cancel":

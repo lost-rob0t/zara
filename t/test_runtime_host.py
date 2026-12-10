@@ -42,6 +42,7 @@ class ImmediateBackend(RuntimeBackend):
         conversation_id=None,
         context_ids=(),
     latency_trace=None,
+    regenerate_of_turn=None,
     ) -> RuntimeTurnResult:
         self.turn_thread_id = threading.get_ident()
         return RuntimeTurnResult(response=f"{self.response}:{text}")
@@ -81,6 +82,7 @@ class SwallowCancellationBackend(RuntimeBackend):
         conversation_id=None,
         context_ids=(),
     latency_trace=None,
+    regenerate_of_turn=None,
     ) -> RuntimeTurnResult:
         self.entered.set()
         try:

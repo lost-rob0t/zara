@@ -328,8 +328,9 @@ class PureSymbolicRuntimeBackend(RuntimeBackend):
         system_context: Optional[str] = None,
         conversation_history: Optional[list] = None,
         latency_trace: Optional[LatencyTrace] = None,
+        regenerate_of_turn: Optional[str] = None,
     ) -> RuntimeTurnResult:
-        del turn_id, latency_trace
+        del turn_id, latency_trace, regenerate_of_turn
         if self._engine is None:
             raise RuntimeError("runtime backend is not started")
         if context_ids:

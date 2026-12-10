@@ -1,6 +1,7 @@
 package ai.zara.app.runtime
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -103,6 +104,37 @@ class ZaraTextCodecTest {
         assertEquals(
             "{\"body\":{\"text\":\"say \\\"hi\\\"\\nnow\"},\"conversation_id\":\"conversation-1\",\"id\":\"req-1\",\"payload_count\":0,\"session_id\":\"session-1\",\"timestamp_ns\":9,\"type\":\"turn.submit\"}",
             frames[1].decodeToString(),
+        )
+    }
+
+    @Test fun `turn submit carries the replay turn only when set`() {
+        val withRegenerate = ZaraTextCodec.encodeTurnSubmit(
+            requestId = "req-2",
+            sessionId = "session-1",
+            conversationId = "conversation-1",
+            text = "retry me",
+            timestampNs = 9,
+            regenerateOfTurn = "turn-41",
+        )
+        assertEquals(
+            "{\"body\":{\"regenerate_of_turn\":\"turn-41\",\"text\":\"retry me\"},\"conversation_id\":\"conversation-1\",\"id\":\"req-2\",\"payload_count\":0,\"session_id\":\"session-1\",\"timestamp_ns\":9,\"type\":\"turn.submit\"}",
+            withRegenerate[1].decodeToString(),
+        )
+
+        // v1-compatible: a plain submit omits the field entirely.
+        val without = ZaraTextCodec.encodeTurnSubmit(
+            requestId = "req-3",
+            sessionId = "session-1",
+            conversationId = null,
+            text = "fresh question",
+            timestampNs = 9,
+            regenerateOfTurn = null,
+        )
+        val envelope = without[1].decodeToString()
+        assertFalse(envelope.contains("regenerate_of_turn"))
+        assertEquals(
+            "{\"body\":{\"text\":\"fresh question\"},\"id\":\"req-3\",\"payload_count\":0,\"session_id\":\"session-1\",\"timestamp_ns\":9,\"type\":\"turn.submit\"}",
+            envelope,
         )
     }
 

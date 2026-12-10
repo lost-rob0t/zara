@@ -14,6 +14,7 @@ interface TextSessionClient : AutoCloseable {
         sessionId: String,
         conversationId: String?,
         text: String,
+        regenerateOfTurn: String? = null,
     ): CompletableFuture<TextTurnResult>
 
     fun setTurnStreamListener(listener: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)?) {}
@@ -107,7 +108,7 @@ class AndroidTextSessionController(
 
     fun submitText(text: String): CompletableFuture<TextTurnResult> {
         val conversationId = synchronized(lock) { runtimeState.selectedConversationId }
-        return submitTextInternal(text, conversationId, adoptConversation = true)
+        return submitTextInternal(text, conversationId, adoptConversation = true, regenerateOfTurn = null)
     }
 
     /**
@@ -115,8 +116,12 @@ class AndroidTextSessionController(
      * default selected conversation. Project contexts use this path so a project reply
      * cannot contaminate ordinary chat after the user switches scopes.
      */
-    fun submitText(text: String, conversationId: String?): CompletableFuture<TextTurnResult> =
-        submitTextInternal(text, conversationId, adoptConversation = false)
+    fun submitText(
+        text: String,
+        conversationId: String?,
+        regenerateOfTurn: String? = null,
+    ): CompletableFuture<TextTurnResult> =
+        submitTextInternal(text, conversationId, adoptConversation = false, regenerateOfTurn = regenerateOfTurn)
 
     /**
      * Project the connected runtime's plugin catalog (issue #655). Requires a
@@ -138,6 +143,7 @@ class AndroidTextSessionController(
         text: String,
         conversationId: String?,
         adoptConversation: Boolean,
+        regenerateOfTurn: String?,
     ): CompletableFuture<TextTurnResult> {
         require(text.isNotBlank()) { "text turn must not be blank" }
         val request = synchronized(lock) {
@@ -159,6 +165,7 @@ class AndroidTextSessionController(
             sessionId = request.sessionId,
             conversationId = request.conversationId,
             text = text,
+            regenerateOfTurn = regenerateOfTurn,
         )
         val resultFuture = CompletableFuture<TextTurnResult>()
         clientFuture.whenComplete { result, error ->

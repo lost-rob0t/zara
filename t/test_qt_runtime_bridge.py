@@ -28,6 +28,7 @@ class FakeBackend(RuntimeBackend):
         conversation_id=None,
         context_ids=(),
     latency_trace=None,
+    regenerate_of_turn=None,
     ) -> RuntimeTurnResult:
         return RuntimeTurnResult(response=f"reply:{text}")
 

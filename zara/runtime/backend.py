@@ -74,6 +74,7 @@ class RuntimeBackend:
         system_context: Optional[str] = None,
         conversation_history: Optional[list] = None,
         latency_trace: Optional[LatencyTrace] = None,
+        regenerate_of_turn: Optional[str] = None,
     ) -> RuntimeTurnResult:
         raise NotImplementedError
 
@@ -309,6 +310,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         system_context: Optional[str] = None,
         conversation_history: Optional[list] = None,
         latency_trace: Optional[LatencyTrace] = None,
+        regenerate_of_turn: Optional[str] = None,
     ) -> RuntimeTurnResult:
         if self._manager is None:
             raise RuntimeError("runtime backend is not started")
@@ -331,6 +333,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 text, turn_id=turn_id, conversation_id=conversation_id,
                 system_context=system_context, conversation_history=conversation_history,
                 latency_trace=latency_trace, attachment_context=attachment_context,
+                regenerate_of_turn=regenerate_of_turn,
             )
         finally:
             if lease is not None:
@@ -346,6 +349,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         conversation_history: Optional[list] = None,
         latency_trace: Optional[LatencyTrace] = None,
         attachment_context: Optional[str] = None,
+        regenerate_of_turn: Optional[str] = None,
     ) -> RuntimeTurnResult:
         if self._manager is None:
             raise RuntimeError("runtime backend is not started")
@@ -417,6 +421,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             stream_publisher=self._stream_publisher(turn_id, conversation_id),
             conversation_history=conversation_history,
             extra_system_context=system_context,
+            regenerate_of_turn=regenerate_of_turn,
             **attachment_kwargs,
         )
         raw_tool_results = result.get("tool_results", [])
@@ -781,6 +786,7 @@ class AgentRuntimeBackend(RuntimeBackend):
         system_context: Optional[str] = None,
         conversation_history: Optional[list] = None,
         latency_trace: Optional[LatencyTrace] = None,
+        regenerate_of_turn: Optional[str] = None,
     ) -> RuntimeTurnResult:
         return await self._delegate.submit_turn(
             text,
@@ -790,6 +796,7 @@ class AgentRuntimeBackend(RuntimeBackend):
             system_context=system_context,
             conversation_history=conversation_history,
             latency_trace=latency_trace,
+            regenerate_of_turn=regenerate_of_turn,
         )
 
     async def cancel_turn(self, turn_id: str) -> None:
