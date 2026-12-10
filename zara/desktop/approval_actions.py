@@ -11,6 +11,7 @@ from __future__ import annotations
 from zara.runtime.commands import (
     AllowToolAlways,
     ApprovalInputsReceipt,
+    ApprovalPolicyReceipt,
     ApproveTool,
     FetchApprovalInputs,
 )
@@ -68,6 +69,11 @@ class ApprovalDecisionSupport:
             self._fetch_approval_inputs(request.tool_run_id)
 
     def _handle_approval_receipt(self, receipt: object) -> bool:
+        if isinstance(receipt, ApprovalPolicyReceipt):
+            control = getattr(self, "_approvals", None)
+            if control is not None and control.ingest_receipt(receipt):
+                self.sync_permission_scopes()
+            return True
         if not isinstance(receipt, ApprovalInputsReceipt):
             return False
         request_id = getattr(receipt, "request_id", None)
@@ -77,6 +83,12 @@ class ApprovalDecisionSupport:
         return True
 
     def _handle_approval_failure(self, request_id: str, message: str) -> bool:
+        control = getattr(self, "_approvals", None)
+        if control is not None and control.handle_failure(request_id):
+            self.command_error_label.setText(message or "Approval policy change failed")
+            self.command_error_label.show()
+            self.sync_permission_scopes()
+            return True
         if request_id not in self._approval_requests:
             self._inputs_requests.pop(request_id, None)
             return False
@@ -109,6 +121,8 @@ class ApprovalDecisionSupport:
         allowed_count = 0
         approvals = getattr(self, "_approvals", None)
         if approvals is not None and approvals.available():
+            if hasattr(approvals, "prime") and not approvals.known(self.current_conversation_id):
+                approvals.prime(self.current_conversation_id)
             approval_policy = approvals.policy_for(self.current_conversation_id)
             allowed_count = len(approvals.allowed_tools(self.current_conversation_id))
         file_mode = None

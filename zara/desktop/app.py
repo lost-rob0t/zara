@@ -165,10 +165,15 @@ def create_application(
             service = _default_desktop_client(active_config)
     bridge = QtRuntimeBridge(service, parent=app)
     from zara.desktop.file_access import file_access_control_for_host
-    from zara.desktop.permissions import approval_control_for_host
+    from zara.desktop.permissions import (
+        RemoteApprovalControl,
+        approval_control_for_host,
+    )
 
     file_access = file_access_control_for_host(service)
     approvals = approval_control_for_host(service)
+    if approvals is None and not isinstance(service, InProcessZaraClient):
+        approvals = RemoteApprovalControl(service)
     if conversation_service is None:
         controller = DesktopController(
             app, service, bridge, file_access=file_access, approvals=approvals

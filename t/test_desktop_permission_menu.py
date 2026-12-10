@@ -6,6 +6,7 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 
 from zara.agent.approval_policy import ChatApprovalPolicy
@@ -21,6 +22,7 @@ from zara.desktop.permissions import (
 )
 from zara.desktop.windows import CopilotWindow
 from zara.desktop.windows.chat import FullChatWindow
+from zara.runtime.commands import ApprovalPolicyReceipt
 
 
 class FakeBridge:
@@ -228,3 +230,113 @@ def test_full_chat_window_chip_hides_without_ports(tmp_path):
 def test_file_access_control_is_a_protocol_shape():
     assert hasattr(ApprovalControl, "policy_for")
     assert hasattr(ApprovalControl, "set_policy")
+
+
+class RecordingClient:
+    def __init__(self) -> None:
+        self.submitted: list[object] = []
+
+    def submit(self, command):
+        self.submitted.append(command)
+        from concurrent.futures import Future
+
+        future = Future()
+        future.set_result(None)
+        return future
+
+
+def test_remote_control_seeds_primes_and_ingests():
+    from zara.runtime.commands import FetchChatApprovalPolicy
+    from zara.desktop.permissions import RemoteApprovalControl
+
+    client = RecordingClient()
+    control = RemoteApprovalControl(client)
+    assert control.available()
+    assert control.policy_for("conv-1") == "ask"
+
+    control.prime("conv-1")
+    assert any(isinstance(c, FetchChatApprovalPolicy) for c in client.submitted)
+    assert control.known("conv-1") is False
+
+    control.ingest_receipt(
+        ApprovalPolicyReceipt(
+            request_id="r1",
+            conversation_id="conv-1",
+            policy="allow_all",
+            allowed_tools=("bash",),
+        )
+    )
+    assert control.known("conv-1")
+    assert control.policy_for("conv-1") == "allow_all"
+    assert control.allowed_tools("conv-1") == ("bash",)
+
+
+def test_remote_control_optimistic_set_reverts_on_failure():
+    from zara.runtime.commands import SetChatApprovalPolicy
+    from zara.desktop.permissions import RemoteApprovalControl
+
+    client = RecordingClient()
+    control = RemoteApprovalControl(client)
+    assert control.set_policy("conv-1", "allow_all") == ""
+    assert control.policy_for("conv-1") == "allow_all"
+    command = next(c for c in client.submitted if isinstance(c, SetChatApprovalPolicy))
+    assert command.policy == "allow_all"
+
+    assert control.handle_failure(command.request_id)
+    assert control.policy_for("conv-1") == "ask"
+    assert not control.handle_failure("unknown-request")
+
+    assert "unknown policy" in control.set_policy("conv-1", "chaos")
+    assert control.policy_for("conv-1") == "ask"
+
+
+def test_window_ingests_remote_policy_receipt(tmp_path):
+    application = qt_app()
+    from concurrent.futures import Future
+
+    from zara.desktop.conversation import ConversationService, ConversationStore
+    from zara.database import DatabaseManager
+    from zara.desktop.permissions import RemoteApprovalControl
+    from zara.desktop.windows import CopilotWindow
+
+    class _Bridge(QObject):
+        runtime_event = Signal(object)
+        command_completed = Signal(object)
+        command_failed = Signal(str, str)
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.submitted: list[object] = []
+
+        def submit(self, command):
+            self.submitted.append(command)
+            future = Future()
+            future.set_result(None)
+            return future
+
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "remote-perm.db"))
+    )
+    bridge = _Bridge()
+    control = RemoteApprovalControl(bridge)
+    window = CopilotWindow(bridge, service, approvals=control)
+    window.show()
+    application.processEvents()
+
+    assert not window.permission_chip.isHidden()
+    assert "Ask" in window.permission_chip.accessibleName()
+
+    window.handle_command_completed(
+        ApprovalPolicyReceipt(
+            request_id="r9",
+            conversation_id=window.current_conversation_id,
+            policy="allow_all",
+            allowed_tools=(),
+        )
+    )
+    application.processEvents()
+    assert "Allow all" in window.permission_chip.accessibleName()
+
+    window.close()
+    window.deleteLater()
+    application.processEvents()

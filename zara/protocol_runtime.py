@@ -16,14 +16,18 @@ from zara.runtime import events
 from zara.runtime.bridge import EventEnvelope
 from zara.runtime.commands import (
     AcquireTextContext,
+    AllowToolAlways,
     ApproveTool,
     CancelTurn,
+    FetchApprovalInputs,
+    FetchChatApprovalPolicy,
     PluginCatalogReceipt,
     RejectTool,
     RevokeTextContext,
     RequestPluginCatalog,
     RunPrologQuery,
     RuntimeCommand,
+    SetChatApprovalPolicy,
     SubmitTurn,
 )
 
@@ -183,6 +187,54 @@ def command_from_message(message: ProtocolMessage) -> RuntimeCommand:
             tool_run_id=tool_run_id,
             reason=reason,
         )
+
+    if message.type == "approval.policy":
+        conversation_id = message.conversation_id
+        if not isinstance(conversation_id, str) or not conversation_id:
+            raise RuntimeCodecError("approval.policy conversation_id must be a non-empty string")
+        body = _closed_body(message, allowed=frozenset({"policy"}))
+        policy = body.get("policy")
+        if policy is None:
+            return FetchChatApprovalPolicy(
+                request_id=message.id,
+                conversation_id=conversation_id,
+            )
+        if policy not in ("ask", "allow_all"):
+            raise RuntimeCodecError("approval.policy policy must be ask or allow_all")
+        return SetChatApprovalPolicy(
+            request_id=message.id,
+            conversation_id=conversation_id,
+            policy=policy,
+        )
+
+    if message.type == "approval.always":
+        conversation_id = message.conversation_id
+        if not isinstance(conversation_id, str) or not conversation_id:
+            raise RuntimeCodecError("approval.always conversation_id must be a non-empty string")
+        body = _closed_body(
+            message,
+            allowed=frozenset({"tool_name", "tool_run_id"}),
+            required=frozenset({"tool_name"}),
+        )
+        tool_name = body["tool_name"]
+        tool_run_id = body.get("tool_run_id")
+        if not isinstance(tool_name, str) or not tool_name:
+            raise RuntimeCodecError("approval.always tool_name must be a non-empty string")
+        if tool_run_id is not None and (not isinstance(tool_run_id, str) or not tool_run_id):
+            raise RuntimeCodecError("approval.always tool_run_id must be a non-empty string")
+        return AllowToolAlways(
+            request_id=message.id,
+            conversation_id=conversation_id,
+            tool_name=tool_name,
+            tool_run_id=tool_run_id,
+        )
+
+    if message.type == "approval.inputs":
+        body = _closed_body(message, allowed=frozenset({"tool_run_id"}), required=frozenset({"tool_run_id"}))
+        tool_run_id = body["tool_run_id"]
+        if not isinstance(tool_run_id, str) or not tool_run_id:
+            raise RuntimeCodecError("approval.inputs tool_run_id must be a non-empty string")
+        return FetchApprovalInputs(request_id=message.id, tool_run_id=tool_run_id)
 
     if message.type == "prolog.query":
         body = _closed_body(
