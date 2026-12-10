@@ -340,3 +340,91 @@ def test_window_ingests_remote_policy_receipt(tmp_path):
     window.close()
     window.deleteLater()
     application.processEvents()
+
+
+def test_remote_file_access_control_seeds_optimistic_and_reverts():
+    from zara.runtime.commands import FetchFileAccess, FileAccessReceipt, SetFileAccess
+    from zara.desktop.permissions import RemoteFileAccessControl
+
+    client = RecordingClient()
+    control = RemoteFileAccessControl(client)
+    assert control.available()
+    assert control.mode_for("conv-1") == "sandbox"
+
+    control.prime("conv-1")
+    assert any(isinstance(c, FetchFileAccess) for c in client.submitted)
+    assert control.ingest_receipt(
+        FileAccessReceipt(
+            request_id="r1", conversation_id="conv-1", mode="ask", revision=3
+        )
+    )
+    assert control.mode_for("conv-1") == "ask"
+
+    assert control.set_mode("conv-1", "full") == ""
+    assert control.mode_for("conv-1") == "full"
+    command = next(c for c in client.submitted if isinstance(c, SetFileAccess))
+    assert command.mode == "full"
+    assert command.conversation_id == "conv-1"
+
+    assert control.handle_failure(command.request_id)
+    assert control.mode_for("conv-1") == "ask"
+    assert "unknown mode" in control.set_mode("conv-1", "chaos")
+    assert not control.handle_failure("missing-request")
+
+
+def test_window_ingests_remote_file_receipt(tmp_path):
+    application = qt_app()
+    from concurrent.futures import Future
+
+    from zara.desktop.conversation import ConversationService, ConversationStore
+    from zara.database import DatabaseManager
+    from zara.desktop.permissions import (
+        RemoteApprovalControl,
+        RemoteFileAccessControl,
+    )
+    from zara.desktop.windows import CopilotWindow
+    from zara.runtime.commands import FileAccessReceipt
+
+    class _Bridge(QObject):
+        runtime_event = Signal(object)
+        command_completed = Signal(object)
+        command_failed = Signal(str, str)
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.submitted: list[object] = []
+
+        def submit(self, command):
+            self.submitted.append(command)
+            future = Future()
+            future.set_result(None)
+            return future
+
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "remote-file.db"))
+    )
+    bridge = _Bridge()
+    window = CopilotWindow(
+        bridge,
+        service,
+        approvals=RemoteApprovalControl(bridge),
+        file_access=RemoteFileAccessControl(bridge),
+    )
+    window.show()
+    application.processEvents()
+
+    assert "Sandbox" in window.permission_chip.accessibleName()
+    window.handle_command_completed(
+        FileAccessReceipt(
+            request_id="r2",
+            conversation_id=window.current_conversation_id,
+            mode="readonly",
+            revision=1,
+        )
+    )
+    application.processEvents()
+    assert "Read-only" in window.permission_chip.accessibleName()
+
+    window.close()
+    window.deleteLater()
+    application.processEvents()

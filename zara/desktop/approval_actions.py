@@ -14,6 +14,7 @@ from zara.runtime.commands import (
     ApprovalPolicyReceipt,
     ApproveTool,
     FetchApprovalInputs,
+    FileAccessReceipt,
 )
 
 
@@ -74,6 +75,11 @@ class ApprovalDecisionSupport:
             if control is not None and control.ingest_receipt(receipt):
                 self.sync_permission_scopes()
             return True
+        if isinstance(receipt, FileAccessReceipt):
+            control = getattr(self, "_file_access", None)
+            if control is not None and control.ingest_receipt(receipt):
+                self.sync_permission_scopes()
+            return True
         if not isinstance(receipt, ApprovalInputsReceipt):
             return False
         request_id = getattr(receipt, "request_id", None)
@@ -86,6 +92,12 @@ class ApprovalDecisionSupport:
         control = getattr(self, "_approvals", None)
         if control is not None and control.handle_failure(request_id):
             self.command_error_label.setText(message or "Approval policy change failed")
+            self.command_error_label.show()
+            self.sync_permission_scopes()
+            return True
+        file_control = getattr(self, "_file_access", None)
+        if file_control is not None and file_control.handle_failure(request_id):
+            self.command_error_label.setText(message or "File access change failed")
             self.command_error_label.show()
             self.sync_permission_scopes()
             return True
@@ -121,13 +133,15 @@ class ApprovalDecisionSupport:
         allowed_count = 0
         approvals = getattr(self, "_approvals", None)
         if approvals is not None and approvals.available():
-            if hasattr(approvals, "prime") and not approvals.known(self.current_conversation_id):
+            if hasattr(approvals, "needs_prime") and approvals.needs_prime(self.current_conversation_id):
                 approvals.prime(self.current_conversation_id)
             approval_policy = approvals.policy_for(self.current_conversation_id)
             allowed_count = len(approvals.allowed_tools(self.current_conversation_id))
         file_mode = None
         file_access = getattr(self, "_file_access", None)
         if file_access is not None and file_access.available():
+            if hasattr(file_access, "needs_prime") and file_access.needs_prime(self.current_conversation_id):
+                file_access.prime(self.current_conversation_id)
             file_mode = file_access.mode_for(self.current_conversation_id)
         chip = self.permission_chip
         if approval_policy is None and file_mode is None:

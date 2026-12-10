@@ -167,13 +167,17 @@ def create_application(
     from zara.desktop.file_access import file_access_control_for_host
     from zara.desktop.permissions import (
         RemoteApprovalControl,
+        RemoteFileAccessControl,
         approval_control_for_host,
     )
 
     file_access = file_access_control_for_host(service)
     approvals = approval_control_for_host(service)
-    if approvals is None and not isinstance(service, InProcessZaraClient):
-        approvals = RemoteApprovalControl(service)
+    if not isinstance(service, InProcessZaraClient):
+        if approvals is None:
+            approvals = RemoteApprovalControl(service)
+        if file_access is None:
+            file_access = RemoteFileAccessControl(service)
     if conversation_service is None:
         controller = DesktopController(
             app, service, bridge, file_access=file_access, approvals=approvals

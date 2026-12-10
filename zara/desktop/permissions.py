@@ -13,7 +13,10 @@ from typing import Optional, Protocol
 from zara.runtime.commands import (
     ApprovalPolicyReceipt,
     FetchChatApprovalPolicy,
+    FetchFileAccess,
+    FileAccessReceipt,
     SetChatApprovalPolicy,
+    SetFileAccess,
 )
 
 APPROVAL_POLICY_ITEMS: tuple[tuple[str, str], ...] = (
@@ -116,6 +119,9 @@ class RemoteApprovalControl:
     def known(self, conversation_id: str) -> bool:
         return conversation_id in self._policies
 
+    def needs_prime(self, conversation_id: str) -> bool:
+        return conversation_id not in self._primed
+
     def prime(self, conversation_id: str) -> None:
         self._primed.add(conversation_id)
         self._client.submit(FetchChatApprovalPolicy(conversation_id=conversation_id))
@@ -138,11 +144,73 @@ class RemoteApprovalControl:
         return True
 
 
+class RemoteFileAccessControl:
+    """File access control over the daemon wire: cached reads, submitted writes.
+
+    Mirrors RemoteApprovalControl: one priming fetch per chat, optimistic mode
+    writes that revert when the receipt fails, revision kept from the last
+    receipt. Wire file.access sets re-read the revision server-side (the body
+    carries only the mode), so the cached revision is informational.
+    """
+
+    DEFAULT_MODE = "sandbox"
+
+    def __init__(self, client) -> None:
+        self._client = client
+        self._modes: dict[str, str] = {}
+        self._revisions: dict[str, int] = {}
+        self._pending: dict[str, str] = {}
+        self._primed: set[str] = set()
+
+    def available(self) -> bool:
+        return True
+
+    def mode_for(self, conversation_id: str) -> str:
+        return self._modes.get(conversation_id, self.DEFAULT_MODE)
+
+    def set_mode(self, conversation_id: str, mode: str) -> str:
+        if mode not in ("readonly", "ask", "sandbox", "full"):
+            return f"File access change failed: unknown mode {mode!r}"
+        command = SetFileAccess(conversation_id=conversation_id, mode=mode)
+        self._pending[command.request_id] = (conversation_id, self.mode_for(conversation_id))
+        self._modes[conversation_id] = mode
+        self._client.submit(command)
+        return ""
+
+    def known(self, conversation_id: str) -> bool:
+        return conversation_id in self._modes
+
+    def needs_prime(self, conversation_id: str) -> bool:
+        return conversation_id not in self._primed
+
+    def prime(self, conversation_id: str) -> None:
+        self._primed.add(conversation_id)
+        self._client.submit(FetchFileAccess(conversation_id=conversation_id))
+
+    def ingest_receipt(self, receipt) -> bool:
+        if not isinstance(receipt, FileAccessReceipt):
+            return False
+        if not receipt.conversation_id:
+            return False
+        self._modes[receipt.conversation_id] = receipt.mode
+        self._revisions[receipt.conversation_id] = receipt.revision
+        return True
+
+    def handle_failure(self, request_id: str) -> bool:
+        pending = self._pending.pop(request_id, None)
+        if pending is None:
+            return False
+        conversation_id, previous = pending
+        self._modes[conversation_id] = previous
+        return True
+
+
 __all__ = [
     "APPROVAL_POLICY_DESCRIPTIONS",
     "APPROVAL_POLICY_ITEMS",
     "ApprovalControl",
     "InProcessApprovalControl",
     "RemoteApprovalControl",
+    "RemoteFileAccessControl",
     "approval_control_for_host",
 ]
