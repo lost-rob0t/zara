@@ -151,7 +151,6 @@ async def _run_command(
             read_bounded(process.stderr, "stderr"),
         )
 
-    timed_out = False
     reads_task = asyncio.ensure_future(collect_reads())
     overflow_task = asyncio.ensure_future(overflow_event.wait())
     try:
