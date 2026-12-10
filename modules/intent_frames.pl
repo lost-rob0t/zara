@@ -51,9 +51,32 @@ resolve_fresh(RawTokens, _State, Frames) :-
     !,
     strip_fillers(Tail, Core),
     frame_for_core(Core, correction, Frames).
+resolve_fresh(RawTokens, _State, [Frame]) :-
+    strip_fillers(RawTokens, Core),
+    aux_question_tokens(Core, QueryTokens),
+    !,
+    frame_from_args(ask, QueryTokens, follow_up, Frame).
 resolve_fresh(RawTokens, _State, Frames) :-
     strip_fillers(RawTokens, Core),
     frame_for_core(Core, follow_up, Frames).
+
+%% ============================================================
+%% Auxiliary questions (issue #495)
+%%
+%% A core opening with an auxiliary interrogative ("did you open
+%% youtube?", "have you listed my todos?") is a capability-recall
+%% question. The verb-head scan would otherwise skip the auxiliary
+%% and project the imperative frame (a complete app.open frame
+%% re-executes the past action on the dispatch path), so it projects
+%% a conversation.ask recall frame instead, before the generic
+%% frame_for_core fall-through. What-led questions need no clause
+%% here: the KB maps "what" to ask(rest), so the verb head is
+%% already ask.
+%% ============================================================
+
+aux_question_tokens([Aux|Rest], Rest) :-
+    kb_intents:aux_question_word(Aux),
+    Rest = [_|_].
 
 %% ============================================================
 %% Cancellation (contract section 4; host closes the open frame)
