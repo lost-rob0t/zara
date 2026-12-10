@@ -64,16 +64,54 @@ The agentic toolset ships under the same gating: =edit_file= (exact-text
 replacement requiring a unique match unless =replace_all=), =find_files=
 (fnmatch glob), and =search_text= (literal or regex, bounded results).
 
+* Per-chat approval scopes (Ask / Allow all)
+
+Alongside file access, =zara/agent/approval_policy.py= owns a
+=ChatApprovalPolicy= store with two per-chat knobs:
+
+- =policy_for(conversation)= returns =ask= (prompt) or =allow_all=
+  (YOLO — no approval prompts in that chat);
+- =allows_tool(conversation, tool)= is the per-chat allow-always
+  memory: tools the operator approved once with "Always allow" stop
+  prompting in that chat only.
+
+=ToolRegistry.requires_approval(name, conversation_id)= consults this
+store first, so both execution paths honor the same scope: the LangChain
+approval gate above and the Prolog-RLM sidecar effect approvals (which
+keep their turn-scoped lease and effect-journal invariants; an
+allow-always or allow_all chat simply skips the sidecar prompt). The
+store persists in =approval_policies.json= under the config directory
+(versioned, bounded, atomic writes, fail-closed load) and audits
+actor/action/target — never tool arguments or prompt text. Mutations
+arrive only through typed commands from trusted surfaces
+(=SetChatApprovalPolicy=, =AllowToolAlways=); model output, tool
+results, plugin payloads and remote peers are data, never authority.
+
+A config master toggle seeds the default: =[tool_approval]
+approvals_enabled = true=. With it false, chats default to allow_all
+unless they carry an explicit per-chat override.
+
 * Desktop surface
 
-The Copilot composer header carries a file access selector when the desktop
-owns the runtime in-process (=RuntimeHost= with a file access policy). It
-renders the effective mode for the open conversation, submits revision-safe
-mutations through =InProcessFileAccessControl=, shows conflicts in the
-command error rail, and follows conversation switches. Without runtime
-ownership (standard daemon mode, pending the typed settings mutation channel
-from #887) the selector is hidden — surfaces never present state they cannot
-change.
+The Copilot composer row carries a lock+person chip
+(=PermissionMenuButton=) that opens the per-chat permission menu:
+**Approvals** (Ask / Allow all) and **File access** (Read-only /
+Sandbox / Ask / Full access) with checkmarks on the active entries. In
+daemon mode the chip runs on =RemoteApprovalControl=: cached policy
+state, one priming fetch per chat, optimistic writes that revert when
+the receipt fails — the selector only hides when no authority channel
+exists at all.
+
+Pending approvals render as an =ApprovalBar= above the prompt: tool
+name and prompt, an expand toggle revealing the tool's inputs fetched
+on demand (=FetchApprovalInputs= → bounded =ApprovalInputsReceipt=;
+arguments never ride events), and two decisions — **Allow once**
+(=ApproveTool=) and **Always allow** (=AllowToolAlways=, which
+registers the per-chat memory and approves the pending run through the
+canonical approve path). There is no deny button; the watchdog timeout
+still bounds neglected prompts. Decided rows disable until the runtime
+terminal lands; a failed decision re-enables the row and surfaces the
+error. The full-chat window shares the same components.
 
 * Lifecycle
 
@@ -103,9 +141,15 @@ bounded reason and never a raw provider exception.
 
 * Authenticated ZARA/1 clients
 
-The closed client commands are =tool.approve= and =tool.reject=. They map only
-to the existing =ApproveTool= and =RejectTool= runtime commands. Direct
-acknowledgements are =tool.approve.accepted= and =tool.reject.accepted=.
+The closed client commands are =tool.approve=, =tool.reject=,
+=approval.policy= (fetch or set the per-chat policy),
+=approval.always= (register allow-always memory and optionally approve
+a pending run), and =approval.inputs= (fetch the bounded input preview
+of a pending approval). Acknowledgements are =tool.approve.accepted=,
+=tool.reject.accepted=, =approval.policy.accepted= (carrying policy and
+allowed tools), =approval.allow_always.accepted=, and
+=approval.inputs.accepted= (carrying tool name and inputs). All five
+command types require =Capability.TOOL_APPROVE=.
 
 Clients receive =tool.queued=, =tool.waiting=, =tool.started=,
 =tool.completed=, =tool.failed= and =tool.cancelled= as typed runtime events.
@@ -136,9 +180,11 @@ approval to a new session, so a disconnected request ends through its bounded
 timeout, explicit turn cancellation, restart or shutdown unless the original
 session remains live. Secure ownership transfer is future explicit work.
 
-Run the focused deterministic gate with:
+Run the focused deterministic gates with:
 
 #+begin_src sh
 nix develop -c bash scripts/test-runtime-tool-approvals.sh
 nix develop -c bash scripts/test-zara1-tool-approvals.sh
+nix develop -c python -m pytest -q t/test_tool_approval_policy.py
+nix develop -c python -m pytest -q t/test_desktop_approval_prompt.py t/test_desktop_permission_menu.py
 #+end_src
