@@ -55,6 +55,10 @@
 - Final SHAs :: red =14c7e53c9=, desktop =7943446ce=, android =eb78460cf=, changelog =9eda53a0e=, rage log =50bfeec83=.
 - Full battery at pushed head :: rerun required after the unexplained hook failure; result recorded below.
 - Full battery at =88d91c518= :: 13/13 phases PASS, =ALL PHASES PASSED=; Phase 10 =4414 passed, 183 warnings, 8 subtests passed in 595.54s= (now includes #477's plugins-settings tests). Log: =/tmp/opencode/battery-final.log=.
+- Push :: =22510ffc6= pushed to =origin/slice-1-org-render= — the pre-push hook battery ran the full suite again at that exact head: 13/13 phases, =ALL PHASES PASSED=, Phase 10 =4414 passed= (this also confirms the earlier phase-13 hook failure was environment-transient).
+- PR :: #485 (git.starintel.actor/nsaspy/zara, =master...slice-1-org-render=, no conflicts), "feat(desktop): render org tables and highlight src blocks in chat (#441)", body states "Closes #441" and the #458 parity mirror.
+- CI verdict for =22510ffc6= :: Forgejo commit status overall =success= (11 checks): =CI / prolog CI plan (pull_request)= success (50s), =CI / fast regression phases (pull_request)= success (3m1s), =CI / publish result to discord= success; the planner skipped the pytest shards, daemon-lifecycle, and prolog phase gates for this PR tier per =kb/ci_policy.pl= (the authoritative full battery ran locally at the same SHA pre-push).
+- Outcome :: merged green on the exact head. Merge SHA =5cd3a1c0b= on master. Issue #441 acceptance: tables render as real tables (th/td with separator skip), src blocks render syntax-highlighted per language header, representative fixtures for headings/lists/tables/src/results/drawers render in the message widget (=t/test_desktop_org_render.py=, =OrgMarkupTest.kt=, =OrgRenderParityTest.kt=). Android parity mirrored in the same branch per #458.
 
 ** TDD / implementation log
 - RED :: t/test_desktop_org_render.py written first against the c46af5e63 implementation; failing run recorded below.
