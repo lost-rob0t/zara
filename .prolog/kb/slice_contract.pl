@@ -44,7 +44,7 @@ slice(2, "Android release workflow failure evidence channel").
 slice(3, "Runner landscape attribution in the durable KB").
 slice(4, "Tier the regression battery: push / nightly / release").
 
-% task(Id, Slice, Deliverable, Gate)
+% task(Id, Slice, Deliverable, Gate).
 task(split_test_job_3h_wall, 1,
     'ci.yml staged so every job fits the wall (test 170m, flake-gates 175m, package-gates 90m, deep-regression 175m), contract-pinned',
     'nix develop -c python -m pytest -q t/test_cross_platform_evidence_gate.py').
@@ -73,7 +73,7 @@ slice(4, "Projects drawer with per-project chat drawers").
 slice(5, "Logic workspace overhaul").
 slice(6, "Pluggable voice renderer seam selected through Prolog config").
 
-% task(Id, Slice, Deliverable, Gate)
+% task(Id, Slice, Deliverable, Gate).
 task(codec_tool_events, 1,
     'ZaraTextCodec decodes tool.queued/started/waiting/completed/failed/cancelled',
     'gradle :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextCodecToolEventsTest').
@@ -1600,3 +1600,50 @@ done(voice_transcript_privacy_488, '606b89eb8',
 done(squad_full_gate, '5e9d213b9',
     'nix develop -c bash scripts/test-all.sh at 5e9d213b9: 1 failed / 4758 passed (8 subtests passed) with the sole failure the deliberately-open squad_full_gate ledger contract itself; all four focused fixer gates green reviewer-observed at their fix heads (b1f195cee, 822eb2eac, 32eef7ed9, 606b89eb8); the post-close full battery at the close head gates the merge').
 milestone_done(chat_turn_reliability_squad_2026_12).
+
+% ---- Milestone: desktop approval + prompt permission menu (2026-12-10) ----
+% Operator bug report against latest master desktop: runtime approval requests
+% render as a passive "waiting for approval" tool row with no way to approve or
+% reject (latest chat evidence: "bash: cancelled [approval timeout]" — the
+% approval watchdog rejected a bash call the operator never saw a button for),
+% and the chat prompt area exposes no permission-mode menu. Plugin tools
+% (code_environment, browser, adb, chat_spawn) carry permanent
+% zara_requires_approval metadata, so approvals are a constant desktop event.
+milestone(desktop_approval_menu_2026_12, [
+    slice(21), slice(22), slice(23), slice(24), slice(25), slice(26), slice(27), slice(28)
+]).
+
+slice(21, "Runtime approval-policy authority (LangChain path, subagent A): per-chat approval policy (ask | allow_all) plus per-chat per-tool allow-always memory, persisted under config_dir, mutated only by typed commands from trusted surfaces (never model/tool/remote authority), consulted by ToolRegistry.requires_approval so each chat owns its scope gates every LangChain approval path").
+slice(22, "Approval decision + input commands (subagent A): AllowToolAlways (registers per-chat allow-always memory and approves the pending run atomically), SetChatApprovalPolicy (per-chat ask/allow_all), and FetchApprovalInputs returning a bounded input preview as a receipt (never an event field, keeping secrets out of event reprs and logs)").
+slice(23, "Prolog-RLM parity (subagent B): the Prolog-RLM sidecar effect approval flow consults the same per-chat authority - allow-always memory and allow_all bypass the sidecar write/process prompts - while preserving the turn-scoped lease and effect-journal invariants").
+slice(24, "Desktop approval surface: pending approvals render as an actionable bar with expandable tool inputs and Allow once / Always allow actions (no deny) on both desktop surfaces, tracked from ToolWaitingForUser and terminal tool events, decided through the runtime bridge").
+slice(25, "Prompt-area permission menu: compact lock+person icon chip beside the composer on both surfaces opening Approvals (Ask / Allow all) and File access (Read-only / Sandbox / Ask / Full access) sections scoped to the current chat, a settings master toggle for approval prompts, and honest hiding only while no authority channel exists").
+slice(26, "Daemon authority channel: approval.policy, approval.allow_always, approval.inputs, and file.access ZARA/1 wire commands with closed bodies and receipts so the menu, the decisions, and the input previews work against the daemon runtime").
+slice(27, "Android parity: tool.approve/tool.reject plus the approval.policy/allow_always/inputs/file.access encoders, an approval card with expandable inputs and Allow once / Always allow, and the lock+person permission chip mirrored in Compose, contract-tested both directions").
+slice(28, "Reviewer gate + close: adversarial reviewer subagent audits both execution paths and the surfaces against this contract, findings fixed, then screenshot fixture evidence, wiki, changelog, and the full repository battery green at the final head").
+
+task(approval_policy_authority, 21,
+    'ApprovalPolicy store (per-chat ask/allow_all + per-chat allowed_tools, JSON persistence, bounded, actor-audited, surface-command-only mutations) integrated into ToolRegistry.requires_approval with the approvals_enabled config default; each chat resolves its own scope independently',
+    'nix develop -c python -m pytest -q t/test_tool_approval_policy.py').
+task(approval_decision_commands, 22,
+    'AllowToolAlways/SetChatApprovalPolicy/FetchApprovalInputs commands with host dispatch, receipts, validation, and daemon-safe semantics; input preview bounded and redacted, never attached to ToolWaitingForUser events',
+    'nix develop -c python -m pytest -q t/test_runtime_tool_approval.py t/test_protocol_runtime.py').
+task(rlm_policy_parity, 23,
+    'Prolog-RLM effect approvals consult the shared per-chat authority (allow-always and allow_all skip the sidecar prompt) with turn-scoped lease, effect journal, and fail-closed unknown-tool invariants intact',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py').
+task(desktop_approval_bar, 24,
+    'ConversationService tracks pending approvals from ToolWaitingForUser and clears them on terminal tool/turn events; ApprovalBar renders tool name, prompt, an expand-on-demand inputs section, and Allow once / Always allow actions; FullChatWindow and QuickCopilotWindow submit decisions via the bridge, disable decided rows until the runtime terminal lands, and surface command failures',
+    'nix develop -c python -m pytest -q t/test_desktop_approval_prompt.py').
+task(desktop_permission_menu, 25,
+    'Lock+person icon chip in the composer shell of both surfaces: menu lists Approvals (Ask / Allow all) and the four file access modes with semantic descriptions and checkmarks on active entries, all scoped to the current chat and following conversation switches, applies policy/mode mutations through typed commands or the port, surfaces failures, hides honestly only when no authority exists; settings window gains the approvals master toggle',
+    'nix develop -c python -m pytest -q t/test_desktop_permission_menu.py t/test_desktop_file_access_ui.py').
+task(daemon_authority_channel, 26,
+    'approval.policy, approval.allow_always, approval.inputs, and file.access wire commands: closed bodies, receipts carrying policy/allowed tools/mode/revision/inputs, transport encode/decode, per-session authorization, and desktop remote refresh so daemon-mode surfaces keep live selector state',
+    'nix develop -c python -m pytest -q t/test_protocol_runtime.py t/test_daemon_security_transport.py').
+task(android_approval_parity, 27,
+    'ZaraTextCodec encodes tool.approve and the new approval/file.access commands; the client actor exposes decision methods; the chat UI renders an approval card with expandable inputs and Allow once / Always allow beside the composer plus the lock+person permission chip; Kotlin source-contract tests mirror the desktop tests',
+    'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py').
+task(reviewer_gate_and_close, 28,
+    'Reviewer subagent adversarially audits LangChain + Prolog-RLM paths and both surfaces against this contract with findings fixed; tool-approval screenshot fixture exercises the approval bar; wiki and CHANGELOG.md updated; full battery green at the final head',
+    'nix develop -c bash scripts/test-all.sh')
+.
