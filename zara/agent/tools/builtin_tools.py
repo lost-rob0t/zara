@@ -24,6 +24,7 @@ from .memory_tools import (
     build_remember_tool,
 )
 from .search_tools import build_search_tools
+from .shell_tools import build_shell_tools
 from .task_tools import TASK_GOAL_MAX_CHARS, TASK_TOOL_NAMES, build_task_tools
 from .todo_tools import build_todo_tools
 from .web_tools import build_web_tools
@@ -44,6 +45,7 @@ __all__ = [
     "build_recall_tool",
     "build_remember_tool",
     "build_search_tools",
+    "build_shell_tools",
     "build_task_tools",
     "build_todo_tools",
     "build_web_tools",
@@ -68,6 +70,8 @@ def get_builtin_tools(
     search_backend=None,
 ) -> List[StructuredTool]:
     tools: List[StructuredTool] = [calculator, get_current_time]
+
+    tools.extend(build_shell_tools())
 
     if file_tool_config is not None:
         if file_access_policy is not None:

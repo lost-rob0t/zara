@@ -58,3 +58,20 @@ ledger_close_order([
 % mismatch, per .prolog/handoff.pl 2026-12-01); the accepted evidence
 % fallback is exact command + exit code recorded in done/3 evidence text.
 evidence_fallback(exact_command_and_exit_code).
+
+% Battery environment hazard, diagnosed 2026-12-10 during #448 (runs
+% battery-448-run2/3/4 + a solo pytest-phase reproduction): /tmp is a
+% 16G tmpfs shared with desktop/agent scratch and sits near quota; the
+% battery's TEST_ROOT (mktemp -d) and pytest tmp dirs land on it, so
+% near-quota runs fail with clustered test failures and a pytest
+% INTERNALERROR, nondeterministically (a rerun with headroom passes).
+% Diagnostic signature: many F's in one progress region, no per-test
+% assertion text, INTERNALERROR in pytest_runtest_protocol, and shell
+% writes start failing with "Disk quota exceeded". Remedy: point TMPDIR
+% at roomy disk storage for the battery (both mktemp and pytest honor
+% it); never pipe observe battery output through tail - capture the
+% full log to a file, the failure banners live far above the tail.
+battery_tmpfs_quota_hazard(symptom, clustered_failures_plus_internalerror).
+battery_tmpfs_quota_hazard(diagnostic, disk_quota_exceeded_on_small_writes).
+battery_tmpfs_quota_hazard(remedy, tmpdir_on_root_disk).
+battery_log_capture_rule(capture_full_log_to_file, never_tail_pipe).
