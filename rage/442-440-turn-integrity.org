@@ -327,6 +327,18 @@ post-rebase; full battery re-run on the rebased head (see below).
 
 ** Outcome
 
-- Branch pushed as slice-2-turn-integrity; PR opened against master with
-  =Closes #440= / =Closes #442=; merged only on all-green CI for the exact
-  head SHA (recorded below when known).
+- Branch pushed as slice-2-turn-integrity; PR #476 opened against master
+  (=https://git.starintel.actor/nsaspy/zara/pulls/476=) with =Closes #440= /
+  =Closes #442=.
+- CI on first head c950f519b: the =prolog CI plan= job failed at its
+  whitespace check (new blank line at EOF in this rage log). Fixed (drop the
+  trailing blank line), then master moved (#477 + kiban cards) and the branch
+  was rebased again; only CHANGELOG.md conflicted (both concurrent entries
+  preserved).
+- CI on final head a1a150cf1: =prolog CI plan= success, =fast regression
+  phases= success, =publish result to discord= success (run 625).
+- One pre-push hook battery run failed on the known Qt-under-load flake at
+  ~30% of the pytest phase; the immediate full-suite rerun was green (4402
+  passed, 5 skipped) and the next hook run reported =Phases failed: 0=.
+- Merged: PR #476 merge commit =fa178d87ee059f02f2bd8a3ddd5ac077efb2d2ed=.
+  Issues #440 and #442 verified closed.
