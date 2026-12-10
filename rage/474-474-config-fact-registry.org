@@ -55,10 +55,10 @@
 
 * Design decision
 
-** One authoritative registry: =user_config_fact_kind/4= in modules/config_loader.pl
+** One authoritative registry: =user_config_fact_kind/5= in modules/config_loader.pl
 
 #+begin_example
-user_config_fact_kind(Kind, Module, Sample, Validator).
+user_config_fact_kind(Kind, Module, Sample, Validator, Writer).
 #+end_example
 
 - =Kind=: desktop fact-kind name (e.g. =remote_request_timeout=).
@@ -70,6 +70,8 @@ user_config_fact_kind(Kind, Module, Sample, Validator).
   =llm_provider=, =todo_context_mode=, =file_repository=, =command_argv=,
   =atom=, =sound=, =budget_ms(Low,High)=, =android_adb_plan=,
   =android_app_package=, =android_vision_policy=, =verb_intent=, =app_mapping=).
+- =Writer=: writer scope (=guided= — the desktop Settings fact editor offers
+  the kind; =manual= — loader-accepted, hand-edit only).
 
 Both =validate_user_fact/3= and =validate_server_user_fact/3= are derived
 from the registry; server scope filters to =Module ∈ {kb_config, kb_intents}=.
@@ -93,7 +95,7 @@ that is the #478 fix.
 ** Desktop writers derive from the registry
 - =zara/desktop/prolog_studio.py= gains =FactKindSpec= and
   =fact_kind_specs()=: one =swipl= query against =modules/config_loader.pl=
-  enumerating =user_config_fact_kind/4= (kind, module, predicate name/arity,
+  enumerating =user_config_fact_kind/5= (kind, module, predicate name/arity,
   =budget_ms= bounds), cached per process. No silent fallback list — a
   fallback would be the drift itself.
 - =FACT_TYPES= is replaced by the derived kind set; =_render_fact= pulls
