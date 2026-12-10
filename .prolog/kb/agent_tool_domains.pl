@@ -50,7 +50,8 @@ web_fetch_response_byte_cap(2_000_000).
 
 % Chat hub seam (dots model): duck-typed async surface; the hub owns
 % durable threads. Unknown chats and hub failures surface as readable
-% tool results (ChatHubError), never crashes.chat_hub_seam_methods([spawn, send, act, read, status, list_chats]).
+% tool results (ChatHubError), never crashes.
+chat_hub_seam_methods([spawn, send, act, read, status, list_chats]).
 chat_act_vocabulary([steer, context, interrupt, pause, resume, stop]).
 chat_act_requires_value([steer, context]).
 chat_approval_boundary(state_changing_tools_require_approval).
@@ -68,7 +69,7 @@ chat_hub_visibility(requirement,
 planned_work_pointer(agent_chats_pl).
 
 % Shell tool (Forgejo #448, landed on fix/448-bash-tool): the agent's
-% command-execution surface. Verified 2026-12-10: dedicated suite 20
+% command-execution surface. Verified 2026-12-10: dedicated suite 22
 % passed plus 122 adjacent registry/approval tests green at the wired tree.
 tool_gate(bash, always_on).
 bash_approval_boundary(state_changing_tool_requires_approval).
