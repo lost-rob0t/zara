@@ -31,9 +31,15 @@
 - Coverage: every new reachable branch observed covered by the gate (watchdog expiry, decision-future cancel on =cancel_turn= with a live approval, abandon-failure containment with debug log, config validation ×4, constructor validation ×4, both logger paths); remaining misses in =prolog_rlm.py= at these files are pre-existing shifted defensive lines (e.g. the effect-callback-unavailable raise).
 
 * Evaluate
-- Focused gate :: =nix develop -c python -m pytest -q t/test_prolog_loop_return.py t/test_prolog_rlm_backend.py t/test_runtime_backend_selection.py= → 55 passed (machine-observed at the rebased head 174e52d9d; re-observed after rebase from origin/master d540a8e1b — kiban-only commits, no overlap).
-- Full battery :: pending.
-- Rebase :: rebased onto origin/master (d540a8e1b) before changelog edit; concurrent CHANGELOG entries untouched by the moved commits (kiban triage wave touched only .zara/kiban/*).
+- Focused gate :: =nix develop -c python -m pytest -q t/test_prolog_loop_return.py t/test_prolog_rlm_backend.py t/test_runtime_backend_selection.py= → 55 passed, machine-observed at the final head (re-observed after the docs commits so evidence binds to current HEAD).
+- Watchdog single gate :: =t/test_prolog_loop_return.py::test_hung_sidecar_watchdog_fails_the_turn_deterministically= → 1 passed, machine-observed at final head.
+- Full battery :: =nix develop -c bash scripts/test-all.sh= → run 3: 13/13 phases passed ("ALL PHASES PASSED"), pytest 4394 passed + 8 subtests in 10:16, packaging phase green including the desktop import smoke and =nix build .#zara-desktop=. Machine-observed (exit 0) at the final head; =prolog-verify check --task 457-prolog-loop-return= passed.
+- Battery runs 1-2 :: failed on kernel OOM kills, not test regressions — run 1 passed every test phase (all 4394 pytest tests, all security scripts, latency budgets) and was signal-killed at the phase-13 import smoke; run 2 was killed at phase 1 while the host was still reclaiming. Journal evidence: "app.slice: The kernel OOM killer killed some processes in this unit" at 19:50:31 (desktop + whisper-server resident alongside the battery; 11 GiB swap in use). Run 3 on the settled host passed end to end. No gate was weakened and no test was skipped.
+- Rebase :: rebased onto origin/master (d540a8e1b) before the changelog edit; concurrent entries preserved (moved commits touched only .zara/kiban/*).
+- Contract test :: =t/test_prolog_todo_contract.py= green inside the phase-10 pytest run (master lineage, active milestone satisfied).
+- Coverage :: new reachable branches covered by the slice gate (watchdog expiry, live-decision cancel via =cancel_turn=, abandon-failure containment + debug log, config validation x4, constructor validation x4, both logger-guard paths); no coverage floors exist at this commit to lower.
 
 * Outcome
-- pending
+- Local acceptance :: PASS — focused gates green, full battery 13/13 at head =94391d2e0= lineage, verifier =check= green.
+- Merged :: pending (push + PR + merge-on-green recorded below).
+- Merge record :: pending
