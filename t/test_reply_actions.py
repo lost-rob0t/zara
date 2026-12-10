@@ -115,6 +115,79 @@ def test_copy_button_copies_reply_content():
         qt_app.processEvents()
 
 
+def test_code_copy_button_puts_exact_block_text_on_clipboard():
+    qt_app = app()
+    content = (
+        "before\n```python\nFIRST_BLOCK = 1\n```\n"
+        "middle\n```python\nSECOND_BLOCK = 2\n```\nafter"
+    )
+    widget = MessageWidget(record(content=content))
+    try:
+        assert len(widget.code_copy_buttons) == 2
+        widget.code_copy_buttons[0].click()
+        qt_app.processEvents()
+        assert QApplication.clipboard().text() == "FIRST_BLOCK = 1\n"
+        widget.code_copy_buttons[1].click()
+        qt_app.processEvents()
+        assert QApplication.clipboard().text() == "SECOND_BLOCK = 2\n"
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_stale_code_copy_button_still_copies_its_own_block():
+    """Streaming re-render repro: a click racing the rebuild must not
+    re-read the rebuilt block list by an outdated positional index."""
+    qt_app = app()
+    initial = (
+        "before\n```python\nfirst = 1\n```\n```python\nsecond = 2\n```"
+    )
+    grown = (
+        "before\n```python\nNEW_FIRST_BLOCK = 0\n```\n"
+        "```python\nfirst = 1\n```\n```python\nsecond = 2\n```"
+    )
+    widget = MessageWidget(record(content=initial))
+    try:
+        stale_button = widget.code_copy_buttons[0]
+        widget.set_message(record(content=grown))
+        # deleteLater is deferred: the pre-rerender button is still clickable
+        # when the rebuild has already replaced the block list underneath it.
+        stale_button.click()
+        qt_app.processEvents()
+        assert QApplication.clipboard().text() == "first = 1\n"
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_code_copy_button_is_clipboard_icon_with_accessibility():
+    qt_app = app()
+    widget = MessageWidget(record(content="```python\nprint(1)\n```"))
+    try:
+        button = widget.code_copy_buttons[0]
+        assert button.text() == ""
+        assert not button.icon().isNull()
+        assert button.property("iconButton") is True
+        assert button.toolTip() == "Copy code"
+        assert button.accessibleName() == "Copy code"
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_copy_code_out_of_range_index_is_a_safe_no_op():
+    qt_app = app()
+    widget = MessageWidget(record(content="```python\nprint(1)\n```"))
+    try:
+        widget.copy_code(9)
+        widget.copy_code(-1)
+        qt_app.processEvents()
+        assert QApplication.clipboard().text() != "print(1)\n"
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
 def test_regenerate_button_emits_message_id():
     qt_app = app()
     widget = MessageWidget(record(id="assistant-7"))

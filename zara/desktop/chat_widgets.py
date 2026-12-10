@@ -663,7 +663,12 @@ class MessageWidget(QFrame):
         self.content_widget.setVisible(expanded and self._content_available)
 
     def copy_code(self, index: int) -> None:
+        if not 0 <= index < len(self.code_blocks):
+            return
         QApplication.clipboard().setText(self.code_blocks[index])
+
+    def _copy_code_text(self, code: str) -> None:
+        QApplication.clipboard().setText(code)
 
     def _copy_reply(self) -> None:
         QApplication.clipboard().setText(self._message.content)
@@ -763,10 +768,14 @@ class MessageWidget(QFrame):
         header = QHBoxLayout()
         header.addWidget(QLabel(language or "code"))
         header.addStretch(1)
-        copy_button = QPushButton("Copy")
+        copy_button = QPushButton()
         copy_button.setObjectName("zaraSecondaryAction")
-        index = len(self.code_blocks)
-        copy_button.clicked.connect(lambda _checked=False, i=index: self.copy_code(i))
+        copy_button.setAccessibleName("Copy code")
+        copy_button.setToolTip("Copy code")
+        make_icon_button(copy_button, "copy")
+        copy_button.clicked.connect(
+            lambda _checked=False, block=code: self._copy_code_text(block)
+        )
         header.addWidget(copy_button)
 
         editor = _CodeBody()
