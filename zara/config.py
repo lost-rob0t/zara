@@ -160,6 +160,7 @@ history_limit = 20
 backend = "langgraph"
 # Native Prolog-RLM sidecar (when backend = "prolog_rlm").
 prolog_rlm_endpoint = "http://127.0.0.1:18765/zara-runtime/v1"
+prolog_rlm_approval_watchdog_seconds = 120.0  # fail the turn when no tool-approval decision arrives
 conversation_timeout = 3600  # seconds (60 minutes grace window)
 # Short grace period after TTS playback completes before the listener
 # returns to passive mode. Keep small so the user can respond quickly.
@@ -431,11 +432,15 @@ class ZaraConfig:
         if agent_config.get("backend", "langgraph") in {"prolog_rlm", "prolog-rlm"}:
             from zara.runtime.prolog_rlm import PrologRLMRuntimeBackend
 
+            watchdog = agent_config.get("prolog_rlm_approval_watchdog_seconds", 120.0)
+            if isinstance(watchdog, bool) or not isinstance(watchdog, (int, float)) or watchdog <= 0:
+                raise ConfigError("agent.prolog_rlm_approval_watchdog_seconds must be a positive number")
             try:
                 PrologRLMRuntimeBackend(
                     agent_config.get("prolog_rlm_endpoint", "http://127.0.0.1:18765/zara-runtime/v1"),
                     principal_id="user:validation",
                     provider=agent_config.get("prolog_rlm_provider"),
+                    approval_watchdog_seconds=watchdog,
                 )
             except (TypeError, ValueError) as error:
                 raise ConfigError(f"Invalid agent.prolog_rlm_endpoint or prolog_rlm_provider: {error}") from error

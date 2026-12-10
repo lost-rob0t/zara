@@ -18,7 +18,7 @@ import pytest
 from langchain_core.tools import StructuredTool
 
 from zara.runtime.events import ToolWaitingForUser
-from zara.runtime.prolog_rlm import PrologRLMRuntimeBackend
+from zara.runtime.prolog_rlm import PrologRLMRuntimeBackend, PrologRLMWatchdogTimeout
 from zara.runtime.turn_context import TurnCapabilityLease, bind_turn_capability_lease
 from zara.agent.tools.file_tools import FileTooling, FileToolingConfig
 
@@ -256,8 +256,6 @@ def test_sidecar_tool_failure_after_resume_fails_the_turn_deterministically(side
 
 
 def test_hung_sidecar_watchdog_fails_the_turn_deterministically(sidecar, tmp_path):
-    import zara.runtime.prolog_rlm as prolog_rlm_module
-
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
 
     async def run():
@@ -274,7 +272,7 @@ def test_hung_sidecar_watchdog_fails_the_turn_deterministically(sidecar, tmp_pat
                 assert not task.done()
                 with pytest.raises(RuntimeError, match="did not respond within 0.2s; turn failed") as captured:
                     await asyncio.wait_for(task, timeout=5)
-            assert isinstance(captured.value, prolog_rlm_module.PrologRLMWatchdogTimeout)
+            assert isinstance(captured.value, PrologRLMWatchdogTimeout)
             assert backend._pending_approvals == {}
             followup_lease = TurnCapabilityLease("turn-after-watchdog")
             with bind_turn_capability_lease(followup_lease):
@@ -284,6 +282,78 @@ def test_hung_sidecar_watchdog_fails_the_turn_deterministically(sidecar, tmp_pat
             await backend.stop()
 
     asyncio.run(run())
+
+
+def test_watchdog_sidecar_cancel_failure_is_contained(sidecar, tmp_path, caplog):
+    import logging
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    original_do_POST = Handler.do_POST
+
+    def broken_cancel(self):
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        Handler.requests.append((self.path, payload))
+        if self.path.endswith("cancel"):
+            self.send_response(500)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        original_do_POST(self)
+
+    async def run():
+        backend = _approval_backend(sidecar, tmp_path, approval_watchdog_seconds=0.2)
+        seen = []
+        waiting = asyncio.Event()
+        backend.bind_event_publisher(_waiting_publisher(seen, waiting))
+        await backend.start()
+        try:
+            lease = TurnCapabilityLease("turn-watchdog-cancel")
+            with bind_turn_capability_lease(lease):
+                task = asyncio.create_task(backend.submit_turn("needs approval", turn_id="turn-watchdog-cancel"))
+                await asyncio.wait_for(waiting.wait(), timeout=5)
+                Handler.do_POST = broken_cancel
+                with pytest.raises(PrologRLMWatchdogTimeout):
+                    await asyncio.wait_for(task, timeout=5)
+            assert backend._background_tasks
+            await asyncio.gather(*backend._background_tasks)
+            Handler.do_POST = original_do_POST
+            followup_lease = TurnCapabilityLease("turn-after-abandon")
+            with bind_turn_capability_lease(followup_lease):
+                followup = await backend.submit_turn("plain again", turn_id="turn-after-abandon")
+            assert followup.response == "from prolog"
+        finally:
+            Handler.do_POST = original_do_POST
+            await backend.stop()
+
+    with caplog.at_level(logging.DEBUG, logger="zara.runtime.prolog_rlm"):
+        asyncio.run(run())
+    assert any("watchdog-expired" in record.getMessage() for record in caplog.records)
+
+
+def test_cancel_turn_cancels_a_live_approval_decision(sidecar, tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+
+    async def run():
+        backend = _approval_backend(sidecar, tmp_path)
+        seen = []
+        waiting = asyncio.Event()
+        backend.bind_event_publisher(_waiting_publisher(seen, waiting))
+        await backend.start()
+        try:
+            lease = TurnCapabilityLease("turn-cancel-live")
+            with bind_turn_capability_lease(lease):
+                task = asyncio.create_task(backend.submit_turn("needs approval", turn_id="turn-cancel-live"))
+                await asyncio.wait_for(waiting.wait(), timeout=5)
+                await backend.cancel_turn("turn-cancel-live")
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, timeout=5)
+            assert backend._pending_approvals == {}
+        finally:
+            await backend.stop()
+
+    asyncio.run(run())
+    steps = [path.rsplit("/", 1)[-1] for path, _ in Handler.requests]
+    assert steps[-1] == "cancel"
 
 
 def test_approval_watchdog_constructor_rejects_non_positive(sidecar):
@@ -398,7 +468,7 @@ def test_failing_memory_persistence_does_not_break_the_turn(sidecar, caplog):
 
     with caplog.at_level(logging.WARNING, logger="zara.runtime.prolog_rlm"):
         asyncio.run(run())
-    assert "Memory persistence failed" in [record.getMessage() for record in caplog.records]
+    assert any("Memory persistence failed" in record.getMessage() for record in caplog.records)
 
 
 def _completed_stream_script(request_id):
