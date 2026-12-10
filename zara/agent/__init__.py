@@ -321,6 +321,7 @@ class AgentManager:
         conversation_history: Optional[list] = None,
         extra_system_context: Optional[str] = None,
         attachment_context: Optional[str] = None,
+        regenerate_of_turn: Optional[str] = None,
     ) -> Dict[str, Any]:
         import logging
         logger = logging.getLogger(__name__)
@@ -377,6 +378,7 @@ class AgentManager:
             "_zara_context_owner": context_owner,
             "_zara_context_lease": lease,
             "_zara_context_transients": [],
+            "_zara_context_regenerate": regenerate_of_turn is not None,
         }
         if extra_system_context:
             state["_zara_context_transients"].append(TransientContext("runtime", extra_system_context))
@@ -486,6 +488,7 @@ class AgentManager:
             state["_zara_context_lease"], state["user_input"],
             transients=state["_zara_context_transients"],
             skill_context=state.get("_zara_skill_context"),
+            regenerate=state.get("_zara_context_regenerate", False),
         )
         state["messages"] = list(build.messages)
         state["_zara_context_prepared"] = True

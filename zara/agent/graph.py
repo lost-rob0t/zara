@@ -316,7 +316,12 @@ def _streamed_response(
             trace.flush()
 
         full_text = _content_text(aggregated.content) if aggregated is not None else ""
-        publish(stream_events.Completed(full_text=full_text))
+        leg_has_tool_calls = bool(getattr(aggregated, "tool_calls", None))
+        if not leg_has_tool_calls:
+            # A leg that ends in tool calls is not a turn terminal: publishing
+            # a completion here makes surfaces treat the turn as finished and
+            # clear the active turn before the tools run.
+            publish(stream_events.Completed(full_text=full_text))
         if aggregated is None:
             return AIMessage(content="")
         return AIMessage(

@@ -397,7 +397,9 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         system_context: Optional[str] = None,
         conversation_history: Optional[list] = None,
         latency_trace=None,
+        regenerate_of_turn: Optional[str] = None,
     ) -> RuntimeTurnResult:
+        del regenerate_of_turn  # Prolog-RLM owns its own dialogue-state context
         if not self._started:
             raise RuntimeError("Prolog-RLM runtime is not started")
         documents: list[dict[str, str]] = []

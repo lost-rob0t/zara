@@ -304,10 +304,13 @@ class ContextManager:
         *,
         transients: Iterable[TransientContext] = (),
         skill_context: str | None = None,
+        regenerate: bool = False,
     ) -> ContextBuild:
         self._require_active(lease)
         revision = self._revision
         staged = self._stage()
+        if regenerate:
+            staged._history = _drop_last_human_turn(staged._history)
         build = await staged._build_messages(
             lease, user_input, transients=transients, skill_context=skill_context,
         )
@@ -614,6 +617,22 @@ def _split_summary(
         else:
             persistent.append(message)
     return summary, persistent
+
+
+def _drop_last_human_turn(history: Sequence[BaseMessage]) -> list[BaseMessage]:
+    """Drop the trailing turn: everything from the last HumanMessage onward.
+
+    Regenerate replays reconstruct the conversation as it was before that user
+    message, so the freshly appended replay input stays the only copy. The
+    summary (a leading system message) is untouched.
+    """
+    last_human = None
+    for index, message in enumerate(history):
+        if isinstance(message, HumanMessage):
+            last_human = index
+    if last_human is None:
+        return list(history)
+    return list(history[:last_human])
 
 
 def _turn_groups(messages: Sequence[BaseMessage]) -> list[list[BaseMessage]]:

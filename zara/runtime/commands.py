@@ -58,10 +58,15 @@ class SubmitTurn(RuntimeCommand):
     text: str
     conversation_id: Optional[str] = None
     context_ids: tuple[str, ...] = ()
+    regenerate_of_turn: Optional[str] = None
 
     def __post_init__(self) -> None:
         if not self.text.strip():
             raise ValueError("turn text must not be empty")
+        if self.regenerate_of_turn is not None and (
+            not isinstance(self.regenerate_of_turn, str) or not self.regenerate_of_turn.strip()
+        ):
+            raise ValueError("regenerate_of_turn must be a non-empty turn id when set")
         object.__setattr__(self, "context_ids", _normalize_context_ids(self.context_ids))
 
 

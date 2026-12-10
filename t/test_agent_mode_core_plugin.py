@@ -62,6 +62,7 @@ class RecordingBackend(RuntimeBackend):
         conversation_id=None,
         context_ids=(),
         latency_trace=None,
+        regenerate_of_turn=None,
     ):
         self.turns.append((text, conversation_id))
         return RuntimeTurnResult(response="background result")

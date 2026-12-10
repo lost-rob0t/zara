@@ -41,6 +41,7 @@ from zara.desktop.icons import (
 )
 from zara.desktop.state import DesktopStatus, INITIAL_STATUS
 from zara.desktop.theme import refresh_dynamic_style
+from zara.desktop.windows.regenerate import replay_latest_user_turn
 from zara.runtime.commands import CancelTurn, SubmitTurn
 
 _DEFAULT_SIZE = QSize(680, 460)
@@ -384,16 +385,15 @@ class QuickCopilotWindow(QWidget):
         self._submit_turn_text(text)
 
     def regenerate_from_message(self, message_id: str) -> None:
-        """Resubmit the latest user turn on explicit request from a reply."""
-        # Regenerate stays a no-op while the request's receipt is outstanding:
-        # resubmitting the same text then would duplicate the in-flight turn.
-        if self.conversations.has_pending_request(self.current_conversation_id):
+        """Replay the latest user turn on explicit request from a reply."""
+        submitted = replay_latest_user_turn(self)
+        if submitted is None:
             return
-        state = self.conversations.get_state(self.current_conversation_id)
-        last_user = state.latest_message(role=MessageRole.USER)
-        if last_user is None:
-            return
-        self._submit_turn_text(last_user.content)
+        command, _update = submitted
+        self._submit_request_id = command.request_id
+        self.command_error_label.hide()
+        self.sync_from_shared_state()
+        self._scroll_to_bottom()
 
     def toggle_all_tool_activity(self) -> None:
         """Expand or collapse every tool call and thought in this surface."""

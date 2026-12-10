@@ -129,8 +129,41 @@ def test_regenerate_button_emits_message_id():
         qt_app.processEvents()
 
 
+def attach_controller(bridge, window, service) -> None:
+    """Mirror the production DesktopController wiring for a quick window.
+
+    QuickCopilotWindow never connects the bridge itself; the controller owns
+    that wiring and drives sync_from_shared_state after each event.
+    """
+
+    def on_event(envelope) -> None:
+        event = getattr(envelope, "event", None)
+        if event is None:
+            return
+        service.apply_event(event)
+        window.sync_from_shared_state(event)
+
+    def on_completed(receipt) -> None:
+        if isinstance(receipt, CommandReceipt):
+            service.bind_receipt(receipt)
+        window.handle_command_completed(receipt)
+
+    def on_failed(request_id: str, message: str) -> None:
+        service.mark_command_failed(request_id, message)
+        window.handle_command_failed(request_id, message)
+
+    bridge.runtime_event.connect(on_event)
+    bridge.command_completed.connect(on_completed)
+    bridge.command_failed.connect(on_failed)
+
+
+def user_rows(service, conversation_id):
+    state = service.get_state(conversation_id)
+    return [message for message in state.messages if message.role is MessageRole.USER]
+
+
 def test_full_chat_regenerate_resubmits_last_user_turn(tmp_path):
-    qt_app, bridge, _service, window = make_window(FullChatWindow, tmp_path)
+    qt_app, bridge, service, window = make_window(FullChatWindow, tmp_path)
     try:
         window.composer.setPlainText("first question")
         window.submit_current_text()
@@ -150,16 +183,32 @@ def test_full_chat_regenerate_resubmits_last_user_turn(tmp_path):
                 text="an answer",
             ),
         )
+        emit(
+            bridge,
+            events.AgentCompleted(
+                turn_id="turn-1", conversation_id=window.current_conversation_id, success=True
+            ),
+        )
         qt_app.processEvents()
 
-        assistant = next(iter(window.message_widgets.values()))
+        rows_before = len(user_rows(service, window.current_conversation_id))
+        assistant = next(
+            widget
+            for widget_id, widget in window.message_widgets.items()
+            if widget.message.role is MessageRole.ASSISTANT
+        )
+        commands_before = len(bridge.commands)
         assistant.regenerate_button.click()
         qt_app.processEvents()
 
+        assert len(bridge.commands) == commands_before + 1
         regenerate = bridge.commands[-1]
         assert isinstance(regenerate, SubmitTurn)
         assert regenerate.text == "first question"
         assert regenerate.conversation_id == window.current_conversation_id
+        assert regenerate.regenerate_of_turn == "turn-1"
+        # Replay re-binds the existing row; it must not insert a duplicate.
+        assert len(user_rows(service, window.current_conversation_id)) == rows_before
     finally:
         dispose(window)
 
@@ -180,7 +229,8 @@ def test_regenerate_is_ignored_while_a_turn_is_active(tmp_path):
 
 
 def test_quick_copilot_regenerate_resubmits_last_user_turn(tmp_path):
-    qt_app, bridge, _service, window = make_window(QuickCopilotWindow, tmp_path)
+    qt_app, bridge, service, window = make_window(QuickCopilotWindow, tmp_path)
+    attach_controller(bridge, window, service)
     try:
         window.composer.setPlainText("quick question")
         window.submit_current_text()
@@ -200,15 +250,153 @@ def test_quick_copilot_regenerate_resubmits_last_user_turn(tmp_path):
                 text="quick answer",
             ),
         )
+        emit(
+            bridge,
+            events.AgentCompleted(
+                turn_id="turn-q", conversation_id=window.current_conversation_id, success=True
+            ),
+        )
         qt_app.processEvents()
 
-        assistant = next(iter(window.message_widgets.values()))
+        rows_before = len(user_rows(service, window.current_conversation_id))
+        assistant = next(
+            widget
+            for widget_id, widget in window.message_widgets.items()
+            if widget.message.role is MessageRole.ASSISTANT
+        )
+        commands_before = len(bridge.commands)
         assistant.regenerate_button.click()
         qt_app.processEvents()
 
+        assert len(bridge.commands) == commands_before + 1
         regenerate = bridge.commands[-1]
         assert isinstance(regenerate, SubmitTurn)
         assert regenerate.text == "quick question"
+        assert regenerate.regenerate_of_turn == "turn-q"
+        assert len(user_rows(service, window.current_conversation_id)) == rows_before
+    finally:
+        dispose(window)
+
+
+def test_repeated_regenerates_keep_one_user_row_and_stable_submits(tmp_path):
+    qt_app, bridge, service, window = make_window(FullChatWindow, tmp_path)
+    attach_controller(bridge, window, service)
+    conversation_id = window.current_conversation_id
+    try:
+        def complete_turn(turn_id: str) -> None:
+            bridge.command_completed.emit(
+                CommandReceipt(request_id=bridge.commands[-1].request_id, turn_id=turn_id)
+            )
+            emit(
+                bridge,
+                events.AssistantStarted(turn_id=turn_id, conversation_id=conversation_id),
+            )
+            emit(
+                bridge,
+                events.AssistantComplete(
+                    turn_id=turn_id, conversation_id=conversation_id, text=f"answer {turn_id}"
+                ),
+            )
+            emit(
+                bridge,
+                events.AgentCompleted(
+                    turn_id=turn_id, conversation_id=conversation_id, success=True
+                ),
+            )
+            qt_app.processEvents()
+
+        window.composer.setPlainText("only question")
+        window.submit_current_text()
+        qt_app.processEvents()
+        complete_turn("turn-1")
+
+        for turn_id in ("turn-2", "turn-3"):
+            commands_before = len(bridge.commands)
+            assistant = next(
+                widget
+                for widget in window.message_widgets.values()
+                if widget.message.role is MessageRole.ASSISTANT
+            )
+            assistant.regenerate_button.click()
+            qt_app.processEvents()
+            assert len(bridge.commands) == commands_before + 1
+            complete_turn(turn_id)
+
+        rows = user_rows(service, conversation_id)
+        assert len(rows) == 1
+        regenerate_ids = [
+            command.regenerate_of_turn
+            for command in bridge.commands[1:]
+            if isinstance(command, SubmitTurn)
+        ]
+        assert regenerate_ids == ["turn-1", "turn-2"]
+    finally:
+        dispose(window)
+
+
+def test_action_button_tracks_the_whole_tool_turn(tmp_path):
+    qt_app, bridge, service, window = make_window(QuickCopilotWindow, tmp_path)
+    attach_controller(bridge, window, service)
+    conversation_id = window.current_conversation_id
+    try:
+        window.composer.setPlainText("use the tool")
+        window.submit_current_text()
+        bridge.command_completed.emit(
+            CommandReceipt(request_id=bridge.commands[0].request_id, turn_id="turn-t")
+        )
+        emit(bridge, events.AssistantStarted(turn_id="turn-t", conversation_id=conversation_id))
+        emit(
+            bridge,
+            events.AssistantDelta(turn_id="turn-t", conversation_id=conversation_id, text="Checking. "),
+        )
+        # Legacy wire order: a premature leg completion between tool legs.
+        emit(
+            bridge,
+            events.AssistantComplete(turn_id="turn-t", conversation_id=conversation_id, text=""),
+        )
+        emit(
+            bridge,
+            events.ToolStarted(
+                turn_id="turn-t", conversation_id=conversation_id,
+                tool_run_id="run-t", tool_name="calc",
+            ),
+        )
+        qt_app.processEvents()
+
+        # The tool leg is not the end of the turn: the button must stay in
+        # stop mode so cancellation and steering keep working.
+        assert window.action_button.action_mode == "stop"
+
+        emit(
+            bridge,
+            events.ToolCompleted(
+                turn_id="turn-t", conversation_id=conversation_id,
+                tool_run_id="run-t", tool_name="calc",
+            ),
+        )
+        emit(
+            bridge,
+            events.AssistantDelta(
+                turn_id="turn-t", conversation_id=conversation_id, text="The answer is 4."
+            ),
+        )
+        emit(
+            bridge,
+            events.AssistantComplete(
+                turn_id="turn-t",
+                conversation_id=conversation_id,
+                text="Checking. The answer is 4.",
+            ),
+        )
+        emit(
+            bridge,
+            events.AgentCompleted(
+                turn_id="turn-t", conversation_id=conversation_id, success=True
+            ),
+        )
+        qt_app.processEvents()
+
+        assert window.action_button.action_mode == "send"
     finally:
         dispose(window)
 

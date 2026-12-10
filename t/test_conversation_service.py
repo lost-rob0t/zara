@@ -56,6 +56,14 @@ def test_streaming_events_append_incrementally_and_persist_final_text(tmp_path):
     assert first.message_ids == second.message_ids == (assistant.id,)
     assert assistant.content == "Hello world"
     assert assistant.status is MessageStatus.COMPLETE
+    # An assistant completion is a leg boundary, not the turn terminal: the
+    # active turn stays bound until AgentCompleted.
+    assert state.active_turn_id == "turn-1"
+    service.apply_event(
+        events.AgentCompleted(
+            conversation_id=state.conversation.id, turn_id="turn-1", success=True
+        )
+    )
     assert state.active_turn_id is None
 
     reloaded = service.store.load_state(state.conversation.id)
@@ -170,7 +178,7 @@ def test_command_failure_becomes_compact_durable_error(tmp_path):
 
 
 class BufferedBackend(RuntimeBackend):
-    async def submit_turn(self, text, *, turn_id, conversation_id=None, context_ids=(), latency_trace=None):
+    async def submit_turn(self, text, *, turn_id, conversation_id=None, context_ids=(), latency_trace=None, regenerate_of_turn=None):
         return RuntimeTurnResult(response=f"echo: {text}")
 
 
