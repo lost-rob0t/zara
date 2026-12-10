@@ -179,3 +179,16 @@ gate for this run.
   not-ready behavior unchanged; NEW/STOPPED/FAILED submit raise unchanged
   (existing =test_client_requires_handshake_before_submit= still green).
 
+* Final head record
+
+- Implementation commit :: =dbf7348d3ad15f53e02085676accc1f589afbb95=
+  (branch =rage/475-handshake-submit-queue=, worktree clean after commit)
+- All six focused gates re-run through =prolog-verify observe --= at that
+  exact head: acceptance set 5 passed; transport 25 passed; qt bridge
+  6 passed; voice cancel/barge-in/client 8 passed; reconnect 9 passed;
+  quick copilot + conversation service 16 passed (14 pre-existing
+  warnings, none from this change).
+- =prolog-verify check --task 475-handshake-submit-queue= :: verification
+  passed (=workspace_verification:complete=) bound to that HEAD/digest.
+- scripts/test-all.sh not run (orchestrator gate at merge).
+
