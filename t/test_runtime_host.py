@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import pathlib
 import threading
 import time
@@ -97,6 +98,20 @@ class SwallowCancellationBackend(RuntimeBackend):
 class FailingStartBackend(RuntimeBackend):
     async def start(self) -> None:
         raise RuntimeError("startup boom")
+
+
+class FailingSubmitBackend(ImmediateBackend):
+    async def submit_turn(
+        self,
+        text: str,
+        *,
+        turn_id: str,
+        conversation_id=None,
+        context_ids=(),
+        latency_trace=None,
+        regenerate_of_turn=None,
+    ) -> RuntimeTurnResult:
+        raise RuntimeError("provider context exceeds configured budget")
 
 
 class RecordingPublisher:
@@ -210,6 +225,46 @@ def test_cancel_turn_is_idempotent_for_canonical_turn():
             and event.turn_id == receipt.turn_id
         ]
         assert len(cancelled) == 1
+    finally:
+        stop_host(host)
+
+
+def test_failed_submit_turn_publishes_reason_and_logs_traceback(caplog):
+    backend = FailingSubmitBackend()
+    publisher = RecordingPublisher()
+    host = RuntimeHost(lambda: backend, publisher=publisher)
+
+    try:
+        host.start().result(timeout=5)
+        with caplog.at_level(logging.ERROR, logger="zara.runtime.host"):
+            receipt = host.submit(
+                SubmitTurn(text="hello", conversation_id="conversation-1")
+            ).result(timeout=5)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not any(
+                isinstance(event, events.AgentFailed) for event in publisher.events
+            ):
+                time.sleep(0.01)
+
+        failures = [
+            event for event in publisher.events if isinstance(event, events.AgentFailed)
+        ]
+        assert len(failures) == 1
+        assert failures[0].turn_id == receipt.turn_id
+        assert failures[0].reason == "provider context exceeds configured budget"
+        assert failures[0].conversation_id == "conversation-1"
+        # The server-side log carries the real cause with its traceback:
+        # wire clients only ever see the generic failure because backend
+        # secrets stay server-side.
+        error_records = [
+            record for record in caplog.records if record.levelno >= logging.ERROR
+        ]
+        assert any(
+            "provider context exceeds configured budget" in record.getMessage()
+            and record.exc_info
+            for record in error_records
+        )
+        assert backend.committed == []
     finally:
         stop_host(host)
 

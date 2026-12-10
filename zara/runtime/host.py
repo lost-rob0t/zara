@@ -998,6 +998,11 @@ class RuntimeHost:
             except asyncio.CancelledError:
                 raise
             except Exception as error:
+                logger.exception(
+                    "turn %s failed: %s",
+                    turn_id,
+                    error,
+                )
                 if await self._turn_is_active(turn_id):
                     self._publisher(
                         events.AgentFailed(
