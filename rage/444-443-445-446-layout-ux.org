@@ -1,0 +1,128 @@
+#+TITLE: RAGE iteration — #444/#443/#445/#446 desktop chat layout & UX batch (+ #458 Android mirrors)
+#+STARTUP: showall
+
+* Iteration 1 — start commit 51022b2e6
+
+- RAGE start commit: =51022b2e6= (=origin/master= at branch creation, "Merge pull request 'docs(rage): close out #441 iteration…' (#493)").
+- Consumed Forgejo issues (tracker: git.starintel.actor/nsaspy/zara):
+  - *#444* enhancement: desktop chat layout — center-justified full-width assistant output, no scrollbars, bubble only for chat-tool sends.
+  - *#443* bug: code-block Copy button does not copy — and should be a clipboard icon.
+  - *#445* enhancement: fork-chat button on user messages to branch the conversation from that point.
+  - *#446* bug: assistant self-references as "Zara" in chat responses — prompts inject the name.
+  - *#458* Android parity checklist: #444/#443/#445 mirrors land in this same branch; #446 is listed there as a *shared server-side fix* (no separate Android work needed — Android has no prompt-shaping surface of its own).
+- One branch, four logically separated commits (each issue red→green independently), plus the Android parity commit. All four issues are one operator-reported UX batch and their surfaces interlock inside =chat_widgets.py=; they are delivered as separate commits, not silently squashed work.
+
+* Research
+
+** #444 layout
+- =zara/desktop/chat_widgets.py= (current master state, read at start):
+  - =MessageWidget.set_message= sets =messageRole=/=messageKind= properties, aligns the bubble right for USER / left otherwise, then calls =_fit_bubble_width()=.
+  - =_fit_bubble_width= caps the bubble at =0.72= width for USER, =0.84= for assistant, =0.76= for system/tool, clamped to text metrics.
+  - =_MessageBody= (assistant path via =_render_reply_markup= → =_add_html=/=_add_markdown=, and user/tool plain paths) clamps =setFixedHeight= to a =maximum_height= (280 default, 220 for user/tool plain bodies) → overflow produces inner QTextBrowser scrollbars.
+  - =MessageRecord.tool_run_id= (zara/desktop/conversation/models.py) marks assistant messages sent via chat tools → the issue's "sent via chat tools" discriminator is already durable state.
+- Theme QSS keys the bubble off =QFrame#zaraMessageBubble= with =messageRole=/=messageKind= attribute selectors (zara/desktop/theme.py ~741-771). A transparent full-width variant needs a new attribute selector using existing tokens only (no token changes → t/test_desktop_mobile_parity.py stays green).
+- Android current state (ZaraApp.kt ~1697): =AssistantMessage= is =Modifier.fillMaxWidth()= with no =verticalScroll= but IS wrapped in a bordered =Surface= (bubble). Parity with #444 requires removing that wrapper for the assistant body while =UserMessage= keeps its =Surface= bubble.
+
+** #443 copy
+- =_add_code_block= binds =copy_button.clicked= to =copy_code(i)= where =i = len(self.code_blocks)= captured at build time; =_render_content= clears and rebuilds =code_blocks= on every streaming re-render. A click on a stale button re-reads the live list by an outdated positional index → wrong block or IndexError. Binding the code string itself at construction removes the shared mutable state entirely.
+- The copy button is a text =QPushButton("Copy")=; the reply copy button already uses =make_icon_button(..., "copy")= (icons.py =_draw_copy= clipboard glyph, theme-colored).
+- Existing consumers of =code_blocks=/=code_copy_buttons=: t/test_full_chat.py:244-246 (asserts streaming copy through =code_copy_buttons[0].click()= — exactly the stale-index repro path), t/test_desktop_org_render.py:251-252 (assert =code_blocks= content). Both stay as-is: keeping =code_blocks= populated preserves them.
+
+** #445 fork
+- ConversationService has create_conversation/save_message/next_sequence; no fork. Message copy path =_new_message= always appends to the source state — fork needs a sibling constructor writing into a new conversation.
+- Desktop windows: QuickCopilotWindow binds via =bind_conversation(id)= + =sync_from_shared_state=; FullChatWindow via =load_conversation(id)= + =refresh_history()=. Both emit =conversation_changed= and both connect per-widget =regenerate_requested= in their rebuild paths — fork follows the same wiring shape with a shared helper next to =windows/regenerate.py= (slice-2's shared-path pattern).
+- Android ConversationStore.kt: binary =ZARA-CONVERSATIONS/3= format, turn-granular (=ConversationTurn = userText + assistantText + …), =@Synchronized= mutators return the new =ConversationState= and commit via =updateConversation=/=commit=. Fork is one new =@Synchronized fun forkConversation(conversationId, upToTurnIndex)= creating a record with =turns.subList(0, upToTurnIndex+1)=, status =Success=, then =select=ing it — mirroring desktop semantics (original record untouched, fork holds the prefix).
+
+** #446 prompts
+- =zara/agent/prompting.py=: =DEFAULT_AGENT_SYSTEM_PROMPT= opens "You are Zarathustra, an agentic large language model inside a voice assistant."; =_ORG_REPLY_GUIDANCE= says "so Zara's chat can render it".
+- =zara/llm.py= =_default_system_prompt=: "You are Zarathustra, an agentic large language model living inside a voice assistant. …" (tone words wisdom/directness/strength/creativity/philosophical must survive).
+- Other "Zarathustra" hits (zara/typing.py sound text, __main__.py CLI description, console.py) are not response-shaping instructions — out of scope per the issue.
+- Existing prompt-referencing tests: t/test_reply_format.py (asserts substring =DEFAULT_AGENT_SYSTEM_PROMPT= in built prompts — rename-safe), agent tests use =build_agent_system_prompt=. No test pins the literal "Zarathustra" persona line (verified by grep over t/).
+
+* Design decisions
+
+** #444 — interpretation of "center-justified"
+- Interpreted as *layout* centering: the full-width assistant row is horizontally centered in the chat column with symmetric margins (widget width == available column width), while *body text alignment stays default (left/ragged-right)* for readability.
+- REJECTED alternative: CSS-style justified paragraph text (=text-align: justify= on the document) — it was the literal other reading of "center-justified", but justified text creates rivers in narrow columns, harms code/heading rendering inside the same body, and the issue's "taking up the whole screen width" clause shows the operator is asking about the row occupying the column, not glyph alignment.
+- Policy seam (testable per class, per the issue's four acceptance boxes):
+  - =_uses_bubble()= → False only for =MessageRole.ASSISTANT= with =tool_run_id= unset; True for USER/SYSTEM/TOOL and assistant-with-=tool_run_id= (chat-tool sends keep the bubble).
+  - =_width_policy()= → "column" (full-width, no ratio cap: bubble width == available column width, centered via =AlignHCenter= on the message layout with symmetric outer margins 4/4) vs "bubble" (unchanged =_fit_bubble_width= ratio path).
+  - Assistant bodies: =_MessageBody= gains an uncapped mode (=maximum_height=None=) with vertical+horizontal scrollbar policies =ScrollBarAlwaysOff= pinned for that mode — no inner scrollbars ever; streaming re-fits grow the body instead of scrolling it. Bubble classes keep their caps (280 default / 220 plain).
+  - Theme: new =QFrame#zaraMessageBubble[bubblePolicy="column"]= rule → transparent background, no radius, no border; existing role rules untouched (user bubble visual unchanged).
+- Screenshot fixture matrix: =t/test_org_desktop_screenshot_fixtures.py= exercises widgets for evidence capture, not a layout-policy surface; the slice's named layout gate is the new =t/test_copilot_layout.py= fixture matrix over assistant/user/tool/chat-tool-send × bubble/width/scrollbar/centering policy (issue box "layout verified in the copilot screenshot fixture matrix" is covered by an offscreen widget matrix asserting the same invariants the screenshot fixtures render).
+
+** #443 — copy binding
+- Bind the exact code string at button construction (lambda captures =code=); =copy_code(index)= kept as a bounds-checked shim over the live list for API compat (out-of-range guard: index error → no-op instead of IndexError crash). =code_blocks= list retained (tests + potential future consumers).
+- Restyle: =make_icon_button(copy_button, "copy")= (same glyph as the reply copy), tooltip "Copy code", accessibleName "Copy code".
+- Regression: streaming re-render (set_message with grown content twice) then click the FIRST block's copy button → clipboard holds that block's exact text (the stale-index repro from t/test_full_chat.py's flow, pinned directly against MessageWidget).
+
+** #445 — fork semantics
+- =ConversationService.fork_conversation(conversation_id, message_id) -> ConversationState=: new conversation titled ="Fork: <original title>"= (truncated to 60 chars, =_derive_title=-style), copies =state.messages= prefix through =message_id= keeping USER/ASSISTANT rows only (TOOL/SYSTEM activity rows are process-detail, not chat context), each with fresh ids/sequences via =save_message=/=next_sequence=, =status=COMPLETE=, =turn_id=None=, =error=""=, =tool_run_id=None=. Original state untouched. New state registered in =_states=. ValueError for unknown conversation/message (covers empty-conversation and missing-id boundaries). Fork of the last message = full-history copy (valid branch point).
+- =MessageWidget=: =fork_requested = Signal(str)=; fork button (icons.py icon button) on USER messages only, tooltip/accessibleName "Fork conversation here"; reply-actions row visible for ASSISTANT (copy+regenerate) and USER (fork only), hidden otherwise.
+- Window wiring: shared =windows/fork.py= helper =fork_conversation_here(window, message_id)= mirroring =regenerate.py= — service fork, then duck-typed binding (=load_conversation=+refresh_history on FullChatWindow, =bind_conversation= on QuickCopilotWindow), then =conversation_changed= full-reload emit. The original conversation stays selected *until the fork binds* — the service call never mutates selection; binding is the window's explicit second step.
+- Android mirror: =ConversationStore.forkConversation(conversationId, upToTurnIndex)= (new record + =turns.subList(0, upToTurnIndex+1)= prefix copy, status =Success=, then select; original untouched), fork affordance on user turns in =ChatSurface= (icon + contentDescription "Fork conversation"), =ZaraApp= + =MainActivity= wiring (=conversationState = conversationStore.forkConversation(...)=).
+
+** #446 — prompt contract
+- Byte-level edits only: drop "You are Zarathustra, " from both persona lines (keeping the sentences grammatical), "Zara's chat" → "the chat". Tone adjectives untouched (wisdom, directness, strength, creativity, philosophical).
+- New =t/test_prompt_contract.py=: (a) no "Zarathustra"/"Zara" self-naming inside =DEFAULT_AGENT_SYSTEM_PROMPT=, =LLMClient._default_system_prompt()=, or =reply_format_guidance= output (both org and markdown variants); (b) tone adjectives still present; (c) =build_agent_system_prompt= output inherits the contract. RED first.
+
+* Acceptance criteria → tests map
+
+| Issue box | Test |
+|---|---|
+| #444 full width, centered, no scrollbars | t/test_copilot_layout.py::assistant policy matrix (width == column, bubble transparent policy, body uncapped + scrollbars off, centered alignment) |
+| #444 chat-tool sends keep bubble; user unchanged | t/test_copilot_layout.py::(tool_run_id bubble class; user bubble ratio + right alignment unchanged) |
+| #443 exact text on clipboard | t/test_reply_actions.py::code copy binds exact block text |
+| #443 works after streaming re-render | t/test_reply_actions.py::first-block copy after re-render (stale-index repro) |
+| #443 clipboard icon | t/test_reply_actions.py::icon button + tooltip/accessibility |
+| #445 fork action on user messages | t/test_reply_actions.py::fork affordance on USER only |
+| #445 prefix-copy conversation | t/test_reply_actions.py::fork creates prefix copy; mid-conversation fork excludes later messages; boundaries |
+| #445 original unchanged, selection | t/test_reply_actions.py::window-level fork binds new conversation; service leaves original state untouched |
+| #446 no self-naming, tone kept | t/test_prompt_contract.py |
+| #458 mirrors | ChatLayoutParityTest.kt + ConversationStore fork unit test (same branch) |
+
+* Gates
+
+- Focused desktop: =nix develop -c python -m pytest -q t/test_copilot_layout.py t/test_adaptive_copilot.py t/test_reply_actions.py t/test_prompt_contract.py t/test_desktop_org_render.py t/test_reply_format.py t/test_desktop_mobile_parity.py=
+- Focused neighbors: =t/test_conversation_service.py t/test_quick_copilot.py t/test_agent_steering.py t/test_desktop_cancelled_turn_stale_fence.py=
+- Android: =cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "ai.zara.app.ui.ChatLayoutParityTest" --tests "ai.zara.app.ui.OrgMarkupTest" --tests "ai.zara.app.ui.OrgRenderParityTest"= + ConversationStoreForkTest
+- Full battery: =nix develop -c bash scripts/test-all.sh=
+
+* Red/green evidence
+
+** #443 code copy
+- RED (t/test_reply_actions.py @ pre-fix head): =test_stale_code_copy_button_still_copies_its_own_block= FAILED with `AssertionError: assert 'NEW_FIRST_BLOCK = 0\n' == 'first = 1\n'` — the pre-rerender first-block button copied the rebuilt list's first block (the operator's wrong-block bug); =test_code_copy_button_is_clipboard_icon_with_accessibility= FAILED (text button); =test_copy_code_out_of_range_index_is_a_safe_no_op= FAILED with `IndexError` from =copy_code=.
+- GREEN (4c34b24c0): all four new tests pass; t/test_full_chat.py streaming copy and t/test_desktop_org_render.py block assertions stay green.
+
+** #444 layout
+- RED (t/test_copilot_layout.py @ pre-fix head): 8 failed / 3 passed — policy seam missing (=_uses_bubble=), =bubblePolicy= property None, uncapped body mode missing, theme rule missing, full-width geometry assertion failed (bubble 632 of 792 available under the old ratio cap). The 3 passing tests pin pre-existing invariants (user bubble width/alignment, tool/system/user height clamps) and stayed green throughout.
+- GREEN (commit "feat(chat): full-width assistant column…"): matrix 11/11; assistant bubble spans =width-8= centered (x=4 symmetric) through the real resizeEvent path (widgets are shown offscreen — =resizeEvent= never fires for a never-shown widget, so =settle()= shows first); bodies grow past the old 280 clamp with both scrollbar policies =ScrollBarAlwaysOff=; t/test_desktop_theme.py label-readability adapted honestly: assistant labels are measured against the app palette ground (they now float on the chat surface) and bubble classes keep the against-bubble invariant — extended, not weakened. Offscreen font metrics note: the >280 behavioral growth needs 150 list items because 40 items render ≈192px tall offscreen.
+
+** #445 fork
+- RED (t/test_reply_actions.py @ pre-fix head): 8 failed / 13 deselected — =fork_conversation= missing (3 service tests), =fork_button=/=fork_requested= missing (widget tests), window fork unbound (2 window tests).
+- GREEN (commits "feat(chat): fork action…" + coverage commit): service prefix-copy/untouched-original/persisted-reload, mid-conversation fork excludes later messages (semantics: the prefix runs *through the pivot user row*; the reply that followed it stays behind — per issue wording "up to and including that user message"), fork of last message = whole chat history, ValueError boundaries (unknown id, empty conversation), fork on user rows only (assistant/tool lack the button; user rows expose fork without copy/regenerate), FullChatWindow and QuickCopilotWindow both bind the fork and list both conversations in history. Changed-file coverage (focused suites, #414 harness absent): fork.py 100%, prompting.py 100%, chat_widgets.py 82%, conversation/service.py 86%.
+
+** #446 prompts
+- RED (t/test_prompt_contract.py @ pre-fix head): 4 failed / 1 passed — self-naming found in =DEFAULT_AGENT_SYSTEM_PROMPT=, =LLMClient._default_system_prompt=, =reply_format_guidance= (org), and the composed =build_agent_system_prompt=; tone-preservation test passed (pinning the existing adjectives).
+- GREEN (commit "fix(prompts): stop injecting…"): all five pass; t/test_reply_format.py and t/test_config.py stay green (no test pinned the old persona line — verified by grep before editing).
+
+** #458 Android mirrors (same branch)
+- RED (ChatLayoutParityTest.kt @ pre-fix head): 4 failed / 7 passed — assistant Surface wrapper still present, fork affordance/wiring/store-method strings missing; the 7 passing pins include #443's slice-1 copy affordance + clipboard callback and the #441 org-renderer wiring.
+- GREEN (commit "feat(android): mirror the chat layout/UX batch…"): ChatLayoutParityTest 11/11, OrgMarkupTest, OrgRenderParityTest, ConversationStoreForkTest 5/5, and the full =:app:testDebugUnitTest :shared-ui:testDebugUnitTest= suites BUILD SUCCESSFUL. AssistantMessage is now a plain fillMaxWidth Column (failure signaling stays on the ASSISTANT ERROR label color, matching the desktop label-based treatment); forkConversation requires a finished pivot turn (success != null) — the Android analog of the desktop's COMPLETE-only copy; ConversationStoreForkTest reads live records because =create()= returns a pre-title/pre-turns snapshot.
+
+** Full battery (first run, pre-fix head 4f2295a93)
+- FAILED at phase 10: =t/test_desktop_theme.py::test_chat_widgets_inherit_repaired_text_and_base_colors= — `assert 1.1264077618621935 >= 4.5` (assistant label vs bubble palette Window). A second theme test made the same assistant-label-vs-bubble-surface assumption; it passed spuriously in the focused file run (no active app stylesheet → bubble Window not resolved transparent) and failed in the battery's order (leftover theme stylesheet → column rule resolves bubble Window transparent while the repaired broken palette keeps a white app Window, so QSS label color and palette surface disagree). 4573 passed alongside.
+- Fix (commit "test(theme): palette-inheritance assertion moves to a bubble-class row"): the palette-inheritance invariant is pinned on a tool-activity bubble with a real result detail (status-only details render no body — first attempt used "calendar.sync: running" and hit the no-body path, caught immediately); assistant-on-ground readability stays in the every-theme test. Verified standalone AND under all five theme stylesheets before rerunning the battery.
+- Battery rerun (head 87d543237): *ALL 13 PHASES PASSED* — pytest suite 4574 passed + 8 subtests (10:47), protocol/transport 188 + 81 + 10, runtime approvals 31, security scripts green, latency budgets within budget, packaging/Nix green. Full command: =nix develop -c bash scripts/test-all.sh=.
+- Second rebase (master gained #495/#415 + kiban round 3; sibling lane touched t/test_desktop_theme.py with QSettings isolation guards — no semantic interaction, rebase clean): focused gates re-run green (204 tests incl. the sibling's theme/kiban suites), and the full battery re-ran green at the final head: *ALL 13 PHASES PASSED*, pytest 4586 passed + 8 subtests (10:24).
+
+* Outcome
+
+- *Merged candidate*: branch =slice-3-layout-ux=, 9 commits on the latest origin/master lineage, full battery green at the branch head (=b3d4833cd= docs close-out; implementation head =db7be2d4d=). No deviations in ship discipline: branch → PR → CI-verified merge-on-green only.
+- Per-issue outcomes: #444 delivered (full-width centered assistant column, no inner scrollbars, chat-tool-send bubble preserved, user layout untouched), #443 delivered (exact-text clipboard icon copy, stale-index repro pinned), #445 delivered (fork on user messages desktop+Android, prefix-copy semantics, original untouched), #446 delivered (prompts stop injecting the name; tone contractual). #458 mirrors for #444/#443/#445 landed in the same branch; #446 noted as the shared server-side fix needing no Android work.
+- Iteration boundary note: the battery's first run falsified my focused-run conclusion that the theme tests were fully adapted — one more test made the same assumption and was order-dependent. Treated as real evidence (not a flake): fixed with a bubble-class pin verified under all five themes, then the battery was rerun to green at the exact final head rather than dismissing the failure.
+
+* Ship evidence
+
+- PR: =https://git.starintel.actor/nsaspy/zara/pulls/496= (base master, head =slice-3-layout-ux=, body closes #444/#443/#445/#446).
+- CI verdict for head =1bcc7ff62= (polled via =/api/v1/repos/nsaspy/zara/actions/tasks?sha=…=, run 650): =prolog CI plan= *success*, =fast regression phases= *success*, =publish result to discord= *success* — planner-selected light tier, per the CI tiering contract; the authoritative per-change verification remains the full battery run green locally pre-push.

@@ -289,6 +289,46 @@ class ConversationStore(
     fun failTurn(conversationId: String, message: String, errorDetails: String? = null): ConversationState =
         completeTurn(conversationId, message, success = false, errorDetails = errorDetails)
 
+    /**
+     * Branch the conversation at one finished turn into a new record
+     * (#445 desktop parity): the fork holds the turn prefix through
+     * [upToTurnIndex] under a "Fork: <title>" title and is selected
+     * immediately; the original record is untouched. Forking at an
+     * unfinished turn is refused, mirroring the desktop rule that the
+     * pivot row must be complete.
+     */
+    @Synchronized
+    fun forkConversation(conversationId: String, upToTurnIndex: Int): ConversationState {
+        ensureHealthy()
+        require(upToTurnIndex >= 0) { "Fork turn index must not be negative" }
+        val id = normalizeId(conversationId)
+        val source = current.conversation(id)
+        require(source != null) { "Unknown conversation: $id" }
+        require(upToTurnIndex < source.turns.size) { "Fork turn index out of range" }
+        require(source.turns[upToTurnIndex].success != null) {
+            "Cannot fork at an unfinished turn"
+        }
+        check(current.conversations.size < MAX_CONVERSATIONS) { "Conversation limit reached" }
+        val forkId = normalizeId(idFactory())
+        require(current.conversation(forkId) == null) { "Conversation id already exists" }
+        val fork = ConversationRecord(
+            id = forkId,
+            title = normalizeTitle("Fork: ${source.title}".take(MAX_TITLE_CHARS)),
+            pinned = false,
+            projectId = source.projectId,
+            status = ConversationStatus.Success,
+            turns = source.turns.subList(0, upToTurnIndex + 1).toList(),
+            createdAtEpochMs = clock(),
+            updatedAtEpochMs = clock(),
+        )
+        return commit(
+            current.copy(
+                conversations = current.conversations + fork,
+                selectedConversationId = forkId,
+            )
+        )
+    }
+
     private fun updateConversation(
         conversationId: String,
         transform: (ConversationRecord) -> ConversationRecord,
