@@ -10,6 +10,7 @@ import tempfile
 import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -19,25 +20,6 @@ from PySide6.QtGui import QColor, QSyntaxHighlighter, QTextCharFormat, QTextDocu
 from zara.desktop.theme import resolve_theme
 
 
-FACT_TYPES = (
-    "app_mapping",
-    "direct_app",
-    "search_engine",
-    "dictation_command",
-    "timer_sound",
-    "alarm_sound",
-    "llm_provider",
-    "llm_model",
-    "llm_endpoint",
-    "todo_destination",
-    "todo_context_mode",
-    "remote_request_timeout",
-    "remote_turn_wait",
-    "verb_intent",
-)
-
-REQUEST_TIMEOUT_RANGE_MS = (1_000, 600_000)
-TURN_WAIT_RANGE_MS = (5_000, 3_600_000)
 PACKAGED_REMOTE_BUDGETS_MS = (15_000, 60_000)
 
 _BEGIN = "% BEGIN ZARA MANAGED FACTS"
@@ -56,6 +38,15 @@ class ManagedFact:
     id: str
     kind: str
     fields: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class FactKindSpec:
+    kind: str
+    module: str
+    predicate: str
+    arity: int
+    budget_bounds: tuple[int, int] | None
 
 
 @dataclass(frozen=True)
@@ -105,9 +96,62 @@ def _budget_ms(value: Any, bounds: tuple[int, int]) -> int:
     return value
 
 
+_FACT_SPEC_GOAL = (
+    "config_loader:forall("
+    "user_config_fact_kind(Kind, Module, Sample, Validator, guided), "
+    "(functor(Sample, Name, Arity), "
+    "(Validator = budget_ms(Low, High) "
+    "-> format('~w|~w|~w|~w|~w|~w~n', [Kind, Module, Name, Arity, Low, High]) "
+    ";  format('~w|~w|~w|~w|-|-~n', [Kind, Module, Name, Arity]))))"
+)
+
+
+@lru_cache(maxsize=1)
+def fact_kind_specs() -> tuple[FactKindSpec, ...]:
+    """Writable fact kinds, derived from the authoritative Prolog registry."""
+    from zara.prolog_engine import locate_main_pl
+
+    loader_path = locate_main_pl().parent / "modules" / "config_loader.pl"
+    if not loader_path.exists():
+        raise PrologStudioError(f"fact-kind registry not found: {loader_path}")
+    result = subprocess.run(
+        ["swipl", "-q", "-f", "none", "-s", str(loader_path), "-g", _FACT_SPEC_GOAL, "-t", "halt"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise PrologStudioError(detail or "unable to read the fact-kind registry")
+    return _parse_fact_kind_specs(result.stdout)
+
+
+def _parse_fact_kind_specs(output: str) -> tuple[FactKindSpec, ...]:
+    specs: list[FactKindSpec] = []
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("|")
+        if len(parts) != 6:
+            raise PrologStudioError("fact-kind registry output is malformed")
+        kind, module, predicate, arity, low, high = parts
+        bounds = None if low == "-" else (int(low), int(high))
+        specs.append(FactKindSpec(kind, module, predicate, int(arity), bounds))
+    if not specs:
+        raise PrologStudioError("the Prolog fact-kind registry is empty")
+    return tuple(specs)
+
+
+def _fact_kind_spec(kind: str) -> FactKindSpec:
+    for spec in fact_kind_specs():
+        if spec.kind == kind:
+            return spec
+    raise PrologStudioError(f"unsupported fact type {kind!r}")
+
+
 def _normalized_fields(kind: str, fields: Mapping[str, Any]) -> dict[str, Any]:
-    if kind not in FACT_TYPES:
-        raise PrologStudioError(f"unsupported fact type {kind!r}")
+    spec = _fact_kind_spec(kind)
     if kind == "app_mapping":
         return {"name": _atom(fields.get("name"), "app name"), "argv": _argv(fields.get("argv"))}
     if kind == "direct_app":
@@ -125,10 +169,8 @@ def _normalized_fields(kind: str, fields: Mapping[str, Any]) -> dict[str, Any]:
         return {"value": value}
     if kind in {"llm_model", "llm_endpoint", "todo_destination"}:
         return {"value": _string(fields.get("value"), kind.replace("_", " "))}
-    if kind == "remote_request_timeout":
-        return {"value": _budget_ms(fields.get("value"), REQUEST_TIMEOUT_RANGE_MS)}
-    if kind == "remote_turn_wait":
-        return {"value": _budget_ms(fields.get("value"), TURN_WAIT_RANGE_MS)}
+    if spec.budget_bounds is not None:
+        return {"value": _budget_ms(fields.get("value"), spec.budget_bounds)}
     if kind == "todo_context_mode":
         value = _atom(fields.get("value"), "TODO context mode")
         if value not in {"infer", "infer_with_llm", "llm_only"}:
@@ -146,30 +188,29 @@ def _normalized_fields(kind: str, fields: Mapping[str, Any]) -> dict[str, Any]:
 
 def _render_fact(fact: ManagedFact) -> str:
     fields = _normalized_fields(fact.kind, fact.fields)
+    spec = _fact_kind_spec(fact.kind)
     kind = fact.kind
     if kind == "app_mapping":
         argv = ", ".join(_prolog_string(item) for item in fields["argv"])
-        return f"app_mapping({fields['name']}, [{argv}])."
+        return f"{spec.predicate}({fields['name']}, [{argv}])."
     if kind == "direct_app":
-        return f"direct_app({fields['name']})."
+        return f"{spec.predicate}({fields['name']})."
     if kind == "search_engine":
-        return f"search_engine({_prolog_string(fields['template'])})."
+        return f"{spec.predicate}({_prolog_string(fields['template'])})."
     if kind == "dictation_command":
         argv = ", ".join(_prolog_string(item) for item in fields["argv"])
-        return f"dictation_command([{argv}])."
+        return f"{spec.predicate}([{argv}])."
     if kind in {"timer_sound", "alarm_sound"}:
         value = fields["value"]
         rendered = "disabled" if value == "disabled" else _prolog_string(value)
-        return f"{kind}({rendered})."
+        return f"{spec.predicate}({rendered})."
     if kind in {"llm_provider", "todo_context_mode"}:
-        return f"{kind}({fields['value']})."
+        return f"{spec.predicate}({fields['value']})."
     if kind in {"llm_model", "llm_endpoint", "todo_destination"}:
-        return f"{kind}({_prolog_string(fields['value'])})."
-    if kind == "remote_request_timeout":
-        return f"remote_request_timeout_ms({fields['value']})."
-    if kind == "remote_turn_wait":
-        return f"remote_turn_wait_ms({fields['value']})."
-    return f"verb_intent({fields['phrase']}, {fields['intent']}, {fields['arity']})."
+        return f"{spec.predicate}({_prolog_string(fields['value'])})."
+    if spec.budget_bounds is not None:
+        return f"{spec.predicate}({fields['value']})."
+    return f"{spec.predicate}({fields['phrase']}, {fields['intent']}, {fields['arity']})."
 
 
 def _atomic_write(path: Path, text: str, validator: Callable[[Path], None] | None = None) -> None:
@@ -447,10 +488,15 @@ def read_remote_budgets(path: Path) -> tuple[int, int]:
 
 def write_remote_budgets(path: Path, *, request_timeout_ms: int, turn_wait_ms: int) -> None:
     """Persist the remote budgets as managed facts, replacing previous values."""
+    specs = {spec.kind: spec for spec in fact_kind_specs()}
     store = ManagedFactStore(Path(path))
     replacements = {
-        "remote_request_timeout": {"value": _budget_ms(request_timeout_ms, REQUEST_TIMEOUT_RANGE_MS)},
-        "remote_turn_wait": {"value": _budget_ms(turn_wait_ms, TURN_WAIT_RANGE_MS)},
+        "remote_request_timeout": {
+            "value": _budget_ms(request_timeout_ms, specs["remote_request_timeout"].budget_bounds)
+        },
+        "remote_turn_wait": {
+            "value": _budget_ms(turn_wait_ms, specs["remote_turn_wait"].budget_bounds)
+        },
     }
     facts = store.list()
     for kind, fields in replacements.items():
@@ -464,7 +510,7 @@ def write_remote_budgets(path: Path, *, request_timeout_ms: int, turn_wait_ms: i
 
 
 __all__ = [
-    "FACT_TYPES",
+    "FactKindSpec",
     "ManagedFact",
     "ManagedFactStore",
     "PACKAGED_REMOTE_BUDGETS_MS",
@@ -472,6 +518,7 @@ __all__ = [
     "PrologSource",
     "PrologSourceRepository",
     "PrologStudioError",
+    "fact_kind_specs",
     "read_remote_budgets",
     "validate_prolog_file",
     "write_remote_budgets",

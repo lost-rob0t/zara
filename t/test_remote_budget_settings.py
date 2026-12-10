@@ -23,6 +23,100 @@ from zara.desktop.prolog_studio import (
 REQUEST_DEFAULT_MS = 15_000
 TURN_DEFAULT_MS = 60_000
 
+FACT_FIELD_SAMPLES = {
+    "app_mapping": {"name": "studio", "argv": ["code", "--new-window"]},
+    "direct_app": {"name": "wireshark"},
+    "search_engine": {"template": "https://example.test/?q=%s"},
+    "dictation_command": {"argv": ["zara-dictate", "small"]},
+    "timer_sound": {"value": "disabled"},
+    "alarm_sound": {"value": "/tmp/alarm.wav"},
+    "llm_provider": {"value": "ollama"},
+    "llm_model": {"value": "qwen3"},
+    "llm_endpoint": {"value": "http://127.0.0.1:11434/api/chat"},
+    "todo_destination": {"value": "~/notes/todo.org"},
+    "todo_context_mode": {"value": "infer_with_llm"},
+    "remote_request_timeout": {"value": 20_000},
+    "remote_turn_wait": {"value": 90_000},
+    "verb_intent": {"phrase": "summon studio", "intent": "open", "arity": 1},
+}
+
+
+def test_fact_kind_specs_derive_from_the_prolog_registry():
+    specs = prolog_studio.fact_kind_specs()
+    by_kind = {spec.kind: spec for spec in specs}
+    assert [spec.kind for spec in specs] == [
+        "app_mapping",
+        "direct_app",
+        "search_engine",
+        "dictation_command",
+        "timer_sound",
+        "alarm_sound",
+        "llm_provider",
+        "llm_model",
+        "llm_endpoint",
+        "todo_destination",
+        "todo_context_mode",
+        "remote_request_timeout",
+        "remote_turn_wait",
+        "verb_intent",
+    ]
+    assert by_kind["remote_request_timeout"].predicate == "remote_request_timeout_ms"
+    assert by_kind["remote_request_timeout"].budget_bounds == (1_000, 600_000)
+    assert by_kind["remote_turn_wait"].predicate == "remote_turn_wait_ms"
+    assert by_kind["remote_turn_wait"].budget_bounds == (5_000, 3_600_000)
+
+
+def test_every_writable_fact_kind_has_a_settings_fact_label():
+    from zara.desktop.windows.settings import _FACT_LABELS
+
+    for spec in prolog_studio.fact_kind_specs():
+        assert spec.kind in _FACT_LABELS, spec.kind
+
+
+def test_every_writable_fact_kind_renders_a_fact_the_user_config_loader_accepts(
+    tmp_path,
+):
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    store = ManagedFactStore(config_dir / "zarathushtra" / "config.pl")
+    kinds = [spec.kind for spec in prolog_studio.fact_kind_specs()]
+    assert sorted(kinds) == sorted(FACT_FIELD_SAMPLES)
+    for kind in kinds:
+        store.add(kind, FACT_FIELD_SAMPLES[kind])
+    result = subprocess.run(
+        [
+            "swipl",
+            "-q",
+            "-f",
+            "none",
+            "-s",
+            "modules/config_loader.pl",
+            "-g",
+            f"setenv('XDG_CONFIG_HOME', '{config_dir}'), config_loader:load_user_config",
+            "-t",
+            "halt",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        cwd=Path(__file__).parent.parent,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_saved_budget_facts_apply_on_full_prolog_startup(tmp_path, monkeypatch):
+    from zara.prolog_engine import PrologEngine, locate_main_pl
+
+    config_dir = tmp_path / "xdg"
+    zarathushtra_dir = config_dir / "zarathushtra"
+    zarathushtra_dir.mkdir(parents=True)
+    write_remote_budgets(zarathushtra_dir / "config.pl", request_timeout_ms=20_000, turn_wait_ms=90_000)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_dir))
+
+    engine = PrologEngine(locate_main_pl())
+    assert engine.query_once("kb_config:remote_request_timeout_ms(20000)") is not None
+    assert engine.query_once("kb_config:remote_turn_wait_ms(90000)") is not None
+
 
 def _swipl_goal(goal: str) -> str:
     result = subprocess.run(
