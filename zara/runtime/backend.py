@@ -426,6 +426,11 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         )
         raw_tool_results = result.get("tool_results", [])
         response = str(result.get("response", ""))
+        self._publish_tool_results(
+            raw_tool_results,
+            turn_id=turn_id,
+            conversation_id=conversation_id,
+        )
         if not task_turn:
             await self._persist_turn(text, response)
         return RuntimeTurnResult(
@@ -435,6 +440,35 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 for item in raw_tool_results
             ),
         )
+
+    def _publish_tool_results(
+        self,
+        raw_tool_results,
+        *,
+        turn_id: str,
+        conversation_id: Optional[str],
+    ) -> None:
+        publisher = self._publisher
+        if publisher is None or not raw_tool_results:
+            return
+        for item in raw_tool_results:
+            if not isinstance(item, dict):
+                continue
+            payload = item.get("result", "")
+            result_text = payload if isinstance(payload, str) else str(payload)
+            tool_name = str(item.get("tool") or "tool")
+            common = {
+                "turn_id": turn_id,
+                "conversation_id": conversation_id,
+                "tool_run_id": None,
+                "tool_name": tool_name,
+            }
+            if item.get("success", True):
+                publisher(
+                    events.ToolCompleted(success=True, result=result_text, **common)
+                )
+            else:
+                publisher(events.ToolFailed(result=result_text, **common))
 
     async def cancel_turn(self, turn_id: str) -> None:
         if self._manager is not None:

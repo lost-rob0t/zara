@@ -216,3 +216,183 @@ def test_runtime_host_buffered_integration_reduces_into_conversation(tmp_path):
     finally:
         host.shutdown("test complete").result(timeout=2)
         host.join(timeout=2)
+
+
+def _run_tool_events(service, state, *tool_events):
+    for event in tool_events:
+        service.apply_event(event)
+    return state
+
+
+def test_completed_tool_result_lands_in_the_tool_message(tmp_path):
+    service = make_service(tmp_path)
+    state = service.create_conversation()
+    conversation_id = state.conversation.id
+
+    _run_tool_events(
+        service,
+        state,
+        events.ToolStarted(
+            conversation_id=conversation_id,
+            turn_id="turn-tool",
+            tool_run_id="run-1",
+            tool_name="search",
+        ),
+        events.ToolCompleted(
+            conversation_id=conversation_id,
+            turn_id="turn-tool",
+            tool_run_id="run-1",
+            tool_name="search",
+            result="The answer is 4.",
+        ),
+    )
+
+    tool = next(message for message in state.messages if message.tool_run_id == "run-1")
+    assert tool.role is MessageRole.TOOL
+    assert tool.content == "search: The answer is 4."
+    assert tool.status is MessageStatus.COMPLETE
+
+
+def test_failed_tool_shows_reason_and_result(tmp_path):
+    service = make_service(tmp_path)
+    state = service.create_conversation()
+    conversation_id = state.conversation.id
+
+    _run_tool_events(
+        service,
+        state,
+        events.ToolStarted(
+            conversation_id=conversation_id,
+            turn_id="turn-tool",
+            tool_run_id="run-1",
+            tool_name="shell",
+        ),
+        events.ToolFailed(
+            conversation_id=conversation_id,
+            turn_id="turn-tool",
+            tool_run_id="run-1",
+            tool_name="shell",
+            reason="exit status 1",
+            result="ls: cannot access '/nope': No such file or directory",
+        ),
+    )
+
+    tool = next(message for message in state.messages if message.tool_run_id == "run-1")
+    assert tool.status is MessageStatus.ERROR
+    assert tool.error == "exit status 1"
+    assert tool.content == "shell: ls: cannot access '/nope': No such file or directory"
+
+
+def test_payload_completion_without_run_id_updates_the_existing_row(tmp_path):
+    service = make_service(tmp_path)
+    state = service.create_conversation()
+    conversation_id = state.conversation.id
+
+    _run_tool_events(
+        service,
+        state,
+        events.ToolStarted(
+            conversation_id=conversation_id,
+            turn_id="turn-tool",
+            tool_run_id="run-1",
+            tool_name="calc",
+        ),
+        events.ToolCompleted(
+            conversation_id=conversation_id,
+            turn_id="turn-tool",
+            tool_run_id="run-1",
+            tool_name="calc",
+        ),
+        events.ToolCompleted(
+            conversation_id=conversation_id,
+            turn_id="turn-tool",
+            tool_name="calc",
+            result="42",
+        ),
+    )
+
+    tools = [message for message in state.messages if message.role is MessageRole.TOOL]
+    assert len(tools) == 1
+    assert tools[0].content == "calc: 42"
+    assert tools[0].status is MessageStatus.COMPLETE
+
+
+def test_failed_payload_keeps_the_recorded_reason(tmp_path):
+    service = make_service(tmp_path)
+    state = service.create_conversation()
+    conversation_id = state.conversation.id
+
+    _run_tool_events(
+        service,
+        state,
+        events.ToolStarted(
+            conversation_id=conversation_id,
+            turn_id="turn-tool",
+            tool_run_id="run-1",
+            tool_name="shell",
+        ),
+        events.ToolFailed(
+            conversation_id=conversation_id,
+            turn_id="turn-tool",
+            tool_run_id="run-1",
+            tool_name="shell",
+            reason="tool execution failed",
+        ),
+        events.ToolFailed(
+            conversation_id=conversation_id,
+            turn_id="turn-tool",
+            tool_name="shell",
+            result="traceback: boom",
+        ),
+    )
+
+    tools = [message for message in state.messages if message.role is MessageRole.TOOL]
+    assert len(tools) == 1
+    assert tools[0].status is MessageStatus.ERROR
+    assert tools[0].error == "tool execution failed"
+    assert tools[0].content == "shell: traceback: boom"
+
+
+def test_sequential_same_name_payloads_feed_rows_in_order(tmp_path):
+    service = make_service(tmp_path)
+    state = service.create_conversation()
+    conversation_id = state.conversation.id
+
+    for run_id in ("run-1", "run-2"):
+        _run_tool_events(
+            service,
+            state,
+            events.ToolStarted(
+                conversation_id=conversation_id,
+                turn_id="turn-tool",
+                tool_run_id=run_id,
+                tool_name="calc",
+            ),
+            events.ToolCompleted(
+                conversation_id=conversation_id,
+                turn_id="turn-tool",
+                tool_run_id=run_id,
+                tool_name="calc",
+            ),
+        )
+    _run_tool_events(
+        service,
+        state,
+        events.ToolCompleted(
+            conversation_id=conversation_id,
+            turn_id="turn-tool",
+            tool_name="calc",
+            result="first result",
+        ),
+        events.ToolCompleted(
+            conversation_id=conversation_id,
+            turn_id="turn-tool",
+            tool_name="calc",
+            result="second result",
+        ),
+    )
+
+    tools = [message for message in state.messages if message.role is MessageRole.TOOL]
+    assert len(tools) == 2
+    assert tools[0].content == "calc: first result"
+    assert tools[1].content == "calc: second result"

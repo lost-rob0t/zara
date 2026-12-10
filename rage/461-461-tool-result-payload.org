@@ -1,0 +1,142 @@
+* Run identity
+- Consumed issue :: #461
+- Branch :: =rage/461-tool-result-payload=
+- RAGE start commit :: =fa178d87ee059f02f2bd8a3ddd5ac077efb2d2ed=
+
+* Iteration 1 — research
+
+** Pipeline as found (start commit fa178d87e)
+
+- =zara/runtime/events.py:237= :: =ToolCompleted(tool_run_id, tool_name, success)=
+  carries no output; =ToolFailed(tool_run_id, tool_name, reason)= carries only a
+  reason. Both are frozen kw-only dataclasses over =RuntimeEvent=.
+- =zara/agent/graph.py:640= :: the graph node =gated_tools_node= is the only
+  producer holding =(tool_run_id, ToolMessage.content)= together, but it
+  publishes status-only events. *graph.py is concurrently owned by another
+  fixer in this run — read-only for this iteration.*
+- =zara/agent/graph.py:509-513= :: =publish_tool_result= forwards only
+  =(name, id)= as =stream_events.ToolResult= through the backend-provided
+  stream publisher; =zara/runtime/backend.py:531= =_stream_publisher= silently
+  drops =ToolResult= (handles only =SentenceReady=/=Completed=), so the stream
+  path carries no payload either.
+- =zara/agent/graph.py:816-826= :: =run_agent_graph= already assembles
+  turn-level =tool_results= dicts ={"tool", "success", "result"}= from every
+  =ToolMessage=; =zara/agent/__init__.py:424= relays them; 
+  =zara/runtime/backend.py:427= receives them in =submit_turn= as
+  =raw_tool_results=. *Nobody consumes =RuntimeTurnResult.tool_results=*
+  downstream — it is the only post-turn payload source reachable without
+  touching graph.py.
+- =zara/desktop/conversation/service.py:468= :: =_reduce_tool_event= writes
+  =content = f"{name}: completed"= status strings; rows are correlated strictly
+  by =tool_run_id=; unmatched events create a new row.
+- =zara/desktop/chat_widgets.py:656= :: =_render_content= marks tool rows
+  content-unavailable only when the detail after =partition(":")= is exactly one
+  of queued/running/waiting for approval/completed/failed/cancelled. Rows with
+  any other body already render through =_MessageBody.setMarkdown= (220 px
+  scroll) with the existing collapsed-by-default expand toggle
+  (=t/test_tool_activity_collapse.py=). Conclusion: *the widget needs no
+  functional change*; once the reducer writes real results the row renders and
+  stays expandable. Pinned by =t/test_conversation_service.py:147=
+  (="search: completed"= for payload-less completions — must keep holding).
+- Desktop transport :: =zara/desktop/qt_bridge.py:44= drains the *in-process*
+  =RuntimeEventBus= (host.subscribe / runtime_bridge.subscribe), so desktop and
+  runtime in one process see live event objects. Daemon mode crosses
+  =zara/protocol_runtime.py= (encode; tool events require non-empty
+  =tool_run_id= and 256-byte text fields) and =zara/zmq_transport.py= (decode
+  at 2402 constructs events from wire body fields; encode failures are dropped
+  non-fatally at 1642). *Both files are concurrently owned — the wire payload
+  field is deferred to that fixer; this slice fully fixes the in-process
+  desktop path and defines the event vocabulary.*
+- =zara/desktop/state.py= :: coarse status strip only (reason/detail strings);
+  no result rendering duty. No change required.
+
+** Truncation bounds survey ("consistent with tool-output bounds used elsewhere")
+
+- =zara/runtime/bridge.py:304= :: =response_text= truncates event text at
+  *280 chars* (flag =truncated=); regression-pinned at
+  =t/test_runtime_events.py:219-230=. This is the established runtime
+  event-payload bound in this exact pipeline — chosen for =result=.
+- =zara/protocol_runtime.py:57= :: wire tool text fields bounded to 256 bytes
+  but *raises* =RuntimeCodecError= (validation, not truncation).
+- =zara/agent/tools/web_tools.py:326= :: 20000-char per-tool batch domain
+  limit (tool-internal, not event vocabulary).
+
+** Design
+
+1. =events.py=: =ToolCompleted.result: str = ""= and =ToolFailed.result: str =
+  ""=; =__post_init__= truncates to 280 chars (=MAX_TOOL_RESULT_CHARS=,
+  matching =response_text=). Vocabulary-level bound: every producer
+  (backend now, wire decode later) is bounded at construction.
+2. =backend.py= (tool completion emit only): =LangGraphRuntimeBackend.submit_turn=
+  publishes one payload-carrying =ToolCompleted=/=ToolFailed= per turn-level
+  =tool_results= entry (=tool_name=, =success=, =result=, =turn_id=,
+  =conversation_id=; no =tool_run_id= — unknowable at this layer; graph's
+  status-only events already carried it). Emitted after =process_async= so
+  ordering is graph-events-first, payload-second.
+3. =service.py=: reducer (a) writes =f"{name}: {result}"= when a bounded,
+  non-blank result is present, else the legacy status string (keeps the pinned
+  ="search: completed"= contract); (b) =ToolFailed= keeps =error = reason=
+  but never clobbers an existing reason with an empty one; (c) correlation
+  fallback for payload events without =tool_run_id=: same-turn TOOL row whose
+  content is exactly a status-only string for that tool name, oldest first, so
+  in-order backend events feed same-name runs correctly and existing rows are
+  updated instead of duplicated.
+4. =chat_widgets.py=: no functional change (research finding above); acceptance
+  pinned by a new widget test asserting a result-carrying tool row is
+  content-available, renders the result, and keeps the expand toggle.
+5. =state.py=: no change (status strip only).
+6. Deferred to concurrent owners: wire encode/decode of =result=
+  (protocol_runtime/zmq_transport) and Android (#458).
+
+Rejected alternative: emitting completions from =_stream_publisher= on
+=stream_events.ToolResult= — rejected because the graph constructs that event
+with =(name, id)= only and graph.py is concurrently owned, so no payload can
+flow through the stream path this slice.
+
+** Acceptance mapping (issue #461)
+
+- [x] =ToolCompleted= and =ToolFailed= carry a bounded result payload (280
+  chars, matching =response_text=) → events.py + =t/test_runtime_events.py=
+- [x] Runtime backend emits the payload when completing a tool run →
+  backend.py =_publish_tool_results= + =t/test_runtime_backend_publisher.py=
+- [x] Desktop reducer puts the real result into the tool message; failed runs
+  show reason + result → service.py + conversation service tests
+- [x] =chat_widgets.py= renders tool results in the activity row (expandable if
+  long) → widget tests; no functional change needed (research finding above)
+- [ ] Android parity → out of scope here, tracked under #458
+
+* Iteration 1 — TDD evidence
+
+** RED (start state, exact failures)
+
+- =nix develop -c python -m pytest -q t/test_runtime_events.py::test_tool_completion_events_carry_result_payload t/test_runtime_events.py::test_tool_event_result_truncates_at_the_event_payload_boundary=
+  → 2 failed: =TypeError: ToolCompleted.__init__() got an unexpected keyword
+  argument 'result'= (the vocabulary rejects the payload entirely).
+- =nix develop -c python -m pytest -q t/test_conversation_service.py -k "payload or completed_tool_result or failed_tool"=
+  → 5 failed: same =TypeError= through the reducer tests.
+- =nix develop -c python -m pytest -q t/test_runtime_backend_publisher.py -k "langgraph"=
+  → 1 failed 1 passed: =AssertionError: assert [] == [('calc', '4'), ...]=
+  (backend publishes no completion events; the no-publisher safety test passed
+  pre-change as expected).
+
+** GREEN
+
+- =nix develop -c python -m pytest -q t/test_runtime_events.py t/test_conversation_service.py t/test_runtime_backend_publisher.py t/test_tool_activity_collapse.py=
+  → 40 passed.
+- Focused gates over every touched surface:
+  - =t/test_desktop_turn_stream.py t/test_desktop_state.py t/test_desktop_cancelled_turn_stale_fence.py t/test_reply_actions.py t/test_backend_turn_services.py t/test_agent_turn_integrity.py t/test_runtime_tool_approval.py t/test_protocol_runtime.py t/test_pets_ipc.py t/test_desktop_theme.py= → 124 passed.
+  - =t/test_zara1_tool_approvals.py t/test_plugin_tool_cancellation_r18.py t/test_full_chat.py t/test_quick_handoff_edges.py t/test_adaptive_copilot.py t/test_agent_history.py= → 47 passed.
+  - =t/test_desktop_mobile_parity.py t/test_agent_steering.py t/test_runtime_host.py t/test_host_api_service.py= → 35 passed.
+- prolog-verify: five requirements bound (events bound, reducer, backend emit,
+  widget render, wire+consumers unbroken) and observed =exit(0)= at this
+  worktree state; =prolog-verify check= → "verification passed".
+
+** Deferred to concurrent owners
+
+- Wire encode/decode of =result= (=zara/protocol_runtime.py=,
+  =zara/zmq_transport.py=): daemon-mode desktops keep status-only rows until
+  that fixer's slice; encode of a payload-carrying event already passes
+  unchanged (the field is simply not serialized) and decode constructs events
+  with the default empty payload.
+- Android (#458).
+

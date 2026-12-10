@@ -467,12 +467,7 @@ class ConversationService:
 
     def _reduce_tool_event(self, state: ConversationState, event: events.RuntimeEvent) -> MessageRecord:
         tool_run_id = getattr(event, "tool_run_id", None)
-        message = None
-        if tool_run_id:
-            for candidate in reversed(state.messages):
-                if candidate.role is MessageRole.TOOL and candidate.tool_run_id == tool_run_id:
-                    message = candidate
-                    break
+        message = self._find_tool_message(state, event, tool_run_id)
         if message is None:
             message = self._new_message(
                 state,
@@ -484,6 +479,7 @@ class ConversationService:
             )
 
         name = getattr(event, "tool_name", None) or "tool"
+        result = (getattr(event, "result", "") or "").strip()
         if isinstance(event, events.ToolQueued):
             message.content = f"{name}: queued"
             message.status = MessageStatus.PENDING
@@ -498,18 +494,49 @@ class ConversationService:
             message.content = f"{name}: waiting for approval"
             message.status = MessageStatus.PENDING
         elif isinstance(event, events.ToolCompleted):
-            message.content = f"{name}: completed"
+            message.content = f"{name}: {result}" if result else f"{name}: completed"
             message.status = MessageStatus.COMPLETE if event.success else MessageStatus.ERROR
         elif isinstance(event, events.ToolFailed):
-            message.content = f"{name}: failed"
+            message.content = f"{name}: {result}" if result else f"{name}: failed"
             message.status = MessageStatus.ERROR
-            message.error = event.reason
+            message.error = event.reason or message.error
         elif isinstance(event, events.ToolCancelled):
             message.content = f"{name}: cancelled"
             message.status = MessageStatus.CANCELLED
             message.error = event.reason
         self.store.save_message(message)
         return message
+
+    def _find_tool_message(
+        self,
+        state: ConversationState,
+        event: events.RuntimeEvent,
+        tool_run_id: Optional[str],
+    ) -> Optional[MessageRecord]:
+        if tool_run_id:
+            for candidate in reversed(state.messages):
+                if candidate.role is MessageRole.TOOL and candidate.tool_run_id == tool_run_id:
+                    return candidate
+            return None
+        name = getattr(event, "tool_name", None)
+        if not name or not event.turn_id:
+            return None
+        status_only = {
+            f"{name}: queued",
+            f"{name}: running",
+            f"{name}: waiting for approval",
+            f"{name}: completed",
+            f"{name}: failed",
+            f"{name}: cancelled",
+        }
+        for candidate in state.messages:
+            if (
+                candidate.role is MessageRole.TOOL
+                and candidate.turn_id == event.turn_id
+                and candidate.content in status_only
+            ):
+                return candidate
+        return None
 
     def _new_message(
         self,

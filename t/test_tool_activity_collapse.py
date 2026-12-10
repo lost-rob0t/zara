@@ -107,6 +107,48 @@ def test_tool_activity_starts_collapsed_and_toggles_manually():
         qt_app.processEvents()
 
 
+def test_completed_tool_row_with_result_renders_the_result_and_stays_expandable():
+    qt_app = app()
+    widget = MessageWidget(
+        tool_record(
+            status=MessageStatus.COMPLETE,
+            content="calc: The answer is 4.",
+        )
+    )
+    try:
+        assert widget._content_available
+        assert widget.expand_toggle.isVisibleTo(widget)
+        widget.expand_toggle.click()
+        qt_app.processEvents()
+        assert widget.content_widget.isVisibleTo(widget)
+        assert "The answer is 4." in widget.body_text
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_completed_tool_row_with_long_result_stays_bounded_and_expandable():
+    qt_app = app()
+    result_line = "x" * 280
+    widget = MessageWidget(
+        tool_record(
+            status=MessageStatus.COMPLETE,
+            content=f"calc: {result_line}",
+        )
+    )
+    try:
+        assert widget._content_available
+        widget.expand_toggle.click()
+        qt_app.processEvents()
+        assert widget.content_widget.isVisibleTo(widget)
+        body = widget.content_layout.itemAt(0).widget()
+        assert body.height() <= 220
+        assert "x" * 280 in widget.body_text
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
 def test_non_tool_messages_have_no_expand_toggle():
     qt_app = app()
     assistant = MessageWidget(
