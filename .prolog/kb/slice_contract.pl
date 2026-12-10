@@ -1491,3 +1491,9 @@ done(markdown_skill_format, 'dfa8f151b',
     'nix develop -c python -m pytest -q t/test_skill_formats.py exited 0 at the desktop_chat_render_2026_12 repair head dfa8f151b (leak repair: gate observed green now, original milestone evidence predates the open_task slice-number scoping collision)').
 done(org_skill_format, 'dfa8f151b',
     'nix develop -c python -m pytest -q t/test_skill_formats.py exited 0 at the desktop_chat_render_2026_12 repair head dfa8f151b (leak repair: same observed run covers the org format task)').
+
+% 2026-12-10: research iteration shipped — PR #469 merged (merge commit
+% fc0923f97, head 9078e0195); rage writeup + trace harness on master,
+% production resolver files byte-identical, no patch by design.
+done(resolver_misroute_research, 'fc0923f97',
+    'gate observed exit 0 (rage file exists and tracked) at research head 9078e0195; full battery green 13 phases + CI green (runs 18257-18259) at the exact SHA; merged as fc0923f97; no behavior patch by design — fix design sketched in rage/364-resolver-misroute-research.org').
