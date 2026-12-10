@@ -24,10 +24,16 @@
 - prolog-tool-success-then-normal-turn; prolog-tool-failure-then-normal-turn (buffered =failed= shape); approval-path failure after approved resume returns deterministically and cleans pending state; approval-required-then-decision-returns (pinned existing behavior); hung-sidecar-watchdog (0.2 s watchdog, decision never arrives → typed error within bound, futures cancelled, next turn works); config bounds (constructor + ZaraConfig validation + daemon factory pass-through); failing memory persistence and failing publisher no longer break the turn (logger defect).
 
 * Realize / TDD (red -> green per behavior)
-- pending
+- RED (commit =75b208a58=, gate =t/test_prolog_loop_return.py=): 7 failed / 5 pins passed, each for the designed reason —
+  hung-sidecar watchdog test proved the pre-fix hang: =asyncio.wait_for(submit_turn, 5)= raised =asyncio.TimeoutError= while the 0.2 s watchdog should have fired (standalone hang-proof script also showed the turn still pending after 5 s with the decision future unresolved, cancellation by the harness being the only escape);
+  constructor knob =TypeError= (unexpected kwarg), =ZaraConfig= invalid values DID NOT RAISE =ConfigError=, =create_runtime_backend=/daemon factory =AttributeError: _approval_watchdog=, and both guarded failure paths crashed with =NameError: name 'logger' is not defined= / escaped the publisher guard.
+- GREEN (commit =174e52d9d=): watchdog implemented exactly per design (=_await_approval= bounds the decision future with =asyncio.wait_for=, expiry cancels pending decisions via the =cancel_turn=-extracted =_cancel_pending_decisions=, fires best-effort background sidecar =cancel=, raises =PrologRLMWatchdogTimeout("prolog sidecar did not respond within Ns; turn failed")=); config knob wired at both construction sites + validation in =_validate_config= + =DEFAULT_CONFIG_TOML=; module logger defined. Gate file 14/14, focused trio 55 passed.
+- Coverage: every new reachable branch observed covered by the gate (watchdog expiry, decision-future cancel on =cancel_turn= with a live approval, abandon-failure containment with debug log, config validation ×4, constructor validation ×4, both logger paths); remaining misses in =prolog_rlm.py= at these files are pre-existing shifted defensive lines (e.g. the effect-callback-unavailable raise).
 
 * Evaluate
-- pending
+- Focused gate :: =nix develop -c python -m pytest -q t/test_prolog_loop_return.py t/test_prolog_rlm_backend.py t/test_runtime_backend_selection.py= → 55 passed (machine-observed at the rebased head 174e52d9d; re-observed after rebase from origin/master d540a8e1b — kiban-only commits, no overlap).
+- Full battery :: pending.
+- Rebase :: rebased onto origin/master (d540a8e1b) before changelog edit; concurrent CHANGELOG entries untouched by the moved commits (kiban triage wave touched only .zara/kiban/*).
 
 * Outcome
 - pending
