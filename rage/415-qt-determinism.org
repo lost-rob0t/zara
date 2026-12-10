@@ -1,0 +1,178 @@
+* Run identity
+- Consumed issue :: #415 (desktop Qt suite intermittently hangs (eventFilter/theme) and once segfaulted the pytest phase under the full battery)
+- Branch :: =rage/415-qt-determinism=
+- RAGE start commit :: =a712cba7510ec6d21ef019c7cff5167c6b9ef31a=
+- Worktree :: =/home/unseen/git/worktrees/zarathushtra-rage-415-qt-determinism=
+- Scope :: deterministic repro slice (theme→adaptive ordering failure) + assessment of the hang/segfault family; no full-battery run (orchestrator gate is the ordering sequence)
+
+* Iteration 1 — deterministic ordering repro and root cause
+
+** RED (reproduced on base =a712cba75=, pre-fix)
+
+#+begin_src bash
+nix develop -c python -m pytest -q \
+  t/test_desktop_theme.py \
+  t/test_desktop_mobile_parity.py::test_adaptive_copilot_uses_mobile_first_header_hierarchy
+# 1 failed, 15 passed, 1 warning in 4.57s
+# FAILED ...::test_adaptive_copilot_uses_mobile_first_header_hierarchy
+#   assert not True  (history_panel.isHidden() after palette dismiss)
+#   t/test_desktop_mobile_parity.py:207
+#+end_src
+
+Matches the tracker comment on #415 and the reproduction section of
+=rage/470-470-tool-position.org= (verified there on clean master =fa178d87e=).
+
+** Research — reproduction matrix (all pre-fix, base tree)
+
+| Sequence | Config-dir state | Result |
+|----------+--------------------------+-------------------------------|
+| theme → parity (real HOME) | =~/.config/Zara/Zara.conf= has =history-panel-visible=false= | FAIL (deterministic) |
+| theme → parity (fresh =XDG_CONFIG_HOME=) | no key anywhere | 16 passed |
+| parity alone (real HOME) | bare =QSettings()= resolves elsewhere, key absent | 6 passed |
+
+** Research — mechanism (two-layer leak, both proven)
+
+Layer 1 (in-process, the redirect):
+- =t/test_desktop_theme.py::test_create_application_repairs_palette_before_controller_construction=
+  calls the real =zara/desktop/app.py::create_application=.
+- =create_application= sets =QApplication.setApplicationName("Zara")= and
+  =setOrganizationName("Zara")= (app.py:137-138) — correct production
+  behavior for a real desktop launch, but the test never restores app
+  identity, so every *later* bare =QSettings()= in the same pytest process
+  is redirected from the per-file sandbox to the user's real config.
+- The parity test builds =CopilotWindow(RecordingBridge(), conversations)=
+  with no =settings= → =zara/desktop/windows/quick.py:134=
+  =settings or QSettings()= → after the theme file ran, that resolves to
+  the real =~/.config/Zara/Zara.conf=.
+
+Layer 2 (on-disk, the payload):
+- The real config holds =history-panel-visible=false=. The parity test's
+  construction reads it (copilot.py:235,
+  =_HISTORY_PANEL_VISIBLE_KEY= default =True=) →
+  =_history_panel_visible=False=.
+- The test's second =expand_button.click()= dismisses the floating palette;
+  the docked branch runs =setVisible(self._history_panel_visible)=
+  (copilot.py:365) → panel restored hidden → final assertion fails.
+- Isolation passes because the app name is unset → bare =QSettings()=
+  resolves to the =Unknown Organization= sandbox whose parity conf has no
+  =history-panel-visible= key (only geometry).
+
+Hermeticity finding: desktop tests write through to whichever config the
+resolved =QSettings= points at (window =hideEvent=/=closeEvent= →
+=_save_geometry=; the parity test's own =prepare_for_quit=/=close= path
+wrote geometry into the real config during the repro run — its mtime
+updated mid-run). The suite therefore both reads and writes the
+developer's real desktop state; whichever test last toggled a persisted
+key decides the next run's behavior. That is the suite-interaction
+ingredient this issue describes.
+
+Suspect-surface cross-checks (negative/positive evidence):
+- The segfault ingredient from Run C (app-wide event filter at
+  =copilot.py= dereferenced widgets on the dispatching thread) was already
+  removed on the base tree by =b64fa6a6d= ("drop the application-wide
+  steering event filter (segfault class)"); the install call is gone, the
+  wrapper-validity guard and its regression test remain.
+- pycares: no direct pycares/aiodns/c-ares usage in =zara/= or =t/=; the
+  "pycares shutdown-loop thread" in the Run C dump arrives via aiohttp's
+  c-ares resolver inside runtime client stacks, not from desktop code. Not
+  reproducible deterministically tonight; documented as remaining
+  intermittent ingredient below.
+- =t/test_desktop_shell.py::test_settings_is_one_reused_surface_with_live_theme_and_restart_hooks=
+  also leaves theme state applied to the shared QApplication
+  (=zaraTheme= "nord", Fusion style, palette/stylesheet never restored).
+  Verified it does not feed the deterministic red (parity asserts nothing
+  about style/=zaraTheme=); left untouched as out of scope, recorded here
+  as the same leak family.
+- =t/test_desktop_pure_symbolic_client.py= calls =create_application= but
+  on a fake application object with no-op identity setters — no leak.
+- =t/test_desktop_launch_surface.py= monkeypatches =create_application= —
+  no leak.
+
+** Fix (test-side, root-cause for the deterministic slice)
+
+1. =t/test_desktop_theme.py= — capture
+   =applicationName()=/:=organizationName()= before calling
+   =create_application= and restore both in the =finally= block. The test
+   no longer leaves process-global app identity mutated, so it cannot
+   redirect any later file's =QSettings= to the real user config.
+2. =t/test_desktop_mobile_parity.py= — pass an isolated
+   =QSettings(str(tmp_path / "desktop-mobile-header.ini"), IniFormat)= to
+   the parity =CopilotWindow=, matching the established
+   =t/test_adaptive_copilot.py= =make_window(settings=...)= pattern. The
+   test now reads persisted visibility only from its own sandbox and can
+   never be flipped by real machine state.
+
+No production code changed; no assertions weakened; no tests deleted.
+
+** GREEN
+
+Ordering repro, real (still-polluted) config in place, 3 consecutive runs:
+
+#+begin_src bash
+for i in 1 2 3; do nix develop -c python -m pytest -q \
+  t/test_desktop_theme.py \
+  t/test_desktop_mobile_parity.py::test_adaptive_copilot_uses_mobile_first_header_hierarchy; done
+# RUN 1: 16 passed, 1 warning in 4.23s
+# RUN 2: 16 passed, 1 warning in 4.19s
+# RUN 3: 16 passed, 1 warning in 4.29s
+#+end_src
+
+Desktop family, one process, theme+shell before parity (toxic order),
+3 consecutive runs:
+
+#+begin_src bash
+nix develop -c python -m pytest -q \
+  t/test_adaptive_copilot.py t/test_agent_steering.py \
+  t/test_desktop_launch_surface.py t/test_desktop_shell.py \
+  t/test_desktop_theme.py t/test_desktop_mobile_parity.py \
+  t/test_full_chat.py t/test_quick_handoff_edges.py
+# RUN 1: 91 passed, 15 warnings in 29.45s
+# RUN 2: 91 passed, 15 warnings in 32.13s
+# RUN 3: 91 passed, 15 warnings in 31.49s
+# (re-run through prolog-verify observe: 30.60s / 33.18s / 31.63s, all 91 passed)
+#+end_src
+
+Machine-verified: =prolog-verify init --task 415-qt-determinism=; the
+ordering repro, the family ×3, and parity standalone observed through
+=prolog-verify observe=; =prolog-verify check= → "verification passed"
+(requirements bound to exact argv; family gate demands ≥3 green
+observations at a single tree state).
+
+** Acceptance mapping (issue #415)
+
+- "root-cause the hang/segfault interaction": root-caused the
+  deterministic slice (Qt state leak → =QSettings= identity redirect →
+  real-config read flips persisted visibility) and confirmed the Run C
+  segfault ingredient (app-wide event filter) was already removed at
+  =b64fa6a6d= on this base. pycares thread documented as an intermittent,
+  externally-sourced ingredient (aiohttp c-ares resolver), no desktop-side
+  reproducer.
+- "make the desktop family deterministic under the full battery, or
+  quarantine": the deterministic ordering failure is fixed at its root
+  (no quarantine needed); family sequence green ×3 in one process at one
+  tree. Full =scripts/test-all.sh= not run per orchestrator instruction
+  (orchestrator gate).
+- Tests still run (nothing skipped/xfailed); assertions unchanged.
+
+** Risks / leftovers
+
+- The shell test's theme-state leak (=zaraTheme=/style/palette left
+  applied) remains; it does not affect current assertions but belongs in
+  the same hygiene pass if a future ordering flake appears.
+- Other desktop files still create windows with default =QSettings=
+  (e.g. =t/test_agent_steering.py=, =t/test_desktop_file_access_ui.py=);
+  with the identity restore in place their bare =QSettings()= resolve to
+  the sandbox again, but converting them to injected settings would make
+  the family fully hermetic. Not required for tonight's gate.
+- =~/.config/Zara/Zara.conf= still carries =history-panel-visible=false=
+  (real desktop state — may be the user's own choice; tests no longer
+  read it). The repro runs wrote geometry keys into it before the fix;
+  no visibility or theme keys were altered by this run.
+- CHANGELOG: no entry — test-infrastructure fix, no user-visible change.
+
+** Outcome
+
+- Files changed: =t/test_desktop_theme.py=, =t/test_desktop_mobile_parity.py=
+  (+ =rage/415-qt-determinism.org=).
+- Fix class: real root-cause fix of the deterministic slice, not a
+  quarantine.

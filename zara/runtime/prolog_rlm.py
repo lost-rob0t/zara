@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import http.client
 import json
+import logging
 import re
 import secrets
 import threading
@@ -31,11 +32,17 @@ MAX_CONTEXT_DOCUMENTS = 16
 MAX_DOCUMENT_CONTENT_CHARS = 131072
 TOTAL_CONTEXT_LIMIT_CHARS = 262144
 
+logger = logging.getLogger(__name__)
+
+
+class PrologRLMWatchdogTimeout(RuntimeError):
+    """The sidecar approval decision never arrived within the watchdog budget."""
+
 
 class PrologRLMRuntimeBackend(RuntimeBackend):
     _memory_binding_lock = threading.Lock()
 
-    def __init__(self, endpoint: str, *, principal_id: str, timeout: float = 120.0, read_tooling=None, host_token: Optional[str] = None, effect_journal=None, provider: Optional[dict] = None, principal=None, attachment_store: Optional[ContextAttachmentStore] = None, prolog_engine=None, file_access_policy=None) -> None:
+    def __init__(self, endpoint: str, *, principal_id: str, timeout: float = 120.0, approval_watchdog_seconds: float = 120.0, read_tooling=None, host_token: Optional[str] = None, effect_journal=None, provider: Optional[dict] = None, principal=None, attachment_store: Optional[ContextAttachmentStore] = None, prolog_engine=None, file_access_policy=None) -> None:
         parsed = urlsplit(endpoint)
         if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path.rstrip("/") != "/zara-runtime/v1":
             raise ValueError("Prolog-RLM endpoint must use 127.0.0.1 and ZARA-RUNTIME/1 HTTP")
@@ -43,6 +50,12 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             raise ValueError("principal_id is required")
         if timeout <= 0:
             raise ValueError("timeout must be positive")
+        try:
+            approval_watchdog = float(approval_watchdog_seconds)
+        except (TypeError, ValueError) as error:
+            raise ValueError("approval_watchdog_seconds must be a positive number") from error
+        if approval_watchdog <= 0:
+            raise ValueError("approval_watchdog_seconds must be a positive number")
         self._host = parsed.hostname
         self._port = parsed.port or 80
         self._principal_id = principal_id
@@ -75,12 +88,14 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         self._memory = None
         self._memory_session = None
         self._timeout = timeout
+        self._approval_watchdog = approval_watchdog
         self._provider = _validated_provider(provider)
         self._started = False
         self._history: dict[str, list[tuple[str, str]]] = {}
         self._registered_tools: dict[str, BaseTool] = {}
         self._publisher = None
         self._pending_approvals: dict[str, dict] = {}
+        self._background_tasks: set[asyncio.Task] = set()
         if read_tooling is not None and not host_token:
             raise ValueError("Prolog-RLM host token is required for file tools")
         self._host_token = host_token
@@ -610,10 +625,37 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
                     tool_run_id=approval_id, tool_name=name,
                     prompt=f"Allow {name} to run?",
                 ))
-            return await future
+            return await asyncio.wait_for(future, timeout=self._approval_watchdog)
+        except asyncio.TimeoutError:
+            self._cancel_pending_decisions(turn_id)
+            self._abandon_turn(turn_id)
+            raise PrologRLMWatchdogTimeout(
+                f"prolog sidecar did not respond within {self._approval_watchdog:g}s; turn failed"
+            ) from None
         finally:
             self._effect.unregister_approval(approval_id)
             self._pending_approvals.pop(approval_id, None)
+
+    def _cancel_pending_decisions(self, turn_id: str) -> None:
+        for pending in self._pending_approvals.values():
+            if pending["turn_id"] == turn_id and not pending["future"].done():
+                pending["future"].cancel()
+
+    def _abandon_turn(self, turn_id: str) -> None:
+        async def abandon() -> None:
+            try:
+                if self._started:
+                    await asyncio.to_thread(self._request, "cancel", {"request_id": turn_id})
+            except Exception:
+                logger.debug(
+                    "Prolog-RLM sidecar cancel for watchdog-expired turn %s failed",
+                    turn_id,
+                    exc_info=True,
+                )
+
+        task = asyncio.create_task(abandon())
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
 
     async def approve_tool(self, tool_run_id: str) -> None:
         await self._decide_tool(tool_run_id, "approve")
@@ -674,9 +716,7 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             entries.pop(0)
 
     async def cancel_turn(self, turn_id: str) -> None:
-        for pending in self._pending_approvals.values():
-            if pending["turn_id"] == turn_id and not pending["future"].done():
-                pending["future"].cancel()
+        self._cancel_pending_decisions(turn_id)
         if self._started:
             await asyncio.to_thread(self._request, "cancel", {"request_id": turn_id})
 

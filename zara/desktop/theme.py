@@ -770,6 +770,12 @@ QFrame#zaraMessageBubble[messageKind="activity"] {{
     border-radius: 12px;
 }}
 
+QFrame#zaraMessageBubble[bubblePolicy="column"] {{
+    background: transparent;
+    border: none;
+    border-radius: 0px;
+}}
+
 QLabel#zaraMessageRole,
 QPushButton#zaraMessageAction {{
     background: transparent;

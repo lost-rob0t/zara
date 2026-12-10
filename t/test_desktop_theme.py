@@ -244,14 +244,41 @@ def test_message_labels_remain_readable_against_bubbles_in_every_theme():
             )
             message.show()
             qt_app.processEvents()
+            assert message.bubble.property("bubblePolicy") == "column"
+            # The assistant column has no bubble panel: its labels render
+            # directly on the chat surface, so readability is measured
+            # against the app palette ground instead of a bubble.
             assert (
                 contrast_ratio(
                     message.role_label.palette().color(QPalette.ColorRole.WindowText),
-                    message.bubble.palette().color(QPalette.ColorRole.Window),
+                    qt_app.palette().color(QPalette.ColorRole.Window),
                 )
                 >= MIN_TEXT_CONTRAST
             )
             message.deleteLater()
+            qt_app.processEvents()
+            bubble_message = MessageWidget(
+                MessageRecord(
+                    id=f"bubble-{theme_key}",
+                    conversation_id="conversation-1",
+                    sequence=2,
+                    role=MessageRole.TOOL,
+                    content="calendar.sync: running",
+                    status=MessageStatus.STREAMING,
+                    created_at="2026-09-15T00:00:00Z",
+                    updated_at="2026-09-15T00:00:00Z",
+                )
+            )
+            bubble_message.show()
+            qt_app.processEvents()
+            assert (
+                contrast_ratio(
+                    bubble_message.role_label.palette().color(QPalette.ColorRole.WindowText),
+                    bubble_message.bubble.palette().color(QPalette.ColorRole.Window),
+                )
+                >= MIN_TEXT_CONTRAST
+            )
+            bubble_message.deleteLater()
             qt_app.processEvents()
     finally:
         qt_app.setPalette(original_palette)
@@ -285,13 +312,19 @@ def test_chat_widgets_inherit_repaired_text_and_base_colors():
     apply_readable_palette(qt_app)
 
     composer = ChatComposer()
+    # The palette-inheritance assertion needs a widget that owns a painted
+    # surface: tool activity bubbles resolve their panel background and
+    # label colors coherently (theme QSS when a stylesheet is active,
+    # repaired palette otherwise). Assistant columns have no bubble surface
+    # (#444), so their labels float on the app ground and are covered by
+    # the every-theme readability test.
     message = MessageWidget(
         MessageRecord(
             id="message-1",
             conversation_id="conversation-1",
             sequence=1,
-            role=MessageRole.ASSISTANT,
-            content="Hello — I’m Zarathustra.",
+            role=MessageRole.TOOL,
+            content="calendar.sync: synced 3 events",
             status=MessageStatus.COMPLETE,
             created_at="2026-08-13T00:00:00Z",
             updated_at="2026-08-13T00:00:00Z",
@@ -376,6 +409,8 @@ def test_create_application_repairs_palette_before_controller_construction(monke
         delattr(qt_app, controller_attr)
 
     original = QPalette(qt_app.palette())
+    original_app_name = qt_app.applicationName()
+    original_org_name = qt_app.organizationName()
     broken = QPalette(original)
     set_pair(broken, QPalette.ColorRole.WindowText, QPalette.ColorRole.Window, "white", "white")
     set_pair(broken, QPalette.ColorRole.Text, QPalette.ColorRole.Base, "white", "white")
@@ -418,4 +453,6 @@ def test_create_application_repairs_palette_before_controller_construction(monke
     finally:
         if hasattr(qt_app, controller_attr):
             delattr(qt_app, controller_attr)
+        qt_app.setApplicationName(original_app_name)
+        qt_app.setOrganizationName(original_org_name)
         qt_app.setPalette(original)

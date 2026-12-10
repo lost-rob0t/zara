@@ -35,11 +35,19 @@ _FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
 
 
 class _MessageBody(QTextBrowser):
-    """Rich message text that follows document height instead of filling the viewport."""
+    """Rich message text that follows document height instead of filling the viewport.
 
-    def __init__(self, *, maximum_height: int = 280) -> None:
+    A ``maximum_height`` clamp embeds inner scrolling for bubble classes;
+    ``None`` (assistant column bodies) removes the clamp and the scrollbars
+    entirely: the body always grows to its document height.
+    """
+
+    def __init__(self, *, maximum_height: Optional[int] = 280) -> None:
         super().__init__()
         self._maximum_body_height = maximum_height
+        if maximum_height is None:
+            self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._fit_timer = QTimer(self)
         self._fit_timer.setSingleShot(True)
         self._fit_timer.timeout.connect(self._fit_document)
@@ -60,7 +68,10 @@ class _MessageBody(QTextBrowser):
         if viewport_width > 0:
             self.document().setTextWidth(viewport_width)
         target = math.ceil(self.document().size().height()) + self.frameWidth() * 2 + 4
-        self.setFixedHeight(max(32, min(self._maximum_body_height, target)))
+        if self._maximum_body_height is None:
+            self.setFixedHeight(max(32, target))
+        else:
+            self.setFixedHeight(max(32, min(self._maximum_body_height, target)))
 
 
 class _CodeBody(QTextBrowser):
@@ -500,6 +511,7 @@ class MessageWidget(QFrame):
     """Render one message without requiring WebEngine or rebuilding its siblings."""
 
     regenerate_requested = Signal(str)
+    fork_requested = Signal(str)
 
     def __init__(self, message: MessageRecord, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -573,9 +585,16 @@ class MessageWidget(QFrame):
         self.regenerate_button.setToolTip("Ask Zara again with the same message")
         make_icon_button(self.regenerate_button, "regenerate")
         self.regenerate_button.clicked.connect(self._request_regenerate)
+        self.fork_button = QPushButton()
+        self.fork_button.setObjectName("zaraMessageAction")
+        self.fork_button.setAccessibleName("Fork conversation here")
+        self.fork_button.setToolTip("Fork conversation here")
+        make_icon_button(self.fork_button, "fork")
+        self.fork_button.clicked.connect(self._request_fork)
         actions_row.addStretch(1)
         actions_row.addWidget(self.copy_button)
         actions_row.addWidget(self.regenerate_button)
+        actions_row.addWidget(self.fork_button)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
@@ -593,6 +612,21 @@ class MessageWidget(QFrame):
     def message(self) -> MessageRecord:
         return self._message
 
+    def _uses_bubble(self) -> bool:
+        """Bubble classes: every message except ordinary assistant output.
+
+        Assistant messages sent via chat tools carry tool_run_id and keep
+        the bubble treatment; plain assistant replies render as a
+        full-width column with no bubble frame.
+        """
+        message = self._message
+        if message.role is MessageRole.ASSISTANT:
+            return bool(message.tool_run_id)
+        return True
+
+    def _width_policy(self) -> str:
+        return "bubble" if self._uses_bubble() else "column"
+
     def set_message(self, message: MessageRecord) -> None:
         # ConversationState mutates MessageRecord instances in place, so
         # record equality cannot detect changes; compare immutable snapshots.
@@ -608,17 +642,25 @@ class MessageWidget(QFrame):
         if visible_unchanged:
             return
         self._rendered_signature = signature
+        policy = self._width_policy()
         self.setProperty("messageRole", message.role.value)
         message_kind = "activity" if message.role is MessageRole.TOOL else "chat"
         self.setProperty("messageKind", message_kind)
         self.bubble.setProperty("messageRole", message.role.value)
         self.bubble.setProperty("messageKind", message_kind)
+        self.bubble.setProperty("bubblePolicy", policy)
         self.status_label.setProperty("messageStatus", message.status.value)
         role_text, body_text = self._presentation_text(message)
         self.body_text = body_text
         self.role_label.setText(role_text)
         self.role_label.setVisible(message.role is not MessageRole.USER)
-        self.reply_actions.setVisible(message.role is MessageRole.ASSISTANT)
+        self.reply_actions.setVisible(
+            message.role in {MessageRole.ASSISTANT, MessageRole.USER}
+        )
+        reply_role = message.role is MessageRole.ASSISTANT
+        self.copy_button.setVisible(reply_role)
+        self.regenerate_button.setVisible(reply_role)
+        self.fork_button.setVisible(message.role is MessageRole.USER)
         if message.role is not MessageRole.TOOL:
             self._expanded = True
         self.status_label.setText(self._status_text(message.role, message.status))
@@ -629,12 +671,12 @@ class MessageWidget(QFrame):
             self._render_content(message, body_text)
         self._apply_expansion()
         self.setAccessibleName(f"{role_text or 'You'} message")
-        self.layout().setAlignment(
-            self.bubble,
-            Qt.AlignmentFlag.AlignRight
-            if message.role is MessageRole.USER
-            else Qt.AlignmentFlag.AlignLeft,
-        )
+        if message.role is MessageRole.USER:
+            self.layout().setAlignment(self.bubble, Qt.AlignmentFlag.AlignRight)
+        elif policy == "column":
+            self.layout().setAlignment(self.bubble, Qt.AlignmentFlag.AlignHCenter)
+        else:
+            self.layout().setAlignment(self.bubble, Qt.AlignmentFlag.AlignLeft)
         self._fit_bubble_width()
         refresh_dynamic_style(self)
         refresh_dynamic_style(self.bubble)
@@ -663,13 +705,21 @@ class MessageWidget(QFrame):
         self.content_widget.setVisible(expanded and self._content_available)
 
     def copy_code(self, index: int) -> None:
+        if not 0 <= index < len(self.code_blocks):
+            return
         QApplication.clipboard().setText(self.code_blocks[index])
+
+    def _copy_code_text(self, code: str) -> None:
+        QApplication.clipboard().setText(code)
 
     def _copy_reply(self) -> None:
         QApplication.clipboard().setText(self._message.content)
 
     def _request_regenerate(self) -> None:
         self.regenerate_requested.emit(self._message.id)
+
+    def _request_fork(self) -> None:
+        self.fork_requested.emit(self._message.id)
 
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt API
         super().resizeEvent(event)
@@ -723,8 +773,12 @@ class MessageWidget(QFrame):
             return
         self._render_markdown_with_code(content)
 
+    def _reply_body(self) -> _MessageBody:
+        """Assistant reply text bodies: uncapped for the column policy."""
+        return _MessageBody(maximum_height=None if self._width_policy() == "column" else 280)
+
     def _add_html(self, html_text: str) -> None:
-        view = _MessageBody()
+        view = self._reply_body()
         view.setHtml(html_text)
         self.content_layout.addWidget(view)
 
@@ -748,7 +802,7 @@ class MessageWidget(QFrame):
             self._add_markdown(suffix)
 
     def _add_markdown(self, markdown: str) -> None:
-        view = _MessageBody()
+        view = self._reply_body()
         view.setMarkdown(markdown)
         self.content_layout.addWidget(view)
 
@@ -763,10 +817,14 @@ class MessageWidget(QFrame):
         header = QHBoxLayout()
         header.addWidget(QLabel(language or "code"))
         header.addStretch(1)
-        copy_button = QPushButton("Copy")
+        copy_button = QPushButton()
         copy_button.setObjectName("zaraSecondaryAction")
-        index = len(self.code_blocks)
-        copy_button.clicked.connect(lambda _checked=False, i=index: self.copy_code(i))
+        copy_button.setAccessibleName("Copy code")
+        copy_button.setToolTip("Copy code")
+        make_icon_button(copy_button, "copy")
+        copy_button.clicked.connect(
+            lambda _checked=False, block=code: self._copy_code_text(block)
+        )
         header.addWidget(copy_button)
 
         editor = _CodeBody()
@@ -781,6 +839,10 @@ class MessageWidget(QFrame):
 
     def _fit_bubble_width(self) -> None:
         available = max(220, self.width() - 8)
+        if self._width_policy() == "column":
+            self.bubble.setFixedWidth(available)
+            self.reply_actions.setFixedWidth(available)
+            return
         ratio = 0.72 if self._message.role is MessageRole.USER else 0.84
         if self._message.role in {MessageRole.SYSTEM, MessageRole.TOOL}:
             ratio = 0.76

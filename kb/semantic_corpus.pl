@@ -225,6 +225,49 @@ corpus_case(ask_question, "what is the weather", passive, [],
 % deterministic but lossy ('the' removed) until the Unicode-preserving
 % normalizer lands (#122/#172). Pinned as current behavior.
 
+% --- capability recall (issue #495) ----------------------------------------
+%
+% Auxiliary past-tense questions must project conversation.ask recall
+% frames. Base behavior projected complete app.open / skill list_todos
+% frames for these forms because the verb-head scan skipped the auxiliary,
+% which re-executed the past action on the dispatch path.
+
+corpus_case(aux_recall_did_open, "did you open youtube?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall]).
+
+corpus_case(aux_recall_did_open_bare, "did you open youtube", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, punctuation]).
+
+corpus_case(aux_recall_have_listed, "have you listed my todos?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('listed my todos')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall]).
+
+corpus_case(aux_recall_what_did, "what did you just open?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('did open')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall]).
+
+corpus_case(aux_recall_negated, "did you not open youtube", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('not open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, negation]).
+
+corpus_case(aux_recall_unrelated, "did you see the news?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('see news')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall]).
+
 % --- empty / unknown --------------------------------------------------------
 
 corpus_case(empty_input, "", passive, [], [], [boundary, empty]).

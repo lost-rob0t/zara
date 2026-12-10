@@ -16,26 +16,54 @@ compile. The gate must therefore:
 
 - compile Kotlin in-process via gradle.properties so no second JVM
   ever exists;
-- split phase A into a compile-only invocation and an assemble-only
-  invocation so compile residency and assemble residency never
-  overlap (a full local repro of the split peaks at ~1.6 GiB);
+- split phase A into a compile-only invocation and per-fleet assemble
+  invocations so no daemon ever both compiles and assembles, and no
+  daemon accumulates more than a few APKs of assemble churn;
 - run every daemon on SerialGC (near-zero native GC overhead versus
   G1's remembered sets) with ONE worker, sized per phase against the
-  budget;
+  budget, with SerialGC heap-shrink ratios on every assemble daemon
+  (assemble memory is allocation churn, not live-set: SerialGC grows
+  committed heap toward the cap under pressure, and the shrink ratios
+  release it between tasks);
 - never hold compilation, both server fixtures, and test JVMs in the
   container at the same time:
 
   - Phase A0: compile every module's Kotlin, fixtures not started,
-    1g daemon.
-  - Phase A1: assemble every APK from up-to-date compile outputs,
-    fixtures still not started, 1g daemon.
+    1g daemon (the ephemeral CI gradle home recompiles every build
+    script inside this first daemon; 768m dies there).
+  - Phase A1: assemble the phone app, fixtures not started, 768m
+    daemon with shrink ratios (the :app mergeExtDexDebug D8 merge
+    OOMs a 512m heap).
+  - Phase A2: assemble the code editor and termux bridge APKs, 512m
+    daemon with shrink ratios.
+  - Phases A3/A4: assemble the org fleet in two halves of four APKs,
+    512m daemon with shrink ratios.
+  - Phase A5: assemble the two wear APKs, 512m daemon with shrink
+    ratios.
+  - Phases A6/A7: assemble the llm-serve debug APK, then its
+    adversary probe APK, each in its own 512m daemon with shrink
+    ratios.
   - Phase B1: run every module's unit tests fixture-free (the interop
     tests self-skip via assumeTrue), daemon at 768m.
   - Phase B2/B3: run each interop class against its single live
     fixture (stock, then recovery), daemon at 512m.
 
-The workflow must not re-impose a global heap on top of the per-phase
-sizing, and its failure report must keep carrying measured ceilings.
+The 2026-12-09 single-invocation A1 (all 15 APKs, 1g daemon) is
+measured dead: a local MemoryMax=2G repro of the honest gate flow
+peaks at 2147495936 — at the wall — while the same phase measured
+1.5G warm at the milestone; runs 635/638 (#383) died from exactly
+that gap at ``:llm-serve:packageDebug`` with memory.peak 2153619456
+against memory.max 2147483648. Cold-cache CI runs the assemble phase
+hot, and per-daemon resident memory scales with the work executed in
+that daemon: no heap cap fixes it (768m and 1g caps both die at the
+wall), so the fleet is split until every daemon's measured peak sits
+well under the ceiling. The workflow must not re-impose a global heap
+on top of the per-phase sizing, and its failure report must keep
+carrying measured ceilings. The ``org.gradle.jvmargs``
+value in gradle.properties is the silent fallback whenever the
+GRADLE_OPTS hand-off fails (run 511 fell back to -Xmx2g that way), so
+it must stay at or below the largest proven-safe per-phase daemon
+sizing.
 """
 
 from __future__ import annotations
@@ -60,15 +88,31 @@ def _phases(script: str) -> list[dict[str, str]]:
     ]
 
 
-def test_android_gate_runs_five_budget_sized_gradle_phases() -> None:
+def test_android_gate_runs_eleven_budget_sized_gradle_phases() -> None:
     phases = _phases(GATE.read_text(encoding="utf-8"))
-    assert len(phases) == 5, f"expected five gradle phases, found {len(phases)}"
+    assert len(phases) == 11, f"expected eleven gradle phases, found {len(phases)}"
 
-    compile_only, assemble, tests, stock, recovery = phases
+    (
+        compile_only,
+        app_assemble,
+        code_termux_assemble,
+        org_fleet_a,
+        org_fleet_b,
+        wear_assemble,
+        llm_serve_debug,
+        llm_serve_adversary,
+        tests,
+        stock,
+        recovery,
+    ) = phases
 
-    # Phase A0: compile only, no fixtures, 1g SerialGC daemon, one
-    # worker; Kotlin compiles in-process via gradle.properties so no
-    # Kotlin compile daemon JVM exists.
+    # Phase A0: compile only, no fixtures, the shipped 1g SerialGC
+    # daemon, one worker; Kotlin compiles in-process via
+    # gradle.properties so no Kotlin compile daemon JVM exists. A0
+    # keeps 1g because on CI the ephemeral gradle home recompiles
+    # every Kotlin DSL build script inside this first daemon — that
+    # compilation churn pushes a 768m A0 through the 2 GiB wall (a
+    # fresh-GRADLE_USER_HOME repro of this gate dies there).
     assert ":app:compileDebugKotlin" in compile_only["body"]
     assert ":org-core:compileDebugKotlin" in compile_only["body"]
     assert "assembleDebug" not in compile_only["body"]
@@ -76,14 +120,65 @@ def test_android_gate_runs_five_budget_sized_gradle_phases() -> None:
     assert "-Dorg.gradle.jvmargs='-Xmx1g -XX:+UseSerialGC'" in compile_only["opts"]
     assert "-Dorg.gradle.workers.max=1" in compile_only["opts"]
 
-    # Phase A1: assembly only, from up-to-date compile outputs, no
-    # fixtures, 1g SerialGC daemon, one worker.
-    assert ":app:assembleDebug" in assemble["body"]
-    assert ":llm-serve:assembleAdversary" in assemble["body"]
-    assert "compileDebugKotlin" not in assemble["body"]
-    assert "testDebugUnitTest" not in assemble["body"]
-    assert "-Dorg.gradle.jvmargs='-Xmx1g -XX:+UseSerialGC'" in assemble["opts"]
-    assert "-Dorg.gradle.workers.max=1" in assemble["opts"]
+    def _assemble_phase_pinned(phase: dict[str, str], heap: str) -> None:
+        assert "compileDebugKotlin" not in phase["body"]
+        assert "testDebugUnitTest" not in phase["body"]
+        assert (
+            f"-Dorg.gradle.jvmargs='-Xmx{heap} -XX:+UseSerialGC "
+            f"-XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30'" in phase["opts"]
+        )
+        assert "-Dorg.gradle.workers.max=1" in phase["opts"]
+
+    # Phase A1: the phone app alone — its mergeExtDexDebug D8 merge
+    # OOMs a 512m heap and packaging the biggest APK beside anything
+    # else pushed the daemon back to the wall — 768m with shrink
+    # ratios (measured 1547 MiB).
+    llm_tasks = set(re.findall(r":[a-z-]+:[A-Za-z]+", app_assemble["body"]))
+    assert llm_tasks == {":app:assembleDebug"}
+    _assemble_phase_pinned(app_assemble, "768m")
+
+    # Phase A2: the code editor and termux bridge APKs, 512m with
+    # shrink ratios (measured 1149 MiB).
+    code_termux_tasks = set(
+        re.findall(r":[a-z-]+:[A-Za-z]+", code_termux_assemble["body"])
+    )
+    assert code_termux_tasks == {
+        ":code-editor:assembleDebug",
+        ":termux-bridge:assembleDebug",
+    }
+    _assemble_phase_pinned(code_termux_assemble, "512m")
+
+    # Phases A3/A4: the org fleet in two halves of four, 512m with
+    # shrink ratios; eight assembling modules in one daemon touch the
+    # 2 GiB wall even at a 512m cap (four per daemon measured
+    # 1743/1708 MiB).
+    assert ":org-app:assembleDebug" in org_fleet_a["body"]
+    assert ":org-reminder:assembleDebug" in org_fleet_a["body"]
+    assert "org-timer:assembleDebug" not in org_fleet_a["body"]
+    assert ":org-timer:assembleDebug" in org_fleet_b["body"]
+    assert ":org-home:assembleDebug" in org_fleet_b["body"]
+    assert "org-app:assembleDebug" not in org_fleet_b["body"]
+    _assemble_phase_pinned(org_fleet_a, "512m")
+    _assemble_phase_pinned(org_fleet_b, "512m")
+
+    # Phase A5: the two wear APKs, 512m with shrink ratios (measured
+    # 1458 MiB).
+    wear_tasks = set(re.findall(r":[a-z-]+:[A-Za-z]+", wear_assemble["body"]))
+    assert wear_tasks == {":wear-app:assembleDebug", ":wear-voice:assembleDebug"}
+    _assemble_phase_pinned(wear_assemble, "512m")
+
+    # Phases A6/A7: the two llm-serve APKs, each in its own daemon —
+    # packaging them beside any fleet churn is what grazed the 2 GiB
+    # wall (runs 635/638, #383) — 512m with shrink ratios (measured
+    # 1165/912 MiB).
+    assert set(re.findall(r":[a-z-]+:[A-Za-z]+", llm_serve_debug["body"])) == {
+        ":llm-serve:assembleDebug"
+    }
+    assert set(re.findall(r":[a-z-]+:[A-Za-z]+", llm_serve_adversary["body"])) == {
+        ":llm-serve:assembleAdversary"
+    }
+    _assemble_phase_pinned(llm_serve_debug, "512m")
+    _assemble_phase_pinned(llm_serve_adversary, "512m")
 
     # Phase B1: every module's unit tests fixture-free, 768m SerialGC
     # daemon, one worker (a single test JVM at a time).
@@ -147,7 +242,7 @@ def test_android_gate_sizes_daemon_native_footprint_for_the_two_gib_cgroup() -> 
     # (xargs -n1 + eval in the pinned gradlew), so a multi-flag daemon
     # jvmargs value must travel single-quoted.
     phases = _phases(GATE.read_text(encoding="utf-8"))
-    assert len(phases) == 5
+    assert len(phases) == 11
     for phase in phases:
         daemon_args = re.search(
             r"-Dorg.gradle.jvmargs='(?P<args>[^']+)'", phase["opts"]
@@ -173,7 +268,19 @@ def test_android_gate_scopes_fixture_lifetime_around_the_interop_phases() -> Non
             break
         positions.append(found)
         search_from = found + len(marker)
-    compile_at, assemble_at, tests_at, stock_at, recovery_at = positions
+    (
+        compile_at,
+        app_at,
+        code_termux_at,
+        org_a_at,
+        org_b_at,
+        wear_at,
+        llm_debug_at,
+        llm_adv_at,
+        tests_at,
+        stock_at,
+        recovery_at,
+    ) = positions
 
     stock_start = script.index("stock_zara_server_fixture.py")
     recovery_start = script.index("remote_recovery_fixture.py")
@@ -181,8 +288,19 @@ def test_android_gate_scopes_fixture_lifetime_around_the_interop_phases() -> Non
     # STOP, which sits inside the fixture block definition).
     stock_teardown = script.index("printf 'STOP\\n' >&9", script.index("export ZARA_STOCK_FIXTURE"))
 
-    # No fixture exists before or during phases A0/A1/B1.
-    assert compile_at < assemble_at < tests_at < stock_start
+    # No fixture exists before or during phases A0-A7/B1.
+    assert (
+        compile_at
+        < app_at
+        < code_termux_at
+        < org_a_at
+        < org_b_at
+        < wear_at
+        < llm_debug_at
+        < llm_adv_at
+        < tests_at
+        < stock_start
+    )
     assert recovery_start > tests_at
     # The stock fixture is up for phase B2 only, and stopped before the
     # recovery fixture starts for phase B3.
@@ -206,8 +324,8 @@ def test_android_gate_stops_both_fixtures_before_the_apk_checks() -> None:
 
 def test_android_gate_emits_the_live_fixture_log_before_failing_an_interop_phase() -> None:
     phases = _phases(GATE.read_text(encoding="utf-8"))
-    stock_phase = phases[3]
-    recovery_phase = phases[4]
+    stock_phase = phases[9]
+    recovery_phase = phases[10]
 
     assert 'cat "$interop_log" >&2' in stock_phase["body"]
     assert (
@@ -224,6 +342,23 @@ def test_android_gate_emits_the_live_fixture_log_before_failing_an_interop_phase
         in recovery_phase["body"]
     )
     assert "exit 1" in recovery_phase["body"]
+
+
+def test_gradle_properties_fallback_never_exceeds_the_proven_daemon_ceiling() -> None:
+    # The gradle.properties jvmargs value is the silent fallback that a
+    # single-use daemon runs with whenever the GRADLE_OPTS hand-off
+    # fails: run 511's quoting regression silently fell back to the
+    # then-committed -Xmx2g, peaked the same 2 GiB cgroup, and was
+    # killed. The fallback must stay at or below the largest
+    # proven-safe per-phase daemon sizing (1g) so no hand-off failure
+    # can push a daemon past the ceiling.
+    properties = (REPO_ROOT / "android" / "gradle.properties").read_text(
+        encoding="utf-8"
+    )
+    fallback = re.search(r"^org\.gradle\.jvmargs=-Xmx(\d+)([mg])(?:\s|$)", properties, re.M)
+    assert fallback, properties
+    heap_mb = int(fallback.group(1)) * (1024 if fallback.group(2) == "g" else 1)
+    assert heap_mb <= 1024
 
 
 def test_android_workflow_carries_no_global_gradle_heap_and_keeps_ceilings() -> None:
@@ -245,7 +380,7 @@ def test_android_gate_exports_each_phase_gradle_opts_into_the_environment() -> N
     # gradle client (the mechanism run 444 proved via the workflow env).
     script = GATE.read_text(encoding="utf-8")
     phases = _phases(script)
-    assert len(phases) == 5
+    assert len(phases) == 11
     # Every assignment is exported (the _PHASE regex only matches
     # exported ones; this also forbids any bare re-assignment).
     assert script.count('GRADLE_OPTS="') == len(phases)

@@ -1060,6 +1060,20 @@ class MainActivity : ComponentActivity() {
                 onCopyDiagnostics = ::copyDiagnostics,
                 onCopyChatErrorDetails = ::copyChatErrorDetails,
                 onCopyCodeSnippet = ::copyCodeSnippet,
+                onForkConversation = { conversationId, turnIndex ->
+                    operationError = null
+                    try {
+                        conversationState = conversationStore.forkConversation(conversationId, turnIndex)
+                        if (projectState.loadFailure == null) {
+                            projectState = projectStore.select(
+                                conversationState.selectedConversation?.projectId,
+                            )
+                        }
+                        syncSteeringQueueEntries()
+                    } catch (error: Exception) {
+                        operationError = UiOperationFailure.summarize(error)
+                    }
+                },
                 onExportDiagnostics = { appSession.exportDiagnostics() },
                 onShareDiagnostics = ::shareDiagnostics,
                 onClearDiagnostics = ::clearDiagnostics,

@@ -129,6 +129,20 @@ verb_intent(ask, ask, rest).
 verb_intent(tell, ask, rest).
 verb_intent(explain, ask, rest).
 
+% Auxiliary interrogative openers (issue #495)
+%
+% aux_question_word(Word)
+%
+% A turn whose core tokens open with one of these words is a question
+% about prior actions ("did you open youtube?", "have you listed my
+% todos?"). The resolvers must route it to ask instead of letting the
+% verb-head scan strip the auxiliary and re-execute the past action.
+% Past auxiliaries only: present/modal forms ("can you open youtube?")
+% keep their imperative request reading.
+aux_question_word(did).
+aux_question_word(have).
+aux_question_word(has).
+
 % Fun
 verb_intent(say, speak, rest).
 

@@ -41,6 +41,7 @@ from zara.desktop.icons import (
 )
 from zara.desktop.state import DesktopStatus, INITIAL_STATUS
 from zara.desktop.theme import refresh_dynamic_style
+from zara.desktop.windows.fork import fork_conversation_here
 from zara.desktop.windows.regenerate import replay_latest_user_turn
 from zara.runtime.commands import CancelTurn, CommandReceipt, SubmitTurn
 
@@ -406,6 +407,10 @@ class FullChatWindow(QWidget):
         self._sync_controls()
         self._scroll_to_bottom()
 
+    def fork_from_message(self, message_id: str) -> None:
+        """Branch the conversation at a user message and bind the fork."""
+        fork_conversation_here(self, message_id)
+
     def toggle_all_tool_activity(self) -> None:
         """Expand or collapse every tool call and thought in this surface."""
         self._tool_activity_expanded = not self._tool_activity_expanded
@@ -603,6 +608,7 @@ class FullChatWindow(QWidget):
                 if widget is None:
                     widget = MessageWidget(message)
                     widget.regenerate_requested.connect(self.regenerate_from_message)
+                    widget.fork_requested.connect(self.fork_from_message)
                     widget.set_expanded(self._tool_activity_expanded)
                     self._message_widgets[message_id] = widget
                     self.message_layout.addWidget(widget)
@@ -625,6 +631,7 @@ class FullChatWindow(QWidget):
         for message in state.messages:
             widget = MessageWidget(message)
             widget.regenerate_requested.connect(self.regenerate_from_message)
+            widget.fork_requested.connect(self.fork_from_message)
             widget.set_expanded(self._tool_activity_expanded)
             self._message_widgets[message.id] = widget
             self.message_layout.addWidget(widget)

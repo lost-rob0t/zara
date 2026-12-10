@@ -6,6 +6,7 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QSettings
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
 
@@ -177,9 +178,10 @@ def test_outrun_stylesheet_uses_android_surface_and_density_vocabulary() -> None
 
 def test_adaptive_copilot_uses_mobile_first_header_hierarchy(tmp_path) -> None:
     qt_app = app()
+    settings = QSettings(str(tmp_path / "desktop-mobile-header.ini"), QSettings.Format.IniFormat)
     database = DatabaseManager(tmp_path / "desktop-mobile-header.db")
     conversations = ConversationService(ConversationStore(database))
-    window = CopilotWindow(RecordingBridge(), conversations)
+    window = CopilotWindow(RecordingBridge(), conversations, settings=settings)
     try:
         window.resize(900, 640)
         window.show()

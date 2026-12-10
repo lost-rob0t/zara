@@ -785,6 +785,7 @@ def create_runtime_backend(config=None, *, semantic_first: bool = False) -> Runt
             principal_id=principal.principal_id,
             principal=principal,
             attachment_store=ContextAttachmentStore(principal=principal),
+            approval_watchdog_seconds=config.get("agent", "prolog_rlm_approval_watchdog_seconds", 120.0),
         )
     if backend_name != "langgraph":
         raise ValueError(

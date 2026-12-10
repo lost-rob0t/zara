@@ -1,0 +1,194 @@
+* Run identity
+- Consumed issue :: #495
+- Branch :: =rage/495-resolver-aux-questions=
+- RAGE start commit :: =a712cba7510ec6d21ef019c7cff5167c6b9ef31a=
+
+* Iteration 1
+
+** Research (base a712cba7510ec6d21ef019c7cff5167c6b9ef31a)
+
+Issue body read via =tea issue 495 --repo nsaspy/zara=. Reproduced with
+=nix develop -c python scripts/resolver-traces.py=:
+
+| utterance @ base | router_action | verdict |
+|------------------+-------------------------------------+-----------------------------|
+| =did you open youtube?= | =prolog_execute(open)= | MISROUTE (would re-execute) |
+| =have you listed my todos?= | =delegate(agent_skipped_prolog)= but resolver returns =python(list_todos)= | resolver misroute, saved only by the Python command gate |
+| =what did you just open?= | =delegate(ask_intent)= via mangled =ask=[what,did,open] | right outcome by accident |
+| =open youtube= | =prolog_execute(open)= | imperative baseline (correct) |
+| =list todos= | =execute_python_skill(list_todos)= | imperative baseline (correct) |
+
+Root cause chain:
+
+1. =modules/normalizer.pl= strips =you= as a filler; =did=/=have= survive:
+   core for "did you open youtube?" is =[did,open,youtube]=.
+2. =intent_resolver:select_verb_head/3= scans PAST non-verb tokens to find
+   any =verb_intent/2= head, silently discarding the auxiliary: canonical
+   tokens become =[open,youtube]=, so the utterance resolves exactly like
+   the imperative. =resolve= returns =open= and the router executes it.
+3. =zara/command_gate.py:looks_like_command= also says True ("open" in the
+   first 3 tokens), so the semantic-first fail-closed guard
+   (=zara/runtime/backend.py= _submit_turn) treats the turn as a
+   deterministic command: under =semantic_first= the delegate is refused
+   (=deterministic_failed=) rather than recalled, and without the fix the
+   deterministic path re-executes =open=.
+4. The frames resolver =modules/intent_frames.pl= has the same bug shape:
+   =scan_verb_head/5= skips the auxiliary and projects a COMPLETE
+   =app.open= frame with act =dispatch_required= — the desktop
+   pure_symbolic path would also re-execute.
+
+Consumers verified safe for an =ask= route:
+- =zara/runtime/intent_router.py= special-cases =ask= → =RouteDecision("delegate")=
+  (capability-recall path; #473 symbolic-turn history reaches the LLM).
+- =modules/commands.pl= has =execute(ask, Args)= → LLM conversation.
+- =symbolic_dialogue:response_act= already handles complete
+  =conversation.ask= frames (corpus =ask_question= pins that shape).
+
+** Design
+
+- =kb/intents.pl= (facts only, Trealla-portable, staged by the Android
+  parity gate): =aux_question_word/1= vocabulary — =did=, =have=, =has=.
+  Minimal fail-closed set; no present-tense or modal auxiliaries (a
+  "can you ..." request keeps its imperative reading).
+- =modules/intent_resolver.pl=: =aux_question_tokens/2= recognizes a core
+  opening with an auxiliary interrogative, or the pair =what= + auxiliary
+  ("what did you just open?"). A new branch in =resolve/4= placed directly
+  after =state_control= and BEFORE the timer/alarm/hello branches commits
+  =Intent = ask= with the full core tokens as args. Placement before the
+  timer branch is required so "did you set a timer for 5 minutes?" can
+  never reach =parse_timer_command=. Questions are never imperatives, so
+  misroute-to-execute becomes impossible for the whole family.
+- =modules/intent_frames.pl=: same shape predicate (self-contained: the
+  Android parity stage consults only intent_frames + normalizer +
+  kb/intents + semantic_corpus, so it cannot depend on intent_resolver).
+  New =resolve_fresh/3= clause after =correction_tokens=, before the
+  generic =frame_for_core= fall-through, projecting
+  =frame(intent(ns(conversation), name(ask)), [slot(query, text(Rest))], complete)=
+  via the existing =frame_from_args(ask, ...)=.
+- Composition with the semantic-first fail-closed guard: the guard only
+  refuses delegates that LOOK like commands; after the Prolog fix no
+  auxiliary question can resolve to an executable intent on any surface,
+  so the deterministic path can never execute the past action again. On
+  =semantic_first= surfaces a refused delegate yields the
+  deterministic-failure message (never re-execution); on router surfaces
+  the =ask= branch yields the full LLM recall path. Python intent logic
+  is untouched (=command_gate.py= stays as-is per the issue constraint).
+- Edge contract: no question mark ("did you open youtube") matches
+  (normalization strips punctuation); intensifiers ("did you really
+  open youtube?") match; negation ("did you not open youtube") stays on
+  the recall path; unrelated questions ("did you see the news?") resolve
+  to =ask= and can never match =open=; bare "did"/"have" (empty rest)
+  falls through unchanged; state-control, cancellation, correction
+  clauses keep their earlier precedence.
+
+** TDD
+
+Fixtures first (red), then implementation:
+
+- =t/intents.pl=: =intent_fixture= rows for the auxiliary family
+  (expected =ask=) + imperative regression locks =open youtube= /
+  =list todos=; =t/fixtures/intents.expected= regenerated lines pinned.
+- =kb/semantic_corpus.pl=: =corpus_case/6= frames for the family with
+  expected =conversation.ask= frames (red: base resolves =app.open= /
+  =skill.list_todos= for these forms).
+
+Red evidence (exact):
+
+- =scripts/test-intents.sh= at fixtures-only: 9 failed forall generators
+  (38-46) = the new aux fixtures; imperatives (46/47 = "open youtube",
+  "list todos") and all pre-existing fixtures passed; the corpus
+  emission diff never ran (set -e stopped after plunit). Excerpt:
+  =test intents:stateful_intent_corpus (38-th forall generator =
+  intent_fixture(passive,"did you open youtube?",ask,[did,open,youtube])):
+  failed=.
+- =pytest t/test_semantic_corpus.py= at fixtures-only: 5 failed,
+  93 passed — =aux_recall_did_open=, =aux_recall_did_open_bare=,
+  =aux_recall_have_listed=, =aux_recall_negated= resolved to the
+  imperative frames (=app.open= / =skill.list_todos=);
+  =aux_recall_unrelated= resolved to =[]=. =aux_recall_what_did= was
+  green at base (what-led forms already ask via =verb_intent(what, ask,
+  rest)=) and pins that behavior.
+
+One design correction during green: the provisional =[what, Aux|Rest]=
+clause was dropped from both modules — what-led questions never
+misroute (the KB makes =what= the ask verb head at position 0), and the
+clause would have changed the pinned =ask_question= query convention.
+Simpler surface, same guarantees.
+
+Implementation:
+
+- =kb/intents.pl=: =aux_question_word/1= facts (=did=, =have=, =has=),
+  unexported matching the module's minimal export-list style.
+- =modules/intent_resolver.pl=: =aux_question_tokens/2= + resolve/4
+  branch after =state_control=, before timer.
+- =modules/intent_frames.pl=: =aux_question_tokens/2= + resolve_fresh/3
+  clause before the generic =frame_for_core= fall-through.
+- =CHANGELOG.md=: one user-facing Fixed entry.
+
+Green evidence (post-fix =scripts/resolver-traces.py=):
+
+| utterance | resolve | frames | router_action |
+|-----------------------------+-------------------------------+------------------------------------+-------------------------------|
+| =did you open youtube?= | =ask=[did,open,youtube] | conversation.ask(query='open youtube') | =delegate(ask_intent)= |
+| =did you open youtube= | =ask=[did,open,youtube] | conversation.ask(query='open youtube') | =delegate(ask_intent)= |
+| =have you listed my todos?= | =ask=[have,listed,my,todos]= | conversation.ask(query='listed my todos') | delegate |
+| =what did you just open?= | =ask=[what,did,open]= | conversation.ask(query='did open') | =delegate(ask_intent)= |
+| =did you really open youtube?= | =ask=[did,open,youtube]= ('really' is a filler) | conversation.ask | delegate |
+| =did you not open youtube= | =ask=[did,not,open,youtube]= | conversation.ask(query='not open youtube') | delegate (never execute) |
+| =did you see the news?= | =ask=[did,see,news]= — no open intent | conversation.ask(query='see news') | delegate (never execute) |
+| =did you set a timer for 5 minutes?= | =ask= (timer branch never reached) | conversation.ask | =delegate(ask_intent)= |
+| =set a timer for 2 minutes= | =timer=[120,'']= | timer frame | =prolog_execute(timer)= |
+| =open youtube= | =open=[youtube]= | app.open frame | =prolog_execute(open)= |
+| =list todos= | =python(list_todos)=[todos]= | skill list_todos frame | =execute_python_skill(list_todos)= |
+
+Gates (all at the implementation head):
+
+| gate | result |
+|-----------------------------------------+-------------------------------|
+| =bash scripts/test-intents.sh= | exit 0 — plunit 48 fixture tests + 6 fall-through tests, emission diff vs =intents.expected= clean, =t/test_intent_adapter.py= 17 passed |
+| =pytest t/test_semantic_corpus.py= | 98 passed (was 5 failed / 93 passed at red) |
+| =bash scripts/test-prolog-gates.sh= | exit 0 — 3/3 phases (module load, resolver corpus, planner+prolog contract pytest) |
+| daemon/runtime routing pytest bundle (=t/test_daemon_intent_router.py t/test_runtime_intent_routing.py t/test_semantic_first_runtime.py t/test_command_gate.py t/test_intent_adapter.py t/test_pure_symbolic_runtime_backend.py t/test_symbolic_expert_why_phrase.py=) | 157 passed |
+| =bash scripts/test-command-routing.sh= | exit 0 — commands plunit + 24 pytest |
+| =bash scripts/test-prolog-engine.sh= | exit 0 (embedded ERROR lines are the script's own negative-path fixtures) |
+| =scripts/test-android-semantic-parity.sh= | NOT RUN — requires =ZARA_TREALLA_SOURCE_DIR= (pinned Trealla source, CI toolchain only; not present on this machine). Portability reviewed instead: the additions are plain facts + list-pattern clauses; the Android portable semantic core delegates to =intent_frames:resolve_frames=, so this fix IS the Android fix, and the parity stage consults the edited =kb/intents.pl= / =modules/intent_frames.pl= / =kb/semantic_corpus.pl=. |
+
+Acceptance mapping (issue #495):
+
+- "did you ..." / "have you ..." / "what did you ..." route to
+  capability-recall/delegate, never the imperative intent: covered by
+  =t/intents.pl= fixtures (ask expected, all three states for the
+  headline), =kb/semantic_corpus.pl= recall cases, and the post-fix
+  trace table above.
+- No question mark: =aux_recall_did_open_bare= + fixture
+  ="did you open youtube"=.
+- Intensifier ("did you really open youtube?"): fixture pinned.
+- Negation stays recall-path, never execute: =aux_recall_negated= +
+  fixture ="did you not open youtube"= + trace.
+- Unrelated question must not match open: =aux_recall_unrelated=
+  (=ask=[did,see,news]=, no open intent anywhere) + trace.
+- Imperatives preserved: fixtures ="open youtube"= / ="list todos"= +
+  pre-existing corpus (93 frames cases, 48 resolver fixtures) all green.
+- Misroute-to-execute impossible: the ask branch precedes timer/alarm/
+  canonicalize in =resolve/4=, and precedes =frame_for_core= in
+  =resolve_fresh/3=; =commands:execute(ask, ...)= is the conversation
+  path, and the router's =ask= branch delegates before any execution.
+
+** Risks / deferred
+
+- On =semantic_first= surfaces, a delegate for a command-gate-positive
+  auxiliary question ("did you open youtube?", "did you set a timer
+  ...?") yields the deterministic-failure message rather than the LLM
+  recall answer — the fail-closed guard misclassifies the question as a
+  command via =zara/command_gate.py= (Python-side, untouched per the
+  issue constraint). The mandated property holds: re-execution is
+  impossible. Widening the Python gate's question detection is a
+  separate, Python-owned slice.
+- "have you ..." questions where a trigger verb lands inside the Python
+  gate's 3-token window would see the same refusal-instead-of-recall
+  shape; the resolver itself is correct on every surface.
+- The Android Trealla parity run for the new corpus cases executes in
+  CI; local evidence is structural (plain Prolog only, delegation path
+  shared).
+- Auxiliary vocabulary is deliberately minimal (=did/have/has=);
+  =was/were/do/does= and modals stay out until evidence demands them.
