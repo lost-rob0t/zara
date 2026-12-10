@@ -238,17 +238,6 @@ class ToolRegistry:
             await self._mcp_manager.shutdown()
             self._mcp_manager = None
 
-    def execute_tool(self, name: str, **kwargs) -> str:
-        tool = self.get_tool(name)
-        if tool is None:
-            raise ValueError(f"Tool '{name}' not found")
-
-        try:
-            result = tool.invoke(kwargs)
-            return str(result)
-        except Exception as e:
-            raise Exception(f"Tool '{name}' execution failed: {str(e)}") from e
-
     def load_builtin_tools(self, memory_manager=None, context_skills_provider=None):
         """Load built-ins and apply subsystem-level capability toggles."""
         from .builtin_tools import get_builtin_tools
