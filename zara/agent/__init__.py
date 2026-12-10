@@ -14,6 +14,7 @@ Important behavior:
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import uuid
@@ -418,8 +419,17 @@ class AgentManager:
                         stream_publisher=stream_publisher,
                     )
             context_owner.commit_result(lease, result.get("messages", []))
-        except BaseException:
-            context_owner.cancel_turn(turn_id)
+        except BaseException as error:
+            committed = False
+            if not isinstance(error, asyncio.CancelledError):
+                try:
+                    committed = context_owner.commit_failed_turn(lease)
+                except BaseException:
+                    logger.warning(
+                        "[AgentManager] interrupted turn commit failed turn_id=%s", turn_id
+                    )
+            if not committed:
+                context_owner.cancel_turn(turn_id)
             raise
 
         return {

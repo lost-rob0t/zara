@@ -41,6 +41,7 @@ def check_provider_context(messages):
     if active is not None:
         manager, lease = active
         manager._require_active(lease)
+        manager.note_provider_activity(lease, messages)
         if manager._count(messages) > manager.config.max_tokens:
             raise ContextBudgetError("provider context exceeds configured budget")
         if (not messages or not isinstance(messages[0], SystemMessage)
@@ -259,6 +260,7 @@ class ContextManager:
         self._history: list[BaseMessage] = []
         self._generation = 0
         self._active_lease: ContextLease | None = None
+        self._provider_record: tuple[ContextLease, list[BaseMessage]] | None = None
         self._audit = ContextAudit()
         self._revision = 0
         self._summary_revision = 0
@@ -294,6 +296,7 @@ class ContextManager:
         self._generation += 1
         lease = ContextLease(turn_id=turn_id, generation=self._generation)
         self._active_lease = lease
+        self._provider_record = None
         self._built_lease = None
         return lease
 
@@ -364,6 +367,7 @@ class ContextManager:
     def replace_history(self, messages: Sequence[BaseMessage]) -> None:
         self._history = self._clean_history(messages)
         self._active_lease = None
+        self._provider_record = None
         self._generation += 1
         self._revision += 1
 
@@ -465,17 +469,43 @@ class ContextManager:
         self._audit = replace(self._audit, summary_revision=self._summary_revision)
         self._history = history
         self._built_lease = None
+        self._provider_record = None
         self._revision += 1
         self._active_lease = None
+
+    def note_provider_activity(self, lease: ContextLease, messages: Sequence[BaseMessage]) -> None:
+        if self._active_lease != lease:
+            return
+        self._provider_record = (lease, copy.deepcopy(list(messages)))
+
+    def commit_failed_turn(self, lease: ContextLease) -> bool:
+        record = self._provider_record
+        if record is None or record[0] != lease:
+            return False
+        from langchain_core.messages import AIMessage
+
+        snapshot = record[1]
+        if not any(
+            isinstance(message, AIMessage) and getattr(message, "tool_calls", None)
+            for message in snapshot
+        ):
+            return False
+        try:
+            self.commit_result(lease, snapshot)
+        except ContextError:
+            return False
+        return True
 
     def cancel_turn(self, turn_id: str) -> None:
         active = self._active_lease
         if active is not None and active.turn_id == turn_id:
             self._active_lease = None
+            self._provider_record = None
 
     def clear(self) -> None:
         self._history.clear()
         self._active_lease = None
+        self._provider_record = None
         self._generation += 1
         self._audit = ContextAudit()
         self._revision += 1
