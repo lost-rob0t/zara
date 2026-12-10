@@ -58,6 +58,7 @@ def reduce_runtime_event(
             events.RuntimeError,
             events.AgentFailed,
             events.AssistantFailed,
+            events.TurnFailed,
             events.ToolFailed,
         ),
     ):

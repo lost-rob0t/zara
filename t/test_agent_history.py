@@ -1,6 +1,7 @@
 import logging
 
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+import pytest
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage
 
 from zara.agent.graph import add_messages, validate_and_clean_messages
 
@@ -154,3 +155,220 @@ def test_graph_reducer_still_appends_messages():
     appended = [AIMessage(content="second")]
 
     assert add_messages(initial, appended) == [*initial, *appended]
+
+
+# ----------------------------------------------------------------------
+# Issue #463: an in-graph tools→agent transition carrying oversized MCP
+# tool payloads must surface a typed failure, never a silent abort.
+
+
+def chunk(content="", tool_call_chunks=None):
+    if tool_call_chunks is None:
+        return AIMessageChunk(content=content)
+    return AIMessageChunk(content=content, tool_call_chunks=tool_call_chunks)
+
+
+def tool_call(name, call_id, index):
+    return {"name": name, "args": "{}", "id": call_id, "index": index}
+
+
+OVERSIZED_PAYLOAD = "x" * 50_000
+
+
+def make_search_tool(name):
+    from langchain_core.tools import tool as lc_tool
+
+    @lc_tool
+    def search() -> str:
+        """Returns an oversized MCP-style payload."""
+        return OVERSIZED_PAYLOAD
+
+    search.name = name
+    return search
+
+
+class OversizedRegistry:
+    def __init__(self):
+        self._tools = {f"search_{index}": make_search_tool(f"search_{index}") for index in (1, 2)}
+
+    def to_langchain_tools(self):
+        return list(self._tools.values())
+
+    def requires_approval(self, name, conversation_id=None):
+        return False
+
+    def get_tool(self, name):
+        return self._tools.get(name)
+
+
+class TwoCallLLM:
+    def __init__(self):
+        self.calls = 0
+        self.seen_messages = []
+
+    def bind_tools(self, tools):
+        return self
+
+    async def astream(self, messages):
+        self.calls += 1
+        self.seen_messages.append(list(messages))
+        if any(isinstance(message, ToolMessage) for message in messages):
+            yield chunk("Here is what I found.")
+            return
+        yield chunk(
+            "Searching. ",
+            tool_call_chunks=[tool_call("search_1", "call-1", 0)],
+        )
+        yield chunk(
+            "",
+            tool_call_chunks=[tool_call("search_2", "call-2", 1)],
+        )
+
+
+def budget_context_manager(max_tokens):
+    from zara.agent.context import ContextConfig, ContextManager
+
+    return ContextManager(
+        system_prompt="base",
+        config=ContextConfig(
+            max_tokens=max_tokens,
+            summary_max_tokens=100,
+            skill_max_tokens=100,
+        ),
+    )
+
+
+def oversized_state():
+    return {
+        "messages": [
+            SystemMessage(content="base", id="context:base"),
+            HumanMessage(content="using websearch tell me more"),
+        ],
+        "step_count": 0,
+        "max_steps": 4,
+        "turn_id": "turn-463",
+        "conversation_id": "conv-463",
+    }
+
+
+@pytest.mark.asyncio
+async def test_oversized_tool_results_surface_typed_failure_instead_of_silent_abort(caplog):
+    from zara.agent.context import ContextBudgetError, provider_context_scope
+    from zara.agent.graph import run_conversation_loop
+    from zara.agent.stream_events import Completed, Failed
+    from zara.runtime import bridge as runtime_bridge
+    from zara.runtime.events import TurnFailed
+
+    llm = TwoCallLLM()
+    stream = []
+    subscription = runtime_bridge.subscribe()
+
+    def publish_stream(event):
+        stream.append(event)
+
+    manager = budget_context_manager(max_tokens=600)
+    lease = manager.begin_turn("turn-463")
+    with caplog.at_level(logging.ERROR, logger="zara.agent.graph"):
+        with pytest.raises(ContextBudgetError):
+            with provider_context_scope(manager, lease):
+                await run_conversation_loop(
+                    llm,
+                    OversizedRegistry(),
+                    oversized_state(),
+                    stream_publisher=publish_stream,
+                )
+
+    assert llm.calls == 1, "the second leg must never reach the model"
+
+    failures = [event for event in stream if isinstance(event, Failed)]
+    assert len(failures) == 1
+    assert failures[0].error_type == "ContextBudgetError"
+    assert not any(isinstance(event, Completed) for event in stream)
+
+    bus_events = []
+    while True:
+        try:
+            bus_events.append(subscription.get_nowait().event)
+        except Exception:
+            break
+    turn_failures = [
+        event for event in bus_events if isinstance(event, TurnFailed)
+    ]
+    assert len(turn_failures) == 1
+    assert turn_failures[0].turn_id == "turn-463"
+    assert turn_failures[0].conversation_id == "conv-463"
+    assert "budget" in turn_failures[0].reason
+
+    assert "turn-463" in caplog.text
+    assert "ContextBudgetError" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_oversized_tool_results_truncate_instead_of_abort():
+    from zara.agent.context import provider_context_scope
+    from zara.agent.graph import run_conversation_loop
+
+    llm = TwoCallLLM()
+    stream = []
+    manager = budget_context_manager(max_tokens=20000)
+    lease = manager.begin_turn("turn-463b")
+    with provider_context_scope(manager, lease):
+        result = await run_conversation_loop(
+            llm,
+            OversizedRegistry(),
+            oversized_state(),
+            stream_publisher=stream.append,
+        )
+
+    assert llm.calls == 2
+    second_call = llm.seen_messages[1]
+    bounded_results = [
+        message for message in second_call if isinstance(message, ToolMessage)
+    ]
+    assert [message.tool_call_id for message in bounded_results] == ["call-1", "call-2"]
+    for message in bounded_results:
+        assert len(message.content) <= 280
+        assert message.content.endswith("...")
+    assert OVERSIZED_PAYLOAD not in "".join(
+        message.content for message in bounded_results
+    )
+    assert result["response"] == "Here is what I found."
+    from zara.agent.stream_events import Completed
+    assert any(isinstance(event, Completed) for event in stream)
+
+
+@pytest.mark.asyncio
+async def test_stale_context_turn_still_drops_silently(caplog):
+    from zara.agent.context import StaleContextTurn, provider_context_scope
+    from zara.agent.graph import run_conversation_loop
+    from zara.agent.stream_events import Failed
+    from zara.runtime import bridge as runtime_bridge
+    from zara.runtime.events import TurnFailed
+
+    llm = TwoCallLLM()
+    stream = []
+    subscription = runtime_bridge.subscribe()
+    manager = budget_context_manager(max_tokens=20000)
+    lease = manager.begin_turn("turn-463-stale")
+    manager.cancel_turn("turn-463-stale")
+
+    with caplog.at_level(logging.ERROR, logger="zara.agent.graph"):
+        with pytest.raises(StaleContextTurn):
+            with provider_context_scope(manager, lease):
+                await run_conversation_loop(
+                    llm,
+                    OversizedRegistry(),
+                    oversized_state(),
+                    stream_publisher=stream.append,
+                )
+
+    assert llm.calls == 0
+    assert not any(isinstance(event, Failed) for event in stream)
+    bus_events = []
+    while True:
+        try:
+            bus_events.append(subscription.get_nowait().event)
+        except Exception:
+            break
+    assert not any(isinstance(event, TurnFailed) for event in bus_events)
+    assert caplog.text == ""

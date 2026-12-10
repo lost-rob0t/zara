@@ -154,6 +154,15 @@ async def test_oversized_error_text_is_truncated():
 
 
 @pytest.mark.asyncio
+async def test_tool_produced_results_are_bounded_for_history():
+    node = create_tools_node(ExplodingRegistry(), publisher=lambda event: None)
+    output = await node(_state([_call("boom", "call-1"), _call("fine", "call-2")]), _tool_node_config())
+
+    for message in output["messages"]:
+        assert len(message.content) <= 280
+
+
+@pytest.mark.asyncio
 async def test_invalid_executor_result_becomes_error_tool_message(monkeypatch):
     from langgraph.prebuilt import ToolNode as RealToolNode
 

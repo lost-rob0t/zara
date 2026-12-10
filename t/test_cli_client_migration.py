@@ -138,6 +138,43 @@ def test_connect_and_standalone_are_mutually_exclusive(monkeypatch, capsys):
     assert "not allowed with argument" in capsys.readouterr().err
 
 
+def test_connect_text_reports_typed_turn_failure(monkeypatch, capsys):
+    subscription = FakeSubscription(
+        [
+            events.AssistantComplete(turn_id="other-turn", text="wrong turn", success=True),
+            events.TurnFailed(
+                turn_id="turn-1",
+                reason="ContextBudgetError: provider context exceeds configured budget",
+            ),
+        ]
+    )
+
+    class FakeClient:
+        def __init__(self, endpoint, curve_client=None):
+            pass
+
+        def start(self):
+            return resolved(None)
+
+        def subscribe(self, *, maxsize=0):
+            return subscription
+
+        def submit(self, command):
+            return resolved(CommandReceipt(request_id=command.request_id, turn_id="turn-1"))
+
+        def close(self, timeout=None):
+            pass
+
+    import zara.zmq_transport as transport_module
+
+    monkeypatch.setattr(transport_module, "ZmqZaraClient", FakeClient)
+
+    assert run_main(monkeypatch, ["--connect", "ipc:///tmp/zara.sock", "hello"]) == 2
+    output = capsys.readouterr()
+    assert "ContextBudgetError" in output.err
+    assert subscription.closed is True
+
+
 def test_connect_text_waits_for_matching_completion_and_prints_response(monkeypatch, capsys):
     calls = []
     subscription = FakeSubscription(

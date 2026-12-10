@@ -199,6 +199,30 @@ async def test_turn_cancellation_stops_synthesis():
 
 
 @pytest.mark.asyncio
+async def test_turn_failure_stops_synthesis():
+    gate = asyncio.Event()
+    engine = FakeEngine(wav_bytes(), delay_event=gate)
+    bridge = build_bridge(engine, sample_rate=24000)
+
+    await bridge.handle_event(
+        events.AssistantDelta(
+            turn_id="turn-0005", conversation_id="conv-1", text="Hello there. "
+        )
+    )
+    await bridge.handle_event(
+        events.TurnFailed(turn_id="turn-0005", reason="context budget exceeded")
+    )
+    gate.set()
+    await asyncio.sleep(0.05)
+    await bridge.wait_for_idle()
+
+    chunks = [event for event in bridge.published if isinstance(event, events.AudioOutputChunk)]
+    assert chunks == []
+    finished = [event for event in bridge.published if isinstance(event, events.AudioOutputFinished)]
+    assert finished == []
+
+
+@pytest.mark.asyncio
 async def test_wav_decode_produces_s16le_mono_at_target_rate():
     engine = FakeEngine(wav_bytes(sample_rate=48000, samples=480))
     bridge = build_bridge(engine, sample_rate=24000)

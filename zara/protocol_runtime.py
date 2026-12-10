@@ -233,7 +233,7 @@ def runtime_event_to_message(
         message_type, body = "turn.cancelled", {"reason": event.reason}
     elif type(event) is events.AgentCompleted:
         message_type, body = "turn.completed", {"success": event.success}
-    elif type(event) is events.AgentFailed:
+    elif type(event) in {events.AgentFailed, events.TurnFailed}:
         message_type, body = "turn.completed", {"success": False}
     elif type(event) is events.AssistantStarted:
         message_type, body = "assistant.started", {}

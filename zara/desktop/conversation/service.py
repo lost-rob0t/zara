@@ -375,7 +375,7 @@ class ConversationService:
                     message_ids=(message.id,),
                 )
 
-            if isinstance(event, (events.AssistantFailed, events.AgentFailed)):
+            if isinstance(event, (events.AssistantFailed, events.AgentFailed, events.TurnFailed)):
                 message = self._ensure_assistant(state, event.turn_id)
                 reason = event.reason or "assistant failed"
                 message.status = MessageStatus.ERROR
