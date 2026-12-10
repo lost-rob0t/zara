@@ -234,7 +234,7 @@ class ToolRegistry:
         except Exception as e:
             raise Exception(f"Tool '{name}' execution failed: {str(e)}") from e
 
-    def load_builtin_tools(self, memory_manager=None):
+    def load_builtin_tools(self, memory_manager=None, context_skills_provider=None):
         """Load built-ins and apply subsystem-level capability toggles."""
         from .builtin_tools import get_builtin_tools
         from pathlib import Path
@@ -395,6 +395,7 @@ class ToolRegistry:
             expert_config=expert_config,
             code_session_manager=code_session_manager,
             skill_registry=skill_registry,
+            context_skills_provider=context_skills_provider,
             web_config=self.config.get_section("web") if self.config else None,
         )
         if file_skill_names is not None:

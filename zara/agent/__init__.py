@@ -97,7 +97,10 @@ class AgentManager:
                     ),
                 )
             )
-        self.tool_registry.load_builtin_tools(self.memory_manager)
+        self.tool_registry.load_builtin_tools(
+            self.memory_manager,
+            context_skills_provider=lambda: getattr(self, "skill_registry", None),
+        )
 
         for plugin_dir in self.config.get_module_search_paths():
             self.tool_registry.load_user_tools(str(plugin_dir))

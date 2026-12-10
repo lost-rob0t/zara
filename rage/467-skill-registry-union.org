@@ -1,0 +1,99 @@
+* Run identity
+- Consumed issue :: #467
+- Branch :: =rage/467-skill-registry-union=
+- RAGE start commit :: =ad4d0a8e108e72bd2267c700dbf1e82fc11b4131=
+
+* Iteration 1
+
+** Research (at ad4d0a8e108e72bd2267c700dbf1e82fc11b4131)
+
+Two independent skill registries exist:
+
+1. *SKILL.md context registry* — =SkillRegistry= in =zara/agent/skills.py=,
+   owned by =AgentManager= (=zara/agent/__init__.py:145=), roots from
+   =_skill_roots= (bundled =skills/= + XDG global + configured
+   =skills.search_paths=). Discovers 24 =SKILL.md= files in =skills/=.
+   Per turn, =AgentManager._context_assemble= path calls
+   =skill_registry.select(user_input)= and injects =render(selection)=
+   ("Selected Zara skills...") as =skill_context= into the assembled
+   messages (=zara/agent/context.py=).
+2. *Prolog-native ZARA-SKILL/1 registry* — =PrologSkillRegistry= in
+   =zara/prolog_skills.py=, built inside
+   =ToolRegistry.load_builtin_tools= (=zara/agent/tools/registry.py:340=)
+   and passed to =get_builtin_tools(skill_registry=...)= which builds the
+   =skill_list=/=skill_run= pair via =build_skill_tools=
+   (=zara/agent/tools/builtin_tools.py:83=, =zara/agent/tools/skill_tools.py=).
+
+Incident reproduction path: =skill_list= reads only
+=PrologSkillRegistry.catalog()=. With the default
+=skills.trust_project_skills=false=, repo-internal prolog skill roots are
+dropped (=drop_untrusted_project_skill_roots=), so the prolog catalog is
+empty in the default deployment → ={"total": 0, "skills": []}= while the
+SKILL.md registry simultaneously carries selected skill texts into
+context. Exactly the reported evidence (issue #467).
+
+Wiring constraint: =AgentManager.__init__= calls
+=tool_registry.load_builtin_tools= (line 100) *before* it constructs
+=SkillRegistry= (line 145), so the tool builders cannot receive the
+SKILL.md registry as a direct object at build time.
+
+** Design decision
+
+Contract chosen: *union, labeled by source* (option A).
+
+Justification vs option B (prolog-scoped tool + prose disclosure):
+option B's guarantee lives in prose — the system prompt is user-editable
+config, and the skill context header only renders when at least one
+skill is selected (=SkillRegistry.render= returns =None= for an empty
+selection), so on a zero-selection turn the agent has neither skill
+context nor any disclosure, and no surface lists the SKILL.md inventory.
+Option A makes the tool itself structurally truthful: =skill_list=
+reads the same =SkillRegistry= instance that per-turn selection reads,
+so "selected skill texts in context ⇔ listed" holds by construction.
+Cost: =skill_run= can only execute prolog skills — mitigated by a
+per-entry =source= label and =invocable= flag (skill_md entries are
+=invocable: false=).
+
+Change shape (minimal coherent):
+- =build_skill_tools(registry, context_skills_provider=None)=: the
+  provider is a zero-arg callable returning the SKILL.md registry (or
+  =None=), resolved at invoke time — the late binding that the init
+  order requires. =skill_list= projects the union sorted by
+  =(name, source)= and paginates over it; =skill_run= unchanged
+  (prolog-only, accurately described).
+- Union entry shapes: prolog →
+  ={name, description, source: "prolog", invocable: true,
+  side_effect, scope, args}= (existing fields preserved);
+  skill_md → ={name, description, source: "skill_md", invocable: false,
+  path}=.
+- Pass-through: =get_builtin_tools(..., context_skills_provider=None)=
+  and =ToolRegistry.load_builtin_tools(..., context_skills_provider=None)=.
+- =AgentManager.__init__= passes
+  =context_skills_provider=lambda: getattr(self, "skill_registry", None)=
+  — no boot-order change.
+- Scope boundary (deliberate): tool *presence* stays tied to the prolog
+  registry as today (skill_run needs the engine). A prolog-engine-less
+  deployment has no skill_list; that is unchanged pre-existing behavior,
+  not part of the reported incident.
+
+Acceptance mapping (issue contract → tests):
+- Union labeled by source → =t/test_skill_tools.py::test_skill_list_reports_union_labeled_by_source=
+- Empty-both case → =t/test_skill_tools.py::test_skill_list_empty_when_both_registries_empty=
+- Regression: selected skill texts in context ⇔ non-empty authoritative
+  listing → =t/test_skill_tools.py::test_selected_context_skills_appear_in_listing=
+  (real =SkillRegistry.select()= non-empty ⇒ those names listed) and
+  =t/test_skill_wiring.py::test_agent_manager_skill_list_reports_context_skills=
+  (AgentManager + real main.pl engine + SKILL.md root: selection
+  non-empty AND =tool_registry= =skill_list= lists them as skill_md —
+  the literal incident scenario, which returns total=0 before the fix).
+- Provider None → prolog-only listing (backward compat) →
+  =t/test_skill_tools.py::test_skill_list_without_context_provider_lists_prolog_only=
+  (plus pre-existing tests).
+- Pagination across the union →
+  =t/test_skill_tools.py::test_skill_list_paginates_across_union_sources=
+- Same name in both registries → both entries listed →
+  =t/test_skill_tools.py::test_skill_list_lists_both_entries_when_names_collide=
+
+Verification: prolog-verify is present in the nix develop environment;
+focus gates run through =prolog-verify observe=.=.prolog/runs/= stays
+local and is never git-added.
