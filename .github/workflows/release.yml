@@ -202,4 +202,3 @@ jobs:
           fi
           git push origin "${GITHUB_SHA}:refs/heads/release"
           echo "refs/heads/release promoted to ${GITHUB_SHA} (hydra zara-release jobset follows this ref)."
-
