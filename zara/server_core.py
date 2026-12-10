@@ -198,6 +198,9 @@ class RuntimeSupervisor:
             from zara.runtime.prolog_rlm import PrologRLMRuntimeBackend
 
             endpoint = str(config.get("agent", "prolog_rlm_endpoint", "http://127.0.0.1:18765/zara-runtime/v1"))
+            from zara.runtime.backend import _prolog_rlm_approval_policy
+
+            approval_policy = _prolog_rlm_approval_policy(config)
 
             def backend_factory():
                 read_tooling = None
@@ -244,6 +247,7 @@ class RuntimeSupervisor:
                     effect_journal=effect_journal,
                     provider=config.get_section("agent").get("prolog_rlm_provider"),
                     approval_watchdog_seconds=config.get("agent", "prolog_rlm_approval_watchdog_seconds", 120.0),
+                    approval_policy=approval_policy,
                 )
         else:
             backend_factory = lambda: AgentRuntimeBackend(
