@@ -1512,3 +1512,10 @@ done(retry_replay_no_duplicate, 'fa178d87e',
     'gate green: t/test_reply_actions.py + t/test_agent_turn_integrity.py (new) cover retry-once and retry-repeatedly with stable user-row count and convergent server context via regenerate_of_turn truncation; red proof: 3 == 1 user rows and duplicate context pre-fix; merged with fa178d87e').
 done(turn_integrity_android_mirror, 'fa178d87e',
     'gate green: TurnIntegrityParityTest + ZaraTextCodec regenerate-field suites green; full :app:testDebugUnitTest BUILD SUCCESSFUL at the merged head; mirror committed in the same branch (3a712854a) per #458').
+
+% 2026-12-10: slice-1 org render shipped — PR #485 merged (5cd3a1c0b,
+% CI-verified head 22510ffc6; docs close-out PR #493 merged 51022b2e6).
+done(org_render_desktop, '5cd3a1c0b',
+    'gate green: nix develop -c python -m pytest -q t/test_desktop_org_render.py 28 passed (new matrix: headings, lists, tables with th+separator skip, quotes, src, results, drawers) + adjacent suites 56 passed; red first at c46af5e63 (ImportError + per-behavior probes); org_markup.py 99% measured; full battery 13/13 ALL PHASES PASSED at 22510ffc6 (4414 passed); CI success at the exact SHA; merged 5cd3a1c0b').
+done(org_render_android_mirror, '5cd3a1c0b',
+    'gate green: OrgMarkupTest 15/15 + OrgRenderParityTest 8/8 BUILD SUCCESSFUL in the same merged branch (OrgMarkup.kt parser/renderer, per-language coloring, per-block copy IconButton); mirror committed at eb78460cf per #458').
