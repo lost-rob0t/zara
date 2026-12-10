@@ -87,7 +87,7 @@ kiban_card_labels(364, [bug]).
 % tier; every other remote card already matches its new column.
 kiban_move('2026-12-08T00:00:00Z', 417, uncategorized, p1, 'initial triage 2026-12-08: remote Uncategorized card moved onto the p1 tier').
 kiban_move('2026-12-08T00:00:00Z', 418, uncategorized, p1, 'initial triage 2026-12-08: remote Uncategorized card moved onto the p1 tier').
-% p0 (12 cards)
+% p0 (11 cards)
 kiban_card(403, p0, 1, 'P0 release gate: daemon replaces the core ChatGPT Voice workflow (newer thread; #134 is the older twin)').
 kiban_card(359, p0, 2, 'P0: collapse Quick/Full Chat into one adaptive Copilot + screenshot CI').
 kiban_card(206, p0, 3, 'P0 hardware release: real Samsung acceptance + exact downloadable APK').
@@ -96,10 +96,9 @@ kiban_card(320, p0, 5, 'P0 Android UI: design system, full-height drawer, screen
 kiban_card(319, p0, 6, 'P0 Android Chat: symbolic empty state, active conversation, composer').
 kiban_card(318, p0, 7, 'P0 Android Logic: Logic browser + Prolog source/runtime inspection').
 kiban_card(122, p0, 8, 'P0: harden bounded utterance rewriter on the prolog-rlm direct-mode path').
-kiban_card(364, p0, 9, 'bug: clear-all-todos intent falls into list_todos').
-kiban_card(415, p0, 10, 'bug: desktop Qt suite intermittently hangs / once segfaulted pytest phase').
-kiban_card(416, p0, 11, 'bug: pyswip teardown — prolog-rlm async threads survive interpreter exit').
-kiban_card(392, p0, 12, 'bug: nightly CI broken (heavy battery tier)').
+kiban_card(415, p0, 9, 'bug: desktop Qt suite intermittently hangs / once segfaulted pytest phase').
+kiban_card(416, p0, 10, 'bug: pyswip teardown — prolog-rlm async threads survive interpreter exit').
+kiban_card(392, p0, 11, 'bug: nightly CI broken (heavy battery tier)').
 
 % p1 (44 cards)
 kiban_card(417, p1, 1, 'prolog-rlm migration step 1 (handoff next action): bind skill execution to ZARA-RUNTIME/1 sidecar').
@@ -216,8 +215,8 @@ kiban_card(360, validate, 1, 'epic unified native Copilot — parked in remote v
 %   slice 1 org rendering (#441), slice 2 turn integrity (#440, #442),
 %   slice 3 layout + code-block UX + fork + prompt persona (#444, #443, #445, #446).
 
-% p0 (12 cards + 1)
-kiban_card(440, p0, 13, 'bug: desktop chat turn breaks on tool calls — stream stops, reply never sends, generating never clears').
+% p0 (11 cards + 1)
+kiban_card(440, p0, 12, 'bug: desktop chat turn breaks on tool calls — stream stops, reply never sends, generating never clears').
 
 % p1 (44 cards + 2)
 kiban_card(441, p1, 45, 'bug: chat Org rendering incomplete — tables plain text, src blocks unhighlighted, per-block fixtures missing').
@@ -269,6 +268,27 @@ kiban_card(460, p1, 50, 'bug: semantic-first refusal dead-ends ordinary question
 
 % triage (19 cards + 1)
 kiban_card(459, triage, 20, 'Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror)').
+
+% ---- cards (tool-results + desktop chat wave 2026-12-09, issues #461-#473) -----
+% #461 filed as Forgejo #461 and carded p1 per report. The same mirror refresh
+% surfaced ten more open issues (#462-#467, #470-#473) — untriaged newcomers
+% parked at the next free triage ranks. #468 and #364 closed upstream: the
+% stale authored #364 card (p0) was removed and p0 renumbered, no new card.
+
+% p1 (50 cards + 1)
+kiban_card(461, p1, 51, 'bug: desktop tool results missing — ToolCompleted has no payload, transcript shows status strings only').
+
+% triage (20 cards + 10)
+kiban_card(462, triage, 21, 'bug: a failing tool call aborts the whole turn — sibling results discarded, no error ToolMessage reaches the model').
+kiban_card(463, triage, 22, 'bug: agent turn dies silently with zero log or error event when check_provider_context raises (websearch reply lost)').
+kiban_card(464, triage, 23, 'bug: tool-bearing turns vanish from model history — agent later denies making tool calls').
+kiban_card(465, triage, 24, 'bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content').
+kiban_card(466, triage, 25, 'bug: edge-tts returns 403 on every synthesis — voice output dead; switch active provider to local llamacpp').
+kiban_card(467, triage, 26, 'bug: skill_list reports zero skills while SkillRegistry holds 24 SKILL.md skills (registry split)').
+kiban_card(470, triage, 27, 'bug: desktop tool activity renders after the reply content instead of inline at the call position').
+kiban_card(471, triage, 28, 'enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block').
+kiban_card(472, triage, 29, 'enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy').
+kiban_card(473, triage, 30, 'bug: symbolic-only command turns never reach the LLM context — model has amnesia about capabilities it executed').
 
 % ---- effective board view (kiban_move/5 replay) --------------------------------
 

@@ -2,10 +2,10 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-10T00:10:03Z — 223 issues (135 open, 88 closed)
+synced: forgejo nsaspy/zara 2026-12-10T00:56:25Z — 235 issues (145 open, 90 closed)
 
-Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' falls into list_todos [p0, rank 9, bug]
-> bug: clear-all-todos intent falls into list_todos
+Next (bug-first): #415 — bug: desktop Qt suite intermittently hangs (eventFilter/theme) and once segfaulted the pytest phase under the full battery [p0, rank 9, bug]
+> bug: desktop Qt suite intermittently hangs / once segfaulted pytest phase
 
 ## Triage (`triage`)
 
@@ -31,6 +31,16 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 | 18 | #453 | deep research plugin — multi-source, multi-step research runs with citations | - | deep research plugin — multi-source, multi-step research runs with citations (needs design) |
 | 19 | #455 | [EPIC] Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools | - | epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design) |
 | 20 | #459 | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) | - | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) |
+| 21 | #462 | bug: a failing tool call aborts the whole turn - sibling results discarded, no error ToolMessage reaches the model | bug | bug: a failing tool call aborts the whole turn — sibling results discarded, no error ToolMessage reaches the model |
+| 22 | #463 | bug: agent turn dies silently with zero log or error event when check_provider_context raises (websearch reply lost) | bug | bug: agent turn dies silently with zero log or error event when check_provider_context raises (websearch reply lost) |
+| 23 | #464 | bug: tool-bearing turns vanish from model history - agent later denies making tool calls | bug | bug: tool-bearing turns vanish from model history — agent later denies making tool calls |
+| 24 | #465 | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content | bug | bug: persisted assistant content corrupted with duplicated segments and diverges from displayed content |
+| 25 | #466 | bug: edge-tts returns 403 on every synthesis - voice output dead; switch active provider to local llamacpp | bug | bug: edge-tts returns 403 on every synthesis — voice output dead; switch active provider to local llamacpp |
+| 26 | #467 | bug: skill_list reports zero skills while SkillRegistry holds 24 SKILL.md skills (registry split) | bug | bug: skill_list reports zero skills while SkillRegistry holds 24 SKILL.md skills (registry split) |
+| 27 | #470 | bug: desktop tool activity renders after the reply content instead of inline at the call position | bug | bug: desktop tool activity renders after the reply content instead of inline at the call position |
+| 28 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
+| 29 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
+| 30 | #473 | bug: symbolic-only command turns never reach the LLM context — model has amnesia about capabilities it executed (open youtube, list todos) | bug | bug: symbolic-only command turns never reach the LLM context — model has amnesia about capabilities it executed |
 
 ## update issues (`update`)
 
@@ -54,11 +64,10 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 | 6 | #319 | [P0][Android Chat] Implement symbolic empty state, active conversation, and compact composer | - | P0 Android Chat: symbolic empty state, active conversation, composer |
 | 7 | #318 | [P0][Android Logic] Add first-class Logic browser and Prolog source/runtime inspection | - | P0 Android Logic: Logic browser + Prolog source/runtime inspection |
 | 8 | #122 | P0 — harden the bounded utterance rewriter on the current Prolog-RLM direct-mode path | - | P0: harden bounded utterance rewriter on the prolog-rlm direct-mode path |
-| 9 | #364 | No clear/delete-all-todos intent: 'clear all todos' falls into list_todos | bug | bug: clear-all-todos intent falls into list_todos |
-| 10 | #415 | bug: desktop Qt suite intermittently hangs (eventFilter/theme) and once segfaulted the pytest phase under the full battery | bug | bug: desktop Qt suite intermittently hangs / once segfaulted pytest phase |
-| 11 | #416 | pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads) | bug | bug: pyswip teardown — prolog-rlm async threads survive interpreter exit |
-| 12 | #392 | Fix nightly ci | bug | bug: nightly CI broken (heavy battery tier) |
-| 13 | #440 | bug: desktop chat turn breaks on tool calls — stream stops, reply never sends, generating spinner never clears | bug | bug: desktop chat turn breaks on tool calls — stream stops, reply never sends, generating never clears |
+| 9 | #415 | bug: desktop Qt suite intermittently hangs (eventFilter/theme) and once segfaulted the pytest phase under the full battery | bug | bug: desktop Qt suite intermittently hangs / once segfaulted pytest phase |
+| 10 | #416 | pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads) | bug | bug: pyswip teardown — prolog-rlm async threads survive interpreter exit |
+| 11 | #392 | Fix nightly ci | bug | bug: nightly CI broken (heavy battery tier) |
+| 12 | #440 | bug: desktop chat turn breaks on tool calls — stream stops, reply never sends, generating spinner never clears | bug | bug: desktop chat turn breaks on tool calls — stream stops, reply never sends, generating never clears |
 
 ## P1 backlog (`p1`)
 
@@ -114,6 +123,7 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 | 48 | #454 | bug: Plugins settings page — "Plugin runtime state is unavailable: AttributeError" with the real error swallowed | bug | bug: Plugins settings page — "Plugin runtime state is unavailable: AttributeError" with the real error swallowed |
 | 49 | #457 | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop | bug | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop |
 | 50 | #460 | bug: semantic-first fail-closed refusal leaks plumbing text and dead-ends ordinary questions ("I did not send it to the LLM") | bug | bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat |
+| 51 | #461 | bug: desktop tool calls show no results — ToolCompleted carries no result payload, transcript gets status strings only | bug | bug: desktop tool results missing — ToolCompleted has no payload, transcript shows status strings only |
 
 ## P2 backlog (`p2`)
 
@@ -186,10 +196,10 @@ Next (bug-first): #364 — No clear/delete-all-todos intent: 'clear all todos' f
 
 | column | cards |
 |--------|-------|
-| triage | 20 |
+| triage | 30 |
 | update | 5 |
-| p0 | 13 |
-| p1 | 50 |
+| p0 | 12 |
+| p1 | 51 |
 | p2 | 46 |
 | working | 0 |
 | validate | 1 |
