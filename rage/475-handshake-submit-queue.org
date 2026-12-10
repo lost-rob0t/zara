@@ -1,0 +1,181 @@
+* Run identity
+- Consumed issue :: #475
+- Branch :: =rage/475-handshake-submit-queue=
+- RAGE start commit :: =ad4d0a8e108e72bd2267c700dbf1e82fc11b4131=
+
+* Research (iteration 1)
+
+** Failure chain (confirmed from source)
+
+- =zara/desktop/windows/quick.py:396= =regenerate_from_message= →
+  =_submit_turn_text= → =self.bridge.submit(command)= (line 449).
+- =zara/desktop/qt_bridge.py:66= =QtRuntimeBridge.submit= calls
+  =self._host.submit(command)= with no try/except; a synchronous raise
+  escapes into the Qt slot → unhandled traceback.
+- =zara/zmq_transport.py:2576-2577= =ZmqZaraClient.submit= raises
+  =ClientNotReady("client handshake is not ready")= whenever
+  =state is not ZaraClientState.READY=, including the =STARTING=
+  handshake window.
+
+** Consequences of the synchronous raise (why the click "vanishes")
+
+- quick.py =_submit_turn_text= already added the user message and
+  registered the pending request (=ConversationService.add_user_message=
+  stores =_pending_requests[request_id]=) *before* =bridge.submit=.
+- No future exists, so no =command_failed= signal ever fires;
+  =ConversationService.mark_command_failed= (which pops the pending
+  request and appends a SYSTEM "Message could not be sent." transcript
+  error) is never reached.
+- =has_pending_request= stays true for that conversation, so
+  =regenerate_from_message= silently no-ops forever afterwards.
+
+** State machine facts
+
+- =ZaraClientState= ∈ {NEW, STARTING, READY, DEGRADED, STOPPING, STOPPED,
+  FAILED} (zara/client.py:25).
+- =start()= sets =STARTING= synchronously before spawning the owner
+  thread; the thread sends =hello= and waits up to
+  =TransportConfig.request_timeout=; =_expire_start= (zmq_transport.py:2060)
+  flips STARTING→FAILED with =ClientDisconnected("ZARA/1 handshake timed out")=;
+  HELLO success flips STARTING→READY in =_resolve_pending= (line 2218) and
+  sets =_session_id=.
+- =submit()= builds the wire message using =self._session_id=, which is
+  =None= during STARTING — so queued commands must be encoded only after
+  READY (queue the RuntimeCommand, not the message).
+- =_request= (line 2414) has the same not-READY guard for ping/status/
+  audio/open-conversation; out of scope for this issue.
+- Existing test =t/test_zmq_transport.py::test_client_requires_handshake_before_submit=
+  pins the NEW-state behavior: submit before ever starting raises
+  ClientNotReady synchronously. Keep that (client was never started is a
+  programming error, not the startup race).
+
+** Existing failure plumbing (reused, not reinvented)
+
+- =QtRuntimeBridge.submit= wraps the returned future with a done-callback
+  that emits =command_failed(request_id, str(error))= (qt_bridge.py:71-86).
+- controller =_on_command_failed= (controller.py:367) calls
+  =mark_command_failed= → transcript error message + pops pending request,
+  then =quick_window.handle_command_failed= → shows =command_error_label=.
+- So: if the not-ready failure arrives as a *failed future* instead of a
+  synchronous raise, the entire typed, user-visible failure path already
+  exists end to end.
+
+* Design decision (iteration 1)
+
+1. Transport (zara/zmq_transport.py, =ZmqZaraClient.submit=):
+   - READY → unchanged send-now path.
+   - STARTING → enqueue =(command, future)= in a new bounded handshake
+     queue (bound = =pending_request_limit=, overflow →
+     =ClientBackpressureError=, consistent with =_request=); return the
+     future immediately.
+   - On HELLO success (READY) → FIFO flush: re-dispatch each queued
+     command through =submit()= (session_id now set) and relay the
+     request future's result/exception to the caller's future.
+   - On handshake timeout (=_expire_start=) → fail queued futures with
+     =ClientNotReady("client handshake is not ready")= (the typed expiry
+     error). On owner-thread exception / transport stop → fail queued
+     futures with the observed error / =ClientDisconnected=, mirroring
+     =_fail_pending=.
+   - NEW/STOPPING/STOPPED/FAILED → unchanged synchronous =ClientNotReady=.
+2. Bridge (zara/desktop/qt_bridge.py =submit=): convert any synchronous
+   host submit raise into an already-failed future so the existing
+   =command_failed= signal path surfaces it in the chat UI. This closes
+   the "unhandled traceback with no UI signal" hole for every desktop
+   submit/cancel call site (quick + chat) with one change.
+3. Acceptance mapping:
+   - (a) submit-before-handshake delivered after handshake completes →
+     =test_submit_during_handshake_is_delivered_after_ready= (t/test_zmq_transport.py).
+   - (b) expiry path produces typed user-visible failure →
+     =test_submit_during_handshake_fails_typed_when_handshake_expires=
+     (t/test_zmq_transport.py, ClientNotReady via failed future) +
+     =test_qt_bridge_converts_synchronous_submit_failure_to_failed_future=
+     (t/test_qt_runtime_bridge.py, bridge feeds =command_failed= →
+     =mark_command_failed= → transcript error + error label).
+   - (c) no cancel/barge-in regression →
+     =test_queued_submit_and_cancel_replay_in_fifo_order_after_ready=
+     plus existing =t/test_voice_zmq_cancel.py=, =t/test_voice_zmq_barge_in.py=,
+     reconnect tests.
+
+* TDD evidence (iteration 1)
+
+** RED (tests written first, exact command + output)
+
+Command:
+
+=nix develop -c pytest -q t/test_zmq_transport.py::test_submit_during_handshake_is_delivered_after_ready t/test_zmq_transport.py::test_queued_submit_and_cancel_replay_in_fifo_order_after_ready t/test_zmq_transport.py::test_submit_during_handshake_fails_typed_when_handshake_expires t/test_qt_runtime_bridge.py::test_qt_bridge_converts_synchronous_submit_failure_to_failed_future=
+
+Output (tail): =4 failed in 3.64s= — every failure for the expected reason:
+
+#+begin_example
+>           raise ClientNotReady("client handshake is not ready")
+E           zara.zmq_transport.ClientNotReady: client handshake is not ready
+zara/zmq_transport.py:2577: ClientNotReady
+...
+zara/desktop/qt_bridge.py:66: in submit
+    future = self._host.submit(command)
+E   zara.zmq_transport.ClientNotReady: client handshake is not ready
+#+end_example
+
+Test scaffolding iterations (test-only, before any production change was
+green): =encode_message(..., limits=TransportConfig)= was wrong (needs
+=ProtocolLimits= or the default), and the ROUTER-side =turn.accepted=
+reply initially omitted the routing-id frame → =EHOSTUNREACH=
+(=ZMQ_ROUTER_MANDATORY=). Both fixed inside the tests.
+
+** GREEN (implementation + exact output)
+
+Implementation:
+- =zara/zmq_transport.py=: STARTING-state submit enqueue
+  (=_enqueue_handshake_command=, bounded by =pending_request_limit=),
+  FIFO flush on HELLO success (=_flush_handshake_queue= →
+  =_settle_handshake_command= re-dispatch + future relay), typed
+  =ClientNotReady= expiry failure in =_expire_start=, queue failure on
+  owner-thread exception and on transport stop (mirroring =_fail_pending=).
+- =zara/desktop/qt_bridge.py=: synchronous host submit raises are
+  converted into an already-failed future so the existing
+  =command_failed= signal path surfaces them in the chat UI.
+
+Command (acceptance set, now with the overflow test added):
+
+=nix develop -c pytest -q t/test_zmq_transport.py::test_submit_during_handshake_is_delivered_after_ready t/test_zmq_transport.py::test_queued_submit_and_cancel_replay_in_fifo_order_after_ready t/test_zmq_transport.py::test_submit_during_handshake_fails_typed_when_handshake_expires t/test_zmq_transport.py::test_handshake_queue_overflows_with_backpressure t/test_qt_runtime_bridge.py::test_qt_bridge_converts_synchronous_submit_failure_to_failed_future=
+
+Output: =5 passed in 3.61s=
+
+* Focused gates (final head)
+
+All commands run as =nix develop -c pytest -q <files>= from the worktree:
+
+| Gate | Result |
+|---|---|
+| acceptance set (5 tests above) | 5 passed |
+| t/test_zmq_transport.py | 25 passed |
+| t/test_qt_runtime_bridge.py | 6 passed |
+| t/test_voice_zmq_cancel.py t/test_voice_zmq_barge_in.py t/test_voice_zmq_client.py | 8 passed |
+| t/test_zmq_transport_reconnect_backoff.py t/test_zmq_transport_reconnect_idempotency.py | 9 passed |
+| t/test_zmq_turn_accept_ordering.py t/test_zmq_transient_backpressure.py t/test_voice_zmq_transport.py t/test_desktop_launch_surface.py | 17 passed |
+| t/test_quick_copilot.py t/test_conversation_service.py | 16 passed, 14 warnings (pre-existing warnings) |
+
+Every gate was also recorded through =prolog-verify observe --= (machine
+evidence under =.prolog/runs/=, kept local and never committed).
+=prolog-verify check --task 475-handshake-submit-queue= is the completion
+gate for this run.
+
+** Coverage notes
+
+- scripts/test-coverage.sh / coverage-baseline.json do not exist at this
+  commit (ad4d0a8e), so the AGENTS.md coverage ratchet has no local
+  tooling here. Changed reachable paths are covered directly instead:
+  queue+flush+relay happy path, FIFO ordering with cancel, typed expiry
+  failure, handshake-queue overflow (backpressure), bridge sync-raise →
+  failed future; existing suites keep the READY fast path, shutdown,
+  reconnect, and voice cancel/barge-in behavior green.
+- scripts/test-all.sh intentionally NOT run (orchestrator runs it at
+  merge).
+
+* Outcome (iteration 1)
+
+- Commits: see git log; each gate ran green at the recorded head.
+- No scope creep: =_request= (ping/status/audio/open-conversation)
+  not-ready behavior unchanged; NEW/STOPPED/FAILED submit raise unchanged
+  (existing =test_client_requires_handshake_before_submit= still green).
+
