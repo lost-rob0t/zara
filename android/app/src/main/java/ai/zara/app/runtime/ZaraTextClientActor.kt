@@ -235,6 +235,7 @@ class ZaraTextClientActor(
         sessionId: String,
         conversationId: String?,
         text: String,
+        regenerateOfTurn: String?,
     ): CompletableFuture<TextTurnResult> = submit {
         val current = session
             ?: throw StaleTextSessionException("text client is not connected")
@@ -242,7 +243,7 @@ class ZaraTextClientActor(
             throw StaleTextSessionException("text request belongs to a stale session")
         }
         try {
-            submitTextInternal(generation, sessionId, current, conversationId, text)
+            submitTextInternal(generation, sessionId, current, conversationId, text, regenerateOfTurn)
         } catch (error: Throwable) {
             reportConnectionFailureIfCurrent(error, current, ai.zara.app.telemetry.ZaraOperation.SUBMIT)
             throw error
@@ -307,6 +308,7 @@ class ZaraTextClientActor(
         connected: ConnectedTextSession,
         conversationId: String?,
         text: String,
+        regenerateOfTurn: String? = null,
     ): TextTurnResult {
         val current = connected
         val active = dealer ?: throw StaleTextSessionException("text dealer is unavailable")
@@ -320,6 +322,7 @@ class ZaraTextClientActor(
                     conversationId = conversationId,
                     text = text,
                     timestampNs = nextTimestamp(),
+                    regenerateOfTurn = regenerateOfTurn,
                 )
             )
             val first = receiveMessage(active, requestBudgetMillis)

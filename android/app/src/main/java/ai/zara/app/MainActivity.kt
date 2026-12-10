@@ -373,7 +373,7 @@ class MainActivity : ComponentActivity() {
             // drain; rebound to the real drain below, before the UI can submit.
             var drainSteeringQueue: (String, ConversationRecord?, ProjectContext?) -> Unit = { _, _, _ -> }
 
-            fun submitChatText(text: String, conversation: ConversationRecord, project: ProjectContext?) {
+            fun submitChatText(text: String, conversation: ConversationRecord, project: ProjectContext?, regenerateOfTurn: String? = null) {
 
                     operationError = null
                     operationBusy = true
@@ -445,6 +445,7 @@ class MainActivity : ComponentActivity() {
                                             onText = onModelText,
                                             onTurnStream = onTurnStream,
                                             remoteConversationId = conversation.remoteConversationId,
+                                            regenerateOfTurn = regenerateOfTurn,
                                         )
                                     } else {
                                         appSession.submitProjectText(
@@ -1046,7 +1047,9 @@ class MainActivity : ComponentActivity() {
                 onRetryTurn = { text ->
                     val selected = conversationState.selectedConversation
                     val project = selected?.projectId?.let(projectState::project)
-                    if (selected != null) submitChatText(text, selected, project)
+                    if (selected != null) {
+                        submitChatText(text, selected, project, regenerateOfTurn = turnFailure?.turnId)
+                    }
                 },
                 onReconnectRemote = {
                     appSession.state().configuredProfile?.let { profile ->

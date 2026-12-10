@@ -204,6 +204,7 @@ object ZaraTextCodec {
         conversationId: String?,
         text: String,
         timestampNs: Long,
+        regenerateOfTurn: String? = null,
     ): List<ByteArray> {
         val id = token("id", requestId)
         val session = token("session_id", sessionId)
@@ -211,7 +212,9 @@ object ZaraTextCodec {
         requireTimestamp(timestampNs)
         require(text.isNotBlank()) { "turn text is required" }
         require(text.encodeToByteArray().size <= maxTextBytes) { "turn text exceeds byte limit" }
-        val envelope = linkedMapOf<String, Any?>("body" to linkedMapOf("text" to text))
+        val body = linkedMapOf<String, Any?>("text" to text)
+        if (!regenerateOfTurn.isNullOrBlank()) body["regenerate_of_turn"] = regenerateOfTurn
+        val envelope = linkedMapOf<String, Any?>("body" to body)
         if (conversation != null) envelope["conversation_id"] = conversation
         envelope["id"] = id
         envelope["payload_count"] = 0L

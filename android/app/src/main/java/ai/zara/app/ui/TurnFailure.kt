@@ -16,6 +16,7 @@ data class TurnFailure(
     val incidentId: String?,
     val retryPossible: Boolean,
     val reconnectPossible: Boolean,
+    val turnId: String? = null,
 )
 
 object TurnFailures {
@@ -45,6 +46,7 @@ object TurnFailures {
             incidentId = incidentId,
             retryPossible = retryPossible,
             reconnectPossible = !transportConnected,
+            turnId = failure.turnId,
         )
     }
 

@@ -57,6 +57,7 @@ private class SchedulerFailureClient : TextSessionClient {
         sessionId: String,
         conversationId: String?,
         text: String,
+        regenerateOfTurn: String?,
     ): CompletableFuture<TextTurnResult> =
         CompletableFuture.failedFuture(UnsupportedOperationException("unused"))
 
