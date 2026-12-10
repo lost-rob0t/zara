@@ -20,6 +20,7 @@
 :- ensure_loaded(expert_tools_surface).
 :- ensure_loaded(skill_system).
 :- ensure_loaded(coding_agents).
+:- ensure_loaded(intent_resolver).
 :- ensure_loaded(agent_chats).
 :- ensure_loaded(agent_tool_domains).
 :- ensure_loaded(local_gates).
