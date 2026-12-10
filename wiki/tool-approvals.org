@@ -144,12 +144,14 @@ bounded reason and never a raw provider exception.
 The closed client commands are =tool.approve=, =tool.reject=,
 =approval.policy= (fetch or set the per-chat policy),
 =approval.always= (register allow-always memory and optionally approve
-a pending run), and =approval.inputs= (fetch the bounded input preview
-of a pending approval). Acknowledgements are =tool.approve.accepted=,
-=tool.reject.accepted=, =approval.policy.accepted= (carrying policy and
-allowed tools), =approval.allow_always.accepted=, and
-=approval.inputs.accepted= (carrying tool name and inputs). All five
-command types require =Capability.TOOL_APPROVE=.
+a pending run), =approval.inputs= (fetch the bounded input preview of
+a pending approval), and =file.access= (fetch or set the per-chat file
+access mode; set re-reads the CAS revision server-side).
+Acknowledgements are =tool.approve.accepted=, =tool.reject.accepted=,
+=approval.policy.accepted= (carrying policy and allowed tools),
+=approval.always.accepted=, =approval.inputs.accepted= (carrying tool
+name and inputs), and =file.access.accepted= (carrying mode and
+revision). All six command types require =Capability.TOOL_APPROVE=.
 
 Clients receive =tool.queued=, =tool.waiting=, =tool.started=,
 =tool.completed=, =tool.failed= and =tool.cancelled= as typed runtime events.
