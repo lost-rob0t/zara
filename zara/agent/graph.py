@@ -23,6 +23,7 @@ from .approval import (
     ApprovalRequest,
     MAX_TOOL_RUN_ID_LENGTH,
     ToolApprovalController,
+    approval_inputs_preview,
     valid_tool_name,
 )
 from . import stream_events
@@ -502,6 +503,7 @@ def create_approval_node(tool_registry):
                 {
                     "tool_run_id": tool_run_id,
                     "tool_name": tool_name,
+                    "inputs": approval_inputs_preview(tool_call.get("args")),
                 }
             )
             if not isinstance(resolution, dict):
@@ -933,7 +935,9 @@ async def run_conversation_loop(
                 turn_id=turn_id,
                 conversation_id=conversation_id,
             )
-            resolution = await approval_controller.wait_for_decision(request)
+            resolution = await approval_controller.wait_for_decision(
+                request, inputs=str(value.get("inputs") or "")
+            )
             if resolution.decision == "cancel":
                 raise asyncio.CancelledError
             result = await graph.ainvoke(

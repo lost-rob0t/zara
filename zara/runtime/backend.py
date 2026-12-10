@@ -175,6 +175,38 @@ class RuntimeBackend:
     async def reject_tool(self, tool_run_id: str, reason: str = "") -> None:
         raise UnsupportedRuntimeCommand("tool rejection is not available in this runtime backend")
 
+    @property
+    def approval_policy(self):
+        """Per-chat approval policy when this backend owns one; else None."""
+        return None
+
+    async def allow_tool_always(
+        self,
+        conversation_id: str,
+        tool_name: str,
+        tool_run_id: Optional[str] = None,
+    ) -> None:
+        raise UnsupportedRuntimeCommand(
+            "tool allow-always is not available in this runtime backend"
+        )
+
+    def set_chat_approval_policy(
+        self, conversation_id: str, policy: str, actor: str = "desktop"
+    ) -> tuple[str, tuple[str, ...]]:
+        raise UnsupportedRuntimeCommand(
+            "approval policy mutation is not available in this runtime backend"
+        )
+
+    def chat_approval_policy(self, conversation_id: str) -> tuple[str, tuple[str, ...]]:
+        raise UnsupportedRuntimeCommand(
+            "approval policy is not available in this runtime backend"
+        )
+
+    def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
+        raise UnsupportedRuntimeCommand(
+            "approval inputs are not available in this runtime backend"
+        )
+
     async def query_prolog(
         self,
         goal: str,
@@ -245,6 +277,65 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         if registry is None:
             return None
         return registry.file_access_policy
+
+    @property
+    def approval_policy(self):
+        manager = self._manager
+        if manager is None:
+            return None
+        registry = getattr(manager, "tool_registry", None)
+        if registry is None:
+            return None
+        return registry.approval_policy
+
+    def _require_approval_policy(self):
+        policy = self.approval_policy
+        if policy is None:
+            raise UnsupportedRuntimeCommand(
+                "approval policy is not available in this runtime backend"
+            )
+        return policy
+
+    def set_chat_approval_policy(
+        self, conversation_id: str, policy: str, actor: str = "desktop"
+    ) -> tuple[str, tuple[str, ...]]:
+        policy_store = self._require_approval_policy()
+        applied = policy_store.set_policy(conversation_id, policy, actor=actor)
+        return applied, policy_store.allowed_tools(conversation_id)
+
+    def chat_approval_policy(self, conversation_id: str) -> tuple[str, tuple[str, ...]]:
+        policy_store = self._require_approval_policy()
+        return policy_store.policy_for(conversation_id), policy_store.allowed_tools(
+            conversation_id
+        )
+
+    async def allow_tool_always(
+        self,
+        conversation_id: str,
+        tool_name: str,
+        tool_run_id: Optional[str] = None,
+    ) -> None:
+        policy_store = self._require_approval_policy()
+        policy_store.allow_tool_always(conversation_id, tool_name, actor="desktop")
+        if tool_run_id:
+            await self.approve_tool(tool_run_id)
+
+    def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        controller = getattr(manager, "approval_controller", None)
+        if controller is None:
+            raise UnsupportedRuntimeCommand(
+                "approval inputs are not available in this runtime backend"
+            )
+        inputs = controller.pending_inputs(tool_run_id)
+        if inputs is None:
+            from ..agent.approval import ToolApprovalError
+
+            raise ToolApprovalError("tool approval is not pending")
+        tool_name = controller.pending_tool_name(tool_run_id) or ""
+        return tool_name, inputs
 
     def bind_event_publisher(self, publisher) -> None:
         self._publisher = publisher
@@ -981,6 +1072,27 @@ class AgentRuntimeBackend(RuntimeBackend):
 
     async def reject_tool(self, tool_run_id: str, reason: str = "") -> None:
         await self._delegate.reject_tool(tool_run_id, reason)
+
+    async def allow_tool_always(
+        self,
+        conversation_id: str,
+        tool_name: str,
+        tool_run_id: Optional[str] = None,
+    ) -> None:
+        await self._delegate.allow_tool_always(
+            conversation_id, tool_name, tool_run_id=tool_run_id
+        )
+
+    def set_chat_approval_policy(
+        self, conversation_id: str, policy: str, actor: str = "desktop"
+    ) -> tuple[str, tuple[str, ...]]:
+        return self._delegate.set_chat_approval_policy(conversation_id, policy, actor=actor)
+
+    def chat_approval_policy(self, conversation_id: str) -> tuple[str, tuple[str, ...]]:
+        return self._delegate.chat_approval_policy(conversation_id)
+
+    def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
+        return self._delegate.approval_inputs(tool_run_id)
 
     async def query_prolog(
         self,

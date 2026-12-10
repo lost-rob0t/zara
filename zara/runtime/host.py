@@ -29,11 +29,16 @@ from .backend import AgentRuntimeBackend, RuntimeBackend, RuntimeTurnResult, Uns
 from .clarification import ClarificationCoordinator, SessionCloseReason
 from .commands import (
     AcquireTextContext,
+    AllowToolAlways,
+    ApprovalInputsReceipt,
+    ApprovalPolicyReceipt,
     ApproveTool,
     CancelTurn,
     CommandReceipt,
     ContextAcquiredReceipt,
     ContextRevokedReceipt,
+    FetchApprovalInputs,
+    FetchChatApprovalPolicy,
     MuteSpeech,
     PluginCatalogReceipt,
     PrologQueryReceipt,
@@ -43,6 +48,7 @@ from .commands import (
     RestartRuntime,
     RuntimeCommand,
     RunPrologQuery,
+    SetChatApprovalPolicy,
     ShutdownRuntime,
     StartVoice,
     StopVoice,
@@ -889,6 +895,47 @@ class RuntimeHost:
             if isinstance(command, RejectTool):
                 await self._require_backend().reject_tool(command.tool_run_id, command.reason)
                 return CommandReceipt(request_id=command.request_id, detail="tool rejected")
+            if isinstance(command, AllowToolAlways):
+                await self._require_backend().allow_tool_always(
+                    command.conversation_id,
+                    command.tool_name,
+                    tool_run_id=command.tool_run_id,
+                )
+                return CommandReceipt(request_id=command.request_id, detail="tool allowed always")
+            if isinstance(command, SetChatApprovalPolicy):
+                policy, allowed_tools = self._require_backend().set_chat_approval_policy(
+                    command.conversation_id, command.policy
+                )
+                if policy not in ("ask", "allow_all"):
+                    raise RuntimeHostError("runtime backend returned an invalid approval policy")
+                return ApprovalPolicyReceipt(
+                    request_id=command.request_id,
+                    detail="approval policy set",
+                    conversation_id=command.conversation_id,
+                    policy=policy,
+                    allowed_tools=allowed_tools,
+                )
+            if isinstance(command, FetchChatApprovalPolicy):
+                policy, allowed_tools = self._require_backend().chat_approval_policy(
+                    command.conversation_id
+                )
+                if policy not in ("ask", "allow_all"):
+                    raise RuntimeHostError("runtime backend returned an invalid approval policy")
+                return ApprovalPolicyReceipt(
+                    request_id=command.request_id,
+                    detail="approval policy",
+                    conversation_id=command.conversation_id,
+                    policy=policy,
+                    allowed_tools=allowed_tools,
+                )
+            if isinstance(command, FetchApprovalInputs):
+                tool_name, inputs = self._require_backend().approval_inputs(command.tool_run_id)
+                return ApprovalInputsReceipt(
+                    request_id=command.request_id,
+                    detail="approval inputs",
+                    tool_name=tool_name,
+                    inputs=inputs,
+                )
             if isinstance(command, RunPrologQuery):
                 solutions = await self._require_backend().query_prolog(
                     command.goal,

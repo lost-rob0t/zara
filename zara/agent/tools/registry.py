@@ -113,6 +113,7 @@ class ToolRegistry:
         )
         self._registered_approval_required: set[str] = set()
         self._file_access_policy = None
+        self._approval_policy = None
 
     def attach_file_access_policy(self, policy) -> None:
         """Bind the single per-chat file access policy authority."""
@@ -122,6 +123,15 @@ class ToolRegistry:
     @property
     def file_access_policy(self):
         return self._file_access_policy
+
+    def attach_approval_policy(self, policy) -> None:
+        """Bind the single per-chat approval policy authority."""
+
+        self._approval_policy = policy
+
+    @property
+    def approval_policy(self):
+        return self._approval_policy
 
     def register_tool(self, tool: LangChainTool):
         if not valid_tool_name(tool.name):
@@ -174,6 +184,12 @@ class ToolRegistry:
     def requires_approval(
         self, name: str, conversation_id: Optional[str] = None
     ) -> bool:
+        policy = self._approval_policy
+        if policy is not None and conversation_id:
+            if policy.policy_for(conversation_id) == "allow_all":
+                return False
+            if policy.allows_tool(conversation_id, name):
+                return False
         if (
             name in self._configured_approval_required
             or name in self._registered_approval_required
