@@ -7,18 +7,25 @@ rendering configuration values.
 
 from __future__ import annotations
 
+import concurrent.futures
+import logging
 import os
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication
 
 from zara.config import DEFAULT_CONFIG_TOML, ZaraConfig
+from zara.desktop import controller as desktop_controller
+from zara.desktop.controller import DesktopController
 from zara.desktop.windows import SettingsWindow
 from zara.plugins import PluginDiagnostic, PluginState
 from zara.plugins.catalog import PluginCatalogHealth, build_plugin_catalog
+from zara.runtime.commands import PluginCatalogReceipt, RequestPluginCatalog
 
 
 def app() -> QApplication:
@@ -170,3 +177,227 @@ def pagegrab(widget) -> str:
     for browser in widget.findChildren(QTextBrowser):
         parts.append(browser.toPlainText())
     return "\n".join(parts)
+
+
+class ProviderFakeTray(QObject):
+    toggle_requested = Signal()
+    quick_requested = Signal()
+    settings_requested = Signal()
+    restart_requested = Signal()
+    diagnostics_requested = Signal()
+    quit_requested = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.quit_action = SimpleNamespace(setEnabled=lambda enabled: None)
+
+    def show_if_available(self) -> bool:
+        return False
+
+    def set_status(self, status) -> None:
+        pass
+
+    def hide(self) -> None:
+        pass
+
+
+class ProviderFakeWindow(QObject):
+    restart_requested = Signal()
+    diagnostics_requested = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.toggle_count = 0
+
+    def set_status(self, status) -> None:
+        pass
+
+    def show_raised(self) -> None:
+        pass
+
+    def toggle_visibility(self) -> None:
+        self.toggle_count += 1
+
+
+class ProviderFakeBridge(QObject):
+    runtime_event = Signal(object)
+    command_completed = Signal(object)
+    command_failed = Signal(str, str)
+
+    def __init__(self, service) -> None:
+        super().__init__()
+        self.host = service
+        self.commands = []
+
+
+def completed(value=None):
+    future: concurrent.futures.Future = concurrent.futures.Future()
+    future.set_result(value)
+    return future
+
+
+def make_provider_controller(service, *, client=None):
+    qt_app = app()
+    bridge = ProviderFakeBridge(service)
+    controller = DesktopController(
+        qt_app,
+        client if client is not None else service,
+        bridge,
+        tray_factory=ProviderFakeTray,
+        window_factory=lambda: ProviderFakeWindow(),
+    )
+    return qt_app, controller, bridge
+
+
+def dispose_controller(controller) -> None:
+    controller.setParent(None)
+    controller.deleteLater()
+    app().processEvents()
+
+
+def open_plugins_page(window):
+    index = categories(window).index("Plugins")
+    window.category_list.setCurrentRow(index)
+    app().processEvents()
+    return window.stack.currentWidget()
+
+
+def weather_entry():
+    return next(entry for entry in sample_catalog().entries if entry.name == "weather")
+
+
+def test_plugins_page_shows_real_error_message_and_logs_traceback(tmp_path, caplog):
+    def broken_provider():
+        raise AttributeError(
+            "'ZaraDaemonClient' object has no attribute 'plugin_catalog'"
+        )
+
+    window = make_window(tmp_path, catalog_provider=broken_provider)
+    try:
+        page = open_plugins_page(window)
+        window.refresh_plugins_page()
+        app().processEvents()
+        rendered = pagegrab(page)
+        assert "AttributeError" in rendered
+        assert "no attribute 'plugin_catalog'" in rendered
+        tracebacks = [
+            record
+            for record in caplog.records
+            if record.name == "zara.desktop.windows.settings" and record.exc_info
+        ]
+        assert tracebacks, "settings module must log the provider traceback"
+    finally:
+        dispose(window)
+
+
+def test_plugins_page_renders_entries_missing_optional_fields(tmp_path):
+    good = weather_entry()
+    bare = SimpleNamespace(
+        name="bare",
+        version="0.1",
+        plugin_type="service",
+        source="user",
+        enabled=True,
+        capabilities=("cap.one",),
+        config_key="plugins.bare",
+    )
+
+    class BareCatalog:
+        entries = (good, bare)
+        truncated = False
+
+    window = make_window(tmp_path, catalog_provider=BareCatalog)
+    try:
+        page = open_plugins_page(window)
+        window.refresh_plugins_page()
+        app().processEvents()
+        rendered = pagegrab(page)
+        assert "weather" in rendered
+        assert "bare" in rendered
+        assert "unknown" in rendered
+        assert "composable capabilities: none" in rendered
+    finally:
+        dispose(window)
+
+
+def test_plugins_page_survives_unrenderable_entry_with_diagnostic(tmp_path, caplog):
+    good = weather_entry()
+
+    class HalfCatalog:
+        entries = (good, object())
+        truncated = False
+
+    window = make_window(tmp_path, catalog_provider=HalfCatalog)
+    try:
+        page = open_plugins_page(window)
+        window.refresh_plugins_page()
+        app().processEvents()
+        rendered = pagegrab(page)
+        assert "weather" in rendered
+        assert "plugin entry 1" in rendered
+        assert "malformed" in rendered
+        skips = [
+            record
+            for record in caplog.records
+            if record.levelno >= logging.WARNING
+            and "plugin catalog entry" in record.getMessage()
+        ]
+        assert skips, "settings module must log the skipped entry index"
+    finally:
+        dispose(window)
+
+
+def test_controller_provider_requests_catalog_through_client():
+    receipt = PluginCatalogReceipt(
+        request_id="catalog-1",
+        entries=(weather_entry(),),
+        truncated=True,
+    )
+    submitted = []
+    service = SimpleNamespace(
+        submit=lambda command: submitted.append(command) or completed(receipt)
+    )
+
+    qt_app, controller, _bridge = make_provider_controller(service)
+    try:
+        catalog = controller._plugin_catalog_provider()
+        assert isinstance(submitted[0], RequestPluginCatalog)
+        assert catalog.entries == receipt.entries
+        assert catalog.truncated is True
+    finally:
+        dispose_controller(controller)
+
+
+def test_controller_provider_prefers_embedded_host_catalog():
+    catalog = sample_catalog()
+    calls = []
+
+    service = SimpleNamespace(
+        plugin_catalog=lambda: calls.append(1) or catalog,
+        submit=lambda command: (_ for _ in ()).throw(
+            AssertionError("embedded host must not submit through the client")
+        ),
+    )
+
+    qt_app, controller, _bridge = make_provider_controller(service)
+    try:
+        assert controller._plugin_catalog_provider() is catalog
+        assert calls == [1]
+    finally:
+        dispose_controller(controller)
+
+
+def test_controller_provider_times_out_with_typed_error(monkeypatch):
+    service = SimpleNamespace(
+        submit=lambda command: concurrent.futures.Future()
+    )
+
+    qt_app, controller, _bridge = make_provider_controller(service)
+    try:
+        monkeypatch.setattr(
+            desktop_controller, "_PLUGIN_CATALOG_TIMEOUT_SECONDS", 0.01
+        )
+        with pytest.raises(TimeoutError, match="timed out"):
+            controller._plugin_catalog_provider()
+    finally:
+        dispose_controller(controller)

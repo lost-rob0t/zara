@@ -10,6 +10,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shlex
@@ -72,6 +73,8 @@ from zara.desktop.prolog_studio import (
 from zara.desktop.theme import THEME_REGISTRY
 from zara.pairing import PairingError, PairingClientProgress, pair_client
 from zara.runtime.commands import PrologQueryReceipt
+
+LOG = logging.getLogger(__name__)
 from zara.security_state import SecurityStateError
 
 
@@ -870,8 +873,9 @@ class SettingsWindow(QWidget):
         try:
             catalog = self._catalog_provider()
         except Exception as error:
+            LOG.exception("plugins settings page catalog provider failed")
             self._plugins_status_label.setText(
-                f"Plugin runtime state is unavailable: {type(error).__name__}"
+                f"Plugin runtime state is unavailable: {type(error).__name__}: {error}"
             )
             return
 
@@ -882,21 +886,45 @@ class SettingsWindow(QWidget):
             summary += " (catalog truncated)"
         self._plugins_status_label.setText(summary)
 
-        for entry in entries:
-            lines = [
-                f"<b>{entry.name}</b> {entry.version} ({entry.source})",
-                f"health: {entry.health.value} · enabled: {'yes' if entry.enabled else 'no'}",
-                f"capabilities: {', '.join(entry.capabilities) or 'none'}",
-                f"composable capabilities: {', '.join(entry.composable_capabilities) or 'none'}",
-                f"configure: {entry.config_key} in config.toml",
-            ]
-            if entry.diagnostic:
-                lines.append(f"diagnostic: {entry.diagnostic}")
+        for index, entry in enumerate(entries):
+            try:
+                lines = self._plugin_entry_lines(entry)
+            except Exception as error:
+                LOG.warning(
+                    "skipping malformed plugin catalog entry at index %d: %s: %s",
+                    index,
+                    type(error).__name__,
+                    error,
+                )
+                lines = [
+                    f"plugin entry {index} is malformed: {type(error).__name__}: {error}"
+                ]
             label = QLabel("<br/>".join(lines))
             label.setWordWrap(True)
             label.setTextFormat(Qt.TextFormat.RichText)
             self._plugins_entries_layout.addWidget(label)
             self._plugin_entry_labels.append(label)
+
+    def _plugin_entry_lines(self, entry) -> list[str]:
+        """Render one catalog entry defensively; optional fields may be absent."""
+        name = getattr(entry, "name", None)
+        if not isinstance(name, str) or not name:
+            raise ValueError("catalog entry has no name")
+        health = getattr(entry, "health", None)
+        health_text = getattr(health, "value", health) or "unknown"
+        capabilities = getattr(entry, "capabilities", ()) or ()
+        composable = getattr(entry, "composable_capabilities", ()) or ()
+        diagnostic = getattr(entry, "diagnostic", "") or ""
+        lines = [
+            f"<b>{name}</b> {getattr(entry, 'version', '')} ({getattr(entry, 'source', '')})",
+            f"health: {health_text} · enabled: {'yes' if getattr(entry, 'enabled', False) else 'no'}",
+            f"capabilities: {', '.join(capabilities) or 'none'}",
+            f"composable capabilities: {', '.join(composable) or 'none'}",
+            f"configure: {getattr(entry, 'config_key', '')} in config.toml",
+        ]
+        if diagnostic:
+            lines.append(f"diagnostic: {diagnostic}")
+        return lines
 
     def _voice_page(self) -> QWidget:
         page, form = self._page("Voice & Speech", "Wake sensitivity, speech recognition, and voice output.")

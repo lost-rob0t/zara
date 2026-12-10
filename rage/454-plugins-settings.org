@@ -1,0 +1,210 @@
+#+TITLE: RAGE — Forgejo issue #454: Plugins settings page swallows the real error
+#+STARTUP: showall
+
+* Iteration 1
+
+** Consumed issue
+- Forgejo issue: #454 (nsaspy/zara) — Plugins settings page shows
+  "Plugin runtime state is unavailable: AttributeError" with the real
+  error message and traceback swallowed.
+- RAGE start commit: c46af5e63 (master)
+- Branch: fix/454-plugins-settings
+- Worktree: /home/unseen/git/worktrees/zarathushtra-fix-454-plugins-settings
+
+** Research
+Root cause chain, all verified in the worktree at c46af5e63:
+
+1. ~zara/desktop/app.py:150~ (~create_application~): ~service = client if
+   client is not None else host~; normal desktop construction always owns
+   a =ZaraClient= (=ZmqZaraClient= via =create_daemon_client=, or
+   =InProcessZaraClient= for pure-symbolic). The legacy =host= parameter
+   (a =RuntimeHost=) only exists as an injection seam for embedders.
+2. ~zara/desktop/qt_bridge.py:42,56-58~: =QtRuntimeBridge.__init__(host)=
+   stores that service as =self._host= and exposes it as the =.host=
+   property.
+3. ~zara/desktop/controller.py:135-137~: =_plugin_catalog_provider()=
+   calls =self.bridge.host.plugin_catalog()=. A =ZaraClient= (abstract
+   =zara/client.py:48=, =ZmqZaraClient= at zmq_transport.py:1921) has no
+   =plugin_catalog= method — only the embedded =RuntimeHost= seam does
+   (~zara/runtime/host.py:768~). Hence the reported
+   =AttributeError= on every normal desktop launch.
+4. ~zara/desktop/windows/settings.py:872-875~:
+   =refresh_plugins_page= renders only ={type(error).__name__}= — the
+   message and traceback are discarded ("...unavailable: AttributeError").
+5. ~settings.py:885-899~: the entry loop uses bare attribute access
+   (=entry.health.value= etc.) with no per-entry guard; one malformed
+   entry raises out of the loop (which runs during =SettingsWindow.__init__
+   at line 420 — =_plugins_page()= is built eagerly), aborting the whole
+   page update after the status label was already set.
+
+Wire path already exists end-to-end (no new transport code needed):
+
+- Command =RequestPluginCatalog(RuntimeCommand)=
+  (~zara/runtime/commands.py:158-162~): =request_id= auto-generated,
+  optional =health= filter.
+- Client encode: ~zara/zmq_transport.py:2638-2649~ sends =plugin.catalog=
+  and returns a future (=self._request(message, _PendingKind.COMMAND)=).
+- Server: builds =PluginCatalogReceipt= and responds =plugin.catalog.completed=
+  with =plugin_catalog_body= (entries as bounded wire dicts + =truncated=).
+- Client decode: ~zara/zmq_transport.py:2279-2293~ applies
+  =plugin_catalog_entries_from_wire= (~zara/protocol_runtime.py:378~) and
+  resolves the future with =PluginCatalogReceipt(entries=<typed
+  PluginCatalogEntry tuple>, truncated=bool)=.
+- =ZaraClient.submit(command) -> concurrent.futures.Future=
+  (~zara/client.py:61~) — =.result(timeout)= is available.
+
+So the receipt the client future resolves to already carries the exact
+shape the Plugins page consumes via =getattr= (=.entries=, =.truncated=);
+no additional projection object is required.
+
+Logging convention: no module logger exists anywhere in =zara/desktop/=
+yet; repo convention (AGENTS.md) is =logging.getLogger(__name__)=.
+
+** Design
+Accepted (per issue plan, refined by research):
+
+1. ~zara/desktop/controller.py~ — =_plugin_catalog_provider= becomes
+   shape-aware:
+   - If =self.bridge.host= exposes a callable =plugin_catalog= (embedded
+     =RuntimeHost= seam) → call it directly as today.
+   - Otherwise submit =RequestPluginCatalog= through =self.client= and
+     resolve it with a bounded wait
+     (=_PLUGIN_CATALOG_TIMEOUT_SECONDS = 5.0=). The future result is the
+     =PluginCatalogReceipt=, which already provides =.entries= (typed
+     =PluginCatalogEntry= via the client-side wire projection at
+     zmq_transport.py:2281) and =.truncated= — settings stays
+     transport-agnostic.
+   - =concurrent.futures.TimeoutError= is converted to a built-in
+     =TimeoutError= ("plugin catalog request timed out after 5s") so the
+     page shows a meaningful type on every Python version.
+   - Any failure raises normally; settings owns presentation.
+2. ~zara/desktop/windows/settings.py~:
+   - Add module logger =LOG = logging.getLogger(__name__)= (repo
+     convention).
+   - Provider failure: label becomes
+     =f"Plugin runtime state is unavailable: {type(error).__name__}: {error}"=
+     and =LOG.exception= records the full traceback.
+   - Entry rendering: per-entry projection extracted into a helper using
+     =getattr= defaults for optional fields (health → "unknown",
+     composable_capabilities → "none", diagnostic omitted when empty);
+     entries that cannot be rendered (no usable =name=, or any attribute
+     with an unusable type) are skipped with a visible diagnostic line
+     naming the index and the error, plus a module-logger warning. The
+     status summary label is always set before the loop.
+3. Embedded-host path and existing tests stay working (guard test).
+
+Rejected alternatives:
+- Wrapping the receipt in a second =PluginCatalog= object in the
+  controller: redundant copy; the receipt already satisfies the
+  =.entries=/.truncated= contract and typed entries arrive client-side.
+- Async-callback refresh for the catalog: the Plugins page is built
+  eagerly during =SettingsWindow.__init__; a bounded synchronous wait is
+  the smallest deterministic change and keeps tests deterministic.
+- Changing =refresh_plugins_page= to catch per-entry exceptions with a
+  bare =continue= only (no log/diagnostic): hides data-quality problems.
+
+Planned tests (t/test_desktop_plugins_settings.py, red first):
+- label shows type AND message; traceback logged by the module logger.
+- entry missing optional fields renders with defaults, loop continues.
+- unrenderable entry → diagnostic line naming index, good entries still
+  render, warning logged.
+- controller provider submits =RequestPluginCatalog= through a
+  client-shaped service without =plugin_catalog= (regression for #454).
+- controller provider still uses an embedded host =plugin_catalog=
+  directly (guard, expected already green).
+- controller provider converts a hung submit into a typed =TimeoutError=.
+
+** TDD red/green
+RED batch (t/test_desktop_plugins_settings.py, before production changes):
+
+: nix develop -c python -m pytest -q t/test_desktop_plugins_settings.py
+: 5 failed, 5 passed in 4.22s
+
+Failures, each for the designed reason:
+- =test_plugins_page_shows_real_error_message_and_logs_traceback= —
+  rendered label is only "Plugin runtime state is unavailable:
+  AttributeError" (message text missing, no traceback logged).
+- =test_plugins_page_renders_entries_missing_optional_fields= —
+  =AttributeError: 'types.SimpleNamespace' object has no attribute
+  'health'= escapes =refresh_plugins_page= (settings.py:888).
+- =test_plugins_page_survives_unrenderable_entry_with_diagnostic= —
+  =AttributeError: 'object' object has no attribute 'name'= escapes the
+  entry loop.
+- =test_controller_provider_requests_catalog_through_client= —
+  =AttributeError: 'types.SimpleNamespace' object has no attribute
+  'plugin_catalog'= — issue #454 reproduced in miniature.
+- =test_controller_provider_times_out_with_typed_error= —
+  =_PLUGIN_CATALOG_TIMEOUT_SECONDS= does not exist yet (monkeypatch
+  target missing).
+- =test_controller_provider_prefers_embedded_host_catalog= — already
+  green by design: guard that the embedded =RuntimeHost= seam keeps
+  working.
+
+Fixture notes: the provider-controller fakes mirror
+=t/test_desktop_shell.py= (FakeTray/FakeWindow/FakeBridge patterns);
+=ProviderFakeBridge.host= carries the service to mirror real
+construction where =QtRuntimeBridge= stores the desktop service as
+=.host=.
+
+GREEN: TODO.
+
+Fixture note: =build_plugin_catalog= sorts diagnostics by name
+(~zara/plugins/catalog.py:120~), so the weather entry is selected by name
+(=weather_entry()=) rather than by index; the first RED/GREEN runs
+initially assumed =entries[0]= was weather and were corrected before the
+final green run.
+
+GREEN (same file, after production changes):
+
+: nix develop -c python -m pytest -q t/test_desktop_plugins_settings.py
+: 10 passed in 4.12s
+
+Focused adjacent gates:
+
+: nix develop -c python -m pytest -q t/test_desktop_settings_window.py t/test_desktop_launch_surface.py
+: 23 passed in 5.55s
+
+: nix develop -c python -m pytest -q t/test_desktop_shell.py t/test_quick_handoff_edges.py t/test_copilot_controller_collapse.py t/test_desktop_pure_symbolic_e2e.py t/test_desktop_pure_symbolic_restart_e2e.py
+: 3 failed, 32 passed in 5.81s
+
+The 3 failures are /pre-existing on master and unrelated to this branch/;
+proven by running the identical selection at base c46af5e63 in a
+throwaway worktree (=/tmp/opencode/base-454-check=) — the FAILED list is
+byte-identical (diff =/tmp/opencode/failures-base.txt=
+/tmp/opencode/failures-branch.txt= → IDENTICAL):
+
+- t/test_desktop_pure_symbolic_e2e.py::test_real_desktop_surface_preserves_symbolic_clarification_context
+- t/test_desktop_pure_symbolic_e2e.py::test_real_desktop_surface_runs_symbolic_greeting_without_runtime_errors
+- t/test_desktop_pure_symbolic_restart_e2e.py::test_real_desktop_surface_reopens_durable_symbolic_clarification_without_model_fallback
+
+Root cause of those 3 (environment, not code): the operator's live
+=~/-.config/zarathushtra/config.pl= contains
+=remote_request_timeout_ms(15000)= (kind =remote_request_timeout=, the
+Settings "Remote ack wait" fact), and =main.pl= initialization consults
+the user config; =modules/config_loader.pl= =validate_user_fact/2= has
+/no/ clause for =remote_request_timeout_ms/1=, so startup throws
+=domain_error(zarathushtra_user_config_fact)= →
+
+: ERROR: [Thread 2] main.pl:22: Initialization goal raised exception:
+: '/home/unseen/.config/zarathushtra/config.pl': Domain error:
+: `zarathushtra_user_config_fact' expected, found
+: `remote_request_timeout_ms(15000)'
+
+Proof it is user-config-induced: the same two files pass with an
+isolated HOME on this branch:
+
+: nix develop -c env HOME=/tmp/opencode/iso-home XDG_CONFIG_HOME=/tmp/opencode/iso-home/.config python -m pytest -q t/test_desktop_pure_symbolic_e2e.py t/test_desktop_pure_symbolic_restart_e2e.py
+: 3 passed, 3 warnings in 4.85s
+
+The full battery isolates HOME/XDG by design, so it is not affected.
+Follow-up finding (separate defect, out of scope for #454): the desktop
+Settings "Remote ack wait"/"Remote turn wait" managed facts are written
+to config.pl in a form Prolog startup then rejects — saving that setting
+appears to brick the next Prolog start on affected machines. Deserves
+its own Forgejo issue; do not fix here (one RAGE iteration = one issue).
+
+** Gate
+TODO: record focused gates and full battery results.
+
+** Outcome
+TODO: record PR, CI verdict, merge SHA.
