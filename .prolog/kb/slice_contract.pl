@@ -1532,3 +1532,8 @@ done(prompt_no_self_reference, 'a3ac07c1a',
     'gate green: t/test_prompt_contract.py red (Zarathustra self-naming in both default prompts + org guidance + composed output) then green; tone preserved; neighbors test_reply_format + test_config untouched and green; prompting.py 100% coverage; merged a3ac07c1a').
 done(layout_android_mirror, 'a3ac07c1a',
     'gate green: ChatLayoutParityTest.kt + ConversationStoreForkTest.kt red-first then green; full :app and :shared-ui unit suites BUILD SUCCESSFUL; fork affordance + assistant column mirror committed at 11428a096 in the same merged branch per #458 (#446 needs no Android work — shared server-side prompts)').
+
+% 2026-12-10: quick bug shipped — PR #480 merged (0f9f0e903); prolog
+% approval await now watchdog-bound; hung sidecars fail the turn.
+done(prolog_loop_return_watchdog, '0f9f0e903',
+    'gate green: t/test_prolog_loop_return.py red-first (hung decision future wedged the await) then green incl. success-then-normal-turn, failure-then-normal-turn, approval-decision, watchdog expiry with cancelled futures; focused set (test_prolog_loop_return.py + test_prolog_rlm_backend.py + test_runtime_backend_selection.py) green; full battery ALL PHASES PASSED at the pushed head; CI green; merged 0f9f0e903').
