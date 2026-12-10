@@ -376,6 +376,8 @@ def test_create_application_repairs_palette_before_controller_construction(monke
         delattr(qt_app, controller_attr)
 
     original = QPalette(qt_app.palette())
+    original_app_name = qt_app.applicationName()
+    original_org_name = qt_app.organizationName()
     broken = QPalette(original)
     set_pair(broken, QPalette.ColorRole.WindowText, QPalette.ColorRole.Window, "white", "white")
     set_pair(broken, QPalette.ColorRole.Text, QPalette.ColorRole.Base, "white", "white")
@@ -418,4 +420,6 @@ def test_create_application_repairs_palette_before_controller_construction(monke
     finally:
         if hasattr(qt_app, controller_attr):
             delattr(qt_app, controller_attr)
+        qt_app.setApplicationName(original_app_name)
+        qt_app.setOrganizationName(original_org_name)
         qt_app.setPalette(original)
