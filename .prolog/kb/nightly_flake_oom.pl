@@ -12,11 +12,22 @@
 nightly_oom_cause(flake_check_max_jobs_auto, ten_concurrent_builders_one_container).
 
 % The runner caps each job container's memory (2 GiB measured, run 425).
-% The monolithic suite process exceeds that budget even solo.
-suite_execution(monolithic_single_process, exceeds_container_budget,
+% The monolithic suite process exceeds that budget under concurrency.
+suite_execution(monolithic_single_process, exceeds_container_budget_under_ten_concurrent_builders,
                 nightly_665_flake_check_pytest_exit137_at_59pct).
-suite_execution(monolithic_plus_hash_seed_matrix, exceeds_container_budget,
-                nightly_665_deep_regression_failed_both_seeds).
+
+% Run 665's deep-regression job did NOT OOM: the monolithic suite
+% passed BOTH hash seeds (4591 passed, 10 skipped per job logs
+% 24843/24844) and the job failed because tee could not create
+% $ARTIFACT_DIR/deep-regression.log under pipefail (same missing
+% mkdir the flake-gates job hit). Solo the monolithic process fits the
+% container budget (~1.7 GiB peak measured locally against the 2 GiB
+% ceiling) but leaves no headroom for even one concurrent builder -
+% which is why the flake check OOMed the moment max-jobs = auto
+% co-scheduled ten builders beside it.
+deep_regression_665(suite_passed_both_hash_seeds, '4591 passed, 10 skipped').
+deep_regression_665(job_failure_cause, tee_missing_artifact_dir_under_pipefail).
+monolithic_suite_solo(fits_container_budget, measured_1_7gib_local, no_concurrency_headroom).
 suite_execution(shard_six_way, fits_container_budget,
                 run_670_all_six_shards_success_same_day).
 

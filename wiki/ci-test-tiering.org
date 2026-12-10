@@ -83,10 +83,14 @@ partition at eval time from the same sorted =t/test_*.py= listing, so
 =nix flake check= gates the suite through the identical shard unit the
 ci.yml matrix runs. The nightly flake check consumes them with
 =--max-jobs 1=: the Forgejo runner caps each job container's memory
-(2 GiB measured in run 425), and a single monolithic suite process —
-or ten concurrent builders under =max-jobs = auto= — exceeds it
-(nightly run 665: the flake check's pytest was OOM-killed at 59%,
-exit 137, while every shard passed on the same runner as run 670).
+(2 GiB measured in run 425), and ten concurrent builders under
+=max-jobs = auto= exceed it (nightly run 665: the flake check's pytest
+was OOM-killed at 59%, exit 137, while every shard passed on the same
+runner as run 670). A single monolithic suite process fits solo -
+run 665's deep-regression passed the suite at both hash seeds; the
+solo peak measures ~1.7 GiB against the 2 GiB ceiling - but it leaves
+no headroom for even one concurrent builder, so the gate bounds the
+builder count instead of betting on the margin.
 
 ** Nix store caching (follow-up, optional)
 

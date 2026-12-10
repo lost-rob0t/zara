@@ -558,20 +558,23 @@ AAPT2_OVERRIDE
           '';
 
           # The Python test suite as flake checks, sharded exactly like the
-          # ci.yml matrix. One monolithic pytest process peaks past the
-          # git-server runner's per-job container budget (run 425 measured
-          # a hard 2 GiB cgroup): nightly run 665 built ten derivations
-          # concurrently under max-jobs = auto (see
-          # scripts/install-nix-portable.sh) and OOM-killed the suite at
-          # 59%, and the monolithic deep-regression matrix failed at both
-          # hash seeds while every six-way shard passed the same day
-          # (run 670). The partition mirrors scripts/pytest-shard.py: every
-          # t/test_*.py, sorted, round-robin over six shards, so the shards
-          # exactly partition the suite. ci.yml consumes the same partition
-          # through the script; the nightly flake check consumes these
-          # checks with --max-jobs 1 so only one shard-grade builder runs
-          # at a time (t/test_nightly_flake_gate_memory_contract.py pins
-          # both sides and the partition equivalence).
+          # ci.yml matrix. Under max-jobs = auto (see
+          # scripts/install-nix-portable.sh) nightly run 665 built ten
+          # derivations concurrently inside the git-server runner's
+          # 2 GiB job container (run 425 measurement) and OOM-killed the
+          # fattest builder - the whole suite in one process - at 59%.
+          # The monolithic process fits solo (run 665's deep-regression
+          # passed both hash seeds; ~1.7 GiB peak measured locally) but
+          # leaves no headroom for even one concurrent builder, while
+          # every six-way shard passed the same day (run 670). The
+          # partition mirrors scripts/pytest-shard.py: every
+          # t/test_*.py, sorted, round-robin over six shards, so the
+          # shards exactly partition the suite. ci.yml consumes the same
+          # partition through the script; the nightly flake check
+          # consumes these checks with --max-jobs 1 so only one
+          # shard-grade builder runs at a time
+          # (t/test_nightly_flake_gate_memory_contract.py pins both
+          # sides and the partition equivalence).
           pytestShardCount = 6;
           suiteTestFiles = builtins.sort builtins.lessThan (
             builtins.filter
