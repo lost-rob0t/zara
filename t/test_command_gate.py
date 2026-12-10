@@ -138,3 +138,34 @@ def test_looks_like_command_case_insensitive():
 )
 def test_target_only_candidate(text, expected):
     assert target_only_candidate(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "tell me about ~/starintel",
+        "did you open youtube?",
+        "did you set a timer for 5 minutes?",
+        "did you text mom yesterday",
+        "have you listed my todos?",
+        "has the timer gone off",
+        "who did you message about the party",
+        "what files changed today",
+        "which todos did you export",
+    ],
+)
+def test_looks_like_command_false_for_question_openers(text):
+    assert looks_like_command(text) is False
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "set a timer for 2 hours",
+        "open firefox",
+        "show my todos",
+        "text mom i will be late",
+    ],
+)
+def test_looks_like_command_true_for_imperatives_after_question_guard(text):
+    assert looks_like_command(text) is True
