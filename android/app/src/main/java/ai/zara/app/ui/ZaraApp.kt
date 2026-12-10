@@ -39,6 +39,7 @@ import ai.zara.app.voice.VoiceRendererRegistry
 import ai.zara.app.voice.VoiceStreamState
 import ai.zara.ui.icon.AutoRenewIcon
 import ai.zara.ui.icon.BoltIcon
+import ai.zara.ui.icon.CallSplitIcon
 import ai.zara.ui.icon.ChatBubbleIcon
 import ai.zara.ui.icon.CheckCircleIcon
 import ai.zara.ui.icon.ClockIcon
@@ -340,6 +341,7 @@ fun ZaraApp(
     onCheckCloudConnection: () -> Unit = {},
     onCopyChatErrorDetails: (String) -> Boolean = { false },
     onCopyCodeSnippet: (String) -> Boolean = { false },
+    onForkConversation: (String, Int) -> Unit = { _, _ -> },
     localSpeechState: LocalTtsState = LocalTtsState(LocalTtsPhase.STOPPED),
     onTestLocalSpeech: () -> Unit = {},
     onStopLocalSpeech: () -> Unit = {},
@@ -484,6 +486,11 @@ fun ZaraApp(
                                                     onOpenDiagnostics = onOpenDiagnostics,
                                                     onCopyChatErrorDetails = onCopyChatErrorDetails,
                                                     onCopyCodeSnippet = onCopyCodeSnippet,
+                                                    onForkTurn = { turnIndex ->
+                                                        conversation?.let { record ->
+                                                            onForkConversation(record.id, turnIndex)
+                                                        }
+                                                    },
                                                     onCancelTextReply = onCancelTextReply,
                                                     onVoiceMode = { navigation = navigation.selectRoute(AppRoute.Voice) },
                                                     symbolicMode = symbolicMode,
@@ -1270,6 +1277,7 @@ private fun ChatSurface(
     onOpenDiagnostics: () -> Unit,
     onCopyChatErrorDetails: (String) -> Boolean,
     onCopyCodeSnippet: (String) -> Boolean,
+    onForkTurn: (Int) -> Unit = {},
     onCancelTextReply: () -> Unit,
     onVoiceMode: () -> Unit,
     symbolicMode: Boolean,
@@ -1350,7 +1358,26 @@ private fun ChatSurface(
                     when (item) {
                         is ChatListItem.Turn -> {
                             val turn = turns[item.turnIndex]
-                            UserMessage(turn.userText)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                UserMessage(turn.userText)
+                                if (turn.success != null) {
+                                    IconButton(
+                                        onClick = { onForkTurn(item.turnIndex) },
+                                        modifier = Modifier.size(30.dp),
+                                    ) {
+                                        Icon(
+                                            CallSplitIcon,
+                                            contentDescription = "Fork conversation",
+                                            tint = tokens.textMuted,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                }
+                            }
                             when {
                                 item.showFailure && turnFailure != null ->
                                     TurnFailureCard(
@@ -1704,35 +1731,31 @@ private fun AssistantMessage(
     val tokens = LocalZaraTokens.current
     val blocksState = remember(activity) { TurnActivityBlocksState(activity) }
     val orgNodes = remember(text) { parseOrgDocument(text) }
-    Surface(
-        color = tokens.surface,
-        border = BorderStroke(1.dp, if (success) tokens.border else tokens.error),
-        shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ZaraSigil(size = 26.dp)
-                Text(
-                    if (success) "ASSISTANT" else "ASSISTANT ERROR",
-                    modifier = Modifier.padding(start = 9.dp),
-                    color = if (success) tokens.accentCyan else tokens.error,
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 10.sp,
-                    letterSpacing = 1.4.sp,
-                )
-            }
-            OrgDocument(
-                nodes = orgNodes,
-                onCopyCodeSnippet = onCopyCodeSnippet,
+    // Full-width column, no bubble wrapper (#444 parity): assistant output
+    // spans the chat column like the desktop renderer; failures stay
+    // signaled by the ASSISTANT ERROR label color.
+    Column(Modifier.fillMaxWidth().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ZaraSigil(size = 26.dp)
+            Text(
+                if (success) "ASSISTANT" else "ASSISTANT ERROR",
+                modifier = Modifier.padding(start = 9.dp),
+                color = if (success) tokens.accentCyan else tokens.error,
+                fontFamily = FontFamily.Monospace,
+                fontSize = 10.sp,
+                letterSpacing = 1.4.sp,
+            )
+        }
+        OrgDocument(
+            nodes = orgNodes,
+            onCopyCodeSnippet = onCopyCodeSnippet,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        if (blocksState.hasActivity) {
+            ActivityBlocks(
+                state = blocksState,
                 modifier = Modifier.padding(top = 12.dp),
             )
-            if (blocksState.hasActivity) {
-                ActivityBlocks(
-                    state = blocksState,
-                    modifier = Modifier.padding(top = 12.dp),
-                )
-            }
         }
     }
 }
