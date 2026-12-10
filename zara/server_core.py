@@ -28,7 +28,7 @@ from typing import Callable, Optional
 
 from zara.principals import PrincipalContext
 from zara.runtime import bridge, events
-from zara.runtime.backend import AgentRuntimeBackend
+from zara.runtime.backend import AgentRuntimeBackend, conversation_policy_fail_closed
 from zara.runtime.commands import RuntimeCommand
 from zara.runtime.host import RuntimeHost
 
@@ -246,7 +246,11 @@ class RuntimeSupervisor:
                     approval_watchdog_seconds=config.get("agent", "prolog_rlm_approval_watchdog_seconds", 120.0),
                 )
         else:
-            backend_factory = lambda: AgentRuntimeBackend(manager_factory, router=router)
+            backend_factory = lambda: AgentRuntimeBackend(
+                manager_factory,
+                router=router,
+                fail_closed=conversation_policy_fail_closed(config),
+            )
 
         return RuntimeHost(
             backend_factory=backend_factory,
