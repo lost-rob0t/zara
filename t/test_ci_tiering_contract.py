@@ -137,10 +137,11 @@ def test_workflow_yaml_has_no_duplicate_keys() -> None:
 def test_heavy_workflows_share_one_runner_lock() -> None:
     # The 10-slot runner OOM-kills concurrent heavy jobs: runs 388/392/394
     # (2026-12-01) lost gradle daemons and pytest-spawned servers to
-    # SIGKILL when several nix+pytest-grade workflows ran at once. ci.yml,
-    # nightly.yml and android-latest.yml must therefore share ONE fixed
-    # concurrency group so at most one of them executes at a time.
-    for path in (CI, NIGHTLY, ROOT / ".github" / "workflows" / "android-latest.yml"):
+    # SIGKILL when several nix+pytest-grade workflows ran at once. ci.yml
+    # and nightly.yml must therefore share ONE fixed concurrency group so
+    # at most one of them executes at a time. (android-latest.yml used to
+    # share this lock too, before its build moved to hydra.)
+    for path in (CI, NIGHTLY):
         workflow = path.read_text(encoding="utf-8")
         assert "group: zara-gate" in workflow, (
             f"{path.name} must share the zara-gate runner lock"

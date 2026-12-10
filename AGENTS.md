@@ -85,7 +85,7 @@ Python coverage is a monotonic repository contract with statement and branch cov
 - Run `python scripts/version-context.py --format json` before consequential version, release, tag, APK-channel, or updater decisions.
 - `zara.version` and `android.versionCode` describe the source being built. `release.target` and `release.targetAndroidVersionCode` describe the active release line. Do not conflate current source, active target, latest immutable release, or mutable `android-latest`.
 - Python packaging, Android phone, Wear, and versioned release CI must consume or validate that canonical context; hard-coded competing product versions are a regression.
-- Immutable versioned publication requires an explicit matching `v*` tag. Master pushes validate context and may update the separate fully-green `android-latest` channel, but do not mint immutable versioned releases.
+- Immutable versioned publication requires an explicit matching `v*` tag. Master pushes validate context, mint the release when it does not exist yet, and promote `refs/heads/release` (the ref the hydra `zara-release` jobset follows). The mutable fully-green `android-latest` channel is built by the hydra master jobset and published by the `pkgs.starintel.actor` mirror publisher, not by CI.
 
 ## Changelog Contract
 
@@ -328,7 +328,7 @@ Every iteration is ordered and evidence-driven:
 - For Android versioning, release PRs, tags, APK publication, and release verification, use `$zara-android-release` from `skills/zara-android-release/SKILL.md`.
 
 ## Discord Announcements
-- The operator's Discord channel receives every Forgejo repo event (pushes, PRs, issues, releases, everything) through the repo webhook, and every Actions result (ci.yml, nightly.yml, android-latest.yml) through those workflows' `notify-discord` jobs.
+- The operator's Discord channel receives every Forgejo repo event (pushes, PRs, issues, releases, everything) through the repo webhook, and every Actions result (ci.yml, nightly.yml) through those workflows' `notify-discord` jobs.
 - The webhook URL is a secret that lives outside git: user-global `${XDG_CONFIG_HOME:-~/.config}/discord-notify/webhook.url` (written by the global `discord-notify` skill's `init`), with an optional repo-local override at `.local/webhooks/discord.url` (gitignored via `.local/`). Never commit, log, paste, or echo it.
 - Announce big tasks (start and finish) and major progress with the global `discord-notify` skill: one short, factual, sanitized line with the issue/PR/commit reference. Sanitized means no credentials or tokens, no prompt or transcript content, no private paths, no webhook URLs.
 

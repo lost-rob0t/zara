@@ -25,6 +25,19 @@ cleanup_adversary_key() {
   rm -rf "$adversary_key_dir"
 }
 trap cleanup_adversary_key EXIT
+
+# Stock-server fixtures normally run through the root flake devshell
+# (``nix develop``). Hydra builds the gate as a derivation and cannot nest
+# nix, so callers building under hydra pass the interpreter directly via
+# ZARA_ANDROID_PYTHON; the devshell path stays the default.
+run_fixture_python() {
+  if [[ -n "${ZARA_ANDROID_PYTHON:-}" ]]; then
+    env PYTHONPATH="$repo_root${PYTHONPATH:+:$PYTHONPATH}" "$ZARA_ANDROID_PYTHON" "$@"
+  else
+    nix develop "$repo_root" -c env PYTHONPATH="$repo_root${PYTHONPATH:+:$PYTHONPATH}" python3 "$@"
+  fi
+}
+
 keytool -genkeypair -noprompt \
   -keystore "$adversary_keystore" \
   -storepass android \
@@ -172,9 +185,8 @@ cleanup_interop() {
 }
 trap 'cleanup_adversary_key; cleanup_interop' EXIT
 
-nix develop "$repo_root" -c env \
-  PYTHONPATH="$repo_root${PYTHONPATH:+:$PYTHONPATH}" \
-  python3 "$repo_root/android/integration/stock_zara_server_fixture.py" \
+run_fixture_python \
+  "$repo_root/android/integration/stock_zara_server_fixture.py" \
   --fixture-file "$interop_fixture" <&9 >"$interop_log" 2>&1 &
 interop_pid=$!
 
@@ -231,9 +243,8 @@ cleanup_recovery() {
 }
 trap 'cleanup_adversary_key; cleanup_interop; cleanup_recovery' EXIT
 
-nix develop "$repo_root" -c env \
-  PYTHONPATH="$repo_root${PYTHONPATH:+:$PYTHONPATH}" \
-  python3 "$repo_root/android/integration/remote_recovery_fixture.py" \
+run_fixture_python \
+  "$repo_root/android/integration/remote_recovery_fixture.py" \
   --fixture-file "$recovery_fixture" </dev/null >"$recovery_log" 2>&1 &
 recovery_pid=$!
 

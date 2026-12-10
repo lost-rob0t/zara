@@ -31,49 +31,29 @@ def test_android_release_candidate_apk_uploads_require_green_gate():
 
 
 def test_each_master_push_builds_and_rolls_direct_latest_apks():
-    workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
-
-    assert "push:" in workflow
-    assert "branches:\n      - master" in workflow
-    assert "workflow_run:" not in workflow
-    assert "github.event.workflow_run" not in workflow
-    assert "ref: ${{ github.sha }}" in workflow
-    assert "ZARA_ANDROID_DEBUG_KEYSTORE_B64" in workflow
-    assert "ZARA_ANDROID_DEBUG_KEYSTORE=$keystore" in workflow
-    assert "scripts/test-android.sh" in workflow
-    assert "android-master-${{ github.sha }}" in workflow
-    assert "group: android-latest-publish" in workflow
-    assert "cancel-in-progress: false" in workflow
-    assert "zara-latest.apk" in workflow
-    assert "zara-code-editor-latest.apk" in workflow
-    assert "code_editor_apk=zara-code-editor-latest.apk" in workflow
-    assert "code_editor_sha256=${code_editor_sha}" in workflow
-    assert "zara-llm-serve-latest.apk" in workflow
-    assert "llm_serve_apk=zara-llm-serve-latest.apk" in workflow
-    assert "llm_serve_sha256=${llm_serve_sha}" in workflow
-    assert "zara-wear-latest.apk" in workflow
-    assert "zara-termux-bridge-latest.apk" in workflow
-    assert "zara-wear-voice-latest.apk" in workflow
-    assert "android-latest" in workflow
-    assert "mutable=true" in workflow
-    assert "version_name=${VERSION}" in workflow
-    assert "version_code=${VERSION_CODE}" in workflow
+    # The rolling android-latest channel moved to the StarIntel Hydra master
+    # jobset plus the pkgs.starintel.actor mirror publisher: CI no longer
+    # builds the fleet APKs on every master push. The workflow must be gone.
+    assert not (ROOT / ".github/workflows/android-latest.yml").exists()
 
 
-def test_release_assets_use_semver_name_and_record_provenance():
+def test_release_manifest_contract_delegates_assets_to_the_mirror_publisher():
     workflow = (ROOT / ".github/workflows/release.yml").read_text()
 
+    # CI mints the immutable expectation manifest the mirror publisher
+    # verifies against the hydra zara-release build.
     assert "zara-android-${VERSION}.apk" in workflow
-    assert "zara-android-${VERSION}.manifest.txt" in workflow
-    assert "zara-code-editor-${VERSION}.apk" in workflow
-    assert "zara-code-editor-${VERSION}.manifest.txt" in workflow
-    assert "zara-llm-serve-${VERSION}.apk" in workflow
-    assert "zara-llm-serve-${VERSION}.manifest.txt" in workflow
+    assert "code_editor_apk=zara-code-editor-${VERSION}.apk" in workflow
+    assert "llm_serve_apk=zara-llm-serve-${VERSION}.apk" in workflow
     assert 'extra_modules=("termux-bridge" "wear" "wear-voice")' in workflow
-    assert 'extra_apk="dist/zara-${module}-${VERSION}.apk"' in workflow
     assert "source_sha=${GITHUB_SHA}" in workflow
     assert "version_name=${VERSION}" in workflow
     assert "version_code=${VERSION_CODE}" in workflow
+    assert "channel=versioned" in workflow
+    # CI builds no APKs: no gradle, no keystore secret, no android gate.
+    assert "assembleDebug" not in workflow
+    assert "ZARA_ANDROID_DEBUG_KEYSTORE_B64" not in workflow
+    assert "scripts/test-android" not in workflow
 
 
 def test_repo_documents_the_semver_release_skill():
@@ -85,7 +65,7 @@ def test_repo_documents_the_semver_release_skill():
     assert "versionCode" in skill
     assert "Never move or overwrite a release tag" in skill
     assert "android-latest" in skill
-    assert "downloaded GitHub artifact" in skill
+    assert "zara.starintel.actor mirror" in skill
 
 
 def test_code_editor_release_uses_update_compatible_signing_key():
@@ -115,18 +95,9 @@ def test_ci_installs_and_launches_code_editor_on_emulator():
 
 
 def test_android_latest_reports_build_failures_to_issue_383():
-    # Forgejo has no job-log API and no artifact backend, so the only
-    # machine-readable failure evidence is an issue comment. The ci.yml
-    # test job already reports this way; the android-latest build job must
-    # report its failures through the same channel or its failures (the
-    # 24s fast-fails of 2026-11-30) stay invisible.
-    workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
-
-    build_job = workflow.split("\n  build-android-latest:", 1)[1].split("\n  publish-android-latest:", 1)[0]
-    assert "name: Report failure summary" in build_job
-    assert "if: failure()" in build_job
-    assert "continue-on-error: true" in build_job
-    assert "/api/v1/repos/${GITHUB_REPOSITORY}/issues/383/comments" in build_job
+    # android-latest.yml was retired with the hydra handover; its issue-383
+    # reporting contract is gone with the workflow it lived in.
+    assert not (ROOT / ".github/workflows/android-latest.yml").exists()
 
 
 def test_android_latest_caps_gradle_memory_like_the_proven_gate():
@@ -155,20 +126,11 @@ def test_android_latest_caps_gradle_memory_like_the_proven_gate():
     assert gate.count('export GRADLE_OPTS="-Dorg.gradle.jvmargs=\'-Xmx512m -XX:+UseSerialGC\' -Dorg.gradle.workers.max=1') == 2
     assert gate.count("-Dorg.gradle.workers.max=2") == 0
 
-    workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
-    build_job = workflow.split("\n  build-android-latest:", 1)[1].split(
-        "\n  publish-android-latest:", 1
-    )[0]
-    assert "GRADLE_OPTS" not in build_job
+    release = (ROOT / ".github/workflows/release.yml").read_text()
+    assert "GRADLE_OPTS" not in release, "CI no longer builds APKs; gradle sizing lives in the gate script"
 
 
-def test_android_latest_verifies_code_editor_stable_signer_before_publish():
-    workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
-
-    assert 'scripts/check-android-apk-signer.sh "$code_editor_apk"' in workflow
-
-
-def test_llm_serve_release_uses_update_compatible_signing_key():
+def test_code_editor_release_uses_update_compatible_signing_key():
     build = (ROOT / "android/llm-serve/build.gradle.kts").read_text()
 
     assert 'providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE")' in build
@@ -185,9 +147,13 @@ def test_android_gate_validates_llm_serve_apk_structure():
 
 
 def test_android_latest_verifies_llm_serve_stable_signer_before_publish():
-    workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
-
-    assert 'scripts/check-android-apk-signer.sh "$llm_serve_apk"' in workflow
+    # The pre-publish signer verification now lives in the android gate's
+    # signature-boundary evidence and in the dist assembly script's
+    # fixed-digest check — not in a workflow.
+    gate = (ROOT / "scripts/test-android.sh").read_text()
+    assert "llm_serve_signer" in gate
+    dist = (ROOT / "scripts/build-android-apks.sh").read_text()
+    assert "a4d8d02c3ee7491b6b55aa20817dd207973a8671b8e3ede8a0d71759a680fbf2" in dist
 
 
 def test_wear_voice_release_uses_update_compatible_signing_key():

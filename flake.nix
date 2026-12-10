@@ -104,6 +104,146 @@
           androidEnvRepo = builtins.fromJSON
             (builtins.readFile "${androidPkgs.path}/pkgs/development/mobile/androidenv/repo.json");
 
+          # Full Android fleet toolchain for the hydra-built APK derivation.
+          # This mirrors android/flake.nix (CMake + NDK + the pinned trealla
+          # source) because the derivation must run the repository gate
+          # scripts, which live at the flake root next to android/. The
+          # trealla pin is drift-checked by t/test_hydra_distribution_contract.py.
+          treallaRevision = "b25ccfb8e485a697bb47f1947d6fb8e0ad4e6aaf";
+          androidFullNdkVersion = androidEnvRepo.latest.ndk;
+
+          androidFullEnv = androidPkgs.androidenv.composeAndroidPackages {
+            cmdLineToolsVersion = "11";
+            platformVersions = [ "37" ];
+            buildToolsVersions = [ "36.0.0" ];
+            includeCmake = true;
+            cmakeVersions = [ "3.22.1" ];
+            includeEmulator = false;
+            includeNDK = true;
+            ndkVersions = [ androidFullNdkVersion ];
+            includeSources = false;
+            includeSystemImages = false;
+          };
+
+          androidFullSdk = androidPkgs.runCommand "zara-android-full-sdk" { } ''
+            sdk=$out/libexec/android-sdk
+            mkdir -p $sdk/licenses $sdk/build-tools $sdk/platforms $sdk/cmake $sdk/ndk
+
+            ln -s ${androidFullEnv.platform-tools}/libexec/android-sdk/platform-tools $sdk/platform-tools
+
+            ${androidPkgs.lib.concatMapStrings (buildTools: ''
+              for directory in ${buildTools}/libexec/android-sdk/build-tools/*; do
+                ln -s "$directory" $sdk/build-tools/$(basename "$directory")
+              done
+            '') androidFullEnv."build-tools"}
+
+            ${androidPkgs.lib.concatMapStrings (platform: ''
+              for directory in ${platform}/libexec/android-sdk/platforms/*; do
+                ln -s "$directory" $sdk/platforms/$(basename "$directory")
+              done
+            '') androidFullEnv.platforms}
+
+            ${androidPkgs.lib.concatMapStrings (cmake: ''
+              for directory in ${cmake}/libexec/android-sdk/cmake/*; do
+                ln -s "$directory" $sdk/cmake/$(basename "$directory")
+              done
+            '') androidFullEnv.cmake}
+
+            ${androidPkgs.lib.concatMapStrings (ndk: ''
+              ln -s ${ndk}/libexec/android-sdk/ndk/${ndk.version} $sdk/ndk/${ndk.version}
+            '') androidFullEnv.ndk-bundles}
+
+            ${androidPkgs.lib.concatMapStrings (name: ''
+              ln -s ${
+                androidPkgs.writeText "zara-android-full-sdk-license-${name}"
+                  (androidPkgs.lib.concatStringsSep "\n"
+                    (map (text: builtins.hashString "sha1" text)
+                      androidEnvRepo.licenses.${name}))
+              } $sdk/licenses/${name}
+            '') [ "android-sdk-license" ]}
+
+            mkdir -p $out/bin
+            for executable in ${androidFullEnv.platform-tools}/bin/*; do
+              ln -s "$executable" $out/bin
+            done
+          '';
+
+          treallaSource = pkgs.fetchFromGitHub {
+            owner = "trealla-prolog";
+            repo = "trealla";
+            rev = treallaRevision;
+            hash = "sha256-YgyPP7TTAssdoGINUZCmDs2azHTbxgKA0ZZ9G3df2Cw=";
+          };
+
+          # The complete signed Android APK fleet, built by the StarIntel
+          # Hydra control plane (and reproducibly anywhere the update key is
+          # provisioned). Runs the full repository Android gate: pair/QR,
+          # semantic parity, native trealla, compile/assemble phases, JVM
+          # suite, live stock-server interop and recovery fixtures, signer,
+          # installability, secret-scan, and permission checks.
+          #
+          # The build is impure on purpose: gradle resolves AGP dependencies
+          # from Google/Maven Central and reads the update-compatible
+          # signing keystore from the host secret path. The keystore is
+          # consumed in place and never enters the store or the output;
+          # without it the signer gate fails loudly instead of silently
+          # re-keying the fleet. Hydra builds must run on a host where the
+          # queue runner is a trusted nix user so __noChroot is honored.
+          zara-android-apks = androidPkgs.stdenv.mkDerivation {
+            pname = "zara-android-apks";
+            version = "unstable-${self.shortRev or "dirty"}";
+
+            src = ./.;
+            __noChroot = true;
+
+            nativeBuildInputs = [
+              androidFullSdk
+              pkgs.jdk21
+              pkgs.gradle_9
+              pkgs.gnumake
+              pkgs.gcc
+              pkgs.python3
+              pythonLibs
+              pkgs.swi-prolog
+              pkgs.mpv
+              pkgs.ffmpeg-full
+              pkgs.git
+            ];
+
+            env = {
+              ANDROID_HOME = "${androidFullSdk}/libexec/android-sdk";
+              ANDROID_SDK_ROOT = "${androidFullSdk}/libexec/android-sdk";
+              ANDROID_NDK_ROOT = "${androidFullSdk}/libexec/android-sdk/ndk/${androidFullNdkVersion}";
+              JAVA_HOME = "${pkgs.jdk21.home}";
+              ZARA_ANDROID_NDK_VERSION = androidFullNdkVersion;
+              ZARA_TREALLA_SOURCE_DIR = "${treallaSource}";
+              ZARA_ANDROID_PYTHON = "${pythonLibs}/bin/python";
+              # Update-compatible signing identity consumed in place from the
+              # deploy-installed host secret; see hydra-package-mirror docs.
+              ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/starintel/secrets/zara-android-debug.keystore";
+              ZARA_SOURCE_SHA = self.rev or self.dirtyRev or "0000000000000000000000000000000000000000";
+            };
+
+            preBuild = ''
+              export HOME=$TMPDIR/home
+              mkdir -p "$HOME"
+              export GRADLE_USER_HOME=$TMPDIR/gradle-home
+              export ANDROID_USER_HOME=$TMPDIR/android-user-home
+            '';
+
+            buildPhase = ''
+              runHook preBuild
+              bash scripts/test-android.sh
+              runHook postBuild
+            '';
+
+            installPhase = ''
+              runHook preInstall
+              DIST_OUT=$out bash scripts/build-android-apks.sh
+              runHook postInstall
+            '';
+          };
+
           # Build pyswip from GitHub (use the same python toolchain everywhere)
           pyswip = python.pkgs.buildPythonPackage rec {
             pname = "pyswip";
@@ -576,6 +716,7 @@
             zara-wake = zara-wake;
             zara-dictate = zara-dictate;
             zarathushtra = zarathushtra;
+            zara-android-apks = zara-android-apks;
             default = zarathushtra;
           };
 
@@ -680,12 +821,27 @@
         };
 
       perSystemOutputs = eachSystem mkSystem;
+
+      # The Hydra build surface consumed by the StarIntel control plane.
+      # Only x86_64-linux is declared: the source-build host has no aarch64
+      # builder, and a silently queued aarch64 fleet would stay unbuilt
+      # forever. The android APK fleet derivation carries the update-key
+      # secret path and gradle network access (__noChroot), so it builds
+      # only on hosts where the hydra queue runner is a trusted nix user.
+      hydraJobs = {
+        "x86_64-linux" = {
+          packages = removeAttrs perSystemOutputs."x86_64-linux".packages [ "default" ];
+          checks = perSystemOutputs."x86_64-linux".checks;
+          android-apks = perSystemOutputs."x86_64-linux".packages.zara-android-apks;
+        };
+      };
     in
     {
       packages = nixpkgs.lib.mapAttrs (_: v: v.packages) perSystemOutputs;
       apps = nixpkgs.lib.mapAttrs (_: v: v.apps) perSystemOutputs;
       devShells = nixpkgs.lib.mapAttrs (_: v: v.devShells) perSystemOutputs;
       checks = nixpkgs.lib.mapAttrs (_: v: v.checks) perSystemOutputs;
+      hydraJobs = hydraJobs;
 
       flakeouts = eachSystem (system: {
         packages = builtins.attrNames self.packages.${system};

@@ -1,0 +1,139 @@
+#+title: Hydra builds and the package mirror
+#+date: [2026-12-10 Thu]
+
+Zara's installable artifacts are built by the StarIntel Hydra control
+plane, not by Forgejo Actions. The same evaluation produces the Nix
+packages, the repository checks, and the full signed Android APK fleet;
+everything lands in a signed binary cache and a public mirror with three
+APK distribution channels.
+
+* Jobsets
+
+The Hydra control plane (infra: =starintel-labs/starintel-infra=,
+=hosts/source-build=) evaluates two flake jobsets of this repository:
+
+| jobset        | flake ref                                                     | builds                       |
+|---------------+---------------------------------------------------------------+------------------------------|
+| =zara=        | =git+https://forgejo.star.intel:7443/nsaspy/zara?ref=master=   | latest master                |
+| =zara-release= | =git+https://forgejo.star.intel:7443/nsaspy/zara?ref=release= | new release versions only    |
+
+Both consume the flake's =hydraJobs= output: the per-package Nix builds,
+the =checks= battery (pytest, prolog load, syntax, wrappers, latency,
+agentic verify), and =android-apks= — the complete signed APK fleet built
+under the pinned Android toolchain by =scripts/test-android.sh= and laid
+out by =scripts/build-android-apks.sh=.
+
+Releases are the only thing that moves =refs/heads/release=: the release
+workflow mints the immutable =v*= release (version-context gated) and
+promotes that exact commit to =refs/heads/release=. Nothing else writes
+the ref, so the =zara-release= jobset can only ever evaluate promoted
+release versions.
+
+* Binary cache: pkgs.starintel.actor
+
+=pkgs.starintel.actor= is the public read view of the internal signed
+Nix binary cache (infra identity =cache.star.intel=). It serves every
+store path Hydra built for zara — including the full nixpkgs closure the
+flake depends on — signed with the =starintel-cache-1= key:
+
+#+begin_src nix
+  nix.settings = {
+    substituters = [ "https://pkgs.starintel.actor" ];
+    trusted-public-keys = [
+      "starintel-cache-1:TYjeZ+xHAQ7Lv0DVokQyUdUfU253MgnT7hZooY/pHng="
+    ];
+  };
+#+end_src
+
+Integrity comes from the cache signatures (=require-sigs = true=); the
+HTTP surface is a public-read endpoint exactly like =cache.nixos.org=.
+
+* APK distribution channels
+
+The hydra =android-apks= build product is published by the mirror
+publisher on the web host. Every APK is debug-signed with the
+update-compatible Zara key (signer digest pinned in
+=scripts/check-android-apk-signer.sh=), ships a SHA-256 sidecar, a
+provenance manifest (=source_sha=, =version_name=, =version_code=,
+=application_id=), and a detached minisign signature from the mirror
+signing key (public key served at =/keys/zara-mirror.pub= on the hub).
+
+** Channel 1 — versioned, crypto secured (this site)
+
+#+begin_src sh
+  curl -O https://zara.starintel.actor/apk/stable/VERSION/zara-android-VERSION.apk
+  curl -O https://zara.starintel.actor/apk/stable/VERSION/zara-android-VERSION.apk.sha256
+  curl -O https://zara.starintel.actor/apk/stable/VERSION/zara-android-VERSION.apk.minisig
+  minisign -Vm zara-android-VERSION.apk -P zara-mirror.pub
+#+end_src
+
+The =stable/VERSION/= tree appears only after the hydra =zara-release=
+build for that version passed and its provenance manifest matched the
+release commit.
+
+** Channel 2 — F-Droid repository
+
+Add the repo to any F-Droid client:
+
+#+begin_src
+  https://zara.starintel.actor/fdroid/repo
+#+end_src
+
+The index is signed by the dedicated F-Droid repository key; the APKs
+inside are the same update-compatible signed fleet. The F-Droid client
+verifies the index signature and each APK's checksum itself.
+
+** Channel 3 — latest master from Forgejo
+
+The rolling =android-latest= Forgejo release stays the mutable
+latest-master channel. The mirror publisher attaches every fleet APK
+from the latest successful hydra =zara= (master) evaluation to the
+=android-latest= release, forward-only (a build can never replace a
+newer master). Download directly from Forgejo releases:
+=git.starintel.actor/nsaspy/zara/releases=.
+
+The rolling payload names each fleet app =zara-${module}-latest.apk=, so the
+published tree is exactly =zara-org-app-latest.apk=, =zara-org-editor-latest.apk=,
+=zara-org-todo-latest.apk=, =zara-org-reminder-latest.apk=, =zara-org-timer-latest.apk=,
+=zara-org-roam-latest.apk=, =zara-org-graph-latest.apk=, =zara-org-home-latest.apk= for
+the org fleet.
+
+#+begin_src sh
+  for module in org-app org-editor org-todo org-reminder org-timer org-roam org-graph org-home; do
+    printf 'zara-%s-latest.apk\n' "$module"   # org fleet
+  done
+  # plus zara-latest.apk, zara-code-editor-latest.apk, zara-llm-serve-latest.apk,
+  # zara-termux-bridge-latest.apk, zara-wear-latest.apk, zara-wear-voice-latest.apk
+#+end_src
+
+* Hub site: zara.starintel.actor
+
+=zara.starintel.actor= is the Zara hub: download links for all three
+channels, the binary-cache setup above, the mirror public key, and
+links to the repository, releases, and Hydra. It is served as a static
+root from the shared web origin; the mirror publisher owns the =/apk=,
+=/fdroid=, and =/keys= subtrees inside it.
+
+* Security model
+
+- The update-compatible Android keystore never enters git or the Nix
+  store: Hydra reads it from a deploy-installed host secret, in place.
+- The mirror signs artifacts with a dedicated minisign key; its secret
+  lives only in the operator secret dir and on the web host.
+- The F-Droid index key is dedicated to the repository index.
+- The binary cache is signed; clients require signatures.
+- Forgejo release uploads use a dedicated release-bot token scoped to
+  the zara repository, stored on the web host only.
+- Hydra itself remains auth-gated (hydra.starintel.actor); the cache and
+  mirror are the public read surfaces.
+
+* Operational notes
+
+- Hydra jobset specs live in the infra repo (=hydra/fleet-jobsets.json=)
+  and sync automatically through the declarative project mechanism.
+- The APK derivation runs the FULL Android gate, including the live
+  stock-server and remote-recovery interop fixtures. Inside Hydra the
+  fixture interpreter is provided via =ZARA_ANDROID_PYTHON= (no nested
+  =nix develop=); outside Hydra the devshell path is unchanged.
+- =scripts/test-android.sh= remains the developer gate:
+  =nix develop ./android -c bash scripts/test-android.sh=.

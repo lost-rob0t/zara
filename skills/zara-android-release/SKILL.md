@@ -11,7 +11,7 @@ Use the GitHub connector for remote branches, pull requests, Actions state, arti
 
 Run `python scripts/version-context.py --format json` before any version, merge, tag, publication, or updater decision. `version.properties` is the only mutable Zara product-version source. `zara.version` / `android.versionCode` describe the source currently being built; `release.target` / `release.targetAndroidVersionCode` describe the active release line. Never infer the active target from `setup.py`, Gradle literals, a stale prompt, an old tag, or `android-latest`.
 
-Python packaging and both Android apps consume the current values from that file. Versioned release CI validates the same context and publishes only from an explicit matching `v*` tag. A `master` push may validate version context but cannot create an immutable versioned release; the separate `android-latest` workflow remains the mutable fully-green master channel.
+Python packaging and both Android apps consume the current values from that file. Versioned release CI validates the same context and publishes only from an explicit matching `v*` tag. The `android-latest` rolling channel is built by the StarIntel Hydra control plane (the `zara` master jobset) and published by the `pkgs.starintel.actor` mirror publisher — CI no longer builds the fleet APKs.
 
 ## 1. Establish the release candidate
 
@@ -47,20 +47,21 @@ Do not merge unless the PR is mergeable and the exact candidate SHA is green. Op
 
 After the integrated candidate is approved on `master`, resolve the strict version context again and require `release_ready=true`. Create `v<version>` at that exact approved SHA. Never move or overwrite a release tag whose name starts with `v`. Refuse a tag/version mismatch and refuse to replace an existing SemVer release.
 
-The trusted tag or `master` release workflow must produce:
+The trusted tag or `master` release workflow mints the immutable `v<version>` release with the fleet release asset manifest (`release-assets.manifest.txt`: the exact asset set, source SHA, version name, and version code), and promotes `refs/heads/release` to that exact commit — the ref the hydra `zara-release` jobset follows. Once the hydra build of that release revision passes, the `pkgs.starintel.actor` mirror publisher attaches and mirrors:
 
 - `zara-android-<version>.apk`;
 - `zara-android-<version>.apk.sha256`;
-- `zara-android-<version>.manifest.txt` containing source SHA, version name, version code, filename, and SHA-256;
-- a verified update-compatible signing certificate.
+- `zara-android-<version>.apk.minisig` (detached mirror signature);
+- `zara-android-<version>.manifest.txt` containing source SHA, version name, version code, filename, application id, and SHA-256;
+- the same set for every fleet APK (Code Editor, LLM Serve, Termux bridge, Wear, Wear Voice, and one per Org app system), all verified against the update-compatible signing certificate.
 
 Pull-request CI must publish `zara-android-debug-<sha>` with a phone APK, checksum, and exact-SHA manifest. Do not relabel a PR artifact as a release asset.
 
-A separate `master`-push workflow owns the intentionally mutable `android-latest` convenience channel. Every `master` push starts an exact-SHA signed Android/Wear build immediately instead of waiting for unrelated repository CI jobs. Each successful build preserves its own exact-SHA Actions payload; the serialized publisher moves only the `android-latest` tag forward and publishes direct-download `zara-latest.apk` and `zara-wear-latest.apk` assets plus checksums and `zara-latest.manifest.txt`. Never treat `android-latest` as immutable release evidence; its manifest source SHA is the authority for the exact build it currently serves.
+The hydra `zara` master jobset owns the intentionally mutable `android-latest` convenience channel: every successful master evaluation produces the exact-SHA signed fleet, and the mirror publisher moves only the `android-latest` release forward (never backward) with `zara-<app>-latest.apk` assets plus checksums and `zara-latest.manifest.txt`. Never treat `android-latest` as immutable release evidence; its manifest source SHA is the authority for the exact build it currently serves.
 
 ## 4. Verify the distributed APK
 
-Download the GitHub release asset or exact-SHA Actions artifact through the GitHub connector. Verification and hardware acceptance must use that downloaded GitHub artifact, not a local rebuild.
+Download the release asset from the Forgejo release page or the zara.starintel.actor mirror (stable channel for versioned builds, Forgejo android-latest for master builds). Verification and hardware acceptance must use that downloaded artifact, not a local rebuild.
 
 1. Verify the SHA-256 against the adjacent checksum and provenance manifest.
 2. Verify embedded source SHA, `versionName`, `versionCode`, and expected filename.

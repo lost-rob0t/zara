@@ -1,6 +1,6 @@
 """Test the Discord announce contract for the gate workflows.
 
-ci.yml, nightly.yml and android-latest.yml each end in a
+ci.yml and nightly.yml each end in a
 notify-discord job that runs `if: always()`, needs every other job of
 its workflow, folds their needs.<job>.result values into one PASS/FAIL
 verdict, and posts it to the DISCORD_WEBHOOK_URL Actions secret with
@@ -19,7 +19,6 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 NOTIFIED = (
     WORKFLOWS / "ci.yml",
     WORKFLOWS / "nightly.yml",
-    WORKFLOWS / "android-latest.yml",
 )
 
 

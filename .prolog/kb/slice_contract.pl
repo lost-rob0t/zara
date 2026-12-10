@@ -1324,3 +1324,39 @@ done(footprint_full_gate, '28f5407f',
 
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(android_latest_footprint_fit_2026_12).
+
+% ---- Milestone: zara hydra builds + package mirror (2026-12-10) ----
+% Provenance: operator directive to wire zara into the StarIntel Hydra
+% control plane with a public package mirror (pkgs.starintel.actor) and a
+% hub site (zara.starintel.actor). APK distribution becomes three
+% channels: versioned+checksum/signature files on the mirror, an F-Droid
+% repository, and the rolling Forgejo android-latest release. APK building
+% moves out of Forgejo Actions (release.yml android job + android-latest.yml)
+% into Hydra jobsets: master (latest master) and release (new release
+% versions only, evaluated via the refs/heads/release promotion pointer).
+milestone(zara_hydra_pkg_mirror_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Hydra job surface: the zara flake exposes hydraJobs (packages + checks per system) and the android flake builds the full signed APK fleet as one derivation consumed by hydraJobs").
+slice(2, "CI handover: release.yml drops the APK build/publish job and adds the release-branch promotion the zara-release jobset follows; android-latest.yml is retired in favor of the mirror publisher").
+slice(3, "Docs and close: wiki + changelog describe the hydra/mirror architecture; full repository gate green at the final head").
+
+task(hydra_jobs_output, 1,
+    'the root flake exposes hydraJobs covering packages and checks for both supported systems plus the android APK fleet derivation, so the Hydra control plane builds zara with stock flake jobsets and no per-jobset expression',
+    'nix flake show --json 2>/dev/null | jq -e ".hydraJobs\"x86_64-linux\"" ').
+task(android_apks_derivation, 1,
+    'android/flake.nix ships package zara-android-apks building every signed fleet APK under the pinned toolchain with signer verification, arranged in a dist layout ready for mirror publication',
+    'nix build .#packages.x86_64-linux.zara-android-apks').
+task(release_ci_drops_apk_build, 2,
+    'release.yml no longer builds or publishes Android APKs from CI; a promote-release job fast-forwards refs/heads/release to the minted release tag so the hydra zara-release jobset evaluates exactly new release versions',
+    'nix develop -c python -m pytest -q t/test_hydra_distribution_contract.py').
+task(android_latest_ci_retired, 2,
+    'android-latest.yml is removed; the rolling android-latest Forgejo release is owned by the mirror publisher sourced from hydra master builds, and release.yml keeps version-context validation and discord notify',
+    'nix develop -c python -m pytest -q t/test_hydra_distribution_contract.py t/test_discord_notify_workflow.py').
+task(hydra_mirror_docs, 3,
+    'wiki/hydra-package-mirror.org documents the hydra jobsets, binary cache, APK mirror channels, and F-Droid repo; CHANGELOG.md Unreleased carries the user-facing change; contract test pins the docs',
+    'nix develop -c python -m pytest -q t/test_hydra_distribution_contract.py').
+task(hydra_full_gate, 3,
+    'Full repository gate green at the final head',
+    'nix develop -c bash scripts/test-all.sh').

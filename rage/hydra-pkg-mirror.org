@@ -1,0 +1,88 @@
+* Hydra builds + package mirror for zara (pkgs/zara.starintel.actor)
+- Start commit (master): a712cba7510ec6d21ef019c7cff5167c6b9ef31a
+- Worktree: /tmp/opencode/zara-hydra (branch hydra-pkg-mirror)
+- Consumed issue: none — operator directive (session objective). Companion
+  infra work lands in starintel-labs/starintel-infra.
+- Operator direction: wire zara hydra builds; package mirror for nixpkgs
+  closures, APKs, etc.; build only on new release versions and latest
+  master; deploy pkgs.starintel.actor (mirror) and zara.starintel.actor
+  (hub site) on the web host. APK distribution gets three channels:
+  versioned files on the site (crypto secured), an F-Droid mirror, and the
+  latest-master APKs from Forgejo. Remove the APK build CI and move that
+  to hydra. Keep it secure.
+
+** Research (2026-12-10)
+- StarIntel infra is declarative: starintel-labs/starintel-infra manages
+  the fleet. Hydra control plane already runs on the source-build host
+  (modules/hydra-control-plane.nix): Hydra + nix-serve signed binary cache
+  (public key starintel-cache-1:TYjeZ+xHAQ7Lv0DVokQyUdUfU253MgnT7hZooY/pHng=)
+  + internal identities hydra.star.intel / cache.star.intel.
+- Declarative jobsets live in hydra/jobsets.json + hydra/fleet-jobsets.json
+  (trusted infra, prolog-rlm, dotfiles, star-lang) and are checked against
+  an inventory-derived spec by the infra flake (drift = red).
+- Public surface chain: Cloudflare -> ord-edge (non-Nix Ubuntu, opentofu)
+  -> mallcop gateway (web host) -> shared web origin (Caddy on web,
+  inventory-derived vhosts, staticRoots support). DNS records are
+  inventory data (inventory/domains.nix); services in
+  inventory/services.nix carry publicName/backendPort/edgeHost.
+- zara release law: release.yml validate-version-context gates on
+  version.properties promotion (release_ready); the android-alpha-release
+  job creates the v* release with all fleet APKs on master pushes with
+  publish_needed; android-latest.yml builds every master push into the
+  rolling android-latest release.
+- Android signing: update-compatible debug keystore lives on the operator
+  workstation at ~/.config/starinfra/zara/zara-android-debug.keystore
+  (Notes org kb 20261130T205113); Forgejo Actions secret
+  ZARA_ANDROID_DEBUG_KEYSTORE_B64 carries the same material. Hydra builds
+  must reuse THIS keystore for update compatibility.
+
+** Design decisions
+- Two Hydra flake jobsets on the existing control plane: =zara=
+  (git+https://forgejo.star.intel:7443/nsaspy/zara?ref=master) for latest
+  master, and =zara-release= (?ref=release) for new release versions. The
+  release workflow promotes refs/heads/release to each minted release tag,
+  so the release jobset only ever evaluates promoted versions.
+- The zara flake gains a hydraJobs output; the android flake gains a
+  zara-android-apks package building all fleet APKs with the pinned
+  toolchain (keystore supplied by the build host, never in git).
+- pkgs.starintel.actor = public signed nix binary cache route to the
+  existing source-build nix-serve (integrity from require-sigs; the cache
+  is a public-read surface exactly like cache.nixos.org).
+- zara.starintel.actor = static hub site from the shared web origin
+  (staticRoots), linking the three APK channels, cache setup, and docs.
+- APK mirror publisher runs on the web host as a pull service: query the
+  Hydra API for the latest successful zara/zara-release evaluations, pull
+  the APK closures from the internal cache, lay out versioned APKs with
+  sha256 + detached minisign signatures, run fdroid update for the F-Droid
+  repository, and roll the Forgejo android-latest release. No inbound
+  firewall changes on web; no signing keys on the edge.
+- release.yml: android-alpha-release build job removed; version-context
+  validation + release creation handover and the new promote-release job
+  stay. android-latest.yml deleted.
+
+** Rejected alternatives
+- Point CI at pushing caches (nix copy from Actions runners): loses the
+  exact-revision authority chain the control plane already provides.
+- A second Hydra on the Debian starintel guest: duplicates the existing
+  source-build control plane and its secrets/backup model.
+- F-Droid repo signed with a fresh keystore: would break update installs;
+  the mirror F-Droid repo serves the same update-compatible APKs.
+
+** Implementation log (append-only)
+- 2026-12-10: contract test t/test_hydra_distribution_contract.py written RED
+  first; flake hydraJobs + zara-android-apks derivation + fixture interpreter
+  override + slimmed release.yml (mint+promote, no APK build) + retired
+  android-latest.yml; 69 focused tests green.
+- 2026-12-10: full Android gate run in the android devshell at the worktree
+  HEAD: all phases green (pair/QR, semantic parity, native trealla, compile/
+  assemble, JVM suite, stock-server interop, recovery matrix, installability,
+  secret scan, permission gates, signature boundary), 15 APKs produced; the
+  dist assembly builder correctly REFUSED the artifacts because the local
+  operator keystore copy (~/.config/starinfra/zara, cert 4dd2af2a...) is a
+  stale earlier mint — the update-compatible key CI signs with (digest
+  a4d8d02c... pinned by scripts/check-android-apk-signer.sh) exists only as
+  the Forgejo Actions secret ZARA_ANDROID_DEBUG_KEYSTORE_B64. Deployment must
+  recover that material for the hydra host keystore (forgejo-side operator
+  recovery on source-build) before the first hydra APK build; signer mismatch
+  otherwise fails the build by design.
+

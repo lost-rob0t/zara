@@ -227,19 +227,14 @@ def test_android_gate_emits_the_live_fixture_log_before_failing_an_interop_phase
 
 
 def test_android_workflow_carries_no_global_gradle_heap_and_keeps_ceilings() -> None:
-    # Gradle sizing is owned per-phase by the gate script against the
-    # measured 2 GiB cgroup; the workflow must not re-impose a global
-    # heap on it.
-    workflow = WORKFLOW.read_text(encoding="utf-8")
-    build_job = workflow.split("\n  build-android-latest:", 1)[1].split(
-        "\n  publish-android-latest:", 1
-    )[0]
-    assert "GRADLE_OPTS" not in build_job
-
-    report = workflow.split("name: Report failure summary", 1)[1].split("- name:", 1)[0]
-    assert "Runner ceilings:" in report
-    assert "memory.max" in report
-    assert "pids.max" in report
+    # Gradle sizing is owned per-phase by the gate script; since the hydra
+    # handover no workflow builds the fleet APKs, so no workflow may impose
+    # a global heap either.
+    assert not WORKFLOW.exists(), "android-latest.yml was retired with the hydra handover"
+    release = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "GRADLE_OPTS" not in release
+    assert ":app:assembleDebug" not in release
+    assert "scripts/test-android" not in release
 
 
 def test_android_gate_exports_each_phase_gradle_opts_into_the_environment() -> None:
