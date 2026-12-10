@@ -44,6 +44,13 @@
 - Android parser + source contract → =OrgMarkupTest.kt=, =OrgRenderParityTest.kt=.
 - Gate: =nix develop -c python -m pytest -q t/test_desktop_org_render.py t/test_reply_format.py t/test_desktop_mobile_parity.py=; =cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "ai.zara.app.ui.OrgMarkupTest" --tests "ai.zara.app.ui.OrgRenderParityTest"=; then =nix develop -c bash scripts/test-all.sh= at exact head.
 
+** Gate / outcome
+- Rebase :: origin/master moved to =a2e429ead= (kiban triage state, no file overlap with this slice); =git rebase origin/master= clean. New SHAs: red =3dc0d578f=, desktop =8d865fc4d=, android =d2b099f5e=.
+- Changelog :: one user-facing entry added under =## Unreleased → Added= on the rebased head (=3d937cf24=); fetched origin/master first; no pre-existing equivalent entry to dedupe (a2e429ead touched only =.zara/kiban/= files).
+- Focused gate at rebased head :: =nix develop -c python -m pytest -q t/test_desktop_org_render.py t/test_reply_format.py t/test_desktop_mobile_parity.py= → =46 passed=.
+- Full battery :: =nix develop -c bash scripts/test-all.sh= at final head — result recorded below.
+- Full battery result :: first attempt was SIGTERMed by session process management mid-Phase-10 (exit 143; phases 1-9 already green); relaunched detached via =nohup setsid=. Final run at =3d937cf24=: 13/13 phases PASS, =ALL PHASES PASSED=; Phase 10 (full pytest incl. =t/test_prolog_todo_contract.py=) =4408 passed, 183 warnings, 8 subtests passed in 625.22s=. Log: =/tmp/opencode/battery-441.log=.
+
 ** TDD / implementation log
 - RED :: t/test_desktop_org_render.py written first against the c46af5e63 implementation; failing run recorded below.
 - RED pytest :: =nix develop -c python -m pytest -q t/test_desktop_org_render.py= → =ImportError: cannot import name 'highlight_code' from 'zara.desktop.org_markup'= (1 error during collection; expected red — the public function does not exist yet).
