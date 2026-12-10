@@ -4,6 +4,7 @@ import asyncio
 
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -94,6 +95,114 @@ def test_composed_invocation_stays_fail_closed_without_conversation_scope():
 
     with pytest.raises(PermissionError):
         registry.invoke_composed_tool("write_file", {"path": "x.txt", "content": "y"})
+
+
+def _registry_with_file_tools(policy: FileAccessPolicy, root: Path) -> ToolRegistry:
+    from zara.agent.tools.file_tools import build_file_tools
+
+    registry = _registry(policy)
+    registry.register_tools(build_file_tools(base_dir=root))
+    return registry
+
+
+def test_composed_write_refuses_under_bound_ask_scope(tmp_path):
+    """Issue 483: the composed path must resolve approval through the bound
+    conversation instead of silently inheriting the global default."""
+    from zara.agent.tools.file_access import bind_file_access_scope
+
+    policy = FileAccessPolicy(default_mode="sandbox")
+    policy.set_mode("c-ask", "ask", expected_revision=0, actor="test")
+    registry = _registry_with_file_tools(policy, tmp_path)
+
+    with bind_file_access_scope("c-ask"):
+        with pytest.raises(PermissionError):
+            registry.invoke_composed_tool(
+                "write_file", {"path": "x.txt", "content": "y"}
+            )
+    assert not (tmp_path / "x.txt").exists()
+
+
+def test_composed_edit_refuses_under_bound_ask_scope(tmp_path):
+    from zara.agent.tools.file_access import bind_file_access_scope
+
+    policy = FileAccessPolicy(default_mode="sandbox")
+    policy.set_mode("c-ask", "ask", expected_revision=0, actor="test")
+    registry = _registry_with_file_tools(policy, tmp_path)
+
+    with bind_file_access_scope("c-ask"):
+        with pytest.raises(PermissionError):
+            registry.invoke_composed_tool(
+                "edit_file", {"path": "x.txt", "old_text": "a", "new_text": "b"}
+            )
+
+
+def test_composed_write_executes_under_bound_sandbox_scope(tmp_path):
+    from zara.agent.tools.file_access import bind_file_access_scope
+
+    policy = FileAccessPolicy(default_mode="sandbox")
+    policy.set_mode("c-sandbox", "sandbox", expected_revision=0, actor="test")
+    registry = _registry_with_file_tools(policy, tmp_path)
+
+    with bind_file_access_scope("c-sandbox"):
+        result = registry.invoke_composed_tool(
+            "write_file", {"path": "x.txt", "content": "y"}
+        )
+    assert "Wrote" in result
+    assert (tmp_path / "x.txt").read_text(encoding="utf-8") == "y"
+
+
+def test_composed_write_refuses_without_any_conversation_scope(tmp_path):
+    """Fail closed: a composed write with no acting conversation cannot consult
+    the per-chat policy authority, and the composed path has no interactive
+    approval channel, so it must refuse instead of inheriting the global
+    default."""
+    from zara.agent.tools.file_tools import build_file_tools
+
+    policy = FileAccessPolicy(default_mode="sandbox")
+    registry = _registry(policy)
+    registry.register_tools(build_file_tools(base_dir=tmp_path))
+
+    with pytest.raises(PermissionError):
+        registry.invoke_composed_tool("write_file", {"path": "x.txt", "content": "y"})
+    assert not (tmp_path / "x.txt").exists()
+
+
+def test_explicit_conversation_scope_overrides_the_ambient_binding():
+    from zara.agent.tools.file_access import bind_file_access_scope
+
+    policy = FileAccessPolicy(default_mode="sandbox")
+    policy.set_mode("c-ask", "ask", expected_revision=0, actor="test")
+    registry = _registry(policy)
+
+    with bind_file_access_scope("c-ask"):
+        assert not registry.requires_approval(
+            "write_file", conversation_id="c-explicit-sandbox"
+        )
+        assert registry.requires_approval("write_file")
+
+
+@pytest.mark.asyncio
+async def test_backend_composed_approval_resolves_bound_conversation_scope():
+    from zara.agent.tools.file_access import bind_file_access_scope
+    from zara.runtime.backend import LangGraphRuntimeBackend
+
+    class _Principal:
+        principal_id = "principal-a"
+
+    policy = FileAccessPolicy(default_mode="sandbox")
+    policy.set_mode("c-ask", "ask", expected_revision=0, actor="test")
+    registry = _registry(policy)
+    manager = SimpleNamespace(
+        principal=_Principal(),
+        tool_registry=registry,
+        shutdown_async=None,
+    )
+    backend = LangGraphRuntimeBackend(lambda: manager)
+    await backend.start()
+
+    assert backend.requires_composed_tool_approval("write_file") is False
+    with bind_file_access_scope("c-ask"):
+        assert backend.requires_composed_tool_approval("write_file") is True
 
 
 def test_graph_approval_gate_is_conversation_aware(monkeypatch):

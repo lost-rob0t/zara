@@ -47,10 +47,17 @@ actor, target, and old/new mode.
 
 =Ask= mode reuses the approval lifecycle above — no second approval system:
 =ToolRegistry.requires_approval(name, conversation_id)= consults the policy
-for =write_file= and =edit_file=, the LangGraph gate passes
-=state["conversation_id"]=, and =invoke_composed_tool= fails closed without a
-conversation scope. Tool execution resolves the acting conversation through a
-contextvar bound per turn (=bind_file_access_scope=), so sandbox/read-only
+for =write_file= and =edit_file=, and the LangGraph gate passes
+=state["conversation_id"]=. An explicit =conversation_id= argument always
+wins over the ambient binding; without either, the resolution is the global
+default. Composed, non-interactive invocation (=invoke_composed_tool=, which
+also backs the plugin capability surface) resolves the same policy through
+the conversation bound on the calling context (=bind_file_access_scope=), so
+an =ask= chat refuses composed writes; a composed file write with no bound
+conversation scope at all is refused rather than inheriting the global
+default, because there is no per-chat authority to consult and no
+interactive approval channel to fall back on. Tool execution resolves the
+acting conversation through that same contextvar, so sandbox/read-only
 behavior applies without changing tool schemas.
 
 The agentic toolset ships under the same gating: =edit_file= (exact-text
