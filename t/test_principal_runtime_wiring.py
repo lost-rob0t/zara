@@ -111,7 +111,7 @@ def test_agent_manager_binds_memory_manager_to_explicit_principal(monkeypatch):
         "_create_llm_client",
         lambda self, _llm_config: object(),
     )
-    monkeypatch.setattr(ToolRegistry, "load_builtin_tools", lambda self, memory_manager=None: None)
+    monkeypatch.setattr(ToolRegistry, "load_builtin_tools", lambda self, memory_manager=None, context_skills_provider=None: None)
     monkeypatch.setattr(ToolRegistry, "load_user_tools", lambda self, plugin_dir: None)
 
     manager = AgentManager(config=config, principal=alice)
@@ -134,7 +134,7 @@ def test_agent_manager_binds_live_conversation_context_to_explicit_principal(mon
         "_create_llm_client",
         lambda self, _llm_config: object(),
     )
-    monkeypatch.setattr(ToolRegistry, "load_builtin_tools", lambda self, memory_manager=None: None)
+    monkeypatch.setattr(ToolRegistry, "load_builtin_tools", lambda self, memory_manager=None, context_skills_provider=None: None)
     monkeypatch.setattr(ToolRegistry, "load_user_tools", lambda self, plugin_dir: None)
 
     alice_manager = AgentManager(config=config, principal=alice)
@@ -157,7 +157,7 @@ def _openrouter_manager(monkeypatch, llm_config):
     from zara.agent import AgentManager
     from zara.agent.tools.registry import ToolRegistry
 
-    monkeypatch.setattr(ToolRegistry, "load_builtin_tools", lambda self, memory_manager=None: None)
+    monkeypatch.setattr(ToolRegistry, "load_builtin_tools", lambda self, memory_manager=None, context_skills_provider=None: None)
     monkeypatch.setattr(ToolRegistry, "load_user_tools", lambda self, plugin_dir: None)
 
     return AgentManager(config=OpenRouterRuntimeConfig(llm_config))
