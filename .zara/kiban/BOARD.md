@@ -2,9 +2,9 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-10T04:20:12Z — 249 issues (143 open, 106 closed)
+synced: forgejo nsaspy/zara 2026-12-10T14:14:34Z — 250 issues (137 open, 113 closed)
 
-Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads) [p0, rank 10, bug]
+Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads) [p0, rank 9, bug]
 > bug: pyswip teardown — prolog-rlm async threads survive interpreter exit
 
 ## Triage (`triage`)
@@ -19,30 +19,29 @@ Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive int
 | 6 | #134 | P0 release gate — prove Zara daemon can replace the core ChatGPT Voice workflow safely | - | possible duplicate of #403 (voice release gate older thread) — confirm then close |
 | 7 | #223 | Security: guest/public principals and tool capability isolation for service-plugin turns | - | security scoping needed: guest/public principals + tool capability isolation |
 | 8 | #397 | project KB | - | vague (project KB) — needs owner intent |
-| 9 | #445 | enhancement: fork-chat button on user messages to branch the conversation from that point | - | enhancement: fork-chat button on user messages to branch the conversation from that point |
-| 10 | #432 | Multi-provider 1/8 — Prolog model catalog KB (kb/models.pl) with runtime assertz API | - | Multi-provider 1/8 — Prolog model catalog KB (kb/models.pl) with runtime assertz API |
-| 11 | #433 | Multi-provider 2/8 — fetch live model catalogs from providers into the KB | - | Multi-provider 2/8 — fetch live model catalogs from providers into the KB |
-| 12 | #434 | Multi-provider 3/8 — model scores in Prolog + weekly benchmark poller | - | Multi-provider 3/8 — model scores in Prolog + weekly benchmark poller |
-| 13 | #435 | Multi-provider 4/8 — runtime model selection without restart (daemon) | - | Multi-provider 4/8 — runtime model selection without restart (daemon) |
-| 14 | #436 | Multi-provider 5/8 — symbolic task-tier routing, per-task model roles, usage tracker | - | Multi-provider 5/8 — symbolic task-tier routing, per-task model roles, usage tracker |
-| 15 | #437 | Multi-provider 6/8 — model selection for subagent, task, and remote spawns | - | Multi-provider 6/8 — model selection for subagent, task, and remote spawns |
-| 16 | #438 | Multi-provider 7/8 — make Prolog the config authority for provider/model config | - | Multi-provider 7/8 — make Prolog the config authority for provider/model config |
-| 17 | #439 | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) | - | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) |
-| 18 | #453 | deep research plugin — multi-source, multi-step research runs with citations | - | deep research plugin — multi-source, multi-step research runs with citations (needs design) |
-| 19 | #455 | [EPIC] Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools | - | epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design) |
-| 20 | #459 | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) | - | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) |
-| 21 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
-| 22 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
-| 23 | #481 | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) | bug | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) |
-| 24 | #482 | bug: malformed tool-call metadata aborts the whole turn — no per-call error ToolMessage, repeat failures loop | bug | bug: malformed tool-call metadata aborts the whole turn — no per-call error ToolMessage, repeat failures loop |
-| 25 | #483 | bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed | bug | bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed |
-| 26 | #484 | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward | bug | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward |
-| 27 | #486 | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept | - | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept |
-| 28 | #487 | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) | - | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) |
-| 29 | #488 | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection | bug | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection |
-| 30 | #490 | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources | - | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources |
-| 31 | #491 | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice | - | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice |
-| 32 | #492 | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup | bug | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup |
+| 9 | #432 | Multi-provider 1/8 — Prolog model catalog KB (kb/models.pl) with runtime assertz API | - | Multi-provider 1/8 — Prolog model catalog KB (kb/models.pl) with runtime assertz API |
+| 10 | #433 | Multi-provider 2/8 — fetch live model catalogs from providers into the KB | - | Multi-provider 2/8 — fetch live model catalogs from providers into the KB |
+| 11 | #434 | Multi-provider 3/8 — model scores in Prolog + weekly benchmark poller | - | Multi-provider 3/8 — model scores in Prolog + weekly benchmark poller |
+| 12 | #435 | Multi-provider 4/8 — runtime model selection without restart (daemon) | - | Multi-provider 4/8 — runtime model selection without restart (daemon) |
+| 13 | #436 | Multi-provider 5/8 — symbolic task-tier routing, per-task model roles, usage tracker | - | Multi-provider 5/8 — symbolic task-tier routing, per-task model roles, usage tracker |
+| 14 | #437 | Multi-provider 6/8 — model selection for subagent, task, and remote spawns | - | Multi-provider 6/8 — model selection for subagent, task, and remote spawns |
+| 15 | #438 | Multi-provider 7/8 — make Prolog the config authority for provider/model config | - | Multi-provider 7/8 — make Prolog the config authority for provider/model config |
+| 16 | #439 | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) | - | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) |
+| 17 | #453 | deep research plugin — multi-source, multi-step research runs with citations | - | deep research plugin — multi-source, multi-step research runs with citations (needs design) |
+| 18 | #455 | [EPIC] Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools | - | epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design) |
+| 19 | #459 | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) | - | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) |
+| 20 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
+| 21 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
+| 22 | #481 | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) | bug | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) |
+| 23 | #482 | bug: malformed tool-call metadata aborts the whole turn — no per-call error ToolMessage, repeat failures loop | bug | bug: malformed tool-call metadata aborts the whole turn — no per-call error ToolMessage, repeat failures loop |
+| 24 | #483 | bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed | bug | bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed |
+| 25 | #484 | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward | bug | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward |
+| 26 | #486 | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept | - | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept |
+| 27 | #487 | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) | - | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) |
+| 28 | #488 | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection | bug | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection |
+| 29 | #490 | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources | - | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources |
+| 30 | #491 | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice | - | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice |
+| 31 | #492 | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup | bug | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup |
 
 ## update issues (`update`)
 
@@ -66,8 +65,8 @@ Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive int
 | 6 | #319 | [P0][Android Chat] Implement symbolic empty state, active conversation, and compact composer | - | P0 Android Chat: symbolic empty state, active conversation, composer |
 | 7 | #318 | [P0][Android Logic] Add first-class Logic browser and Prolog source/runtime inspection | - | P0 Android Logic: Logic browser + Prolog source/runtime inspection |
 | 8 | #122 | P0 — harden the bounded utterance rewriter on the current Prolog-RLM direct-mode path | - | P0: harden bounded utterance rewriter on the prolog-rlm direct-mode path |
-| 10 | #416 | pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads) | bug | bug: pyswip teardown — prolog-rlm async threads survive interpreter exit |
-| 11 | #392 | Fix nightly ci | bug | bug: nightly CI broken (heavy battery tier) |
+| 9 | #416 | pyswip teardown: prolog-rlm async threads survive interpreter exit (Failed to stop Prolog threads) | bug | bug: pyswip teardown — prolog-rlm async threads survive interpreter exit |
+| 10 | #392 | Fix nightly ci | bug | bug: nightly CI broken (heavy battery tier) |
 
 ## P1 backlog (`p1`)
 
@@ -118,8 +117,7 @@ Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive int
 | 43 | #321 | [EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes | - | EPIC container: Android UI/UX overhaul (children #316-#320 carded above) |
 | 44 | #399 | [EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement | - | EPIC container: daemon/ZMQ/multi-user/voice (older twin #127) |
 | 45 | #448 | bug: agent toolset has no bash/shell tool — no command execution at all | bug | bug: agent toolset has no bash/shell tool — no command execution at all |
-| 46 | #457 | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop | bug | bug: agent chat resolving into a prolog tool sometimes never exits back to the normal loop |
-| 47 | #460 | bug: semantic-first fail-closed refusal leaks plumbing text and dead-ends ordinary questions ("I did not send it to the LLM") | bug | bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat |
+| 46 | #460 | bug: semantic-first fail-closed refusal leaks plumbing text and dead-ends ordinary questions ("I did not send it to the LLM") | bug | bug: semantic-first refusal dead-ends ordinary questions and leaks plumbing text into chat |
 
 ## P2 backlog (`p2`)
 
@@ -162,15 +160,13 @@ Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive int
 | 35 | #396 | [EPIC] Zara multi-provider support: Prolog-owned model catalog, scoring, and runtime selection | - | multi-provider support (owner typo providor) |
 | 36 | #228 | P2 — let the Zara flake consume and configure zara-plugins | - | P2: flake consumes/configures zara-plugins |
 | 37 | #229 | P2 — implement plugin download and installation from the zara-plugins registry | - | P2: plugin download/install from zara-plugins registry |
-| 38 | #443 | bug: code-block Copy button does not copy — and should be a clipboard icon | bug | bug: code-block Copy button does not copy; restyle as clipboard icon |
-| 39 | #444 | enhancement: desktop chat layout — center-justified full-width assistant output, no scrollbars, bubble only for chat-tool sends | - | enhancement: chat layout — center-justified full-width assistant output, no scrollbars, bubble only for chat-tool sends |
-| 40 | #446 | bug: assistant self-references as "Zara" in chat responses — prompts inject the name | bug | bug: assistant self-references as "Zara" in responses — default prompts inject the name |
-| 41 | #447 | enhancement: split chat history into dedicated Search (icon, Ctrl-F) and History (toggle) buttons; fix literal-text history button | - | enhancement: split chat history into Search (icon, Ctrl-F) and History (toggle) buttons; fix literal-text search |
-| 42 | #449 | enhancement: merge the Assistant and Connections menus | - | enhancement: merge the Assistant and Connections menus |
-| 43 | #450 | enhancement: skills menu in the desktop showing global and project-level skills | - | enhancement: skills menu in the desktop showing global and project-level skills |
-| 44 | #451 | enhancement: more actions on the context + button — load a skill, add project, etc. | - | enhancement: more actions on the context + button — load a skill, add project, etc. |
-| 45 | #452 | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) | - | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) |
-| 46 | #458 | Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist | - | enhancement: Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist |
+| 38 | #447 | enhancement: split chat history into dedicated Search (icon, Ctrl-F) and History (toggle) buttons; fix literal-text history button | - | enhancement: split chat history into Search (icon, Ctrl-F) and History (toggle) buttons; fix literal-text search |
+| 39 | #449 | enhancement: merge the Assistant and Connections menus | - | enhancement: merge the Assistant and Connections menus |
+| 40 | #450 | enhancement: skills menu in the desktop showing global and project-level skills | - | enhancement: skills menu in the desktop showing global and project-level skills |
+| 41 | #451 | enhancement: more actions on the context + button — load a skill, add project, etc. | - | enhancement: more actions on the context + button — load a skill, add project, etc. |
+| 42 | #452 | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) | - | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) |
+| 43 | #458 | Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist | - | enhancement: Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist |
+| 44 | #499 | Redesign the zara.starintel.actor hub site | - | Redesign the zara.starintel.actor hub site (infra/web work; no release gate) |
 
 ## Working on now (`working`)
 
@@ -187,20 +183,18 @@ Next (bug-first): #416 — pyswip teardown: prolog-rlm async threads survive int
 
 | # | issue | title | bug | reason |
 |---|-------|-------|-----|--------|
-| 1 | #415 | bug: desktop Qt suite intermittently hangs (eventFilter/theme) and once segfaulted the pytest phase under the full battery | bug | bug: desktop Qt suite intermittently hangs / once segfaulted pytest phase |
-| 2 | #495 | bug: past-tense capability questions misroute to prolog_execute — resolver needs auxiliary-question stripping (follow-up of #473) | - | bug: past-tense capability questions misroute to prolog_execute — resolver needs auxiliary-question stripping (follow-up of #473) |
 
 ## summary
 
 | column | cards |
 |--------|-------|
-| triage | 32 |
+| triage | 31 |
 | update | 5 |
 | p0 | 10 |
-| p1 | 47 |
-| p2 | 46 |
+| p1 | 46 |
+| p2 | 44 |
 | working | 0 |
 | validate | 1 |
-| finished | 2 |
+| finished | 0 |
 
 selection: resume `working` head, else first open bug (p0<p1<p2<triage), else tier heads.
