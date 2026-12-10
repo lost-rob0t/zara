@@ -77,7 +77,8 @@ def test_release_workflow_mints_releases_and_promotes_the_release_branch():
     workflow = RELEASE.read_text()
     # Version-context validation stays the authority for publication.
     assert "scripts/version-context.py" in workflow
-    assert "gh release create" in workflow
+    # Forgejo act runners have no gh CLI; minting calls the Forgejo API.
+    assert 'repos/${GITHUB_REPOSITORY}/releases"' in workflow
     assert "Release tag refused: current source is not promoted to release.target" in workflow
     # The hydra release jobset follows refs/heads/release; CI promotes it to
     # the exact release commit so only new release versions are built.
