@@ -84,7 +84,8 @@ class HostSupervisor:
 
 
 class ApprovalConfig:
-    config_dir = Path("/nonexistent-zara1-approval-config")
+    def __init__(self, config_dir: Path) -> None:
+        self.config_dir = config_dir
 
     def get_llm_config(self):
         return {}
@@ -337,7 +338,20 @@ def test_next_event_diagnostic_names_the_unmatched_events():
     assert "last_state=unmatched_events=[RuntimeIdle]" in str(expired.value)
 
 
-def build_production_host(monkeypatch, principal: PrincipalContext, secret: str):
+def build_production_host(
+    monkeypatch,
+    principal: PrincipalContext,
+    secret: str,
+    config_dir: Path,
+):
+    """Build a real AgentManager-backed runtime host for one test.
+
+    ``config_dir`` must be the test's own ``tmp_path`` directory: the agent
+    attaches ChatApprovalPolicy and FileAccessPolicy stores under it, and a
+    shared or pre-existing directory leaks per-chat approval state (for
+    example conversation-1 -> allow_all) across tests and machines, which
+    silently disables the approval gate.
+    """
     effects: list[str] = []
 
     @tool("approval_effect")
@@ -356,7 +370,7 @@ def build_production_host(monkeypatch, principal: PrincipalContext, secret: str)
         lambda _self, _config: ApprovalLLM(secret),
     )
     manager = AgentManager(
-        config=ApprovalConfig(),
+        config=ApprovalConfig(config_dir),
         memory_manager=EmptyMemory(),
         principal=principal,
     )
@@ -769,6 +783,7 @@ def test_production_runtime_approval_round_trip_over_authenticated_zara1(
     zmq_context,
     transport_config,
     monkeypatch,
+    tmp_path,
     approve,
 ):
     endpoint = tcp_endpoint()
@@ -777,7 +792,9 @@ def test_production_runtime_approval_round_trip_over_authenticated_zara1(
     principal = PrincipalContext("user:production", kind="authenticated")
     public, secret = enroll(registry, principal, "production-client")
     private_argument = "PRIVATE-TOOL-ARGUMENT"
-    host, bus, effects = build_production_host(monkeypatch, principal, private_argument)
+    host, bus, effects = build_production_host(
+        monkeypatch, principal, private_argument, tmp_path / "approval-config"
+    )
     supervisor = HostSupervisor(principal, host, bus)
     service = make_gateway(
         endpoint,
@@ -844,13 +861,16 @@ def test_cancelled_production_turn_cannot_be_approved_over_zara1(
     zmq_context,
     transport_config,
     monkeypatch,
+    tmp_path,
 ):
     endpoint = tcp_endpoint()
     server_public, server_secret = keypair()
     registry = SecurityRegistry()
     principal = PrincipalContext("user:production", kind="authenticated")
     public, secret = enroll(registry, principal, "production-client")
-    host, bus, effects = build_production_host(monkeypatch, principal, "cancelled-secret")
+    host, bus, effects = build_production_host(
+        monkeypatch, principal, "cancelled-secret", tmp_path / "approval-config"
+    )
     supervisor = HostSupervisor(principal, host, bus)
     service = make_gateway(
         endpoint,
@@ -895,13 +915,16 @@ def test_approval_policy_round_trip_over_zara1(
     zmq_context,
     transport_config,
     monkeypatch,
+    tmp_path,
 ):
     endpoint = tcp_endpoint()
     server_public, server_secret = keypair()
     registry = SecurityRegistry()
     principal = PrincipalContext("user:policy", kind="authenticated")
     public, secret = enroll(registry, principal, "policy-client")
-    host, bus, _effects = build_production_host(monkeypatch, principal, "unused-secret")
+    host, bus, _effects = build_production_host(
+        monkeypatch, principal, "unused-secret", tmp_path / "approval-config"
+    )
     supervisor = HostSupervisor(principal, host, bus)
     service = make_gateway(
         endpoint,
@@ -954,6 +977,7 @@ def test_allow_always_round_trip_approves_pending_and_records_memory(
     zmq_context,
     transport_config,
     monkeypatch,
+    tmp_path,
 ):
     endpoint = tcp_endpoint()
     server_public, server_secret = keypair()
@@ -961,7 +985,9 @@ def test_allow_always_round_trip_approves_pending_and_records_memory(
     principal = PrincipalContext("user:always", kind="authenticated")
     public, secret = enroll(registry, principal, "always-client")
     private_argument = "PRIVATE-ALWAYS-ARGUMENT"
-    host, bus, effects = build_production_host(monkeypatch, principal, private_argument)
+    host, bus, effects = build_production_host(
+        monkeypatch, principal, private_argument, tmp_path / "approval-config"
+    )
     supervisor = HostSupervisor(principal, host, bus)
     service = make_gateway(
         endpoint,
@@ -1090,6 +1116,7 @@ def test_second_session_cannot_fetch_anothers_pending_approval_inputs(
     zmq_context,
     transport_config,
     monkeypatch,
+    tmp_path,
 ):
     endpoint = tcp_endpoint()
     server_public, server_secret = keypair()
@@ -1098,7 +1125,9 @@ def test_second_session_cannot_fetch_anothers_pending_approval_inputs(
     first_public, first_secret = enroll(registry, principal, "first-phone")
     second_public, second_secret = enroll(registry, principal, "second-phone")
     private_argument = "PRIVATE-INPUTS-ARGUMENT"
-    host, bus, effects = build_production_host(monkeypatch, principal, private_argument)
+    host, bus, effects = build_production_host(
+        monkeypatch, principal, private_argument, tmp_path / "approval-config"
+    )
     supervisor = HostSupervisor(principal, host, bus)
     service = make_gateway(
         endpoint,
@@ -1227,13 +1256,16 @@ def test_file_access_round_trip_over_zara1(
     zmq_context,
     transport_config,
     monkeypatch,
+    tmp_path,
 ):
     endpoint = tcp_endpoint()
     server_public, server_secret = keypair()
     registry = SecurityRegistry()
     principal = PrincipalContext("user:fileaccess", kind="authenticated")
     public, secret = enroll(registry, principal, "file-client")
-    host, bus, _effects = build_production_host(monkeypatch, principal, "unused-secret")
+    host, bus, _effects = build_production_host(
+        monkeypatch, principal, "unused-secret", tmp_path / "approval-config"
+    )
     supervisor = HostSupervisor(principal, host, bus)
     service = make_gateway(
         endpoint,
