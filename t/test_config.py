@@ -23,6 +23,7 @@ def test_default_config_is_valid_toml():
         "required_tools": [],
         "timeout_seconds": 300.0,
         "max_pending": 8,
+        "approvals_enabled": True,
     }
     assert parsed["file_tools"]["readable_roots"] == ["."]
     assert parsed["file_tools"]["writable_roots"] == ["."]
