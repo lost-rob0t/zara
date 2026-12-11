@@ -7,10 +7,12 @@ Memory-safe with bounded queues, lower latency, parallel transcription.
 
 import atexit
 import os
+import pathlib
 import queue
 import re
 import signal
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -32,7 +34,30 @@ else:
     _FASTER_WHISPER_IMPORT_ERROR = None
 
 PIDFILE = os.getenv("ZARA_DICTATION_PIDFILE", "/tmp/zara_dictation.pid")
-LOGFILE = os.getenv("ZARA_DICTATION_LOGFILE", "/tmp/zara_dictation.log")
+
+DICTATION_DEBUG_LOG_ENV = "ZARA_DICTATION_DEBUG_LOG"
+LOG_DIR_MODE = 0o700
+LOG_FILE_MODE = 0o600
+
+
+def default_logfile() -> str:
+    """Log sink: ZARA_DICTATION_LOGFILE override or protected state dir."""
+    override = os.getenv("ZARA_DICTATION_LOGFILE")
+    if override:
+        return override
+    state_home = os.getenv("XDG_STATE_HOME") or str(
+        pathlib.Path.home() / ".local" / "state"
+    )
+    return str(pathlib.Path(state_home) / "zarathushtra" / "zara_dictation.log")
+
+
+def debug_log_enabled() -> bool:
+    """File-logging gate; off by default (ZARA_DICTATION_DEBUG_LOG)."""
+    flag = os.getenv(DICTATION_DEBUG_LOG_ENV, "").strip().lower()
+    return flag in {"1", "true", "yes", "on"}
+
+
+LOGFILE = default_logfile()
 
 DEFAULT_STOP_PHRASES = (
     "end voice",
@@ -97,9 +122,28 @@ def _handle_termination(signum, frame):
 
 def log(msg):
     ts = time.strftime("%H:%M:%S")
-    with open(LOGFILE, "a") as f:
-        f.write(f"[{ts}] {msg}\n")
     print(msg, flush=True)
+    if not debug_log_enabled():
+        return
+    path = pathlib.Path(LOGFILE)
+    path.parent.mkdir(mode=LOG_DIR_MODE, parents=True, exist_ok=True)
+    if stat.S_IMODE(path.parent.lstat().st_mode) != LOG_DIR_MODE:
+        os.chmod(path.parent, LOG_DIR_MODE)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, LOG_FILE_MODE)
+    try:
+        os.fchmod(fd, LOG_FILE_MODE)
+        os.write(fd, (f"[{ts}] {msg}\n").encode("utf-8"))
+    finally:
+        os.close(fd)
+
+
+def _log_transcript_event(label: str, text: str) -> None:
+    """Log a transcript event; text only when debug file logging is on."""
+    if debug_log_enabled():
+        log(f"{label}: {text!r}")
+    else:
+        log(f"{label}: chars={len(text)}")
 
 
 def _get_input_sample_rate() -> float:
@@ -251,7 +295,7 @@ def transcribe_worker(model, chunk):
         result = " ".join(texts) if texts else None
 
         if result and result.lower().strip() in ["thank you", "thanks", "thank you."]:
-            log(f"Filtered hallucination: {result}")
+            _log_transcript_event("filtered hallucination", result)
             return None
 
         return result
@@ -307,12 +351,12 @@ def _commit_ready_transcriptions(
         try:
             text = future.result()
             if text and _is_any_stop_phrase(text, stop_phrases):
-                log(f"Stop phrase heard ({text!r}); stopping dictation")
+                _log_transcript_event("stop phrase heard", text)
                 run_stop_event.set()
             elif text:
                 cleaned = _strip_dictation_tokens(text, stop_phrases)
                 if cleaned:
-                    log(f"Typed: {cleaned}")
+                    _log_transcript_event("typed", cleaned)
                     typing_sink(cleaned + " ")
         except Exception as error:
             log(f"Future error: {error}")
