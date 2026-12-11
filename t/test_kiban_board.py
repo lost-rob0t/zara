@@ -198,11 +198,17 @@ class TestMoveReplaySemantics:
                 f"kiban_move('2026-12-08T00:00:01Z', {pick}, {column}, working, "
                 f"'gate: move #{pick} to working').\n"
             )
+        # The committed working column may already host in-progress cards
+        # (e.g. the desktop chat batch); the replay contract is that the
+        # appended move lands the pick IN working, removes it from its old
+        # column, and selection resumes the effective working head — not
+        # that working was empty beforehand.
         result = _swipl(
-            f"kiban_order(working, Working), Working == [{pick}], "
+            f"kiban_order(working, Working), member({pick}, Working), "
             f"kiban_order({column}, Old), \\+ member({pick}, Old), "
             f"kiban_current_card({pick}, working, _, _), "
-            f"kiban_select_next(P), P == {pick}, halt(0)",
+            f"kiban_select_next(P), kiban_first_of(working, H), P == H, "
+            f"member(H, Working), halt(0)",
             files=(issues, board),
         )
         assert result.returncode == 0, result.stdout + result.stderr

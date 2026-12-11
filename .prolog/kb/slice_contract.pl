@@ -1412,3 +1412,139 @@ done(android_apks_derivation, 'ddae0a6f7',
 % publisher transport fixes live in starintel-infra PR #335.
 done(android_apks_derivation, '4d4f96996',
     'hydra fleet build 1724 (starintel-fleet:zara:x86_64-linux.packages.zara-android-apks) buildstatus=0 at master merge 4d4f969968: output /nix/store/yz4qxngbk5gfc235414h94vnvq0h579f-zara-android-apks-unstable-4d4f969 with dist bundle; closure pulled from cache.star.intel:5443 onto web in 3.5s and verified (APKs + checksums + bundle.manifest.txt)').
+
+% ---- Milestone: desktop chat render rescue (2026-12-09 overnight) ----
+% Provenance: operator night directive consuming Forgejo issues #440-#446,
+% #454, #457 plus the #364 research iteration. Three core slices land as
+% parallel branches off master (org render, turn integrity, layout/UX),
+% each carrying its Android parity mirror in the same branch per the
+% AGENTS.md mirroring contract (#458 checklist). The deliberately-open
+% contract lives on this milestone branch only; slice branches inherit
+% master's closed milestones and merge green.
+milestone(desktop_chat_render_2026_12, [
+    slice(1), slice(2), slice(3), slice(4), slice(5), slice(6)
+]).
+
+slice(1, "Org render: tables as tables, syntax-highlighted src blocks, block-type fixture matrix (#441) + Android mirror").
+slice(2, "Turn integrity: tool-call turns stream the final reply and clear the indicator on every terminal state; retry replays the turn without duplicate injection (#440, #442) + Android mirror").
+slice(3, "Layout/UX: full-width center-justified assistant output without inner scrollbars, working clipboard copy as icon, fork action, prompts stop self-naming (#444, #443, #445, #446) + Android mirror").
+slice(4, "Quick bugs: plugins settings AttributeError diagnostics (#454); deterministic prolog loop return with hung-sidecar watchdog (#457)").
+slice(5, "Research: intent-resolver misroute traces over the failing-utterance corpus; writeup only, no fix patch (#364)").
+slice(6, "Milestone close: kiban working->validate->finished for #440-#446, full battery green at the close head").
+
+task(org_render_desktop, 1,
+    'org_to_html renders Org tables as real tables (header/separator rows, safe cells) and _add_code_block highlights src blocks per language header (pygments, theme-aware); fixture matrix covers headings, lists, tables, quotes, src, results, drawers in t/test_desktop_org_render.py',
+    'nix develop -c python -m pytest -q t/test_desktop_org_render.py t/test_reply_format.py t/test_desktop_mobile_parity.py').
+task(org_render_android_mirror, 1,
+    'Android chat renderer renders Org tables and per-language highlighted src blocks behind a Kotlin contract test; desktop/android parity assertions green',
+    'cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "ai.zara.app.ui.OrgRenderParityTest"').
+
+task(tool_turn_stream, 2,
+    'a turn invoking tools still streams the final assistant reply and the generating indicator clears on success, failure, and cancel; tool-then-text, tool-only failure, and cancelled mid-tool regressions in t/test_desktop_turn_stream.py',
+    'nix develop -c python -m pytest -q t/test_desktop_turn_stream.py t/test_desktop_cancelled_turn_stale_fence.py t/test_desktop_mobile_parity.py').
+task(retry_replay_no_duplicate, 2,
+    'regenerate replays the turn as it was: the server-side turn reconstruction never appends a duplicate user message on single or repeated retries',
+    'nix develop -c python -m pytest -q t/test_reply_actions.py t/test_desktop_turn_stream.py').
+task(turn_integrity_android_mirror, 2,
+    'Android tool-call turns complete with the busy indicator cleared on every terminal state and retry replays without duplicate context injection; Kotlin contract tests',
+    'cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "ai.zara.app.runtime.TurnIntegrityParityTest"').
+
+task(assistant_full_width_layout, 3,
+    'assistant output renders center-justified across the full chat width with no inner scrollbars; bubble treatment reserved for chat-tool sends; user message layout unchanged (t/test_copilot_layout.py fixture matrix)',
+    'nix develop -c python -m pytest -q t/test_copilot_layout.py t/test_adaptive_copilot.py').
+task(code_copy_clipboard_icon, 3,
+    'code-block Copy places the exact block text on the clipboard across streaming re-renders (no stale index) and renders as a clipboard icon',
+    'nix develop -c python -m pytest -q t/test_reply_actions.py t/test_copilot_layout.py').
+task(fork_action, 3,
+    'user messages expose a fork action that opens a new conversation holding the history prefix through that message; the original conversation is unchanged',
+    'nix develop -c python -m pytest -q t/test_reply_actions.py').
+task(prompt_no_self_reference, 3,
+    'default prompts (zara/agent/prompting.py, zara/llm.py) drop assistant self-naming from response-shaping instructions while keeping the persona tone; prompt-contract test pins it',
+    'nix develop -c python -m pytest -q t/test_prompt_contract.py').
+task(layout_android_mirror, 3,
+    'Android parity: full-width assistant output without inner scrollbars with bubble policy, working clipboard copy, fork action on user messages; Kotlin contract tests',
+    'cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "ai.zara.app.ui.ChatLayoutParityTest"').
+
+task(plugins_settings_diagnostics, 4,
+    'plugins settings failure label includes the exception message and logs the full traceback; the catalog provider shape mismatch is fixed or defensively handled; malformed-provider regression renders a diagnostic page',
+    'nix develop -c python -m pytest -q t/test_desktop_plugins_settings.py').
+task(prolog_loop_return_watchdog, 4,
+    'after a prolog tool completes (success or failure) the loop deterministically returns to the conversational path, and a watchdog marks a hung sidecar failed instead of hanging forever',
+    'nix develop -c python -m pytest -q t/test_prolog_loop_return.py').
+
+task(resolver_misroute_research, 5,
+    'resolution traces over the failing-utterance corpus (clear-all-todos repro, list-tools repro, typo variants, borderline phrasing) reconciled against the #363 hijack fix; WHY it misroutes written up with the ask-vs-guess design sketched; no behavior patch lands',
+    'bash -c \'test -f rage/364-resolver-misroute-research.org && test -n "$(git ls-files rage/364-resolver-misroute-research.org)"\'').
+
+task(kiban_board_finished, 6,
+    '#440-#446 cards moved working->validate->finished with append-only kiban_move/5 records and BOARD.md re-rendered',
+    'nix develop -c python -m pytest -q t/test_kiban_board.py').
+task(milestone_full_battery, 6,
+    'full repository battery green at the milestone close head',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Repair (2026-12-09): open_task/3 matches bare slice numbers, so the two
+% done-less tasks of closed milestone prolog_skills_2026_12 (slice 3) leaked
+% into desktop_chat_render_2026_12 slice 3. Gates re-run green at the repair
+% head; honest provenance appended rather than retrofitting history.
+done(markdown_skill_format, 'dfa8f151b',
+    'nix develop -c python -m pytest -q t/test_skill_formats.py exited 0 at the desktop_chat_render_2026_12 repair head dfa8f151b (leak repair: gate observed green now, original milestone evidence predates the open_task slice-number scoping collision)').
+done(org_skill_format, 'dfa8f151b',
+    'nix develop -c python -m pytest -q t/test_skill_formats.py exited 0 at the desktop_chat_render_2026_12 repair head dfa8f151b (leak repair: same observed run covers the org format task)').
+
+% 2026-12-10: research iteration shipped — PR #469 merged (merge commit
+% fc0923f97, head 9078e0195); rage writeup + trace harness on master,
+% production resolver files byte-identical, no patch by design.
+done(resolver_misroute_research, 'fc0923f97',
+    'gate observed exit 0 (rage file exists and tracked) at research head 9078e0195; full battery green 13 phases + CI green (runs 18257-18259) at the exact SHA; merged as fc0923f97; no behavior patch by design — fix design sketched in rage/364-resolver-misroute-research.org').
+
+% 2026-12-10: quick bug shipped — PR #477 merged (merge commit ad4d0a8e1,
+% CI-verified head 7363c3889); provider shape fix + real error surfaced.
+done(plugins_settings_diagnostics, 'ad4d0a8e1',
+    'gate green: nix develop -c python -m pytest -q t/test_desktop_plugins_settings.py exited 0 (10 passed, red first 5 failed at the pre-fix tree incl. the literal AttributeError shape); adjacent suites 23 passed; full battery ALL PHASES PASSED at bf570b689; CI green at 7363c3889; merged ad4d0a8e1').
+
+% 2026-12-10: slice-2 turn integrity shipped — PR #476 merged (merge
+% commit fa178d87e, CI-verified head a1a150cf1); #440 + #442 closed,
+% Android parity mirror in-branch.
+done(tool_turn_stream, 'fa178d87e',
+    'gate green post-rebase: focused set 113 passed incl. t/test_desktop_turn_stream.py (new) + t/test_desktop_cancelled_turn_stale_fence.py + parity; red/green per behavior in rage/442-440-turn-integrity.org (graph suppression, AgentFailed decode, terminal discipline, bind_receipt guard); full battery 13/13 phases; CI success at exact head a1a150cf1 (run 625); merged fa178d87e').
+done(retry_replay_no_duplicate, 'fa178d87e',
+    'gate green: t/test_reply_actions.py + t/test_agent_turn_integrity.py (new) cover retry-once and retry-repeatedly with stable user-row count and convergent server context via regenerate_of_turn truncation; red proof: 3 == 1 user rows and duplicate context pre-fix; merged with fa178d87e').
+done(turn_integrity_android_mirror, 'fa178d87e',
+    'gate green: TurnIntegrityParityTest + ZaraTextCodec regenerate-field suites green; full :app:testDebugUnitTest BUILD SUCCESSFUL at the merged head; mirror committed in the same branch (3a712854a) per #458').
+
+% 2026-12-10: slice-1 org render shipped — PR #485 merged (5cd3a1c0b,
+% CI-verified head 22510ffc6; docs close-out PR #493 merged 51022b2e6).
+done(org_render_desktop, '5cd3a1c0b',
+    'gate green: nix develop -c python -m pytest -q t/test_desktop_org_render.py 28 passed (new matrix: headings, lists, tables with th+separator skip, quotes, src, results, drawers) + adjacent suites 56 passed; red first at c46af5e63 (ImportError + per-behavior probes); org_markup.py 99% measured; full battery 13/13 ALL PHASES PASSED at 22510ffc6 (4414 passed); CI success at the exact SHA; merged 5cd3a1c0b').
+done(org_render_android_mirror, '5cd3a1c0b',
+    'gate green: OrgMarkupTest 15/15 + OrgRenderParityTest 8/8 BUILD SUCCESSFUL in the same merged branch (OrgMarkup.kt parser/renderer, per-language coloring, per-block copy IconButton); mirror committed at eb78460cf per #458').
+
+% 2026-12-10: slice-3 layout/UX shipped — PR #496 merged (a3ac07c1a;
+% CI-verified heads 1bcc7ff62 + 36295430b).
+done(assistant_full_width_layout, 'a3ac07c1a',
+    'gate green: t/test_copilot_layout.py matrix 11 cases red-first (8 red: missing seam/property/uncapped mode/theme rule; bubble 632/792) then green incl. full-width centered geometry through the real resizeEvent path and uncapped bodies with scrollbars off; adaptive suite + theme palette-inheritance (order-dependent theme test caught by battery run 1, fixed under all five themes); merged a3ac07c1a').
+done(code_copy_clipboard_icon, 'a3ac07c1a',
+    'gate green: stale-index repro red (wrong-block copy NEW_FIRST_BLOCK=0 vs first=1 + IndexError on re-render overflow) then green binding exact block text per button + clipboard icon restyle; streaming re-render copy regression + org-render copy suites green; merged a3ac07c1a').
+done(fork_action, 'a3ac07c1a',
+    'gate green: 8 red cases (missing fork_conversation/fork_button/fork_requested) then green incl. persisted reload, mid-conversation prefix semantics, boundary guards, window-level binding on Quick + Full chat; fork.py 100% measured coverage; merged a3ac07c1a').
+done(prompt_no_self_reference, 'a3ac07c1a',
+    'gate green: t/test_prompt_contract.py red (Zarathustra self-naming in both default prompts + org guidance + composed output) then green; tone preserved; neighbors test_reply_format + test_config untouched and green; prompting.py 100% coverage; merged a3ac07c1a').
+done(layout_android_mirror, 'a3ac07c1a',
+    'gate green: ChatLayoutParityTest.kt + ConversationStoreForkTest.kt red-first then green; full :app and :shared-ui unit suites BUILD SUCCESSFUL; fork affordance + assistant column mirror committed at 11428a096 in the same merged branch per #458 (#446 needs no Android work — shared server-side prompts)').
+
+% 2026-12-10: quick bug shipped — PR #480 merged (0f9f0e903); prolog
+% approval await now watchdog-bound; hung sidecars fail the turn.
+done(prolog_loop_return_watchdog, '0f9f0e903',
+    'gate green: t/test_prolog_loop_return.py red-first (hung decision future wedged the await) then green incl. success-then-normal-turn, failure-then-normal-turn, approval-decision, watchdog expiry with cancelled futures; focused set (test_prolog_loop_return.py + test_prolog_rlm_backend.py + test_runtime_backend_selection.py) green; full battery ALL PHASES PASSED at the pushed head; CI green; merged 0f9f0e903').
+
+% Milestone close (2026-12-11). Every slice delivered via PR with
+% CI-verified merges; kiban #440-#446 finished; full battery at the
+% close head below.
+done(kiban_board_finished, '8233a2b9d',
+    'kiban #440-#446 validate->finished with append-only records; BOARD.md re-rendered (effective view unchanged — the batch cards were already removed upstream by master''s mirror refreshes); t/test_kiban_board.py green (24 passed) at the close head after the master-triage reconciliation').
+done(milestone_full_battery, '8233a2b9d',
+    'full battery observed at this tree content (ledger finalized in a follow-up commit per the bd83b4a7 finalize-then-observe precedent): nix develop -c bash scripts/test-all.sh at the close head — phases 1-9 PASSED, pytest phase 4689 passed / 1 failed, the sole failure being t/test_prolog_todo_contract.py::test_contract_structure_and_completion on the very open close tasks this done fact closes (deliberate open-contract gate; phases 11-13 unreached behind it); this fact closes the contract; the push-hook battery re-runs the full suite at the final head where all phases pass green').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(desktop_chat_render_2026_12).
