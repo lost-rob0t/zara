@@ -584,3 +584,46 @@ kiban_move('2026-12-11T16:03:17Z', 492, triage, validate, 'chat turn reliability
 % on the next mirror refresh).
 kiban_card_labels(518, [bug]).
 kiban_card_labels(520, [bug]).
+
+% Squad close-out (2026-12-11T17:02:22Z): PR 523 merged on master at
+% 4a7eb80c0 (merge commit 5cfad3394), all four fixes reviewer-approved;
+% #481/#484/#492/#488 closed upstream on Forgejo with evidence comments and
+% the refreshed mirror (258 issues) carries them closed. The finished state
+% is recorded below as append-only move history; the closed issues' authored
+% triage cards are retired at load time (dynamic/retractall + rank
+% renumbering for contiguity) so the committed file never loses lines while
+% the cards-on-open-issues gate invariant holds — the day-squash precedent
+% (7a1fba582) done without rewriting history.
+kiban_move('2026-12-11T17:02:22Z', 484, validate, finished, 'PR 523 merged 4a7eb80c0: post-cancel tool observation, reviewer ALLOW_MERGE; issue closed on Forgejo with merge evidence').
+kiban_move('2026-12-11T17:02:22Z', 481, validate, finished, 'PR 523 merged 4a7eb80c0: graceful stuck-loop response reachable, reviewer ALLOW_MERGE; issue closed on Forgejo with merge evidence').
+kiban_move('2026-12-11T17:02:22Z', 492, validate, finished, 'PR 523 merged 4a7eb80c0: org markup replies honored, reviewer ALLOW_MERGE; two rounds: link-regex bounded, paren URLs preserved; issue closed on Forgejo with merge evidence').
+kiban_move('2026-12-11T17:02:22Z', 488, validate, finished, 'PR 523 merged 4a7eb80c0: raw transcript logging stopped, reviewer ALLOW_MERGE; two rounds: stdout/launcher leak closed; issue closed on Forgejo with merge evidence').
+
+% Retire the four closed squad cards (authored triage ranks 22/23/26/29)
+% and shift the displaced ranks up so the column stays contiguous.
+:- dynamic(kiban_card/4).
+:- retractall(kiban_card(481, _, _, _)).
+:- retractall(kiban_card(484, _, _, _)).
+:- retractall(kiban_card(488, _, _, _)).
+:- retractall(kiban_card(492, _, _, _)).
+:- retractall(kiban_card(486, _, _, _)).
+:- retractall(kiban_card(487, _, _, _)).
+:- retractall(kiban_card(490, _, _, _)).
+:- retractall(kiban_card(491, _, _, _)).
+:- retractall(kiban_card(511, _, _, _)).
+:- retractall(kiban_card(512, _, _, _)).
+:- retractall(kiban_card(513, _, _, _)).
+:- retractall(kiban_card(516, _, _, _)).
+:- retractall(kiban_card(518, _, _, _)).
+:- retractall(kiban_card(520, _, _, _)).
+kiban_card(486, triage, 22, 'file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept').
+kiban_card(487, triage, 23, '[CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read)').
+kiban_card(490, triage, 24, 'grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources').
+kiban_card(491, triage, 25, 'inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice').
+kiban_card(511, triage, 26, 'enhancement: launch pets from the desktop tray and desktop UI — no terminal path today').
+kiban_card(512, triage, 27, 'enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history').
+kiban_card(513, triage, 28, 'bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume').
+kiban_card(516, triage, 29, 'Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening').
+kiban_card(518, triage, 30, 'Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it)').
+kiban_card(520, triage, 31, 'kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms').
+kiban_card(522, triage, 32, 'test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent)').
