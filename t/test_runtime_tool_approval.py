@@ -32,15 +32,24 @@ from zara.server import PrincipalContext
 
 
 class ApprovalConfig:
-    config_dir = Path("/nonexistent-zara-approval-test-config")
+    """Test config whose policy stores live under the test's own tmp_path.
+
+    ``config_dir`` must be the calling test's ``tmp_path`` directory: the
+    agent attaches its ChatApprovalPolicy store under it, and a fixed or
+    shared directory persists allow-always memory and allow_all policy
+    across tests (writable on root-container CI runners), silently
+    disabling the approval gate.
+    """
 
     def __init__(
         self,
+        config_dir: Path,
         *,
         required_tools=("approval_effect",),
         timeout_seconds=5.0,
         max_pending=4,
     ) -> None:
+        self.config_dir = config_dir
         self.required_tools = list(required_tools)
         self.timeout_seconds = timeout_seconds
         self.max_pending = max_pending
@@ -164,12 +173,21 @@ def stop_host(host: RuntimeHost) -> None:
 def build_runtime(
     monkeypatch,
     *,
+    config_dir,
     secret="PRIVATE-TOOL-ARGUMENT",
     config=None,
     principal_id="test:approval-owner",
     llm=None,
     effect_error=None,
 ):
+    """Build one runtime host whose approval store roots at ``config_dir``.
+
+    ``config_dir`` must be the test's own ``tmp_path`` directory: the agent
+    attaches its ChatApprovalPolicy store under it, and a fixed or shared
+    directory persists allow-always memory and allow_all policy across
+    tests (writable on root-container CI runners), silently disabling the
+    approval gate.
+    """
     effects: list[str] = []
 
     @tool("approval_effect")
@@ -192,7 +210,7 @@ def build_runtime(
     )
     principal = PrincipalContext(principal_id, kind="test")
     manager = AgentManager(
-        config=config or ApprovalConfig(),
+        config=config or ApprovalConfig(config_dir),
         memory_manager=EmptyMemory(),
         principal=principal,
     )
@@ -218,9 +236,13 @@ def wait_for_tool_event(recorder, event_type, tool_run_id, timeout=3.0):
     return False
 
 
-def test_required_tool_waits_for_runtime_approval_and_runs_once(monkeypatch):
+def test_required_tool_waits_for_runtime_approval_and_runs_once(monkeypatch, tmp_path):
     secret = "PRIVATE-TOOL-ARGUMENT"
-    host, recorder, _manager, effects = build_runtime(monkeypatch, secret=secret)
+    host, recorder, _manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+        secret=secret,
+    )
 
     try:
         host.start().result(timeout=5)
@@ -255,10 +277,14 @@ def test_required_tool_waits_for_runtime_approval_and_runs_once(monkeypatch):
         stop_host(host)
 
 
-def test_reject_never_runs_tool_and_replay_fails_closed(monkeypatch):
+def test_reject_never_runs_tool_and_replay_fails_closed(monkeypatch, tmp_path):
     secret = "PRIVATE-REJECTION-ARGUMENT"
     rejection = "PRIVATE-REJECTION-REASON"
-    host, recorder, _manager, effects = build_runtime(monkeypatch, secret=secret)
+    host, recorder, _manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+        secret=secret,
+    )
 
     try:
         host.start().result(timeout=5)
@@ -287,8 +313,11 @@ def test_reject_never_runs_tool_and_replay_fails_closed(monkeypatch):
         stop_host(host)
 
 
-def test_wrong_id_does_not_release_pending_tool(monkeypatch):
-    host, recorder, _manager, effects = build_runtime(monkeypatch)
+def test_wrong_id_does_not_release_pending_tool(monkeypatch, tmp_path):
+    host, recorder, _manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
 
     try:
         host.start().result(timeout=5)
@@ -306,8 +335,11 @@ def test_wrong_id_does_not_release_pending_tool(monkeypatch):
         stop_host(host)
 
 
-def test_cancelled_pending_turn_cannot_be_approved(monkeypatch):
-    host, recorder, manager, effects = build_runtime(monkeypatch)
+def test_cancelled_pending_turn_cannot_be_approved(monkeypatch, tmp_path):
+    host, recorder, manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
 
     try:
         host.start().result(timeout=5)
@@ -330,9 +362,13 @@ def test_cancelled_pending_turn_cannot_be_approved(monkeypatch):
         stop_host(host)
 
 
-def test_approval_timeout_rejects_without_side_effect(monkeypatch):
-    config = ApprovalConfig(timeout_seconds=0.05)
-    host, recorder, manager, effects = build_runtime(monkeypatch, config=config)
+def test_approval_timeout_rejects_without_side_effect(monkeypatch, tmp_path):
+    config = ApprovalConfig(tmp_path / "approval-config", timeout_seconds=0.05)
+    host, recorder, manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+        config=config,
+    )
 
     try:
         host.start().result(timeout=5)
@@ -350,9 +386,13 @@ def test_approval_timeout_rejects_without_side_effect(monkeypatch):
         stop_host(host)
 
 
-def test_tool_without_approval_policy_preserves_direct_execution(monkeypatch):
-    config = ApprovalConfig(required_tools=())
-    host, recorder, _manager, effects = build_runtime(monkeypatch, config=config)
+def test_tool_without_approval_policy_preserves_direct_execution(monkeypatch, tmp_path):
+    config = ApprovalConfig(tmp_path / "approval-config", required_tools=())
+    host, recorder, _manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+        config=config,
+    )
 
     try:
         host.start().result(timeout=5)
@@ -377,9 +417,10 @@ def test_tool_without_approval_policy_preserves_direct_execution(monkeypatch):
         stop_host(host)
 
 
-def test_all_approvals_are_collected_before_any_tool_runs(monkeypatch):
+def test_all_approvals_are_collected_before_any_tool_runs(monkeypatch, tmp_path):
     host, recorder, _manager, effects = build_runtime(
         monkeypatch,
+        config_dir=tmp_path / "approval-config",
         llm=MultipleApprovalLLM(),
     )
 
@@ -402,9 +443,10 @@ def test_all_approvals_are_collected_before_any_tool_runs(monkeypatch):
         stop_host(host)
 
 
-def test_duplicate_tool_call_ids_degrade_per_call_and_complete(monkeypatch):
+def test_duplicate_tool_call_ids_degrade_per_call_and_complete(monkeypatch, tmp_path):
     host, recorder, _manager, effects = build_runtime(
         monkeypatch,
+        config_dir=tmp_path / "approval-config",
         llm=MultipleApprovalLLM(duplicate_ids=True),
     )
 
@@ -430,8 +472,11 @@ def test_duplicate_tool_call_ids_degrade_per_call_and_complete(monkeypatch):
         stop_host(host)
 
 
-def test_removed_tool_cannot_run_after_approval(monkeypatch):
-    host, recorder, manager, effects = build_runtime(monkeypatch)
+def test_removed_tool_cannot_run_after_approval(monkeypatch, tmp_path):
+    host, recorder, manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
 
     try:
         host.start().result(timeout=5)
@@ -451,10 +496,11 @@ def test_removed_tool_cannot_run_after_approval(monkeypatch):
         stop_host(host)
 
 
-def test_tool_failure_reports_bounded_secret_free_error_and_completes_turn(monkeypatch):
+def test_tool_failure_reports_bounded_secret_free_error_and_completes_turn(monkeypatch, tmp_path):
     effect_error = "PRIVATE-PROVIDER-FAILURE api_key=sk-lease-secret"
     host, recorder, _manager, effects = build_runtime(
         monkeypatch,
+        config_dir=tmp_path / "approval-config",
         effect_error=effect_error,
     )
 
@@ -483,8 +529,11 @@ def test_tool_failure_reports_bounded_secret_free_error_and_completes_turn(monke
         stop_host(host)
 
 
-def test_cancellation_after_tool_start_emits_tool_terminal(monkeypatch):
-    host, recorder, manager, effects = build_runtime(monkeypatch)
+def test_cancellation_after_tool_start_emits_tool_terminal(monkeypatch, tmp_path):
+    host, recorder, manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
     manager.tool_registry.unregister_tool("approval_effect")
 
     @tool("approval_effect")
@@ -511,8 +560,11 @@ def test_cancellation_after_tool_start_emits_tool_terminal(monkeypatch):
         stop_host(host)
 
 
-def test_restart_cancels_pending_approval_without_running_tool(monkeypatch):
-    host, recorder, manager, effects = build_runtime(monkeypatch)
+def test_restart_cancels_pending_approval_without_running_tool(monkeypatch, tmp_path):
+    host, recorder, manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
 
     try:
         host.start().result(timeout=5)
@@ -528,13 +580,15 @@ def test_restart_cancels_pending_approval_without_running_tool(monkeypatch):
         stop_host(host)
 
 
-def test_principal_runtime_approval_state_is_isolated(monkeypatch):
+def test_principal_runtime_approval_state_is_isolated(monkeypatch, tmp_path):
     first_host, first_events, _first_manager, first_effects = build_runtime(
         monkeypatch,
+        config_dir=tmp_path / "approval-config",
         principal_id="test:first-principal",
     )
     second_host, second_events, _second_manager, second_effects = build_runtime(
         monkeypatch,
+        config_dir=tmp_path / "approval-config",
         principal_id="test:second-principal",
     )
 
@@ -580,8 +634,11 @@ async def test_pending_approval_capacity_is_bounded():
 
 
 @pytest.mark.asyncio
-async def test_rejected_tool_result_is_reported_as_unsuccessful(monkeypatch):
-    host, _recorder, manager, effects = build_runtime(monkeypatch)
+async def test_rejected_tool_result_is_reported_as_unsuccessful(monkeypatch, tmp_path):
+    host, _recorder, manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
     task = asyncio.create_task(
         manager.process_async(
             "reject direct manager turn",
@@ -692,8 +749,11 @@ async def test_first_terminal_decision_fences_approve_cancel_race():
 # --- slice 22: per-chat approval decisions and input receipts --------------------
 
 
-def test_allow_tool_always_approves_pending_run_and_records_memory(monkeypatch):
-    host, recorder, manager, effects = build_runtime(monkeypatch)
+def test_allow_tool_always_approves_pending_run_and_records_memory(monkeypatch, tmp_path):
+    host, recorder, manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
 
     try:
         host.start().result(timeout=5)
@@ -721,8 +781,11 @@ def test_allow_tool_always_approves_pending_run_and_records_memory(monkeypatch):
         stop_host(host)
 
 
-def test_allow_tool_always_without_run_id_records_memory_only(monkeypatch):
-    host, recorder, manager, effects = build_runtime(monkeypatch)
+def test_allow_tool_always_without_run_id_records_memory_only(monkeypatch, tmp_path):
+    host, recorder, manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
 
     try:
         host.start().result(timeout=5)
@@ -750,8 +813,11 @@ def test_allow_tool_always_without_run_id_records_memory_only(monkeypatch):
         stop_host(host)
 
 
-def test_allow_tool_always_stale_run_fails_command_but_keeps_memory(monkeypatch):
-    host, recorder, manager, effects = build_runtime(monkeypatch)
+def test_allow_tool_always_stale_run_fails_command_but_keeps_memory(monkeypatch, tmp_path):
+    host, recorder, manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
 
     try:
         host.start().result(timeout=5)
@@ -777,8 +843,11 @@ def test_allow_tool_always_stale_run_fails_command_but_keeps_memory(monkeypatch)
         stop_host(host)
 
 
-def test_allow_always_memory_bypasses_future_prompts_in_that_chat(monkeypatch):
-    host, recorder, _manager, effects = build_runtime(monkeypatch)
+def test_allow_always_memory_bypasses_future_prompts_in_that_chat(monkeypatch, tmp_path):
+    host, recorder, _manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
 
     try:
         host.start().result(timeout=5)
@@ -810,8 +879,11 @@ def test_allow_always_memory_bypasses_future_prompts_in_that_chat(monkeypatch):
         stop_host(host)
 
 
-def test_allow_always_memory_is_scoped_to_one_chat(monkeypatch):
-    host, recorder, _manager, effects = build_runtime(monkeypatch)
+def test_allow_always_memory_is_scoped_to_one_chat(monkeypatch, tmp_path):
+    host, recorder, _manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
 
     try:
         host.start().result(timeout=5)
@@ -840,8 +912,11 @@ def test_allow_always_memory_is_scoped_to_one_chat(monkeypatch):
         stop_host(host)
 
 
-def test_set_chat_approval_policy_allow_all_runs_without_prompt(monkeypatch):
-    host, recorder, manager, effects = build_runtime(monkeypatch)
+def test_set_chat_approval_policy_allow_all_runs_without_prompt(monkeypatch, tmp_path):
+    host, recorder, manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
 
     try:
         host.start().result(timeout=5)
@@ -876,8 +951,11 @@ def test_set_chat_approval_policy_command_validates_policy():
         FetchChatApprovalPolicy(conversation_id="")
 
 
-def test_fetch_chat_approval_policy_returns_state(monkeypatch):
-    host, recorder, _manager, _effects = build_runtime(monkeypatch)
+def test_fetch_chat_approval_policy_returns_state(monkeypatch, tmp_path):
+    host, recorder, _manager, _effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
 
     try:
         host.start().result(timeout=5)
@@ -908,9 +986,14 @@ def test_fetch_chat_approval_policy_returns_state(monkeypatch):
 
 def test_fetch_approval_inputs_returns_preview_and_events_stay_secret_free(
     monkeypatch,
+    tmp_path,
 ):
     secret = "PRIVATE-TOOL-ARGUMENT"
-    host, recorder, _manager, _effects = build_runtime(monkeypatch, secret=secret)
+    host, recorder, _manager, _effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+        secret=secret,
+    )
 
     try:
         host.start().result(timeout=5)
@@ -932,8 +1015,11 @@ def test_fetch_approval_inputs_returns_preview_and_events_stay_secret_free(
         stop_host(host)
 
 
-def test_fetch_approval_inputs_unknown_or_resolved_run_fails_closed(monkeypatch):
-    host, recorder, _manager, effects = build_runtime(monkeypatch)
+def test_fetch_approval_inputs_unknown_or_resolved_run_fails_closed(monkeypatch, tmp_path):
+    host, recorder, _manager, effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "approval-config",
+    )
 
     try:
         host.start().result(timeout=5)
