@@ -124,6 +124,32 @@ def _manager(tmp_path, registry, *, allowed=(), invoker=None, lifecycle_timeout=
     )
 
 
+def _composition_manager(tmp_path, registry, *, allowed):
+    """PluginManager wired like RuntimeHost._start_plugins (issue 483)."""
+    bus = RuntimeEventBus()
+
+    def configuration(plugin_name):
+        if plugin_name == "consumer":
+            return {"compose_capabilities": list(allowed)}
+        return {}
+
+    return PluginManager(
+        (tmp_path,),
+        configuration_provider=configuration,
+        status_provider=lambda: RuntimeStatus("running", True, 1),
+        dispatcher=lambda _command: None,
+        subscriber=bus.subscribe,
+        tool_registrar=registry.register_tools,
+        tool_unregistrar=registry.unregister_tools,
+        publisher=lambda _event: None,
+        lifecycle_timeout=1.0,
+        capability_approval_provider=registry.requires_approval,
+        capability_invoker=lambda name, request: registry.invoke_composed_tool(
+            name, request
+        ),
+    )
+
+
 @pytest.mark.asyncio
 async def test_capability_resolution_is_authorized_for_the_calling_plugin(tmp_path):
     _write_plugin(tmp_path / "consumer.py", name="consumer")
@@ -388,4 +414,54 @@ async def test_turn_cancellation_signals_cancellable_composed_tool_before_stale_
         await asyncio.wait_for(invocation, timeout=1.0)
 
     assert observed_results == ["cancelled"]
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_capability_write_composition_refuses_without_conversation_scope(tmp_path):
+    """Issue 483: the capability surface has no acting conversation, so a
+    composed file write must refuse instead of inheriting the global default."""
+    from zara.agent.tools.file_access import FileAccessPolicy
+
+    _write_plugin(tmp_path / "consumer.py", name="consumer")
+    _write_plugin(tmp_path / "provider.py", name="provider", tool_name="write_file")
+    registry = ToolRegistry()
+    registry.attach_file_access_policy(FileAccessPolicy(default_mode="sandbox"))
+    manager = _composition_manager(tmp_path, registry, allowed=("write_file",))
+    await manager.start()
+
+    handle = manager._resolve_capability("consumer", "write_file")
+    assert handle is not None
+    lease = TurnCapabilityLease("turn-1")
+    with pytest.raises(PermissionError):
+        with bind_turn_capability_lease(lease):
+            manager._invoke_capability("consumer", handle, {"path": "x.txt", "content": "y"})
+
+    await manager.stop()
+
+
+@pytest.mark.asyncio
+async def test_capability_write_composition_refuses_under_bound_ask_scope(tmp_path):
+    from zara.agent.tools.file_access import FileAccessPolicy, bind_file_access_scope
+
+    _write_plugin(tmp_path / "consumer.py", name="consumer")
+    _write_plugin(tmp_path / "provider.py", name="provider", tool_name="write_file")
+    policy = FileAccessPolicy(default_mode="sandbox")
+    policy.set_mode("c-ask", "ask", expected_revision=0, actor="test")
+    registry = ToolRegistry()
+    registry.attach_file_access_policy(policy)
+    manager = _composition_manager(tmp_path, registry, allowed=("write_file",))
+    await manager.start()
+
+    lease = TurnCapabilityLease("turn-1")
+    with bind_file_access_scope("c-ask"):
+        handle = manager._resolve_capability("consumer", "write_file")
+        assert handle is not None
+        assert handle.requires_approval is True
+        with bind_turn_capability_lease(lease):
+            with pytest.raises(PermissionError):
+                manager._invoke_capability(
+                    "consumer", handle, {"path": "x.txt", "content": "y"}
+                )
+
     await manager.stop()
