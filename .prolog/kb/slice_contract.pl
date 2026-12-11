@@ -1694,3 +1694,12 @@ task(rlm_effect_events, 32,
 task(effects_close, 33,
     'Android chip-position parity if contract-required, changelog + wiki updates, adversarial reviewer findings fixed, scripts/test-all.sh green at the final head',
     'nix develop -c bash scripts/test-all.sh').
+
+done(kb_effect_registry, '11072741d',
+    'nix develop -c python -m pytest -q t/test_kb_tool_effects.py: 11 passed at 11072741d (observed); kb/tool_effects.pl classifies the sidecar, todo, and command surfaces; command_loop:query_touches_effects/1 static classifier proven against effect goals, read goals, unparsable text, and trailing periods').
+done(query_prolog_gate, '11072741d',
+    'nix develop -c python -m pytest -q t/test_query_prolog_gate.py: 9 passed at 11072741d (observed); red observed via staged-implementation run (3 failed: classifier metadata, effectful interrupt, read execution) and the dual-consult bug it exposed (tools node re-consulting requires_approval without args) fixed in graph.py; neighbors t/test_runtime_tool_approval.py + t/test_tool_approval_policy.py green').
+done(todo_effect_surface, '6a4f06f9b',
+    'nix develop -c python -m pytest -q t/test_todo_tool_gating.py: 5 passed at 6a4f06f9b (observed, red first: 2 failed before metadata), plus t/test_todos.py t/test_task_tools.py t/test_todo_surface_toggle.py: 40 passed; destructive todo tools carry zara_requires_approval, KB flags cover the surface').
+done(rlm_effect_events, '26ecff1f1',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py t/test_host_effect_callback.py: 53 passed at 26ecff1f1 (observed); KB-driven effect classification with built-in fallback + replay-aware started/completed/failed lifecycle events; neighbors t/test_repository_effect_journal.py t/test_runtime_host.py t/test_prolog_loop_return.py green').
