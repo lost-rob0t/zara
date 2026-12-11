@@ -119,6 +119,7 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             self._effect = HostEffectCallbackServer(
                 self._registered_tools, effect_journal, principal_id=principal_id,
                 token=host_token, generation=self._generation,
+                publisher=self._publish_stream_event,
             )
         else:
             self._effect = None
@@ -359,6 +360,30 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             raise
         self._started = True
 
+    def _kb_effecting_tools(self) -> Optional[set[str]]:
+        """Effect tool names from the KB registry, or None to fall back.
+
+        The KB owns effect classification (kb/tool_effects.pl); a missing
+        engine or a consult failure falls back to the built-in effect set
+        so an unclassifiable surface never widens permissions.
+        """
+        engine = self._prolog_engine
+        if engine is None:
+            return None
+        try:
+            rows = engine.query_all("kb_tool_effects:effecting_tool(Tool)")
+        except Exception:
+            logger.warning(
+                "KB effect registry consult failed; using the built-in effect set",
+                exc_info=True,
+            )
+            return None
+        names = {
+            row["Tool"] for row in rows
+            if isinstance(row.get("Tool"), str)
+        }
+        return names or None
+
     async def finalize_tools(self) -> None:
         if not self._started:
             raise RuntimeError("Prolog-RLM runtime is not started")
@@ -366,8 +391,11 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             return
         read_tools = tuple(tool for tool in self._registered_tools.values()
                            if (tool.metadata or {}).get("zara_read_only") is True)
+        effect_names = self._kb_effecting_tools()
+        if effect_names is None:
+            effect_names = {"code_tasks", "code_task_cancel"}
         effect_tools = tuple(tool for tool in self._registered_tools.values()
-                             if tool.name in {"code_tasks", "code_task_cancel"})
+                             if tool.name in effect_names)
         if not read_tools and not effect_tools:
             return
         if self._host_token is None:
@@ -392,7 +420,7 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         if self._callback is not None:
             descriptors.extend(self._callback.read_tool_descriptors)
         for name, tool in self._registered_tools.items():
-            if name not in {"code_tasks", "code_task_cancel"}:
+            if name not in effect_names:
                 continue
             if not (tool.metadata or {}).get("zara_requires_approval"):
                 raise RuntimeError("Prolog-RLM effect tool lacks approval policy")

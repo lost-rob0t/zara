@@ -227,6 +227,91 @@ def test_rlm_backend_finalizes_registered_effect_tools(sidecar, tmp_path):
     assert config[0]["effect_endpoint"].endswith("/zara-host-tool/v1/effect")
 
 
+class KbStubEngine:
+    def __init__(self, rows=None, error=None) -> None:
+        self.rows = rows if rows is not None else []
+        self.error = error
+        self.goals: list[str] = []
+
+    def query_all(self, goal, max_solutions=100):
+        self.goals.append(goal)
+        if self.error is not None:
+            raise self.error
+        return self.rows
+
+
+def test_finalize_uses_kb_effect_registry(sidecar, tmp_path):
+    import subprocess
+
+    from zara.plugins.builtin.code_environment import CodeTasksArgs, CodeTaskLookupArgs
+    from zara.tasks.effect_journal import RepositoryEffectJournal
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    tool = StructuredTool.from_function(
+        lambda tasks: "task-123", name="code_tasks", description="Start coding tasks",
+        metadata={"zara_requires_approval": True}, args_schema=CodeTasksArgs,
+    )
+    cancel_tool = StructuredTool.from_function(
+        lambda task_id: "cancelled", name="code_task_cancel", description="Cancel tasks",
+        metadata={"zara_requires_approval": True}, args_schema=CodeTaskLookupArgs,
+    )
+    engine = KbStubEngine(rows=[{"Tool": "code_tasks"}])
+
+    async def run():
+        backend = PrologRLMRuntimeBackend(
+            sidecar, principal_id="user:alice", host_token="abcdefghijklmnop",
+            effect_journal=RepositoryEffectJournal(tmp_path), prolog_engine=engine,
+        )
+        await backend.start()
+        backend.register_tools((tool, cancel_tool))
+        await backend.finalize_tools()
+        await backend.stop()
+
+    asyncio.run(run())
+    config = [body for path, body in Handler.requests if path.endswith("host-config")]
+    assert len(config) == 1
+    assert "effecting_tool" in engine.goals[0]
+    # The KB flags only code_tasks; the unclassified cancel tool is dropped.
+    assert [entry["name"] for entry in config[0]["tools"]] == ["code_tasks"]
+    assert config[0]["effect_endpoint"].endswith("/zara-host-tool/v1/effect")
+
+
+def test_finalize_falls_back_when_kb_consult_fails(sidecar, tmp_path):
+    import subprocess
+
+    from zara.plugins.builtin.code_environment import CodeTasksArgs, CodeTaskLookupArgs
+    from zara.tasks.effect_journal import RepositoryEffectJournal
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    tool = StructuredTool.from_function(
+        lambda tasks: "task-123", name="code_tasks", description="Start coding tasks",
+        metadata={"zara_requires_approval": True}, args_schema=CodeTasksArgs,
+    )
+    cancel_tool = StructuredTool.from_function(
+        lambda task_id: "cancelled", name="code_task_cancel", description="Cancel tasks",
+        metadata={"zara_requires_approval": True}, args_schema=CodeTaskLookupArgs,
+    )
+    engine = KbStubEngine(error=RuntimeError("kb unavailable"))
+
+    async def run():
+        backend = PrologRLMRuntimeBackend(
+            sidecar, principal_id="user:alice", host_token="abcdefghijklmnop",
+            effect_journal=RepositoryEffectJournal(tmp_path), prolog_engine=engine,
+        )
+        await backend.start()
+        backend.register_tools((tool, cancel_tool))
+        await backend.finalize_tools()
+        await backend.stop()
+
+    asyncio.run(run())
+    config = [body for path, body in Handler.requests if path.endswith("host-config")]
+    assert len(config) == 1
+    # Built-in fallback set keeps both effect tools configured.
+    assert [entry["name"] for entry in config[0]["tools"]] == [
+        "code_tasks", "code_task_cancel",
+    ]
+
+
 def test_native_approval_resumes_the_original_rlm_turn(sidecar, tmp_path):
     from zara.runtime.events import ToolWaitingForUser
     from zara.tasks.effect_journal import RepositoryEffectJournal
