@@ -1,8 +1,8 @@
 * Run identity
 - Consumed issue :: #514 (Forgejo; new issue, no GitHub-era id)
 - Companion, not consumed :: #513 (publisher replaces versioned APKs in place)
-- Branch :: =fix/514-mirror-cache-generation= (zara), =fix/zara-hub-cache-generation= (starintel-labs/starintel-infra, base =9d358a8130d862f4312c16ca5aee58a230d91fcf=)
-- RAGE start commit :: =0c18286d7bd0fb91d69d12b20a818fa52263744f= (origin/master at start; fast-forwarded to =121d7356cfe3064d55d44cd47b080abced19cf08= before the first commit. The branch was then rebased onto a moving master before it was first pushed: =a6fc69b73be88151b1cefe8edc0fbfb89878df68=, =c950c6713625dba3d3e24aee90cdc984806042b9=, then =55b935cba478149f0f2df00dbd5ecf096f86e2c7=. Commits this log cites for its own earlier states were amended away and are described by content instead.)
+- Branch :: =fix/514-mirror-cache-generation= (zara, PR #525), follow-up =fix/514-rage-log-corrections= (zara, branched from the merge of PR #525), and =fix/zara-hub-cache-generation= (starintel-labs/starintel-infra, base =9d358a8130d862f4312c16ca5aee58a230d91fcf=)
+- RAGE start commit :: =0c18286d7bd0fb91d69d12b20a818fa52263744f= (origin/master at start; fast-forwarded to =121d7356cfe3064d55d44cd47b080abced19cf08= before the first commit. =fix/514-mirror-cache-generation= was then rebased onto a moving master before it was first pushed: =a6fc69b73be88151b1cefe8edc0fbfb89878df68=, =c950c6713625dba3d3e24aee90cdc984806042b9=, then =55b935cba478149f0f2df00dbd5ecf096f86e2c7=. Commits of that branch that were amended away before any push are described by content, not by SHA.)
 - Where the fix lands :: the publisher and the web origin live in =starintel-labs/starintel-infra=; this repository carries the documentation contract, the changelog, and this log.
 
 * Control-plane discovery
@@ -119,14 +119,14 @@ residual risks accepted with it.
 | A stale APK body would be caught | It would not: APK bodies are never probed. They sit behind the same measured policy as the probed =.jar= files. Accepted and stated in the wiki. |
 | A later Cloudflare cache rule that overrides the edge TTL would bring staleness back silently | Not prevented, but detected: the sweep compares the edge's validators with the served files after every cycle and fails the unit, and the infra doctor names that unit. |
 | =Last-Modified= has one-second granularity, so equal-size bytes replaced within a second would validate as fresh | Cannot occur in this publisher: store-sourced files take the publish time, publishes are at least one timer interval apart, and the other files are written fresh by each publish. It matters again if #513 is ever fixed by renaming alone. |
-| One revalidation per request overloads the origin | One =If-None-Match= round trip per request, answered =304= without a body; before the fix the origin sent every one of those bytes instead. |
+| One revalidation per request overloads the origin | For cacheable files each request now costs one conditional round trip, answered =304= without a body. Before the fix an edge hit cost the origin nothing for two hours, and each expiry of a file without validators re-sent the whole body. Measured in the origin's access log: about 707 requests per hour in the 17 hours after the deploy against about 72 per hour in the 14 hours before it. About 640 of them are the sweep itself (117 HEADs every 11 minutes), of which about 38 are answered =304=; client traffic is too small to separate. |
 | A failing sweep blocks publishes | It runs after the tree swap and after the channel state is saved, so a red unit neither re-publishes nor stacks generations (the 00:57Z and 01:09Z cycles). |
 
 ** Decision record (Auto-RAGE decision gate)
 
 - Decision :: =ACCEPT REALIZATION= of the design as corrected: origin =no-cache=, validators on every served file, and a fail-closed public-view sweep with a plain HEAD on index files only.
 - Rejected with it :: a purge step inside the publisher; the conditional HEAD; probing APK bodies.
-- Decided :: before the commit at 00:27Z, once the conditional request was removed. This record was written on 2026-12-11 at 16:29 UTC.
+- Decided :: before commit =756f2b7= (00:45:14Z), after the controlled run had falsified the conditional request and it was removed; the wiki followed by 00:44Z. This record was written on 2026-12-11 at 16:29 UTC.
 - Left for others :: the zone's Browser Cache TTL; #513; generation pruning on web.
 
 ** Implementation log (append-only)
@@ -166,7 +166,7 @@ residual risks accepted with it.
   edits. Base moved to master =a6fc69b73= in between (15 commits, board
   only among these files); both gates green together there (33 passed).
 - 2026-12-11 16:59 to 17:30 UTC, zara: the board edits above were dropped
-  before the first push. While this branch waited, master merged its own
+  before the first push. While =fix/514-mirror-cache-generation= waited, master merged its own
   bookkeeping (=5cfad3394=): the #514 finish move from the 15:33:09Z mirror
   refresh, cards for #516, #518 and #520, and bug labels for #518/#520. The
   branch was rebased onto master (=c950c6713=) with the board files taken
@@ -181,6 +181,17 @@ residual risks accepted with it.
   turned it red on the rewrite sentence (1 failed / 8 passed); moving only
   a line break inside the pinned phrase left it green; restored, 9 passed,
   and 33 passed together with the kiban gate on master's board.
+- On the second review round the test also pins =APK bodies are not
+  probed= and =mtime 1=. Rewording either phrase in the wiki turned it red
+  on the new assertion (1 failed / 8 passed each; the first rewording of
+  the APK phrase was caught by the older plain =not probed= assertion, so
+  it was redone as "large files are not probed", which that one lets
+  through); restored, 9 passed, and 33 passed with the kiban gate.
+- On the third review round the test's plain =not probed= assertion, by
+  then subsumed by the APK one, was replaced by =fails its unit=.
+  Rewording that phrase in the wiki turned it red on the new assertion
+  (1 failed / 8 passed); restored, 9 passed, and 33 passed with the kiban
+  gate.
 
 ** Deployment and live verification (append-only)
 - 00:50:59Z: PR #347 merged as =1dc3cdcfbe86bbce510eb5adfa7f41cadf979942=.
@@ -189,9 +200,11 @@ residual risks accepted with it.
   =1dc3cdcfbe86bbce510eb5adfa7f41cadf979942^{tree}= both give
   =b534180f205805a8de56b810d38839c414826cd0=.
   Forgejo closed #514 at the merge because the PR body opens with
-  =Fixes nsaspy/zara#514=: seven minutes before the deploy. That order was
-  not the plan; the closure is only true because of the steps below.
-- about 00:53Z: =nix run .#deploy -- web= from =1dc3cdcf=;
+  =Fixes nsaspy/zara#514=: four minutes before the deploy activated and
+  eighteen before the edge was clean. That order was not the plan; the
+  closure is only true because of the steps below.
+- 00:54:58Z (host journal: finished switching to system configuration):
+  =nix run .#deploy -- web= from =1dc3cdcf=;
   =deploy-rs activated exact NixOS closure for web=
   =/nix/store/czzhiaazqal6ra6rv8anx1ciyirj6p5p-nixos-system-web-lxc-proxmox-26.05.20261120.ab5c18f=,
   confirmed as =/run/current-system= on the host. Caddy reloaded; the
@@ -267,7 +280,8 @@ measurement.
   at 98% of its inodes holding 3,210 leaked =nix-shell.*= directories
   (=nix develop -c= leaves its private temp dir behind after a clean
   exit). Scratch stays out of =/tmp= here, so later runs set =TMPDIR=.
-  The second battery (16:15 to 16:27Z), on this branch as first committed,
+  The second battery (16:15 to 16:27Z), on =fix/514-mirror-cache-generation=
+  as first committed,
   then failed six tests in =t/test_desktop_control.py= with =Errno 36
   desktop control fallback path is too long=: the socket fallback is
   =<TMPDIR>/zara-desktop-control-<uid>/<digest>.sock= against a 100-byte
@@ -279,9 +293,13 @@ measurement.
   =/home/unseen/git/worktrees/t514= (31 characters): 6 passed.
 
 ** Gates (append-only)
-- Observed through =prolog-verify observe= on this branch before it was
-  rebased onto master =c950c6713625dba3d3e24aee90cdc984806042b9=, with the
-  wiki and the test content identical to this commit:
+- Observed through =prolog-verify observe= on =fix/514-mirror-cache-generation=
+  before it was rebased onto master
+  =c950c6713625dba3d3e24aee90cdc984806042b9=. Those runs predate the
+  review-driven edits to the wiki and the test recorded above, so they
+  prove neither file as it stands; the current wiki and test are covered
+  by the focused runs recorded above and by the pre-push battery of
+  =fix/514-rage-log-corrections=:
   - =nix develop -c bash scripts/test-all.sh= exit 0 twice, 16:29:55 to
     16:44:01Z and 16:55:13 to 17:09:12Z. All 13 phases passed both times,
     the pytest suite and the packaging checks among them, with no failing
@@ -293,22 +311,26 @@ measurement.
     finds no shell inside the Nix build sandbox), and one test in
     =t/test_web_tools.py= (=KeyError: 'server_hostname'=). Not caused by
     this change: master's own shards, built from the commit object
-    =c950c6713625dba3d3e24aee90cdc984806042b9= without this branch and
+    =c950c6713625dba3d3e24aee90cdc984806042b9= without the change and
     observed here at 17:21Z and 17:23Z, fail on the same two files with the
     same counts. CI does not share the failure: it runs the shards in a dev
     shell, only on master pushes, and was green there.
   - =prolog-verify check= reports the workspace as failed, because the last
     observations at this state include those failing builds. Left that
     way: they are true and are not removed to turn the gate green.
-- At the pushed head the full battery runs again in the pre-push hook, and
-  CI runs the fast regression phases and the prolog gates on the pull
-  request; those runs are recorded there, not here.
+- On PR #525 (=fix/514-mirror-cache-generation=) the full battery passed
+  in the pre-push hook on its first pushed head (=744d05439=, the head
+  that was merged), all 13 phases. On that merged head CI ran =prolog CI
+  plan= and =fast regression phases=, both passed, and skipped =prolog
+  phase gates= because no Prolog or board file changed. The follow-up
+  pull request (=fix/514-rage-log-corrections=) is gated by its own
+  pre-push battery and CI, which are recorded there rather than here.
 
 ** Independent review (2026-12-11, 16:57Z)
 
 A separate read-only agent reviewed the pre-rebase commit against primary
 sources and returned FAIL with 15 findings. What came of them:
-- Confirmed and corrected: log lines citing this branch's own amended-away
+- Confirmed and corrected: log lines citing the original branch's own amended-away
   commits (none are cited any more); the socket fallback length (73 bytes
   under =/tmp= and a 31-character limit, not 72 and 32); "83 of 83 cycles
   green" stated without its window and without the failed first cycle; a
@@ -316,9 +338,58 @@ sources and returned FAIL with 15 findings. What came of them:
   the CDN rewrites HTML.
 - Not confirmed, checked in Emacs and git: both Org constructs it flagged
   parse as single verbatim objects, and the adversarial review is absent
-  from the first commit of this branch and first appears in the amended
+  from the first commit of =fix/514-mirror-cache-generation= and first appears in the amended
   commit whose committer date is 16:29:28Z.
 - Moot after the rebase: its findings on a board comment, since this
   branch no longer changes the board.
 - Taken on its advice: the wiki test also pins the sentence that says the
   client header is rewritten, shown red by deleting that paragraph.
+- Second round (about 18:00Z), on the first pushed head: FAIL again, with
+  eight findings (five on this log, three nits on the other files); the
+  reviewer withdrew the two round-one findings above. Confirmed and
+  corrected here: a claim that the pre-rebase gate runs had tested this
+  commit's test file (it was strengthened after them); a decision record
+  dated 00:27Z where the commit is 00:45:14Z; a load argument that had the
+  pre-fix behaviour backwards; "seven minutes before the deploy" against
+  the old "about 00:53Z" estimate on the next line (replaced with the host
+  journal's 00:54:58Z activation time); and a CI sentence naming a job the
+  planner skipped. Also taken then: "cacheable object" and "client" in the
+  wiki, "fails the publish run" in the changelog, and two more pinned
+  phrases in the test. Measuring the origin load for that finding showed
+  what the wrong argument had hidden: the origin sees about ten times the
+  requests it saw before the deploy, almost all of them the sweep's own
+  HEADs.
+- Third round (about 18:10Z), on the rewritten =fix/514-mirror-cache-generation=
+  head while its force-push was still in the pre-push battery: FAIL on one
+  clause, rated should-fix: the Gates intro still claimed the wiki was
+  identical to the commit under review after it had been edited there. Three nits came
+  with it, all taken: the =304= count is now stated as part of the sweep's
+  requests; this summary was tightened; and the test's plain =not probed=
+  assertion, subsumed by the APK one, gave way to =fails its unit=, shown
+  red by rewording it in the wiki.
+- Fourth round (about 18:30Z), on the follow-up commit while its first
+  push was still in the pre-push battery: FAIL on two should-fix items,
+  both taken. The Gates section still said "this branch" and "this pull
+  request", which on =fix/514-rage-log-corrections= pointed at the other
+  branch and PR; every run now names the branch and pull request it
+  belongs to. The commit message credited this follow-up with pins that
+  PR #525 had already merged; it now lists what the follow-up adds. Three
+  nits were taken with them.
+
+** Merge and follow-up (2026-12-11, 18:04Z)
+
+- PR #525 was merged at 18:04:23Z as =790b52117364f02fcffd099f4dd64802bf079f92=
+  from its first pushed head =744d05439c2e59341add315148ddf4018791fb94=,
+  45 seconds after the second push had started and while its pre-push
+  battery was still running. The agent working this issue did not run that
+  merge. That head predates every correction from the second and third
+  review rounds above, so master carried this log with those errors.
+- The second push had begun at 18:03:38Z (the agent's shell record; the
+  pushed commit's committer date is 18:03:24Z). It finished at 18:17:49Z,
+  after the merge, and replaced the remote branch with a head carrying the
+  second-round corrections. That head was never merged, so PR #525
+  displays a head its merge commit does not contain.
+- The corrections travel in a second pull request from
+  =fix/514-rage-log-corrections=, branched from that merge commit. It
+  contains only the difference between the merged head and the corrected
+  files; its gates are its own pre-push battery and CI.
