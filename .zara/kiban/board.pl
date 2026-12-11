@@ -578,3 +578,9 @@ kiban_move('2026-12-11T15:45:56Z', 488, working, triage, 'gate conformance: retu
 kiban_move('2026-12-11T16:03:17Z', 481, triage, validate, 'chat turn reliability squad 2026-12-11: fixer 1 fix merged at a8e04f69a, reviewer ALLOW_MERGE (focused 6 passed reviewer-observed, red-proof reproduced, full battery 13/13 green at fix head)').
 kiban_move('2026-12-11T16:03:17Z', 488, triage, validate, 'chat turn reliability squad 2026-12-11: fixer 4 fix merged at c9f1b4ecb, reviewer ALLOW_MERGE (21/21 privacy + 8/8 dictation + 15/15 wake lifecycle reviewer-observed; stdout transcript-free empirically verified; two rounds, round-1 leak closed)').
 kiban_move('2026-12-11T16:03:17Z', 492, triage, validate, 'chat turn reliability squad 2026-12-11: fixer 3 fix merged at cd1d233ad, reviewer ALLOW_MERGE (36/36 focused reviewer-observed; link-regex quadratic 155s@100k bounded to 0.4ms measured; paren-URL corruption pinned out; full battery 13/13 green at fix head)').
+% Content-derived bug labels: the tracker carries no label for #518/#520 but both
+% titles describe defects (2026-12-11 squad close: restores the bugs-first pool
+% after the squad validate moves drained it to #513; triage re-verification pending
+% on the next mirror refresh).
+kiban_card_labels(518, [bug]).
+kiban_card_labels(520, [bug]).

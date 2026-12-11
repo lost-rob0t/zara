@@ -40,8 +40,8 @@ Next (bug-first): #513 — bug: F-Droid installs of zara-android fail with HTTP 
 | 31 | #512 | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history | - | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history |
 | 32 | #513 | bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume | bug | bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume |
 | 33 | #516 | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening | - | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening |
-| 34 | #518 | Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) | - | Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) |
-| 35 | #520 | kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms | - | kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms |
+| 34 | #518 | Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) | bug | Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) |
+| 35 | #520 | kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms | bug | kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms |
 
 ## update issues (`update`)
 
