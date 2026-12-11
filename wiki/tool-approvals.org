@@ -102,16 +102,20 @@ state, one priming fetch per chat, optimistic writes that revert when
 the receipt fails — the selector only hides when no authority channel
 exists at all.
 
-Pending approvals render as an =ApprovalBar= above the prompt: tool
-name and prompt, an expand toggle revealing the tool's inputs fetched
-on demand (=FetchApprovalInputs= → bounded =ApprovalInputsReceipt=;
-arguments never ride events), and two decisions — **Allow once**
-(=ApproveTool=) and **Always allow** (=AllowToolAlways=, which
-registers the per-chat memory and approves the pending run through the
-canonical approve path). There is no deny button; the watchdog timeout
-still bounds neglected prompts. Decided rows disable until the runtime
-terminal lands; a failed decision re-enables the row and surfaces the
-error. The full-chat window shares the same components.
+Pending approvals render as an =ApprovalBar= card in the composer
+row, right of the attach button: a shield glyph, the tool name in
+mono, the prompt beneath it, an expand toggle revealing the tool's
+inputs fetched on demand (=FetchApprovalInputs= → bounded
+=ApprovalInputsReceipt=; arguments never ride events), and two
+decisions — **Allow once** (=ApproveTool=) and **Always allow**
+(=AllowToolAlways=, which registers the per-chat memory and approves
+the pending run through the canonical approve path). There is no deny
+button; the watchdog timeout still bounds neglected prompts. Decided
+rows disable until the runtime terminal lands; a failed decision
+re-enables the row and surfaces the error. The full-chat window
+shares the same components. The card hides itself while nothing is
+pending, and the bar is exercised by the =tool-approval= screenshot
+fixture.
 
 * Lifecycle
 
