@@ -35,3 +35,34 @@ deleted_source_cleanup_rule("grep the full test tree for the deleted path").
 fleet_live_contact_rule(fenced_home_xdg_in_the_same_command_as_every_pytest_run).
 fleet_live_contact_rule(orphaned_test_processes_hold_live_files, 'a killed-in-name-only pytest held the live zara.db open for 2h37m; verify by pid, not by claim').
 conftest_unconditional_fence(worktree_slice_ade_and_slice_self_source, 'force-set HOME+XDG roots honoring only ZARA_TEST_XDG_ROOT; setdefault is a no-op under exported XDG vars').
+
+% Failure mode 4 (2026-12-11, PR #519 fast-gate convergence; runs 724 and
+% internal 17653 / artifact 517, heads 3b3c04776 and f40e89926): a fake
+% "nonexistent" config path is only isolation IF the test process cannot
+% create it. t/test_zara1_tool_approvals.py used class-level
+% ApprovalConfig.config_dir = Path('/nonexistent-zara1-approval-config');
+% ChatApprovalPolicy._save_store() does parent.mkdir(parents=True,
+% exist_ok=True) and swallows OSError. As a non-root developer the mkdir
+% at / fails and every test is accidentally isolated; the fast-gate job
+% runs in a root container where the directory IS created, so the fake
+% config dir becomes a real shared store. test_approval_policy_round_trip
+% then persists conversation-1 -> allow_all and the NEXT test in file
+% order (allow-always round trip) loads it in _load_store(), so
+% ToolRegistry.requires_approval returns False at the allow_all check
+% before configured required_tools are consulted: the gate never fires
+% and the tool runs ungated (CI signature: ToolQueued -> ToolStarted ->
+% ToolCompleted with no ToolWaitingForUser). pytest -x stops the phase
+% at that test, so exactly 14 of 18 ran (1 failed, 13 passed).
+root_container_materializes_fake_config_paths(fast_gate_job).
+approval_store_persistence_asymmetry(non_root_dev_swallows_oserror, root_ci_persists_allow_all).
+cross_test_chat_approval_leak(shared_config_dir, 'conversation-1 allow_all disables the gate in later production-host tests').
+self_contained_fixture_fix(per_test_tmp_path_config_dir, 'ApprovalConfig takes its own config_dir; every build_production_host caller passes tmp_path/approval-config').
+% Reproduction protocol: RED needs the CI-like condition (writable shared
+% config dir), not empty HOME/XDG alone - the single failing test passes
+% under empty HOME/XDG at the pre-fix head, refuting the ambient-user-
+% config hypothesis. The developer-side red proof used a throwaway pytest
+% plugin (outside the repo) that pointed the class attr at one shared
+% writable dir, mirroring the root container; full file under -vv -x then
+% reproduced the CI failure byte-for-byte and the store contained
+% conversation-1 -> allow_all.
+red_first_protocol(fake_ambient_state_as_plugin, 'reproduce the CI machine condition, not just env hygiene').
