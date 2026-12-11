@@ -16,7 +16,7 @@ from zara.desktop.conversation.models import ApprovalRequest
 from zara.desktop.windows import CopilotWindow, FullChatWindow
 from zara.database import DatabaseManager
 from zara.runtime import events
-from zara.runtime.commands import ApproveTool
+from zara.runtime.commands import AllowToolAlways, ApproveTool, CommandReceipt
 
 
 class FakeBridge(QObject):
@@ -310,6 +310,25 @@ def test_window_switch_renders_that_conversations_approvals(tmp_path):
     window.load_conversation(first)
     application.processEvents()
     assert not window.approval_bar.isHidden()
+    close_window(window)
+
+
+def test_window_cleans_decision_map_on_decision_receipt(tmp_path):
+    application, service, bridge, window = make_window(tmp_path)
+    conversation_id = window.current_conversation_id
+    window.apply_conversation_update(
+        service.apply_event(waiting_event(conversation_id=conversation_id))
+    )
+    window.approval_bar.always_button("call-1").click()
+    application.processEvents()
+    command = next(c for c in bridge.submitted if isinstance(c, AllowToolAlways))
+    assert window._approval_requests[command.request_id] == "call-1"
+
+    window.handle_command_completed(
+        CommandReceipt(request_id=command.request_id, detail="tool allowed always")
+    )
+    application.processEvents()
+    assert window._approval_requests == {}
     close_window(window)
 
 

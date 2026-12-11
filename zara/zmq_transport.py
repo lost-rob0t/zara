@@ -1376,7 +1376,12 @@ class ZaraZmqGateway:
                 )
                 return
             allow_always_with_run = isinstance(command, AllowToolAlways) and bool(command.tool_run_id)
-            if isinstance(command, (ApproveTool, RejectTool)) or allow_always_with_run:
+            inputs_fetch = isinstance(command, FetchApprovalInputs)
+            if (
+                isinstance(command, (ApproveTool, RejectTool))
+                or allow_always_with_run
+                or inputs_fetch
+            ):
                 owner = self._approval_owners.get((state.principal_id, command.tool_run_id))
                 if (
                     owner is None
@@ -1395,7 +1400,8 @@ class ZaraZmqGateway:
                         ),
                     )
                     return
-                self._approval_owners.pop((state.principal_id, command.tool_run_id), None)
+                if not inputs_fetch:
+                    self._approval_owners.pop((state.principal_id, command.tool_run_id), None)
             inflight_entry = _InflightEntry(
                 command=command,
                 routes=[request_route],
@@ -1427,6 +1433,16 @@ class ZaraZmqGateway:
             try:
                 receipt = done.result()
                 if not isinstance(receipt, CommandReceipt):
+                    raise TypeError("runtime returned invalid receipt")
+                approval_receipt_types = {
+                    SetChatApprovalPolicy: ApprovalPolicyReceipt,
+                    FetchChatApprovalPolicy: ApprovalPolicyReceipt,
+                    FetchApprovalInputs: ApprovalInputsReceipt,
+                    FetchFileAccess: FileAccessReceipt,
+                    SetFileAccess: FileAccessReceipt,
+                }
+                expected_receipt = approval_receipt_types.get(type(command))
+                if expected_receipt is not None and not isinstance(receipt, expected_receipt):
                     raise TypeError("runtime returned invalid receipt")
                 response_types = {
                     "turn.submit": "turn.accepted",

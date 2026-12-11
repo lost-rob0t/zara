@@ -132,7 +132,7 @@ class RemoteApprovalControl:
         return conversation_id in self._policies
 
     def needs_prime(self, conversation_id: str) -> bool:
-        return conversation_id not in self._primed
+        return conversation_id not in self._primed or not self.known(conversation_id)
 
     def prime(self, conversation_id: str) -> None:
         command = FetchChatApprovalPolicy(conversation_id=conversation_id)
@@ -145,6 +145,7 @@ class RemoteApprovalControl:
             return False
         if not receipt.conversation_id:
             return False
+        self._pending.pop(receipt.request_id, None)
         self._policies[receipt.conversation_id] = receipt.policy
         self._allowed[receipt.conversation_id] = tuple(receipt.allowed_tools)
         return True
@@ -205,7 +206,7 @@ class RemoteFileAccessControl:
         return conversation_id in self._modes
 
     def needs_prime(self, conversation_id: str) -> bool:
-        return conversation_id not in self._primed
+        return conversation_id not in self._primed or not self.known(conversation_id)
 
     def prime(self, conversation_id: str) -> None:
         command = FetchFileAccess(conversation_id=conversation_id)
@@ -218,6 +219,7 @@ class RemoteFileAccessControl:
             return False
         if not receipt.conversation_id:
             return False
+        self._pending.pop(receipt.request_id, None)
         self._modes[receipt.conversation_id] = receipt.mode
         self._revisions[receipt.conversation_id] = receipt.revision
         return True

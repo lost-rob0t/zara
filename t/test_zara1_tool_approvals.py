@@ -972,6 +972,136 @@ def test_allow_always_round_trip_approves_pending_and_records_memory(
         stop_host(host)
 
 
+def test_gateway_fails_one_command_when_approval_receipt_type_mismatches(
+    zmq_context,
+    transport_config,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    registry = SecurityRegistry()
+    supervisor = PrincipalSupervisor()
+    principal = PrincipalContext("user:mismatch", kind="authenticated")
+    public, secret = enroll(registry, principal, "mismatch-phone")
+    service = make_gateway(
+        endpoint,
+        zmq_context,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    authenticated = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=public,
+        secret=secret,
+        server_public=server_public,
+    )
+    subscription = authenticated.subscribe(maxsize=8)
+    service.start().result(timeout=1.0)
+    authenticated.start().result(timeout=1.0)
+
+    try:
+        turn = authenticated.submit(SubmitTurn(text="mismatch probe")).result(timeout=1.0)
+        publish_waiting(supervisor, principal, turn_id=turn.turn_id)
+        assert next_event(subscription, events.ToolWaitingForUser).tool_run_id == "shared-tool-call"
+
+        with pytest.raises(ProtocolRemoteError) as mismatch:
+            authenticated.submit(
+                FetchApprovalInputs(tool_run_id="shared-tool-call")
+            ).result(timeout=1.0)
+        assert mismatch.value.code == "runtime_error"
+
+        authenticated.submit(
+            ApproveTool(tool_run_id="shared-tool-call")
+        ).result(timeout=1.0)
+        assert any(
+            isinstance(command, ApproveTool)
+            for _, command in supervisor.commands
+        )
+    finally:
+        subscription.close()
+        authenticated.close(timeout=1.0)
+        service.close(timeout=1.0)
+
+
+def test_second_session_cannot_fetch_anothers_pending_approval_inputs(
+    zmq_context,
+    transport_config,
+    monkeypatch,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    registry = SecurityRegistry()
+    principal = PrincipalContext("user:shared-inputs", kind="authenticated")
+    first_public, first_secret = enroll(registry, principal, "first-phone")
+    second_public, second_secret = enroll(registry, principal, "second-phone")
+    private_argument = "PRIVATE-INPUTS-ARGUMENT"
+    host, bus, effects = build_production_host(monkeypatch, principal, private_argument)
+    supervisor = HostSupervisor(principal, host, bus)
+    service = make_gateway(
+        endpoint,
+        zmq_context,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    first = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=first_public,
+        secret=first_secret,
+        server_public=server_public,
+    )
+    second = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=second_public,
+        secret=second_secret,
+        server_public=server_public,
+    )
+    subscription = first.subscribe(maxsize=8)
+    host.start().result(timeout=60.0)
+    service.start().result(timeout=30.0)
+    first.start().result(timeout=30.0)
+    second.start().result(timeout=30.0)
+
+    try:
+        first.submit(
+            SubmitTurn(text="run protected effect", conversation_id="conversation-1")
+        ).result(timeout=30.0)
+        waiting = next_event(subscription, events.ToolWaitingForUser)
+        assert waiting.tool_run_id == "approval-call-1"
+
+        with pytest.raises(ProtocolRemoteError) as denied:
+            second.submit(
+                FetchApprovalInputs(tool_run_id="approval-call-1")
+            ).result(timeout=30.0)
+        assert denied.value.code == "approval_not_owned"
+
+        owned = first.submit(
+            FetchApprovalInputs(tool_run_id="approval-call-1")
+        ).result(timeout=30.0)
+        assert isinstance(owned, ApprovalInputsReceipt)
+        assert private_argument in owned.inputs
+
+        first.submit(ApproveTool(tool_run_id="approval-call-1")).result(timeout=30.0)
+        next_event(subscription, events.ToolCompleted, timeout=30.0)
+        assert effects == [private_argument]
+    finally:
+        subscription.close()
+        first.close(timeout=1.0)
+        second.close(timeout=1.0)
+        service.close(timeout=1.0)
+        stop_host(host)
+
+
 def test_second_session_cannot_allow_always_another_sessions_pending_run(
     zmq_context,
     transport_config,

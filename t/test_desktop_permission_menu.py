@@ -22,7 +22,7 @@ from zara.desktop.permissions import (
 )
 from zara.desktop.windows import CopilotWindow
 from zara.desktop.windows.chat import FullChatWindow
-from zara.runtime.commands import ApprovalPolicyReceipt
+from zara.runtime.commands import ApprovalPolicyReceipt, FileAccessReceipt
 
 
 class FakeBridge:
@@ -243,6 +243,72 @@ class RecordingClient:
         future = Future()
         future.set_result(None)
         return future
+
+
+def test_remote_control_pending_map_is_cleared_by_receipts():
+    from zara.runtime.commands import SetChatApprovalPolicy
+    from zara.desktop.permissions import RemoteApprovalControl
+
+    client = RecordingClient()
+    control = RemoteApprovalControl(client)
+    assert control.set_policy("conv-1", "allow_all") == ""
+    command = next(c for c in client.submitted if isinstance(c, SetChatApprovalPolicy))
+    control.ingest_receipt(
+        ApprovalPolicyReceipt(
+            request_id=command.request_id,
+            conversation_id="conv-1",
+            policy="allow_all",
+            allowed_tools=(),
+        )
+    )
+    assert control._pending == {}
+
+
+def test_remote_file_access_pending_map_is_cleared_by_receipts():
+    from zara.runtime.commands import SetFileAccess, FileAccessReceipt
+    from zara.desktop.permissions import RemoteFileAccessControl
+
+    client = RecordingClient()
+    control = RemoteFileAccessControl(client)
+    assert control.set_mode("conv-1", "full") == ""
+    command = next(c for c in client.submitted if isinstance(c, SetFileAccess))
+    control.ingest_receipt(
+        FileAccessReceipt(
+            request_id=command.request_id,
+            conversation_id="conv-1",
+            mode="full",
+            revision=1,
+        )
+    )
+    assert control._pending == {}
+
+
+def test_lost_prime_receipt_keeps_conversation_retryable():
+    from zara.desktop.permissions import RemoteApprovalControl, RemoteFileAccessControl
+
+    client = RecordingClient()
+    approvals = RemoteApprovalControl(client)
+    approvals.prime("conv-1")
+    assert approvals.needs_prime("conv-1")
+    approvals.ingest_receipt(
+        ApprovalPolicyReceipt(
+            request_id="r1",
+            conversation_id="conv-1",
+            policy="ask",
+            allowed_tools=(),
+        )
+    )
+    assert not approvals.needs_prime("conv-1")
+
+    files = RemoteFileAccessControl(client)
+    files.prime("conv-1")
+    assert files.needs_prime("conv-1")
+    files.ingest_receipt(
+        FileAccessReceipt(
+            request_id="r2", conversation_id="conv-1", mode="sandbox", revision=0
+        )
+    )
+    assert not files.needs_prime("conv-1")
 
 
 def test_remote_control_seeds_primes_and_ingests():

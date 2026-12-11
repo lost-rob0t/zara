@@ -70,6 +70,9 @@ class ApprovalDecisionSupport:
             self._fetch_approval_inputs(request.tool_run_id)
 
     def _handle_approval_receipt(self, receipt: object) -> bool:
+        request_id = getattr(receipt, "request_id", None)
+        if request_id is not None:
+            self._approval_requests.pop(request_id, None)
         if isinstance(receipt, ApprovalPolicyReceipt):
             control = getattr(self, "_approvals", None)
             if control is not None and control.ingest_receipt(receipt):
