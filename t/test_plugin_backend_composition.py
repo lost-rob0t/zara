@@ -18,7 +18,7 @@ class _Registry:
     def __init__(self):
         self.calls = []
 
-    def requires_approval(self, name):
+    def requires_approval(self, name, args=None):
         self.calls.append(("approval", name))
         return name == "danger"
 

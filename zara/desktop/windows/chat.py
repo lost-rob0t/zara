@@ -21,15 +21,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from zara.desktop.approval_actions import ApprovalDecisionSupport
 from zara.desktop.chat_widgets import (
+    ApprovalBar,
     AttachmentBar,
     BottomPinScroller,
     ChatComposer,
     ComposerActionButton,
     MessageWidget,
+    PermissionMenuButton,
     SteeringQueueBar,
 )
 from zara.desktop.conversation import ConversationService, ConversationUpdate, MessageRole
+from zara.desktop.file_access import FileAccessControl
+from zara.desktop.permissions import ApprovalControl
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.icons import (
     SpinnerIcon,
@@ -46,7 +51,7 @@ from zara.desktop.windows.regenerate import replay_latest_user_turn
 from zara.runtime.commands import CancelTurn, CommandReceipt, SubmitTurn
 
 
-class FullChatWindow(QWidget):
+class FullChatWindow(QWidget, ApprovalDecisionSupport):
     """Native durable conversation surface shared with Quick Copilot."""
 
     restart_requested = Signal()
@@ -61,11 +66,15 @@ class FullChatWindow(QWidget):
         parent: Optional[QWidget] = None,
         *,
         manage_runtime_events: bool = True,
+        approvals: Optional[ApprovalControl] = None,
+        file_access: Optional[FileAccessControl] = None,
     ) -> None:
         super().__init__(parent)
         self.bridge = bridge
         self.conversations = conversations
         self._manage_runtime_events = manage_runtime_events
+        self._approvals = approvals
+        self._file_access = file_access
         self._allow_close = False
         self._status = INITIAL_STATUS
         self._current_conversation_id: Optional[str] = None
@@ -73,6 +82,7 @@ class FullChatWindow(QWidget):
         self._cancel_request_id: Optional[str] = None
         self._cancel_conversation_id: Optional[str] = None
         self._tool_activity_expanded = False
+        self._init_approval_decisions()
 
         self.setObjectName("zaraFullChat")
         self.setWindowTitle("Zara")
@@ -191,6 +201,7 @@ class FullChatWindow(QWidget):
 
         self.composer = ChatComposer(minimum_height=70)
         self.composer.setPlaceholderText("Message Zara…")
+        self.composer.setMinimumWidth(160)
         self.composer.setMaximumHeight(200)
         self.action_button = ComposerActionButton()
         self.action_button.setEnabled(False)
@@ -198,6 +209,11 @@ class FullChatWindow(QWidget):
         self.attach_bar.error_reported.connect(self._show_command_error)
         self.steering_bar = SteeringQueueBar()
         self.steering_bar.removal_requested.connect(self._remove_steering_entry)
+        self.approval_bar = ApprovalBar()
+        self.approval_bar.approval_decided.connect(self._decide_approval)
+        self.permission_chip = PermissionMenuButton()
+        self.permission_chip.approval_policy_selected.connect(self.set_approval_policy)
+        self.permission_chip.file_mode_selected.connect(self.set_file_mode)
 
         composer_buttons = QVBoxLayout()
         composer_buttons.addWidget(self.action_button)
@@ -215,6 +231,8 @@ class FullChatWindow(QWidget):
         composer_row.addWidget(
             self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignBottom
         )
+        composer_row.addWidget(self.permission_chip, 0, Qt.AlignmentFlag.AlignBottom)
+        composer_row.addWidget(self.approval_bar, 3, Qt.AlignmentFlag.AlignBottom)
         composer_row.addWidget(self.composer, 1)
         composer_row.addLayout(composer_buttons)
         shell_layout.addLayout(composer_row)
@@ -302,6 +320,7 @@ class FullChatWindow(QWidget):
         self.restart_button.setEnabled(state_value != "starting")
         refresh_dynamic_style(self.status_lamp)
         refresh_dynamic_style(self.runtime_status_label)
+        self.resync_permissions_when_unprimed()
 
     def show_raised(self) -> None:
         self.show()
@@ -352,6 +371,8 @@ class FullChatWindow(QWidget):
         self._update_provider_label()
         self.command_error_label.hide()
         self._render_current()
+        self._refresh_approval_bar()
+        self.sync_permission_scopes()
         self._refresh_steering_bar()
         self._sync_controls()
         self._flush_steering_when_idle()
@@ -519,6 +540,7 @@ class FullChatWindow(QWidget):
         if update is not None and update.conversation_id == self._current_conversation_id:
             self._render_update(update)
         self._sync_controls()
+        self._refresh_approval_bar()
         self._refresh_steering_bar()
         self._flush_steering_when_idle()
 
@@ -530,6 +552,7 @@ class FullChatWindow(QWidget):
         request_id = getattr(receipt, "request_id", None)
         if request_id == self._cancel_request_id:
             self._clear_owned_cancellation()
+        self._handle_approval_receipt(receipt)
         self.apply_conversation_update(update)
 
     def handle_command_failed(
@@ -543,6 +566,8 @@ class FullChatWindow(QWidget):
             self.command_error_label.setText(message or "Cancellation failed")
             self.command_error_label.show()
             self._sync_controls()
+            return
+        if self._handle_approval_failure(request_id, message):
             return
         if update is not None and update.conversation_id == self._current_conversation_id:
             self.command_error_label.setText(message or "Message could not be sent")

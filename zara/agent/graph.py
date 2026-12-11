@@ -23,6 +23,7 @@ from .approval import (
     ApprovalRequest,
     MAX_TOOL_RUN_ID_LENGTH,
     ToolApprovalController,
+    approval_inputs_preview,
     valid_tool_name,
 )
 from . import stream_events
@@ -517,13 +518,16 @@ def create_approval_node(tool_registry):
                 continue
             seen_ids.add(tool_run_id)
             if not tool_name or not tool_registry.requires_approval(
-                tool_name, conversation_id=conversation_id
+                tool_name,
+                conversation_id=conversation_id,
+                args=tool_call.get("args"),
             ):
                 continue
             resolution = interrupt(
                 {
                     "tool_run_id": tool_run_id,
                     "tool_name": tool_name,
+                    "inputs": approval_inputs_preview(tool_call.get("args")),
                 }
             )
             if not isinstance(resolution, dict):
@@ -676,7 +680,9 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
             kept_calls.append(tool_call)
 
             if tool_registry.requires_approval(
-                tool_name, conversation_id=conversation_id
+                tool_name,
+                conversation_id=conversation_id,
+                args=tool_call.get("args"),
             ):
                 decision = decisions.get(tool_run_id, {}).get("decision")
                 if decision != "approve":
@@ -955,7 +961,9 @@ async def run_conversation_loop(
                 turn_id=turn_id,
                 conversation_id=conversation_id,
             )
-            resolution = await approval_controller.wait_for_decision(request)
+            resolution = await approval_controller.wait_for_decision(
+                request, inputs=str(value.get("inputs") or "")
+            )
             if resolution.decision == "cancel":
                 raise asyncio.CancelledError
             result = await graph.ainvoke(

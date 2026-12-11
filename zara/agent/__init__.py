@@ -25,6 +25,7 @@ from typing import Any, Dict, Optional
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from .approval import ToolApprovalController
+from .approval_policy import ChatApprovalPolicy
 from .conversation import ConversationManager
 from .context import (
     ContextConfig, ContextError, ContextManager, SummaryWork, TransientContext,
@@ -84,6 +85,20 @@ class AgentManager:
         self.memory_top_k = int(memory_config.get("top_k", 5))
 
         self.tool_registry = ToolRegistry(prolog_engine, self.config)
+        approval_policy_config = getattr(self.config, "get_approval_policy_config", None)
+        if callable(approval_policy_config):
+            approvals_enabled = approval_policy_config()["approvals_enabled"]
+            config_dir = getattr(self.config, "config_dir", None)
+            self.tool_registry.attach_approval_policy(
+                ChatApprovalPolicy(
+                    default_enabled=approvals_enabled,
+                    store_path=(
+                        Path(config_dir) / "approval_policies.json"
+                        if config_dir
+                        else None
+                    ),
+                )
+            )
         file_access_config = getattr(self.config, "get_file_access_config", None)
         if callable(file_access_config):
             access = file_access_config()

@@ -50,11 +50,18 @@ from zara.protocol_runtime import (
 from zara.runtime import bridge, events
 from zara.runtime.commands import (
     AcquireTextContext,
+    AllowToolAlways,
+    ApprovalInputsReceipt,
+    ApprovalPolicyReceipt,
     ApproveTool,
     CancelTurn,
     CommandReceipt,
     ContextAcquiredReceipt,
     ContextRevokedReceipt,
+    FetchApprovalInputs,
+    FetchChatApprovalPolicy,
+    FetchFileAccess,
+    FileAccessReceipt,
     PluginCatalogReceipt,
     PrologQueryReceipt,
     RejectTool,
@@ -62,6 +69,8 @@ from zara.runtime.commands import (
     RevokeTextContext,
     RuntimeCommand,
     RunPrologQuery,
+    SetChatApprovalPolicy,
+    SetFileAccess,
     SubmitTurn,
 )
 from zara.security_transport import CurveClientConfig, configure_curve_client_socket
@@ -907,6 +916,10 @@ class ZaraZmqGateway:
             "turn.cancel",
             "tool.approve",
             "tool.reject",
+            "approval.policy",
+            "approval.always",
+            "approval.inputs",
+            "file.access",
             "prolog.query",
             "plugin.catalog",
             "context.text.acquire",
@@ -1362,7 +1375,13 @@ class ZaraZmqGateway:
                     ),
                 )
                 return
-            if isinstance(command, (ApproveTool, RejectTool)):
+            allow_always_with_run = isinstance(command, AllowToolAlways) and bool(command.tool_run_id)
+            inputs_fetch = isinstance(command, FetchApprovalInputs)
+            if (
+                isinstance(command, (ApproveTool, RejectTool))
+                or allow_always_with_run
+                or inputs_fetch
+            ):
                 owner = self._approval_owners.get((state.principal_id, command.tool_run_id))
                 if (
                     owner is None
@@ -1381,7 +1400,8 @@ class ZaraZmqGateway:
                         ),
                     )
                     return
-                self._approval_owners.pop((state.principal_id, command.tool_run_id), None)
+                if not inputs_fetch:
+                    self._approval_owners.pop((state.principal_id, command.tool_run_id), None)
             inflight_entry = _InflightEntry(
                 command=command,
                 routes=[request_route],
@@ -1414,11 +1434,25 @@ class ZaraZmqGateway:
                 receipt = done.result()
                 if not isinstance(receipt, CommandReceipt):
                     raise TypeError("runtime returned invalid receipt")
+                approval_receipt_types = {
+                    SetChatApprovalPolicy: ApprovalPolicyReceipt,
+                    FetchChatApprovalPolicy: ApprovalPolicyReceipt,
+                    FetchApprovalInputs: ApprovalInputsReceipt,
+                    FetchFileAccess: FileAccessReceipt,
+                    SetFileAccess: FileAccessReceipt,
+                }
+                expected_receipt = approval_receipt_types.get(type(command))
+                if expected_receipt is not None and not isinstance(receipt, expected_receipt):
+                    raise TypeError("runtime returned invalid receipt")
                 response_types = {
                     "turn.submit": "turn.accepted",
                     "turn.cancel": "turn.cancel.accepted",
                     "tool.approve": "tool.approve.accepted",
                     "tool.reject": "tool.reject.accepted",
+                    "approval.policy": "approval.policy.accepted",
+                    "approval.always": "approval.always.accepted",
+                    "approval.inputs": "approval.inputs.accepted",
+                    "file.access": "file.access.accepted",
                     "prolog.query": "prolog.query.completed",
                     "plugin.catalog": "plugin.catalog.completed",
                     "context.text.acquire": "context.text.acquired",
@@ -1433,6 +1467,23 @@ class ZaraZmqGateway:
                     if not isinstance(receipt, ContextRevokedReceipt) or receipt.context_id != command.context_id:
                         raise TypeError("invalid context revocation receipt")
                     response_body = {"context_id": receipt.context_id, "revoked": receipt.revoked}
+                elif isinstance(receipt, ApprovalPolicyReceipt):
+                    response_body = {
+                        "conversation_id": receipt.conversation_id,
+                        "policy": receipt.policy,
+                        "allowed_tools": list(receipt.allowed_tools),
+                    }
+                elif isinstance(receipt, ApprovalInputsReceipt):
+                    response_body = {
+                        "tool_name": receipt.tool_name,
+                        "inputs": receipt.inputs,
+                    }
+                elif isinstance(receipt, FileAccessReceipt):
+                    response_body = {
+                        "conversation_id": receipt.conversation_id,
+                        "mode": receipt.mode,
+                        "revision": receipt.revision,
+                    }
                 if isinstance(receipt, PrologQueryReceipt):
                     response_body = {"solutions": list(receipt.solutions)}
                 if isinstance(receipt, PluginCatalogReceipt):
@@ -2250,6 +2301,10 @@ class ZmqZaraClient(ZaraClient):
                 "turn.cancel.accepted",
                 "tool.approve.accepted",
                 "tool.reject.accepted",
+                "approval.policy.accepted",
+                "approval.always.accepted",
+                "approval.inputs.accepted",
+                "file.access.accepted",
                 "prolog.query.completed",
                 "plugin.catalog.completed",
                 "context.text.acquired",
@@ -2280,6 +2335,64 @@ class ZmqZaraClient(ZaraClient):
                             PrologQueryReceipt(
                                 request_id=message.reply_to or "",
                                 solutions=tuple(solutions),
+                            )
+                        )
+                elif message.type == "approval.policy.accepted":
+                    body = message.body or {}
+                    policy = body.get("policy")
+                    allowed_tools = body.get("allowed_tools")
+                    if not isinstance(policy, str) or not policy or not isinstance(allowed_tools, list):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid approval policy response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ApprovalPolicyReceipt(
+                                request_id=message.reply_to or "",
+                                conversation_id=message.conversation_id or str(body.get("conversation_id", "")),
+                                policy=policy,
+                                allowed_tools=tuple(
+                                    tool for tool in allowed_tools if isinstance(tool, str)
+                                ),
+                            )
+                        )
+                elif message.type == "file.access.accepted":
+                    body = message.body or {}
+                    mode = body.get("mode")
+                    revision = body.get("revision")
+                    conversation_id = body.get("conversation_id")
+                    if (
+                        not isinstance(mode, str)
+                        or not isinstance(conversation_id, str)
+                        or isinstance(revision, bool)
+                        or not isinstance(revision, int)
+                    ):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid file access response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            FileAccessReceipt(
+                                request_id=message.reply_to or "",
+                                conversation_id=conversation_id,
+                                mode=mode,
+                                revision=revision,
+                            )
+                        )
+                elif message.type == "approval.inputs.accepted":
+                    body = message.body or {}
+                    tool_name = body.get("tool_name")
+                    inputs = body.get("inputs")
+                    if not isinstance(tool_name, str) or not isinstance(inputs, str):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid approval inputs response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ApprovalInputsReceipt(
+                                request_id=message.reply_to or "",
+                                tool_name=tool_name,
+                                inputs=inputs,
                             )
                         )
                 elif message.type == "plugin.catalog.completed":
@@ -2649,6 +2762,69 @@ class ZmqZaraClient(ZaraClient):
                 timestamp_ns=_now_ns(),
                 payload_count=0,
                 body={"tool_run_id": command.tool_run_id, "reason": command.reason},
+            )
+        elif isinstance(command, AllowToolAlways):
+            body = {"tool_name": command.tool_name}
+            if command.tool_run_id:
+                body["tool_run_id"] = command.tool_run_id
+            message = ProtocolMessage(
+                type="approval.always",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body=body,
+            )
+        elif isinstance(command, SetChatApprovalPolicy):
+            message = ProtocolMessage(
+                type="approval.policy",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={"policy": command.policy},
+            )
+        elif isinstance(command, FetchChatApprovalPolicy):
+            message = ProtocolMessage(
+                type="approval.policy",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={},
+            )
+        elif isinstance(command, FetchApprovalInputs):
+            message = ProtocolMessage(
+                type="approval.inputs",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={"tool_run_id": command.tool_run_id},
+            )
+        elif isinstance(command, FetchFileAccess):
+            message = ProtocolMessage(
+                type="file.access",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={},
+            )
+        elif isinstance(command, SetFileAccess):
+            body = {"mode": command.mode}
+            message = ProtocolMessage(
+                type="file.access",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body=body,
             )
         elif isinstance(command, RunPrologQuery):
             message = ProtocolMessage(

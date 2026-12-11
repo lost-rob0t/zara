@@ -42,7 +42,7 @@ class PrologRLMWatchdogTimeout(RuntimeError):
 class PrologRLMRuntimeBackend(RuntimeBackend):
     _memory_binding_lock = threading.Lock()
 
-    def __init__(self, endpoint: str, *, principal_id: str, timeout: float = 120.0, approval_watchdog_seconds: float = 120.0, read_tooling=None, host_token: Optional[str] = None, effect_journal=None, provider: Optional[dict] = None, principal=None, attachment_store: Optional[ContextAttachmentStore] = None, prolog_engine=None, file_access_policy=None) -> None:
+    def __init__(self, endpoint: str, *, principal_id: str, timeout: float = 120.0, approval_watchdog_seconds: float = 120.0, read_tooling=None, host_token: Optional[str] = None, effect_journal=None, provider: Optional[dict] = None, principal=None, attachment_store: Optional[ContextAttachmentStore] = None, prolog_engine=None, file_access_policy=None, approval_policy=None) -> None:
         parsed = urlsplit(endpoint)
         if parsed.scheme != "http" or parsed.hostname != "127.0.0.1" or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path.rstrip("/") != "/zara-runtime/v1":
             raise ValueError("Prolog-RLM endpoint must use 127.0.0.1 and ZARA-RUNTIME/1 HTTP")
@@ -85,6 +85,12 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             if not isinstance(file_access_policy, FileAccessPolicy):
                 raise TypeError("file_access_policy must be a FileAccessPolicy")
         self._file_access_policy = file_access_policy
+        if approval_policy is not None:
+            from ..agent.approval_policy import ChatApprovalPolicy
+
+            if not isinstance(approval_policy, ChatApprovalPolicy):
+                raise TypeError("approval_policy must be a ChatApprovalPolicy")
+        self._approval_policy = approval_policy
         self._memory = None
         self._memory_session = None
         self._timeout = timeout
@@ -113,6 +119,7 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             self._effect = HostEffectCallbackServer(
                 self._registered_tools, effect_journal, principal_id=principal_id,
                 token=host_token, generation=self._generation,
+                publisher=self._publish_stream_event,
             )
         else:
             self._effect = None
@@ -126,6 +133,11 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
     def file_access_policy(self):
         """Per-chat file access policy when this backend owns one; else None."""
         return self._file_access_policy
+
+    @property
+    def approval_policy(self):
+        """Per-chat approval policy when this backend owns one; else None."""
+        return self._approval_policy
 
     def register_tools(self, tools) -> None:
         staged = tuple(tools)
@@ -348,6 +360,30 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             raise
         self._started = True
 
+    def _kb_effecting_tools(self) -> Optional[set[str]]:
+        """Effect tool names from the KB registry, or None to fall back.
+
+        The KB owns effect classification (kb/tool_effects.pl); a missing
+        engine or a consult failure falls back to the built-in effect set
+        so an unclassifiable surface never widens permissions.
+        """
+        engine = self._prolog_engine
+        if engine is None:
+            return None
+        try:
+            rows = engine.query_all("kb_tool_effects:effecting_tool(Tool)")
+        except Exception:
+            logger.warning(
+                "KB effect registry consult failed; using the built-in effect set",
+                exc_info=True,
+            )
+            return None
+        names = {
+            row["Tool"] for row in rows
+            if isinstance(row.get("Tool"), str)
+        }
+        return names or None
+
     async def finalize_tools(self) -> None:
         if not self._started:
             raise RuntimeError("Prolog-RLM runtime is not started")
@@ -355,8 +391,11 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             return
         read_tools = tuple(tool for tool in self._registered_tools.values()
                            if (tool.metadata or {}).get("zara_read_only") is True)
+        effect_names = self._kb_effecting_tools()
+        if effect_names is None:
+            effect_names = {"code_tasks", "code_task_cancel"}
         effect_tools = tuple(tool for tool in self._registered_tools.values()
-                             if tool.name in {"code_tasks", "code_task_cancel"})
+                             if tool.name in effect_names)
         if not read_tools and not effect_tools:
             return
         if self._host_token is None:
@@ -381,7 +420,7 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         if self._callback is not None:
             descriptors.extend(self._callback.read_tool_descriptors)
         for name, tool in self._registered_tools.items():
-            if name not in {"code_tasks", "code_task_cancel"}:
+            if name not in effect_names:
                 continue
             if not (tool.metadata or {}).get("zara_requires_approval"):
                 raise RuntimeError("Prolog-RLM effect tool lacks approval policy")
@@ -612,6 +651,19 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
             raise RuntimeError("Prolog-RLM turn capability is stale")
         if self._effect is None:
             raise RuntimeError("Prolog-RLM effect callback is unavailable")
+        if self._policy_skips_approval(conversation_id, name):
+            logger.info(
+                "Prolog-RLM effect %s auto-approved by chat policy for %s",
+                name, conversation_id,
+            )
+            self._effect.register_approval(turn_id, approval, lease)
+            try:
+                return await self._drive_approval({
+                    "protocol": "ZARA-RUNTIME/1", "request_id": turn_id,
+                    "generation": self._generation, "approval_id": approval_id,
+                }, "approve", lease)
+            finally:
+                self._effect.unregister_approval(approval_id)
         future = asyncio.get_running_loop().create_future()
         self._pending_approvals[approval_id] = {
             "turn_id": turn_id, "generation": self._generation, "lease": lease,
@@ -635,6 +687,15 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         finally:
             self._effect.unregister_approval(approval_id)
             self._pending_approvals.pop(approval_id, None)
+
+    def _policy_skips_approval(self, conversation_id: Optional[str], name: str) -> bool:
+        policy = self._approval_policy
+        if policy is None or not conversation_id:
+            return False
+        return (
+            policy.policy_for(conversation_id) == "allow_all"
+            or policy.allows_tool(conversation_id, name)
+        )
 
     def _cancel_pending_decisions(self, turn_id: str) -> None:
         for pending in self._pending_approvals.values():
@@ -663,6 +724,47 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
     async def reject_tool(self, tool_run_id: str, reason: str = "") -> None:
         await self._decide_tool(tool_run_id, "deny")
 
+    def _require_approval_policy(self):
+        policy = self._approval_policy
+        if policy is None:
+            raise UnsupportedRuntimeCommand(
+                "approval policy is not available in this runtime backend"
+            )
+        return policy
+
+    async def allow_tool_always(
+        self,
+        conversation_id: str,
+        tool_name: str,
+        tool_run_id: Optional[str] = None,
+    ) -> None:
+        policy_store = self._require_approval_policy()
+        policy_store.allow_tool_always(conversation_id, tool_name, actor="desktop")
+        if tool_run_id:
+            await self.approve_tool(tool_run_id)
+
+    def set_chat_approval_policy(
+        self, conversation_id: str, policy: str, actor: str = "desktop"
+    ) -> tuple[str, tuple[str, ...]]:
+        policy_store = self._require_approval_policy()
+        applied = policy_store.set_policy(conversation_id, policy, actor=actor)
+        return applied, policy_store.allowed_tools(conversation_id)
+
+    def chat_approval_policy(self, conversation_id: str) -> tuple[str, tuple[str, ...]]:
+        policy_store = self._require_approval_policy()
+        return policy_store.policy_for(conversation_id), policy_store.allowed_tools(
+            conversation_id
+        )
+
+    def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
+        from ..agent.approval import ToolApprovalError, approval_inputs_preview
+
+        pending = self._pending_approvals.get(tool_run_id)
+        if pending is None:
+            raise ToolApprovalError("tool approval is not pending")
+        approval = pending["approval"]
+        return approval.get("name", ""), approval_inputs_preview(approval.get("args"))
+
     async def _decide_tool(self, tool_run_id: str, decision: str) -> None:
         pending = self._pending_approvals.get(tool_run_id)
         if pending is None or not pending["lease"].active or pending["future"].done():
@@ -670,29 +772,32 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         identity = {"protocol": "ZARA-RUNTIME/1", "request_id": pending["turn_id"],
                     "generation": pending["generation"], "approval_id": tool_run_id}
         try:
-            reply = await asyncio.to_thread(self._request, "host-approval", {**identity, "decision": decision})
-            if any(reply.get(key) != value for key, value in identity.items()) or reply.get("status") != "accepted":
-                raise RuntimeError("Prolog-RLM approval response mismatch")
-            for _ in range(100):
-                if not pending["lease"].active:
-                    raise RuntimeError("Prolog-RLM approval became stale")
-                status = await asyncio.to_thread(self._request, "host-approval-status", identity)
-                if any(status.get(key) != value for key, value in identity.items()):
-                    raise RuntimeError("Prolog-RLM approval status mismatch")
-                if status.get("status") == "completed":
-                    result = await asyncio.to_thread(self._request, "resume", identity)
-                    if result.get("request_id") != pending["turn_id"] or result.get("protocol") != "ZARA-RUNTIME/1":
-                        raise RuntimeError("Prolog-RLM resumed turn identity mismatch")
-                    pending["future"].set_result(result)
-                    return
-                if status.get("status") not in {"accepted", "running", "in_progress"}:
-                    raise RuntimeError("Prolog-RLM approval did not complete")
-                await asyncio.sleep(0.1)
-            raise RuntimeError("Prolog-RLM approval timed out")
+            result = await self._drive_approval(identity, decision, pending["lease"])
+            pending["future"].set_result(result)
         except BaseException as error:
             if not pending["future"].done():
                 pending["future"].set_exception(error)
             raise
+
+    async def _drive_approval(self, identity: dict, decision: str, lease) -> dict:
+        reply = await asyncio.to_thread(self._request, "host-approval", {**identity, "decision": decision})
+        if any(reply.get(key) != value for key, value in identity.items()) or reply.get("status") != "accepted":
+            raise RuntimeError("Prolog-RLM approval response mismatch")
+        for _ in range(100):
+            if not lease.active:
+                raise RuntimeError("Prolog-RLM approval became stale")
+            status = await asyncio.to_thread(self._request, "host-approval-status", identity)
+            if any(status.get(key) != value for key, value in identity.items()):
+                raise RuntimeError("Prolog-RLM approval status mismatch")
+            if status.get("status") == "completed":
+                result = await asyncio.to_thread(self._request, "resume", identity)
+                if result.get("request_id") != identity["request_id"] or result.get("protocol") != "ZARA-RUNTIME/1":
+                    raise RuntimeError("Prolog-RLM resumed turn identity mismatch")
+                return result
+            if status.get("status") not in {"accepted", "running", "in_progress"}:
+                raise RuntimeError("Prolog-RLM approval did not complete")
+            await asyncio.sleep(0.1)
+        raise RuntimeError("Prolog-RLM approval timed out")
 
     def commit_turn_result(
         self,

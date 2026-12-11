@@ -227,6 +227,91 @@ def test_rlm_backend_finalizes_registered_effect_tools(sidecar, tmp_path):
     assert config[0]["effect_endpoint"].endswith("/zara-host-tool/v1/effect")
 
 
+class KbStubEngine:
+    def __init__(self, rows=None, error=None) -> None:
+        self.rows = rows if rows is not None else []
+        self.error = error
+        self.goals: list[str] = []
+
+    def query_all(self, goal, max_solutions=100):
+        self.goals.append(goal)
+        if self.error is not None:
+            raise self.error
+        return self.rows
+
+
+def test_finalize_uses_kb_effect_registry(sidecar, tmp_path):
+    import subprocess
+
+    from zara.plugins.builtin.code_environment import CodeTasksArgs, CodeTaskLookupArgs
+    from zara.tasks.effect_journal import RepositoryEffectJournal
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    tool = StructuredTool.from_function(
+        lambda tasks: "task-123", name="code_tasks", description="Start coding tasks",
+        metadata={"zara_requires_approval": True}, args_schema=CodeTasksArgs,
+    )
+    cancel_tool = StructuredTool.from_function(
+        lambda task_id: "cancelled", name="code_task_cancel", description="Cancel tasks",
+        metadata={"zara_requires_approval": True}, args_schema=CodeTaskLookupArgs,
+    )
+    engine = KbStubEngine(rows=[{"Tool": "code_tasks"}])
+
+    async def run():
+        backend = PrologRLMRuntimeBackend(
+            sidecar, principal_id="user:alice", host_token="abcdefghijklmnop",
+            effect_journal=RepositoryEffectJournal(tmp_path), prolog_engine=engine,
+        )
+        await backend.start()
+        backend.register_tools((tool, cancel_tool))
+        await backend.finalize_tools()
+        await backend.stop()
+
+    asyncio.run(run())
+    config = [body for path, body in Handler.requests if path.endswith("host-config")]
+    assert len(config) == 1
+    assert "effecting_tool" in engine.goals[0]
+    # The KB flags only code_tasks; the unclassified cancel tool is dropped.
+    assert [entry["name"] for entry in config[0]["tools"]] == ["code_tasks"]
+    assert config[0]["effect_endpoint"].endswith("/zara-host-tool/v1/effect")
+
+
+def test_finalize_falls_back_when_kb_consult_fails(sidecar, tmp_path):
+    import subprocess
+
+    from zara.plugins.builtin.code_environment import CodeTasksArgs, CodeTaskLookupArgs
+    from zara.tasks.effect_journal import RepositoryEffectJournal
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    tool = StructuredTool.from_function(
+        lambda tasks: "task-123", name="code_tasks", description="Start coding tasks",
+        metadata={"zara_requires_approval": True}, args_schema=CodeTasksArgs,
+    )
+    cancel_tool = StructuredTool.from_function(
+        lambda task_id: "cancelled", name="code_task_cancel", description="Cancel tasks",
+        metadata={"zara_requires_approval": True}, args_schema=CodeTaskLookupArgs,
+    )
+    engine = KbStubEngine(error=RuntimeError("kb unavailable"))
+
+    async def run():
+        backend = PrologRLMRuntimeBackend(
+            sidecar, principal_id="user:alice", host_token="abcdefghijklmnop",
+            effect_journal=RepositoryEffectJournal(tmp_path), prolog_engine=engine,
+        )
+        await backend.start()
+        backend.register_tools((tool, cancel_tool))
+        await backend.finalize_tools()
+        await backend.stop()
+
+    asyncio.run(run())
+    config = [body for path, body in Handler.requests if path.endswith("host-config")]
+    assert len(config) == 1
+    # Built-in fallback set keeps both effect tools configured.
+    assert [entry["name"] for entry in config[0]["tools"]] == [
+        "code_tasks", "code_task_cancel",
+    ]
+
+
 def test_native_approval_resumes_the_original_rlm_turn(sidecar, tmp_path):
     from zara.runtime.events import ToolWaitingForUser
     from zara.tasks.effect_journal import RepositoryEffectJournal
@@ -983,3 +1068,419 @@ def test_streaming_identity_mismatch_is_rejected(sidecar):
 
     with pytest.raises(RuntimeError):
         asyncio.run(run())
+
+
+def _scripted_effect_handler():
+    from zara.runtime.events import ToolWaitingForUser  # noqa: F401
+
+    original = Handler.do_POST
+    state = {"name": "code_tasks", "args": {"tasks": "fix bug"}, "current": None, "events": []}
+
+    def approval_for(index):
+        return {
+            "id": f"approval-{index}", "name": state["name"], "effect": "process",
+            "args": state["args"], "fingerprint": f"fp-{index}",
+            "attempt_id": f"attempt-{index}", "effect_fingerprint": f"efp-{index}",
+            "idempotency_key": f"key-{index}",
+        }
+
+    def scripted(self):
+        payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        Handler.requests.append((self.path, payload))
+        if self.path.endswith("host-config"):
+            Handler.configured = True
+            self.reply({"protocol": "ZARA-RUNTIME/1", "status": "configured", "generation": payload["generation"]})
+        elif self.path.endswith("generate"):
+            state["current"] = approval_for(sum(1 for path, _ in Handler.requests if path.endswith("generate")))
+            self.reply({"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm",
+                        "request_id": payload["request_id"], "generation": Handler.effect_generation,
+                        "status": "approval_required", "approvals": [state["current"]]})
+        elif self.path.endswith("host-pending"):
+            self.reply({"protocol": "ZARA-RUNTIME/1", "request_id": payload["request_id"],
+                        "generation": Handler.effect_generation, "status": "approval_required",
+                        "approvals": [state["current"]]})
+        elif self.path.endswith("host-approval"):
+            self.reply({"protocol": "ZARA-RUNTIME/1", "request_id": payload["request_id"],
+                        "generation": Handler.effect_generation,
+                        "approval_id": state["current"]["id"], "status": "accepted"})
+        elif self.path.endswith("host-approval-status"):
+            self.reply({"protocol": "ZARA-RUNTIME/1", "request_id": payload["request_id"],
+                        "generation": Handler.effect_generation,
+                        "approval_id": state["current"]["id"], "status": "completed",
+                        "value": {"result": "task-123"}})
+        elif self.path.endswith("resume"):
+            self.reply({"protocol": "ZARA-RUNTIME/1", "runtime_id": "prolog-rlm",
+                        "request_id": payload["request_id"], "status": "completed",
+                        "text": "effect resumed"})
+        else:
+            original(self)
+
+    Handler.do_POST = scripted
+    return state, original
+
+
+def _effect_backend(sidecar, tmp_path, approval_policy=None):
+    from zara.tasks.effect_journal import RepositoryEffectJournal
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    backend = PrologRLMRuntimeBackend(
+        sidecar, principal_id="user:alice",
+        read_tooling=FileTooling(FileToolingConfig(base_dir=tmp_path)),
+        host_token="abcdefghijklmnop",
+        effect_journal=RepositoryEffectJournal(tmp_path),
+        approval_policy=approval_policy,
+    )
+    backend.register_tools((StructuredTool.from_function(
+        lambda tasks: "task-123", name="code_tasks", description="Start coding tasks"
+    ),))
+    Handler.effect_generation = backend._generation
+    return backend
+
+
+def test_allow_all_chat_skips_the_sidecar_effect_prompt(sidecar, tmp_path):
+    from zara.agent.approval_policy import ChatApprovalPolicy
+    from zara.runtime.events import ToolWaitingForUser
+
+    state, original = _scripted_effect_handler()
+    try:
+        async def run():
+            store = ChatApprovalPolicy(default_enabled=True)
+            backend = _effect_backend(sidecar, tmp_path, approval_policy=store)
+            backend.bind_event_publisher(state["events"].append)
+            assert backend.approval_policy is store
+            backend.set_chat_approval_policy("chat-allow", "allow_all", actor="test")
+            await backend.start()
+            try:
+                lease = TurnCapabilityLease("turn-allow")
+                with bind_turn_capability_lease(lease):
+                    return await asyncio.wait_for(
+                        backend.submit_turn("run it", turn_id="turn-allow", conversation_id="chat-allow"),
+                        timeout=5,
+                    )
+            finally:
+                await backend.stop()
+
+        result = asyncio.run(run())
+        assert result.response == "effect resumed"
+        assert not any(isinstance(event, ToolWaitingForUser) for event in state["events"])
+        assert [path.rsplit("/", 1)[-1] for path, _ in Handler.requests[1:]] == [
+            "generate", "host-pending", "host-approval", "host-approval-status", "resume",
+        ]
+        decisions = [payload["decision"] for path, payload in Handler.requests
+                     if path.endswith("host-approval")]
+        assert decisions == ["approve"]
+    finally:
+        Handler.do_POST = original
+
+
+def test_allow_always_memory_skips_the_sidecar_effect_prompt(sidecar, tmp_path):
+    from zara.agent.approval_policy import ChatApprovalPolicy
+    from zara.runtime.events import ToolWaitingForUser
+
+    state, original = _scripted_effect_handler()
+    try:
+        async def run():
+            store = ChatApprovalPolicy(default_enabled=True)
+            backend = _effect_backend(sidecar, tmp_path, approval_policy=store)
+            backend.bind_event_publisher(state["events"].append)
+            store.allow_tool_always("chat-memory", "code_tasks", actor="test")
+            await backend.start()
+            try:
+                lease = TurnCapabilityLease("turn-memory")
+                with bind_turn_capability_lease(lease):
+                    return await asyncio.wait_for(
+                        backend.submit_turn("run it", turn_id="turn-memory", conversation_id="chat-memory"),
+                        timeout=5,
+                    )
+            finally:
+                await backend.stop()
+
+        result = asyncio.run(run())
+        assert result.response == "effect resumed"
+        assert not any(isinstance(event, ToolWaitingForUser) for event in state["events"])
+    finally:
+        Handler.do_POST = original
+
+
+def test_ask_chat_still_prompts_the_sidecar_effect(sidecar, tmp_path):
+    from zara.agent.approval_policy import ChatApprovalPolicy
+    from zara.runtime.events import ToolWaitingForUser
+
+    state, original = _scripted_effect_handler()
+    try:
+        async def run():
+            store = ChatApprovalPolicy(default_enabled=True)
+            backend = _effect_backend(sidecar, tmp_path, approval_policy=store)
+            waiting = asyncio.Event()
+
+            def publish(event):
+                state["events"].append(event)
+                if isinstance(event, ToolWaitingForUser):
+                    waiting.set()
+
+            backend.bind_event_publisher(publish)
+            await backend.start()
+            try:
+                lease = TurnCapabilityLease("turn-ask")
+                with bind_turn_capability_lease(lease):
+                    task = asyncio.create_task(backend.submit_turn(
+                        "run it", turn_id="turn-ask", conversation_id="chat-ask"))
+                    await asyncio.wait_for(waiting.wait(), timeout=5)
+                    assert not task.done()
+                    await backend.approve_tool("approval-1")
+                    return await asyncio.wait_for(task, timeout=5)
+            finally:
+                await backend.stop()
+
+        result = asyncio.run(run())
+        assert result.response == "effect resumed"
+        waiting_events = [event for event in state["events"] if isinstance(event, ToolWaitingForUser)]
+        assert len(waiting_events) == 1
+        assert waiting_events[0].conversation_id == "chat-ask"
+        assert waiting_events[0].tool_name == "code_tasks"
+    finally:
+        Handler.do_POST = original
+
+
+def test_sidecar_without_policy_store_still_prompts(sidecar, tmp_path):
+    from zara.runtime.events import ToolWaitingForUser
+
+    state, original = _scripted_effect_handler()
+    try:
+        async def run():
+            backend = _effect_backend(sidecar, tmp_path)
+            assert backend.approval_policy is None
+            waiting = asyncio.Event()
+
+            def publish(event):
+                state["events"].append(event)
+                if isinstance(event, ToolWaitingForUser):
+                    waiting.set()
+
+            backend.bind_event_publisher(publish)
+            await backend.start()
+            try:
+                lease = TurnCapabilityLease("turn-nostore")
+                with bind_turn_capability_lease(lease):
+                    task = asyncio.create_task(backend.submit_turn(
+                        "run it", turn_id="turn-nostore", conversation_id="chat-nostore"))
+                    await asyncio.wait_for(waiting.wait(), timeout=5)
+                    await backend.approve_tool("approval-1")
+                    return await asyncio.wait_for(task, timeout=5)
+            finally:
+                await backend.stop()
+
+        result = asyncio.run(run())
+        assert result.response == "effect resumed"
+        assert any(isinstance(event, ToolWaitingForUser) for event in state["events"])
+    finally:
+        Handler.do_POST = original
+
+
+def test_sidecar_pending_approval_exposes_bounded_inputs_preview(sidecar, tmp_path):
+    from zara.agent.approval import MAX_APPROVAL_INPUTS_CHARS, ToolApprovalError
+    from zara.agent.approval_policy import ChatApprovalPolicy
+    from zara.runtime.events import ToolWaitingForUser
+
+    secret_arg = f"SECRET-BASH-PIPELINE-{'x' * 600}"
+    state, original = _scripted_effect_handler()
+    try:
+        async def run():
+            store = ChatApprovalPolicy(default_enabled=True)
+            backend = _effect_backend(sidecar, tmp_path, approval_policy=store)
+            waiting = asyncio.Event()
+
+            def publish(event):
+                state["events"].append(event)
+                if isinstance(event, ToolWaitingForUser):
+                    waiting.set()
+
+            backend.bind_event_publisher(publish)
+            await backend.start()
+            try:
+                lease = TurnCapabilityLease("turn-inputs")
+                with bind_turn_capability_lease(lease):
+                    task = asyncio.create_task(backend.submit_turn(
+                        "run it", turn_id="turn-inputs", conversation_id="chat-inputs"))
+                    await asyncio.wait_for(waiting.wait(), timeout=5)
+                    tool_name, preview = backend.approval_inputs("approval-1")
+                    await backend.approve_tool("approval-1")
+                    await asyncio.wait_for(task, timeout=5)
+                with pytest.raises(ToolApprovalError, match="not pending"):
+                    backend.approval_inputs("approval-1")
+                return tool_name, preview
+            finally:
+                await backend.stop()
+
+        state["args"] = {"tasks": secret_arg}
+        tool_name, preview = asyncio.run(run())
+        assert tool_name == "code_tasks"
+        assert len(preview) <= MAX_APPROVAL_INPUTS_CHARS
+        assert "tasks=" in preview
+        assert "SECRET-BASH-PIPELINE" in preview
+        assert not any("SECRET-BASH-PIPELINE" in repr(event) for event in state["events"])
+    finally:
+        Handler.do_POST = original
+
+
+def test_sidecar_prompts_despite_allow_all_without_conversation_id(sidecar, tmp_path):
+    from zara.agent.approval_policy import ChatApprovalPolicy
+    from zara.runtime.events import ToolWaitingForUser
+
+    state, original = _scripted_effect_handler()
+    try:
+        async def run():
+            store = ChatApprovalPolicy(default_enabled=True)
+            backend = _effect_backend(sidecar, tmp_path, approval_policy=store)
+            backend.set_chat_approval_policy("chat-allow", "allow_all", actor="test")
+            waiting = asyncio.Event()
+
+            def publish(event):
+                state["events"].append(event)
+                if isinstance(event, ToolWaitingForUser):
+                    waiting.set()
+
+            backend.bind_event_publisher(publish)
+            await backend.start()
+            try:
+                lease = TurnCapabilityLease("turn-anon")
+                with bind_turn_capability_lease(lease):
+                    task = asyncio.create_task(backend.submit_turn(
+                        "run it", turn_id="turn-anon", conversation_id=None))
+                    await asyncio.wait_for(waiting.wait(), timeout=5)
+                    assert not task.done()
+                    await backend.approve_tool("approval-1")
+                    return await asyncio.wait_for(task, timeout=5)
+            finally:
+                await backend.stop()
+
+        result = asyncio.run(run())
+        assert result.response == "effect resumed"
+        assert any(
+            isinstance(event, ToolWaitingForUser) for event in state["events"]
+        )
+    finally:
+        Handler.do_POST = original
+
+
+def test_sidecar_unknown_tool_approval_fails_closed_despite_allow_all(sidecar, tmp_path):
+    from zara.agent.approval_policy import ChatApprovalPolicy
+
+    state, original = _scripted_effect_handler()
+    try:
+        async def run():
+            store = ChatApprovalPolicy(default_enabled=True)
+            backend = _effect_backend(sidecar, tmp_path, approval_policy=store)
+            backend.set_chat_approval_policy("chat-allow", "allow_all", actor="test")
+            await backend.start()
+            try:
+                lease = TurnCapabilityLease("turn-unknown")
+                with bind_turn_capability_lease(lease):
+                    await backend.submit_turn("run it", turn_id="turn-unknown", conversation_id="chat-allow")
+            finally:
+                await backend.stop()
+
+        state["name"] = "code_rm_rf"
+        with pytest.raises(RuntimeError, match="unknown tool approval"):
+            asyncio.run(run())
+    finally:
+        Handler.do_POST = original
+
+
+def test_allow_tool_always_decision_is_honored_by_later_sidecar_effects(sidecar, tmp_path):
+    from zara.agent.approval_policy import ChatApprovalPolicy
+    from zara.runtime.events import ToolWaitingForUser
+
+    state, original = _scripted_effect_handler()
+    try:
+        async def run():
+            store = ChatApprovalPolicy(default_enabled=True)
+            backend = _effect_backend(sidecar, tmp_path, approval_policy=store)
+            waiting = asyncio.Event()
+
+            def publish(event):
+                state["events"].append(event)
+                if isinstance(event, ToolWaitingForUser):
+                    waiting.set()
+
+            backend.bind_event_publisher(publish)
+            await backend.start()
+            try:
+                lease = TurnCapabilityLease("turn-grant-1")
+                with bind_turn_capability_lease(lease):
+                    first = asyncio.create_task(backend.submit_turn(
+                        "run it", turn_id="turn-grant-1", conversation_id="chat-grant"))
+                    await asyncio.wait_for(waiting.wait(), timeout=5)
+                    await backend.allow_tool_always("chat-grant", "code_tasks", tool_run_id="approval-1")
+                    await asyncio.wait_for(first, timeout=5)
+
+                state["events"].clear()
+                waiting.clear()
+                lease = TurnCapabilityLease("turn-grant-2")
+                with bind_turn_capability_lease(lease):
+                    second = await asyncio.wait_for(
+                        backend.submit_turn("again", turn_id="turn-grant-2", conversation_id="chat-grant"),
+                        timeout=5,
+                    )
+                granted_events = list(state["events"])
+
+                waiting.clear()
+                lease = TurnCapabilityLease("turn-other")
+                with bind_turn_capability_lease(lease):
+                    third = asyncio.create_task(backend.submit_turn(
+                        "other chat", turn_id="turn-other", conversation_id="chat-other"))
+                    await asyncio.wait_for(waiting.wait(), timeout=5)
+                    await backend.approve_tool("approval-3")
+                    await asyncio.wait_for(third, timeout=5)
+                return second, store, granted_events
+            finally:
+                await backend.stop()
+
+        second, store, granted_events = asyncio.run(run())
+        assert second.response == "effect resumed"
+        assert not any(isinstance(event, ToolWaitingForUser) for event in granted_events)
+        assert store.allowed_tools("chat-grant") == ("code_tasks",)
+        assert len([path for path, _ in Handler.requests if path.endswith("generate")]) == 3
+    finally:
+        Handler.do_POST = original
+
+
+def test_create_runtime_backend_binds_per_chat_approval_authority(tmp_path):
+    from zara.agent.approval_policy import ChatApprovalPolicy
+    from zara.runtime.backend import create_runtime_backend
+
+    class ApprovalConfig:
+        def __init__(self, config_dir):
+            self.config_dir = config_dir
+
+        def get(self, section, key, default=None):
+            if section == "agent" and key == "backend":
+                return "prolog_rlm"
+            return default
+
+        def get_approval_policy_config(self):
+            return {"approvals_enabled": True}
+
+    backend = create_runtime_backend(ApprovalConfig(tmp_path))
+    assert isinstance(backend.approval_policy, ChatApprovalPolicy)
+    assert backend.approval_policy.policy_for("chat-1") == "ask"
+    backend.set_chat_approval_policy("chat-1", "allow_all", actor="test")
+    assert backend.approval_policy.policy_for("chat-1") == "allow_all"
+    assert (tmp_path / "approval_policies.json").exists()
+
+
+def test_create_runtime_backend_without_policy_config_prompts(tmp_path):
+    from zara.runtime.backend import UnsupportedRuntimeCommand, create_runtime_backend
+
+    class BareConfig:
+        config_dir = tmp_path
+
+        def get(self, section, key, default=None):
+            if section == "agent" and key == "backend":
+                return "prolog_rlm"
+            return default
+
+    backend = create_runtime_backend(BareConfig())
+    assert backend.approval_policy is None
+    with pytest.raises(UnsupportedRuntimeCommand, match="approval policy"):
+        backend.set_chat_approval_policy("chat-1", "allow_all")

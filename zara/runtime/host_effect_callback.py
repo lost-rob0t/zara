@@ -10,6 +10,7 @@ from typing import Any
 
 from langchain_core.tools import BaseTool
 
+from zara.runtime import events
 from zara.runtime.turn_context import TurnCapabilityLease
 from zara.tasks.effect_journal import RepositoryEffectJournal
 
@@ -20,7 +21,8 @@ class HostEffectCallbackServer:
     MAX_REQUEST_BYTES = 16384
 
     def __init__(self, tools: dict[str, BaseTool], journal: RepositoryEffectJournal,
-                 *, principal_id: str, token: str, generation: int) -> None:
+                 *, principal_id: str, token: str, generation: int,
+                 publisher=None) -> None:
         if not token or not principal_id or generation < 1:
             raise ValueError("effect callback requires principal, token, and generation")
         self._tools = tools
@@ -28,10 +30,43 @@ class HostEffectCallbackServer:
         self._principal_id = principal_id
         self._token = token
         self._generation = generation
+        self._publisher = publisher
         self._approvals: dict[str, tuple[str, dict, TurnCapabilityLease]] = {}
         self._lock = threading.RLock()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+
+    def _publish_event(self, event) -> None:
+        if self._publisher is None:
+            return
+        try:
+            self._publisher(event)
+        except Exception:
+            pass
+
+    def _publish_started(self, request_id: str, approval: dict) -> None:
+        self._publish_event(events.ToolStarted(
+            turn_id=request_id,
+            tool_run_id=approval["attempt_id"],
+            tool_name=approval["name"],
+        ))
+
+    def _publish_completed(self, request_id: str, approval: dict, value: str) -> None:
+        self._publish_event(events.ToolCompleted(
+            turn_id=request_id,
+            tool_run_id=approval["attempt_id"],
+            tool_name=approval["name"],
+            success=True,
+            result=value,
+        ))
+
+    def _publish_failed(self, request_id: str, approval: dict, reason: str) -> None:
+        self._publish_event(events.ToolFailed(
+            turn_id=request_id,
+            tool_run_id=approval["attempt_id"],
+            tool_name=approval["name"],
+            reason=reason[:400],
+        ))
 
     @property
     def endpoint(self) -> str:
@@ -133,12 +168,20 @@ class HostEffectCallbackServer:
                         )
                         if claim.status == "replay":
                             value = claim.result
+                            self._publish_started(request_id, approval)
+                            self._publish_completed(request_id, approval, value)
                         elif claim.status == "claimed":
-                            result = self._tools[approval["name"]].invoke(approval["args"])
-                            if not isinstance(result, str):
-                                result = json.dumps(result, separators=(",", ":"))
-                            self._journal.complete(claim, result)
+                            self._publish_started(request_id, approval)
+                            try:
+                                result = self._tools[approval["name"]].invoke(approval["args"])
+                                if not isinstance(result, str):
+                                    result = json.dumps(result, separators=(",", ":"))
+                                self._journal.complete(claim, result)
+                            except Exception as error:
+                                self._publish_failed(request_id, approval, str(error))
+                                raise
                             value = result
+                            self._publish_completed(request_id, approval, value)
                         elif claim.status == "denied":
                             return response
                         else:

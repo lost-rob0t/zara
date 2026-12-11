@@ -33,6 +33,7 @@ import ai.zara.app.model.AndroidCloudModelStorage
 import ai.zara.app.model.CloudModelConfig
 import ai.zara.app.model.CloudModelState
 import ai.zara.app.runtime.AndroidTextSessionController
+import ai.zara.app.runtime.ApprovalReceipt
 import ai.zara.app.runtime.AssistantRole
 import ai.zara.app.runtime.AudioOutputFormat
 import ai.zara.app.runtime.ClientStateStore
@@ -373,6 +374,81 @@ class AndroidAppSession(context: Context) : AutoCloseable {
             )
         }
         return controller.pluginCatalog()
+    }
+
+    /**
+     * Approval + file-access authority over the ZARA/1 approval.* and
+     * file.access channels (ledger slice 27). The local on-device runtime has
+     * no authority port, so local mode fails honestly instead of inventing
+     * receipts.
+     */
+    private fun requireApprovalAuthority(): Boolean = state().server is ServerConnection.Connected
+
+    fun approveTool(toolRunId: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Tool approval needs a connected remote runtime"),
+            )
+        }
+        return controller.approveTool(toolRunId)
+    }
+
+    fun allowToolAlways(
+        conversationId: String,
+        toolName: String,
+        toolRunId: String? = null,
+    ): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Allow always needs a connected remote runtime"),
+            )
+        }
+        return controller.allowToolAlways(conversationId, toolName, toolRunId)
+    }
+
+    fun setApprovalPolicy(conversationId: String, policy: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Approval policy needs a connected remote runtime"),
+            )
+        }
+        return controller.setApprovalPolicy(conversationId, policy)
+    }
+
+    fun fetchApprovalPolicy(conversationId: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Approval policy needs a connected remote runtime"),
+            )
+        }
+        return controller.fetchApprovalPolicy(conversationId)
+    }
+
+    fun fetchApprovalInputs(toolRunId: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Approval inputs need a connected remote runtime"),
+            )
+        }
+        return controller.fetchApprovalInputs(toolRunId)
+    }
+
+    fun fetchFileAccess(conversationId: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("File access needs a connected remote runtime"),
+            )
+        }
+        return controller.fetchFileAccess(conversationId)
+    }
+
+    fun setFileAccess(conversationId: String, mode: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("File access needs a connected remote runtime"),
+            )
+        }
+        return controller.setFileAccess(conversationId, mode)
     }
 
     fun runtimeMode(): RuntimeMode = runtimeMode

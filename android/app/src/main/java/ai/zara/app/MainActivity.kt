@@ -15,6 +15,7 @@ import ai.zara.app.projects.ProjectContextStore
 import ai.zara.app.ui.ConversationExecutionPolicy
 import ai.zara.app.ui.ConversationExecutionPolicyController
 import ai.zara.app.ui.ConversationExecutionPolicyStore
+import ai.zara.app.ui.ApprovalPrompt
 import ai.zara.app.ui.LocalEmbeddingPreferenceSaveResult
 import ai.zara.app.ui.LocalEmbeddingPreferenceStore
 import ai.zara.app.ui.RuntimeModePreferenceStore
@@ -29,6 +30,7 @@ import ai.zara.app.samsunghealth.OpenPgpHealthExporter
 import ai.zara.app.samsunghealth.SamsungHealthUiController
 import ai.zara.app.samsunghealth.SamsungHealthUiState
 import ai.zara.app.runtime.RemoteBudgetSettings
+import ai.zara.app.runtime.ApprovalReceipt
 import ai.zara.app.runtime.RuntimeMode
 import ai.zara.app.runtime.RuntimeState
 import ai.zara.app.runtime.ServerConnection
@@ -73,6 +75,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -172,6 +175,13 @@ class MainActivity : ComponentActivity() {
     private val steeringQueue = SteeringQueue()
     private var steeringQueueEntries by mutableStateOf(emptyList<SteeringQueue.Entry>())
     private var activeTextProject: ProjectContext? = null
+    private var approvalInputs by mutableStateOf(mapOf<String, String>())
+    private var approvalInputsBusy by mutableStateOf(setOf<String>())
+    private var expandedApprovalRuns by mutableStateOf(setOf<String>())
+    private var decidedApprovalRuns by mutableStateOf(setOf<String>())
+    private var approvalPolicies by mutableStateOf(mapOf<String, String>())
+    private var fileModes by mutableStateOf(mapOf<String, String>())
+    private var allowedToolCounts by mutableStateOf(mapOf<String, Int>())
 
     private fun syncSteeringQueueEntries() {
         val conversationId = conversationState.selectedConversation?.id
@@ -179,6 +189,151 @@ class MainActivity : ComponentActivity() {
             emptyList()
         } else {
             steeringQueue.entries(conversationId)
+        }
+    }
+
+    // Desktop/android parity: approvals bar + per-chat permission scopes. -------
+
+    private fun selectedRemoteConversationId(): String? =
+        conversationState.selectedConversation?.remoteConversationId
+
+    private fun approvalPolicyFor(conversationId: String?): String {
+        if (conversationId == null) return "ask"
+        return approvalPolicies[conversationId] ?: "ask"
+    }
+
+    private fun fileModeFor(conversationId: String?): String {
+        if (conversationId == null) return "sandbox"
+        return fileModes[conversationId] ?: "sandbox"
+    }
+
+    /** The tool runs the runtime is holding for a decision: Waiting commands of the open turn. */
+    private fun derivePendingApprovals(state: ConversationState): List<ApprovalPrompt> {
+        val conversation = state.selectedConversation ?: return emptyList()
+        val activeTurn = conversation.turns.lastOrNull { it.success == null } ?: return emptyList()
+        return activeTurn.activity.mapNotNull { block ->
+            val command = block.kind as? TurnActivityBlock.Kind.Command ?: return@mapNotNull null
+            if (command.state != TurnActivityBlock.CommandState.Waiting) return@mapNotNull null
+            ApprovalPrompt(command.toolRunId, command.toolName, command.detail ?: "")
+        }
+    }
+
+    private fun primeApprovalScope(remoteConversationId: String?) {
+        val conversationId = remoteConversationId ?: return
+        if (runtimeState.server !is ServerConnection.Connected) return
+        appSession.fetchApprovalPolicy(conversationId).whenComplete { receipt, _ ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                (receipt as? ApprovalReceipt.Policy)?.let { policy ->
+                    approvalPolicies = approvalPolicies + (conversationId to policy.policy)
+                    allowedToolCounts = allowedToolCounts + (conversationId to policy.allowedTools.size)
+                }
+            }
+        }
+        appSession.fetchFileAccess(conversationId).whenComplete { receipt, _ ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                (receipt as? ApprovalReceipt.FileAccess)?.let { access ->
+                    fileModes = fileModes + (conversationId to access.mode)
+                }
+            }
+        }
+    }
+
+    private fun onApprovalExpand(prompt: ApprovalPrompt) {
+        val wasExpanded = prompt.toolRunId in expandedApprovalRuns
+        expandedApprovalRuns = if (wasExpanded) {
+            expandedApprovalRuns - prompt.toolRunId
+        } else {
+            expandedApprovalRuns + prompt.toolRunId
+        }
+        if (wasExpanded || prompt.toolRunId in approvalInputs || prompt.toolRunId in approvalInputsBusy) return
+        approvalInputsBusy = approvalInputsBusy + prompt.toolRunId
+        appSession.fetchApprovalInputs(prompt.toolRunId).whenComplete { receipt, error ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                approvalInputsBusy = approvalInputsBusy - prompt.toolRunId
+                val inputs = (receipt as? ApprovalReceipt.Inputs)?.inputs
+                if (inputs != null) {
+                    approvalInputs = approvalInputs + (prompt.toolRunId to inputs)
+                } else if (error != null) {
+                    operationError = UiOperationFailure.summarize(error)
+                }
+            }
+        }
+    }
+
+    private fun onAllowOnce(prompt: ApprovalPrompt) {
+        decidedApprovalRuns = decidedApprovalRuns + prompt.toolRunId
+        appSession.approveTool(prompt.toolRunId).whenComplete { _, error ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (error != null) {
+                    decidedApprovalRuns = decidedApprovalRuns - prompt.toolRunId
+                    operationError = UiOperationFailure.summarize(error)
+                }
+            }
+        }
+    }
+
+    private fun onAllowAlways(prompt: ApprovalPrompt) {
+        val conversationId = selectedRemoteConversationId()
+        if (conversationId == null) {
+            operationError = "Always allow needs this chat saved on the runtime; try again after the reply completes"
+            return
+        }
+        decidedApprovalRuns = decidedApprovalRuns + prompt.toolRunId
+        appSession.allowToolAlways(conversationId, prompt.toolName, prompt.toolRunId).whenComplete { _, error ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (error != null) {
+                    decidedApprovalRuns = decidedApprovalRuns - prompt.toolRunId
+                    operationError = UiOperationFailure.summarize(error)
+                }
+            }
+        }
+    }
+
+    private fun onApprovalPolicySelected(policy: String) {
+        val conversationId = selectedRemoteConversationId()
+        if (conversationId == null) {
+            operationError = "Permissions apply once this chat exists on the runtime"
+            return
+        }
+        val previousPolicy = approvalPolicies[conversationId] ?: "ask"
+        approvalPolicies = approvalPolicies + (conversationId to policy)
+        appSession.setApprovalPolicy(conversationId, policy).whenComplete { receipt, error ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (error != null) {
+                    approvalPolicies = approvalPolicies + (conversationId to previousPolicy)
+                    operationError = UiOperationFailure.summarize(error)
+                } else {
+                    (receipt as? ApprovalReceipt.Policy)?.let { policyReceipt ->
+                        allowedToolCounts =
+                            allowedToolCounts + (conversationId to policyReceipt.allowedTools.size)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onFileModeSelected(mode: String) {
+        val conversationId = selectedRemoteConversationId()
+        if (conversationId == null) {
+            operationError = "File access applies once this chat exists on the runtime"
+            return
+        }
+        val previousMode = fileModes[conversationId] ?: "sandbox"
+        fileModes = fileModes + (conversationId to mode)
+        appSession.setFileAccess(conversationId, mode).whenComplete { _, error ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (error != null) {
+                    fileModes = fileModes + (conversationId to previousMode)
+                    operationError = UiOperationFailure.summarize(error)
+                }
+            }
         }
     }
     private var localCompanionStatus by mutableStateOf("not installed")
@@ -526,6 +681,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            val currentRemoteConversationId = conversationState.selectedConversation?.remoteConversationId
+            val permissionsAvailable = runtimeState.server is ServerConnection.Connected &&
+                currentRemoteConversationId != null
+            LaunchedEffect(currentRemoteConversationId, runtimeState.sessionId) {
+                primeApprovalScope(currentRemoteConversationId)
+            }
+
             ZaraApp(
                 runtimeState = runtimeState,
                 sourceSha = BuildConfig.SOURCE_SHA,
@@ -654,6 +816,16 @@ class MainActivity : ComponentActivity() {
                 projectState = projectState,
                 pluginCatalogState = pluginCatalogState,
                 pluginCatalogBusy = pluginCatalogBusy,
+                pendingApprovals = derivePendingApprovals(conversationState),
+                permissionsAvailable = permissionsAvailable,
+                approvalPolicy = approvalPolicyFor(currentRemoteConversationId),
+                fileMode = fileModeFor(currentRemoteConversationId),
+                allowedToolCount = allowedToolCounts[currentRemoteConversationId] ?: 0,
+                onApprovalExpand = ::onApprovalExpand,
+                onAllowOnce = ::onAllowOnce,
+                onAllowAlways = ::onAllowAlways,
+                onApprovalPolicySelected = ::onApprovalPolicySelected,
+                onFileModeSelected = ::onFileModeSelected,
                 onRefreshPluginCatalog = { refreshPluginCatalog() },
                 healthState = samsungHealthState,
                 healthGoals = healthGoals,

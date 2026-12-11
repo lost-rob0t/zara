@@ -16,10 +16,19 @@ from zara.agent import AgentManager
 from zara.runtime import bridge, events
 from zara.runtime.backend import LangGraphRuntimeBackend
 from zara.runtime.commands import (
+    AllowToolAlways,
     ApproveTool,
+    ApprovalInputsReceipt,
+    ApprovalPolicyReceipt,
     CancelTurn,
     CommandReceipt,
+    FetchApprovalInputs,
+    FetchChatApprovalPolicy,
+    FetchFileAccess,
+    FileAccessReceipt,
     RejectTool,
+    SetChatApprovalPolicy,
+    SetFileAccess,
     SubmitTurn,
 )
 from zara.runtime.host import RuntimeHost, RuntimeHostState
@@ -75,7 +84,8 @@ class HostSupervisor:
 
 
 class ApprovalConfig:
-    config_dir = Path("/nonexistent-zara1-approval-config")
+    def __init__(self, config_dir: Path) -> None:
+        self.config_dir = config_dir
 
     def get_llm_config(self):
         return {}
@@ -97,6 +107,12 @@ class ApprovalConfig:
 
     def get_tool_config(self):
         return {"file_tools": False}
+
+    def get_approval_policy_config(self):
+        return {"approvals_enabled": True}
+
+    def get_file_access_config(self):
+        return {"default_mode": "sandbox", "guest_ceiling": "readonly"}
 
     def get_experts_config(self):
         return {"enabled": False, "extra_roots": []}
@@ -162,6 +178,9 @@ def transport_config():
 def keypair() -> tuple[str, str]:
     public, secret = zmq.curve_keypair()
     return public.decode("ascii"), secret.decode("ascii")
+
+
+APPROVAL_ROUND_TRIP_TIMEOUT = 45.0
 
 
 def tcp_endpoint() -> str:
@@ -264,14 +283,75 @@ def publish_waiting(
 
 def next_event(subscription, event_type, *, timeout: float = 15.0):
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        envelope = subscription.get(timeout=max(0.01, deadline - time.monotonic()))
+    unmatched: list[str] = []
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            envelope = subscription.get(timeout=max(0.01, remaining))
+        except queue.Empty:
+            continue
         if isinstance(envelope.event, event_type):
             return envelope.event
-    raise AssertionError(f"missing event {event_type.__name__}")
+        unmatched.append(type(envelope.event).__name__)
+    observed = ",".join(unmatched[-8:]) or "none"
+    pytest.fail(
+        f"no {event_type.__name__} within {timeout:g}s; "
+        f"last_state=unmatched_events=[{observed}]"
+    )
 
 
-def build_production_host(monkeypatch, principal: PrincipalContext, secret: str):
+class EmptySubscription:
+    def get(self, timeout=None):
+        time.sleep(timeout)
+        raise queue.Empty
+
+
+class UnmatchedSubscription:
+    def __init__(self) -> None:
+        self._events = [
+            bridge.EventEnvelope(
+                sequence=1,
+                occurred_at=time.time(),
+                event=events.RuntimeIdle(label="idle"),
+            )
+        ]
+
+    def get(self, timeout=None):
+        if self._events:
+            return self._events.pop(0)
+        time.sleep(timeout)
+        raise queue.Empty
+
+
+def test_next_event_survives_empty_timeouts_until_the_deadline():
+    with pytest.raises(pytest.fail.Exception) as expired:
+        next_event(EmptySubscription(), events.ToolWaitingForUser, timeout=0.4)
+    assert "no ToolWaitingForUser within 0.4s" in str(expired.value)
+    assert "last_state=unmatched_events=[none]" in str(expired.value)
+
+
+def test_next_event_diagnostic_names_the_unmatched_events():
+    with pytest.raises(pytest.fail.Exception) as expired:
+        next_event(UnmatchedSubscription(), events.ToolWaitingForUser, timeout=0.4)
+    assert "last_state=unmatched_events=[RuntimeIdle]" in str(expired.value)
+
+
+def build_production_host(
+    monkeypatch,
+    principal: PrincipalContext,
+    secret: str,
+    config_dir: Path,
+):
+    """Build a real AgentManager-backed runtime host for one test.
+
+    ``config_dir`` must be the test's own ``tmp_path`` directory: the agent
+    attaches ChatApprovalPolicy and FileAccessPolicy stores under it, and a
+    shared or pre-existing directory leaks per-chat approval state (for
+    example conversation-1 -> allow_all) across tests and machines, which
+    silently disables the approval gate.
+    """
     effects: list[str] = []
 
     @tool("approval_effect")
@@ -290,7 +370,7 @@ def build_production_host(monkeypatch, principal: PrincipalContext, secret: str)
         lambda _self, _config: ApprovalLLM(secret),
     )
     manager = AgentManager(
-        config=ApprovalConfig(),
+        config=ApprovalConfig(config_dir),
         memory_manager=EmptyMemory(),
         principal=principal,
     )
@@ -703,6 +783,7 @@ def test_production_runtime_approval_round_trip_over_authenticated_zara1(
     zmq_context,
     transport_config,
     monkeypatch,
+    tmp_path,
     approve,
 ):
     endpoint = tcp_endpoint()
@@ -711,7 +792,9 @@ def test_production_runtime_approval_round_trip_over_authenticated_zara1(
     principal = PrincipalContext("user:production", kind="authenticated")
     public, secret = enroll(registry, principal, "production-client")
     private_argument = "PRIVATE-TOOL-ARGUMENT"
-    host, bus, effects = build_production_host(monkeypatch, principal, private_argument)
+    host, bus, effects = build_production_host(
+        monkeypatch, principal, private_argument, tmp_path / "approval-config"
+    )
     supervisor = HostSupervisor(principal, host, bus)
     service = make_gateway(
         endpoint,
@@ -778,13 +861,16 @@ def test_cancelled_production_turn_cannot_be_approved_over_zara1(
     zmq_context,
     transport_config,
     monkeypatch,
+    tmp_path,
 ):
     endpoint = tcp_endpoint()
     server_public, server_secret = keypair()
     registry = SecurityRegistry()
     principal = PrincipalContext("user:production", kind="authenticated")
     public, secret = enroll(registry, principal, "production-client")
-    host, bus, effects = build_production_host(monkeypatch, principal, "cancelled-secret")
+    host, bus, effects = build_production_host(
+        monkeypatch, principal, "cancelled-secret", tmp_path / "approval-config"
+    )
     supervisor = HostSupervisor(principal, host, bus)
     service = make_gateway(
         endpoint,
@@ -821,5 +907,409 @@ def test_cancelled_production_turn_cannot_be_approved_over_zara1(
     finally:
         subscription.close()
         authenticated.close(timeout=1.0)
+        service.close(timeout=1.0)
+        stop_host(host)
+
+
+def test_approval_policy_round_trip_over_zara1(
+    zmq_context,
+    transport_config,
+    monkeypatch,
+    tmp_path,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    registry = SecurityRegistry()
+    principal = PrincipalContext("user:policy", kind="authenticated")
+    public, secret = enroll(registry, principal, "policy-client")
+    host, bus, _effects = build_production_host(
+        monkeypatch, principal, "unused-secret", tmp_path / "approval-config"
+    )
+    supervisor = HostSupervisor(principal, host, bus)
+    service = make_gateway(
+        endpoint,
+        zmq_context,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    client = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=public,
+        secret=secret,
+        server_public=server_public,
+    )
+    host.start().result(timeout=60.0)
+    service.start().result(timeout=30.0)
+    client.start().result(timeout=30.0)
+
+    try:
+        fetched = client.submit(
+            FetchChatApprovalPolicy(conversation_id="conversation-1")
+        ).result(timeout=30.0)
+        assert isinstance(fetched, ApprovalPolicyReceipt)
+        assert fetched.conversation_id == "conversation-1"
+        assert fetched.policy == "ask"
+        assert fetched.allowed_tools == ()
+
+        changed = client.submit(
+            SetChatApprovalPolicy(conversation_id="conversation-1", policy="allow_all")
+        ).result(timeout=30.0)
+        assert isinstance(changed, ApprovalPolicyReceipt)
+        assert changed.policy == "allow_all"
+
+        refetched = client.submit(
+            FetchChatApprovalPolicy(conversation_id="conversation-1")
+        ).result(timeout=30.0)
+        assert refetched.policy == "allow_all"
+        assert refetched.allowed_tools == ()
+    finally:
+        client.close(timeout=1.0)
+        service.close(timeout=1.0)
+        stop_host(host)
+
+
+def test_allow_always_round_trip_approves_pending_and_records_memory(
+    zmq_context,
+    transport_config,
+    monkeypatch,
+    tmp_path,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    registry = SecurityRegistry()
+    principal = PrincipalContext("user:always", kind="authenticated")
+    public, secret = enroll(registry, principal, "always-client")
+    private_argument = "PRIVATE-ALWAYS-ARGUMENT"
+    host, bus, effects = build_production_host(
+        monkeypatch, principal, private_argument, tmp_path / "approval-config"
+    )
+    supervisor = HostSupervisor(principal, host, bus)
+    service = make_gateway(
+        endpoint,
+        zmq_context,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    client = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=public,
+        secret=secret,
+        server_public=server_public,
+    )
+    subscription = client.subscribe(maxsize=32)
+    host.start().result(timeout=60.0)
+    service.start().result(timeout=30.0)
+    client.start().result(timeout=30.0)
+
+    try:
+        client.submit(
+            SubmitTurn(text="run protected effect", conversation_id="conversation-1")
+        ).result(timeout=30.0)
+        waiting = next_event(
+            subscription,
+            events.ToolWaitingForUser,
+            timeout=APPROVAL_ROUND_TRIP_TIMEOUT,
+        )
+        assert private_argument not in repr(waiting)
+
+        inputs = client.submit(
+            FetchApprovalInputs(tool_run_id="approval-call-1")
+        ).result(timeout=30.0)
+        assert isinstance(inputs, ApprovalInputsReceipt)
+        assert inputs.tool_name == "approval_effect"
+        assert private_argument in inputs.inputs
+
+        allowed = client.submit(
+            AllowToolAlways(
+                conversation_id="conversation-1",
+                tool_name="approval_effect",
+                tool_run_id="approval-call-1",
+            )
+        ).result(timeout=30.0)
+        assert isinstance(allowed, CommandReceipt)
+
+        terminal = next_event(
+            subscription,
+            events.ToolCompleted,
+            timeout=APPROVAL_ROUND_TRIP_TIMEOUT,
+        )
+        assert terminal.tool_run_id == "approval-call-1"
+        assert effects == [private_argument]
+
+        memory = client.submit(
+            FetchChatApprovalPolicy(conversation_id="conversation-1")
+        ).result(timeout=30.0)
+        assert memory.allowed_tools == ("approval_effect",)
+    finally:
+        subscription.close()
+        client.close(timeout=1.0)
+        service.close(timeout=1.0)
+        stop_host(host)
+
+
+def test_gateway_fails_one_command_when_approval_receipt_type_mismatches(
+    zmq_context,
+    transport_config,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    registry = SecurityRegistry()
+    supervisor = PrincipalSupervisor()
+    principal = PrincipalContext("user:mismatch", kind="authenticated")
+    public, secret = enroll(registry, principal, "mismatch-phone")
+    service = make_gateway(
+        endpoint,
+        zmq_context,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    authenticated = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=public,
+        secret=secret,
+        server_public=server_public,
+    )
+    subscription = authenticated.subscribe(maxsize=8)
+    service.start().result(timeout=1.0)
+    authenticated.start().result(timeout=1.0)
+
+    try:
+        turn = authenticated.submit(SubmitTurn(text="mismatch probe")).result(timeout=1.0)
+        publish_waiting(supervisor, principal, turn_id=turn.turn_id)
+        assert next_event(subscription, events.ToolWaitingForUser).tool_run_id == "shared-tool-call"
+
+        with pytest.raises(ProtocolRemoteError) as mismatch:
+            authenticated.submit(
+                FetchApprovalInputs(tool_run_id="shared-tool-call")
+            ).result(timeout=1.0)
+        assert mismatch.value.code == "runtime_error"
+
+        authenticated.submit(
+            ApproveTool(tool_run_id="shared-tool-call")
+        ).result(timeout=1.0)
+        assert any(
+            isinstance(command, ApproveTool)
+            for _, command in supervisor.commands
+        )
+    finally:
+        subscription.close()
+        authenticated.close(timeout=1.0)
+        service.close(timeout=1.0)
+
+
+def test_second_session_cannot_fetch_anothers_pending_approval_inputs(
+    zmq_context,
+    transport_config,
+    monkeypatch,
+    tmp_path,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    registry = SecurityRegistry()
+    principal = PrincipalContext("user:shared-inputs", kind="authenticated")
+    first_public, first_secret = enroll(registry, principal, "first-phone")
+    second_public, second_secret = enroll(registry, principal, "second-phone")
+    private_argument = "PRIVATE-INPUTS-ARGUMENT"
+    host, bus, effects = build_production_host(
+        monkeypatch, principal, private_argument, tmp_path / "approval-config"
+    )
+    supervisor = HostSupervisor(principal, host, bus)
+    service = make_gateway(
+        endpoint,
+        zmq_context,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    first = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=first_public,
+        secret=first_secret,
+        server_public=server_public,
+    )
+    second = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=second_public,
+        secret=second_secret,
+        server_public=server_public,
+    )
+    subscription = first.subscribe(maxsize=8)
+    host.start().result(timeout=60.0)
+    service.start().result(timeout=30.0)
+    first.start().result(timeout=30.0)
+    second.start().result(timeout=30.0)
+
+    try:
+        first.submit(
+            SubmitTurn(text="run protected effect", conversation_id="conversation-1")
+        ).result(timeout=30.0)
+        waiting = next_event(subscription, events.ToolWaitingForUser)
+        assert waiting.tool_run_id == "approval-call-1"
+
+        with pytest.raises(ProtocolRemoteError) as denied:
+            second.submit(
+                FetchApprovalInputs(tool_run_id="approval-call-1")
+            ).result(timeout=30.0)
+        assert denied.value.code == "approval_not_owned"
+
+        owned = first.submit(
+            FetchApprovalInputs(tool_run_id="approval-call-1")
+        ).result(timeout=30.0)
+        assert isinstance(owned, ApprovalInputsReceipt)
+        assert private_argument in owned.inputs
+
+        first.submit(ApproveTool(tool_run_id="approval-call-1")).result(timeout=30.0)
+        next_event(subscription, events.ToolCompleted, timeout=30.0)
+        assert effects == [private_argument]
+    finally:
+        subscription.close()
+        first.close(timeout=1.0)
+        second.close(timeout=1.0)
+        service.close(timeout=1.0)
+        stop_host(host)
+
+
+def test_second_session_cannot_allow_always_another_sessions_pending_run(
+    zmq_context,
+    transport_config,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    registry = SecurityRegistry()
+    principal = PrincipalContext("user:shared-always", kind="authenticated")
+    first_public, first_secret = enroll(registry, principal, "first-phone")
+    second_public, second_secret = enroll(registry, principal, "second-phone")
+    supervisor = PrincipalSupervisor()
+    service = make_gateway(
+        endpoint,
+        zmq_context,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    first = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=first_public,
+        secret=first_secret,
+        server_public=server_public,
+    )
+    second = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=second_public,
+        secret=second_secret,
+        server_public=server_public,
+    )
+    first_events = first.subscribe(maxsize=8)
+    second_events = second.subscribe(maxsize=8)
+    service.start().result(timeout=1.0)
+    first.start().result(timeout=1.0)
+    second.start().result(timeout=1.0)
+
+    try:
+        turn = first.submit(SubmitTurn(text="owned by phone")).result(timeout=1.0)
+        publish_waiting(supervisor, principal, turn_id=turn.turn_id)
+        assert first_events.get(timeout=1.0).event.tool_run_id == "shared-tool-call"
+        with pytest.raises(ProtocolRemoteError) as denied:
+            second.submit(
+                AllowToolAlways(
+                    conversation_id="conversation-1",
+                    tool_name="reviewed_effect",
+                    tool_run_id="shared-tool-call",
+                )
+            ).result(timeout=1.0)
+        assert denied.value.code == "approval_not_owned"
+    finally:
+        first_events.close()
+        first.close(timeout=1.0)
+        second.close(timeout=1.0)
+        service.close(timeout=1.0)
+
+
+def test_file_access_round_trip_over_zara1(
+    zmq_context,
+    transport_config,
+    monkeypatch,
+    tmp_path,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    registry = SecurityRegistry()
+    principal = PrincipalContext("user:fileaccess", kind="authenticated")
+    public, secret = enroll(registry, principal, "file-client")
+    host, bus, _effects = build_production_host(
+        monkeypatch, principal, "unused-secret", tmp_path / "approval-config"
+    )
+    supervisor = HostSupervisor(principal, host, bus)
+    service = make_gateway(
+        endpoint,
+        zmq_context,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    client = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=public,
+        secret=secret,
+        server_public=server_public,
+    )
+    host.start().result(timeout=60.0)
+    service.start().result(timeout=30.0)
+    client.start().result(timeout=30.0)
+
+    try:
+        fetched = client.submit(
+            FetchFileAccess(conversation_id="conversation-1")
+        ).result(timeout=30.0)
+        assert isinstance(fetched, FileAccessReceipt)
+        assert fetched.conversation_id == "conversation-1"
+        assert fetched.mode == "sandbox"
+        assert fetched.revision == 0
+
+        changed = client.submit(
+            SetFileAccess(conversation_id="conversation-1", mode="readonly")
+        ).result(timeout=30.0)
+        assert isinstance(changed, FileAccessReceipt)
+        assert changed.mode == "readonly"
+        assert changed.revision == 1
+
+        refetched = client.submit(
+            FetchFileAccess(conversation_id="conversation-1")
+        ).result(timeout=30.0)
+        assert refetched.mode == "readonly"
+        assert refetched.revision == 1
+    finally:
+        client.close(timeout=1.0)
         service.close(timeout=1.0)
         stop_host(host)

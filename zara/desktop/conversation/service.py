@@ -12,6 +12,7 @@ from zara.runtime import events
 from zara.runtime.commands import CommandReceipt
 
 from .models import (
+    ApprovalRequest,
     ConversationState,
     MessageRecord,
     MessageRole,
@@ -32,6 +33,7 @@ class ConversationUpdate:
     metadata_changed: bool = False
     active_turn_changed: bool = False
     full_reload: bool = False
+    approvals_changed: bool = False
 
 
 class ConversationService:
@@ -424,12 +426,14 @@ class ConversationService:
                 if not message.content:
                     message.content = "Zara could not complete this response."
                 self.store.save_message(message)
+                approvals_changed = self._clear_turn_approvals(state, event.turn_id)
                 if state.active_turn_id == event.turn_id:
                     state.active_turn_id = None
                 return ConversationUpdate(
                     conversation_id=conversation_id,
                     message_ids=(message.id,),
                     active_turn_changed=True,
+                    approvals_changed=approvals_changed,
                 )
 
             if isinstance(event, events.TurnCancelled):
@@ -464,18 +468,29 @@ class ConversationService:
 
                 if state.active_turn_id == event.turn_id:
                     state.active_turn_id = None
+                approvals_changed = self._clear_turn_approvals(state, event.turn_id)
                 return ConversationUpdate(
                     conversation_id=conversation_id,
                     message_ids=tuple(changed_ids),
                     active_turn_changed=True,
+                    approvals_changed=approvals_changed,
                 )
 
             if isinstance(event, (events.AgentCompleted, events.OutputReady)):
+                approvals_changed = False
+                if event.turn_id:
+                    approvals_changed = self._clear_turn_approvals(state, event.turn_id)
                 if event.turn_id and state.active_turn_id == event.turn_id:
                     state.active_turn_id = None
                     return ConversationUpdate(
                         conversation_id=conversation_id,
                         active_turn_changed=True,
+                        approvals_changed=approvals_changed,
+                    )
+                if approvals_changed:
+                    return ConversationUpdate(
+                        conversation_id=conversation_id,
+                        approvals_changed=True,
                     )
                 return None
 
@@ -492,6 +507,7 @@ class ConversationService:
                 return ConversationUpdate(
                     conversation_id=conversation_id,
                     message_ids=(message.id,),
+                    approvals_changed=self._track_approval_event(state, event),
                 )
 
             if isinstance(event, events.RuntimeError) and event.turn_id:
@@ -509,6 +525,46 @@ class ConversationService:
                 )
 
             return None
+
+    def _track_approval_event(self, state: ConversationState, event: events.RuntimeEvent) -> bool:
+        tool_run_id = getattr(event, "tool_run_id", None)
+        if isinstance(event, events.ToolWaitingForUser):
+            if not tool_run_id:
+                return False
+            state.pending_approvals[tool_run_id] = ApprovalRequest(
+                tool_run_id=tool_run_id,
+                tool_name=getattr(event, "tool_name", None) or "tool",
+                prompt=getattr(event, "prompt", "") or "",
+                turn_id=getattr(event, "turn_id", None),
+            )
+            return True
+        if isinstance(event, (
+            events.ToolStarted,
+            events.ToolCompleted,
+            events.ToolFailed,
+            events.ToolCancelled,
+        )):
+            if tool_run_id and tool_run_id in state.pending_approvals:
+                state.pending_approvals.pop(tool_run_id)
+                return True
+        return False
+
+    def _clear_turn_approvals(self, state: ConversationState, turn_id: Optional[str]) -> bool:
+        if not turn_id or not state.pending_approvals:
+            return False
+        stale = [
+            tool_run_id
+            for tool_run_id, request in state.pending_approvals.items()
+            if request.turn_id == turn_id
+        ]
+        for tool_run_id in stale:
+            state.pending_approvals.pop(tool_run_id)
+        return bool(stale)
+
+    def pending_approvals(self, conversation_id: str) -> tuple[ApprovalRequest, ...]:
+        with self._lock:
+            state = self.get_state(conversation_id)
+            return tuple(state.pending_approvals.values())
 
     def _ensure_assistant(self, state: ConversationState, turn_id: Optional[str]) -> MessageRecord:
         if turn_id:

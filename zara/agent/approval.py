@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Callable, Optional
 
@@ -13,6 +15,9 @@ from zara.runtime import events
 
 MAX_TOOL_RUN_ID_LENGTH = 256
 MAX_TOOL_NAME_LENGTH = 128
+MAX_APPROVAL_INPUTS_CHARS = 400
+_MAX_INPUT_VALUE_CHARS = 120
+_MAX_INPUT_ENTRIES = 8
 _TOOL_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.:-]+\Z")
 
 
@@ -22,6 +27,52 @@ def valid_tool_name(name: object) -> bool:
         and 0 < len(name) <= MAX_TOOL_NAME_LENGTH
         and _TOOL_NAME_PATTERN.fullmatch(name) is not None
     )
+
+
+def _strip_control_characters(text: str) -> str:
+    return "".join(
+        character
+        for character in text
+        if ord(character) >= 32 and ord(character) != 127
+    )
+
+
+def _truncate_bounded(text: str, limit: int) -> str:
+    if len(text) > limit:
+        return text[: limit - 3] + "..."
+    return text
+
+
+def _render_input_value(value) -> str:
+    if isinstance(value, str):
+        rendered = value
+    else:
+        try:
+            rendered = json.dumps(value, ensure_ascii=False, default=str, sort_keys=True)
+        except (TypeError, ValueError):
+            rendered = str(value)
+    return _truncate_bounded(
+        _strip_control_characters(rendered), _MAX_INPUT_VALUE_CHARS
+    )
+
+
+def approval_inputs_preview(args) -> str:
+    """Render one bounded, control-free mapping preview of tool-call args.
+
+    The preview exists only for the approval controller and the
+    FetchApprovalInputs receipt; it must never be attached to a published
+    runtime event.
+    """
+
+    if not isinstance(args, Mapping):
+        return ""
+    parts = []
+    for key, value in list(args.items())[:_MAX_INPUT_ENTRIES]:
+        name = _truncate_bounded(_strip_control_characters(str(key)), 64)
+        if not name:
+            continue
+        parts.append(f"{name}={_render_input_value(value)}")
+    return _truncate_bounded(", ".join(parts), MAX_APPROVAL_INPUTS_CHARS)
 
 
 class ToolApprovalError(RuntimeError):
@@ -45,6 +96,7 @@ class ApprovalResolution:
 class _PendingApproval:
     request: ApprovalRequest
     future: asyncio.Future[ApprovalResolution]
+    inputs: str = ""
 
 
 class ToolApprovalController:
@@ -70,6 +122,20 @@ class ToolApprovalController:
     def pending_count(self) -> int:
         return len(self._pending)
 
+    def pending_inputs(self, tool_run_id: str) -> Optional[str]:
+        """Bounded inputs preview for a pending run; ``None`` when not pending."""
+
+        pending = self._pending.get(tool_run_id)
+        if pending is None:
+            return None
+        return pending.inputs
+
+    def pending_tool_name(self, tool_run_id: str) -> Optional[str]:
+        pending = self._pending.get(tool_run_id)
+        if pending is None:
+            return None
+        return pending.request.tool_name
+
     @property
     def publisher(self) -> Callable[[events.RuntimeEvent], object]:
         return self._publisher
@@ -80,7 +146,9 @@ class ToolApprovalController:
     ) -> None:
         self._publisher = publisher
 
-    async def wait_for_decision(self, request: ApprovalRequest) -> ApprovalResolution:
+    async def wait_for_decision(
+        self, request: ApprovalRequest, *, inputs: str = ""
+    ) -> ApprovalResolution:
         self._validate_request(request)
         if request.tool_run_id in self._pending:
             raise ToolApprovalError("tool approval is already pending")
@@ -88,7 +156,13 @@ class ToolApprovalController:
             raise ToolApprovalError("tool approval capacity reached")
 
         future = asyncio.get_running_loop().create_future()
-        pending = _PendingApproval(request=request, future=future)
+        pending = _PendingApproval(
+            request=request,
+            future=future,
+            inputs=_truncate_bounded(
+                _strip_control_characters(inputs), MAX_APPROVAL_INPUTS_CHARS
+            ),
+        )
         self._pending[request.tool_run_id] = pending
         self._publisher(
             events.ToolQueued(

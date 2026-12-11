@@ -21,10 +21,18 @@ from zara.protocol_runtime import (
 from zara.runtime import events
 from zara.runtime.bridge import EventEnvelope
 from zara.runtime.commands import (
+    AllowToolAlways,
     ApproveTool,
+    ApprovalInputsReceipt,
+    ApprovalPolicyReceipt,
     CancelTurn,
+    FetchApprovalInputs,
+    FetchChatApprovalPolicy,
+    FetchFileAccess,
     RejectTool,
     RunPrologQuery,
+    SetChatApprovalPolicy,
+    SetFileAccess,
     SubmitTurn,
 )
 
@@ -726,3 +734,121 @@ def test_wire_rejects_oversized_non_string_or_unknown_tool_result_fields(body):
 
     with pytest.raises(ProtocolValidationError):
         encode_message(message)
+
+
+def test_approval_policy_fetch_maps_without_body_policy():
+    message = protocol_message(
+        "approval.policy",
+        conversation_id="conv-11",
+        body={},
+    )
+
+    command = command_from_message(message)
+
+    assert command == FetchChatApprovalPolicy(
+        request_id="req-123",
+        conversation_id="conv-11",
+    )
+
+
+def test_approval_policy_set_maps_and_preserves_ids():
+    message = protocol_message(
+        "approval.policy",
+        conversation_id="conv-11",
+        body={"policy": "allow_all"},
+    )
+
+    command = command_from_message(message)
+
+    assert command == SetChatApprovalPolicy(
+        request_id="req-123",
+        conversation_id="conv-11",
+        policy="allow_all",
+    )
+
+
+@pytest.mark.parametrize("body", [{"policy": "chaos"}, {"policy": 3}, {"policy": None, "extra": 1}])
+def test_approval_policy_rejects_malformed_bodies(body):
+    message = protocol_message(
+        "approval.policy",
+        conversation_id="conv-11",
+        body=body,
+    )
+
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(message)
+
+
+def test_approval_policy_requires_conversation_id():
+    message = protocol_message("approval.policy", body={})
+
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(message)
+
+
+def test_approval_allow_always_maps_with_optional_run_id():
+    message = protocol_message(
+        "approval.always",
+        conversation_id="conv-12",
+        body={"tool_name": "bash", "tool_run_id": "call-7"},
+    )
+
+    command = command_from_message(message)
+
+    assert command == AllowToolAlways(
+        request_id="req-123",
+        conversation_id="conv-12",
+        tool_name="bash",
+        tool_run_id="call-7",
+    )
+
+    minimal = command_from_message(
+        protocol_message("approval.always", conversation_id="conv-12", body={"tool_name": "bash"})
+    )
+    assert minimal == AllowToolAlways(
+        request_id="req-123",
+        conversation_id="conv-12",
+        tool_name="bash",
+        tool_run_id=None,
+    )
+
+
+def test_approval_allow_always_requires_conversation_and_tool_names():
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(
+            protocol_message("approval.always", body={"tool_name": "bash"})
+        )
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(
+            protocol_message("approval.always", conversation_id="conv-12", body={})
+        )
+
+
+def test_approval_inputs_maps_to_fetch_command():
+    message = protocol_message("approval.inputs", body={"tool_run_id": "call-9"})
+
+    command = command_from_message(message)
+
+    assert command == FetchApprovalInputs(request_id="req-123", tool_run_id="call-9")
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(protocol_message("approval.inputs", body={}))
+
+
+def test_file_access_fetch_maps_without_body_mode():
+    message = protocol_message("file.access", conversation_id="conv-21", body={})
+
+    command = command_from_message(message)
+
+    assert command == FetchFileAccess(request_id="req-123", conversation_id="conv-21")
+
+
+def test_file_access_set_maps_and_validates_mode():
+    message = protocol_message("file.access", conversation_id="conv-21", body={"mode": "readonly"})
+
+    command = command_from_message(message)
+
+    assert command == SetFileAccess(request_id="req-123", conversation_id="conv-21", mode="readonly")
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(protocol_message("file.access", conversation_id="conv-21", body={"mode": "chaos"}))
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(protocol_message("file.access", body={"mode": "ask"}))

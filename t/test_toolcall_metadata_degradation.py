@@ -39,7 +39,7 @@ class Registry:
     def to_langchain_tools(self):
         return [fine]
 
-    def requires_approval(self, name, conversation_id=None):
+    def requires_approval(self, name, conversation_id=None, args=None):
         return False
 
     def get_tool(self, name):
@@ -385,7 +385,7 @@ async def test_valid_batch_leaves_the_assistant_message_unrepaired():
 
 
 class _ApprovalRegistry(Registry):
-    def requires_approval(self, name, conversation_id=None):
+    def requires_approval(self, name, conversation_id=None, args=None):
         return name == "fine"
 
 

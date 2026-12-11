@@ -30,6 +30,16 @@ class SteeringEntry:
     text: str
 
 
+@dataclass(frozen=True)
+class ApprovalRequest:
+    """One runtime approval waiting for an operator decision."""
+
+    tool_run_id: str
+    tool_name: str
+    prompt: str
+    turn_id: Optional[str] = None
+
+
 @dataclass
 class ConversationRecord:
     id: str
@@ -63,6 +73,9 @@ class ConversationState:
     cancel_request_id: Optional[str] = None
     # Process-local steering queue; entries are pending input, not history.
     steering_queue: list[SteeringEntry] = field(default_factory=list)
+    # Process-local pending runtime approvals keyed by tool_run_id; decisions
+    # are ephemeral surface state and never persist across restarts.
+    pending_approvals: dict[str, ApprovalRequest] = field(default_factory=dict)
 
     @property
     def provider(self) -> str:
@@ -94,6 +107,7 @@ class ConversationState:
 
 
 __all__ = [
+    "ApprovalRequest",
     "ConversationRecord",
     "ConversationState",
     "MessageRecord",

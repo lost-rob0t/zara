@@ -11,6 +11,7 @@ import asyncio
 import logging
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .. import command_gate
@@ -175,6 +176,53 @@ class RuntimeBackend:
     async def reject_tool(self, tool_run_id: str, reason: str = "") -> None:
         raise UnsupportedRuntimeCommand("tool rejection is not available in this runtime backend")
 
+    @property
+    def approval_policy(self):
+        """Per-chat approval policy when this backend owns one; else None."""
+        return None
+
+    async def allow_tool_always(
+        self,
+        conversation_id: str,
+        tool_name: str,
+        tool_run_id: Optional[str] = None,
+    ) -> None:
+        raise UnsupportedRuntimeCommand(
+            "tool allow-always is not available in this runtime backend"
+        )
+
+    def set_chat_approval_policy(
+        self, conversation_id: str, policy: str, actor: str = "desktop"
+    ) -> tuple[str, tuple[str, ...]]:
+        raise UnsupportedRuntimeCommand(
+            "approval policy mutation is not available in this runtime backend"
+        )
+
+    def chat_approval_policy(self, conversation_id: str) -> tuple[str, tuple[str, ...]]:
+        raise UnsupportedRuntimeCommand(
+            "approval policy is not available in this runtime backend"
+        )
+
+    def file_access_state(self, conversation_id: str) -> tuple[str, int]:
+        raise UnsupportedRuntimeCommand(
+            "file access state is not available in this runtime backend"
+        )
+
+    def set_file_access(
+        self,
+        conversation_id: str,
+        mode: str,
+        expected_revision: Optional[int] = None,
+    ) -> tuple[str, int]:
+        raise UnsupportedRuntimeCommand(
+            "file access mutation is not available in this runtime backend"
+        )
+
+    def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
+        raise UnsupportedRuntimeCommand(
+            "approval inputs are not available in this runtime backend"
+        )
+
     async def query_prolog(
         self,
         goal: str,
@@ -245,6 +293,91 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         if registry is None:
             return None
         return registry.file_access_policy
+
+    @property
+    def approval_policy(self):
+        manager = self._manager
+        if manager is None:
+            return None
+        registry = getattr(manager, "tool_registry", None)
+        if registry is None:
+            return None
+        return registry.approval_policy
+
+    def _require_approval_policy(self):
+        policy = self.approval_policy
+        if policy is None:
+            raise UnsupportedRuntimeCommand(
+                "approval policy is not available in this runtime backend"
+            )
+        return policy
+
+    def set_chat_approval_policy(
+        self, conversation_id: str, policy: str, actor: str = "desktop"
+    ) -> tuple[str, tuple[str, ...]]:
+        policy_store = self._require_approval_policy()
+        applied = policy_store.set_policy(conversation_id, policy, actor=actor)
+        return applied, policy_store.allowed_tools(conversation_id)
+
+    def chat_approval_policy(self, conversation_id: str) -> tuple[str, tuple[str, ...]]:
+        policy_store = self._require_approval_policy()
+        return policy_store.policy_for(conversation_id), policy_store.allowed_tools(
+            conversation_id
+        )
+
+    async def allow_tool_always(
+        self,
+        conversation_id: str,
+        tool_name: str,
+        tool_run_id: Optional[str] = None,
+    ) -> None:
+        policy_store = self._require_approval_policy()
+        policy_store.allow_tool_always(conversation_id, tool_name, actor="desktop")
+        if tool_run_id:
+            await self.approve_tool(tool_run_id)
+
+    def file_access_state(self, conversation_id: str) -> tuple[str, int]:
+        policy = self.file_access_policy
+        if policy is None:
+            raise UnsupportedRuntimeCommand(
+                "file access is not available in this runtime backend"
+            )
+        return policy.effective_mode(conversation_id).value, policy.revision(conversation_id)
+
+    def set_file_access(
+        self,
+        conversation_id: str,
+        mode: str,
+        expected_revision: Optional[int] = None,
+    ) -> tuple[str, int]:
+        policy = self.file_access_policy
+        if policy is None:
+            raise UnsupportedRuntimeCommand(
+                "file access is not available in this runtime backend"
+            )
+        if expected_revision is None:
+            expected_revision = policy.revision(conversation_id)
+        applied = policy.set_mode(
+            conversation_id, mode, expected_revision=expected_revision, actor="desktop"
+        )
+        return applied.value, policy.revision(conversation_id)
+
+    def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        controller = getattr(manager, "approval_controller", None)
+        if controller is None:
+            raise UnsupportedRuntimeCommand(
+                "approval inputs are not available in this runtime backend"
+            )
+        inputs = controller.pending_inputs(tool_run_id)
+        if inputs is None:
+            from ..agent.approval import ToolApprovalError
+
+            raise ToolApprovalError("tool approval is not pending")
+        tool_name = controller.pending_tool_name(tool_run_id) or ""
+        return tool_name, inputs
 
     def bind_event_publisher(self, publisher) -> None:
         self._publisher = publisher
@@ -799,6 +932,27 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             manager.exit_conversation()
 
 
+def _prolog_rlm_approval_policy(config):
+    """Build the per-chat approval authority the sidecar shares with the registry.
+
+    Mirrors the AgentManager registry construction: same config section, same
+    persistent store file, so every surface in the process consults one
+    authority. Backends without the policy config keep the fail-closed
+    always-ask sidecar behavior.
+    """
+
+    approval_config = getattr(config, "get_approval_policy_config", None)
+    if not callable(approval_config):
+        return None
+    from ..agent.approval_policy import ChatApprovalPolicy
+
+    config_dir = getattr(config, "config_dir", None)
+    return ChatApprovalPolicy(
+        default_enabled=approval_config()["approvals_enabled"],
+        store_path=Path(config_dir) / "approval_policies.json" if config_dir else None,
+    )
+
+
 def create_runtime_backend(
     config=None,
     *,
@@ -823,6 +977,7 @@ def create_runtime_backend(
             principal=principal,
             attachment_store=ContextAttachmentStore(principal=principal),
             approval_watchdog_seconds=config.get("agent", "prolog_rlm_approval_watchdog_seconds", 120.0),
+            approval_policy=_prolog_rlm_approval_policy(config),
         )
     if backend_name != "langgraph":
         raise ValueError(
@@ -981,6 +1136,40 @@ class AgentRuntimeBackend(RuntimeBackend):
 
     async def reject_tool(self, tool_run_id: str, reason: str = "") -> None:
         await self._delegate.reject_tool(tool_run_id, reason)
+
+    async def allow_tool_always(
+        self,
+        conversation_id: str,
+        tool_name: str,
+        tool_run_id: Optional[str] = None,
+    ) -> None:
+        await self._delegate.allow_tool_always(
+            conversation_id, tool_name, tool_run_id=tool_run_id
+        )
+
+    def set_chat_approval_policy(
+        self, conversation_id: str, policy: str, actor: str = "desktop"
+    ) -> tuple[str, tuple[str, ...]]:
+        return self._delegate.set_chat_approval_policy(conversation_id, policy, actor=actor)
+
+    def chat_approval_policy(self, conversation_id: str) -> tuple[str, tuple[str, ...]]:
+        return self._delegate.chat_approval_policy(conversation_id)
+
+    def file_access_state(self, conversation_id: str) -> tuple[str, int]:
+        return self._delegate.file_access_state(conversation_id)
+
+    def set_file_access(
+        self,
+        conversation_id: str,
+        mode: str,
+        expected_revision: Optional[int] = None,
+    ) -> tuple[str, int]:
+        return self._delegate.set_file_access(
+            conversation_id, mode, expected_revision=expected_revision
+        )
+
+    def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
+        return self._delegate.approval_inputs(tool_run_id)
 
     async def query_prolog(
         self,

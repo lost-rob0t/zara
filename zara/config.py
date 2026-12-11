@@ -209,6 +209,10 @@ file_tools = false
 required_tools = []
 timeout_seconds = 300.0
 max_pending = 8
+# Master switch for per-chat approval prompts. When false, chats default to
+# running approval-protected tools without prompts unless they carry an
+# explicit per-chat override.
+approvals_enabled = true
 
 [tasks]
 # Long-horizon agent tasks executed as bounded conversation turns.
@@ -560,6 +564,8 @@ class ZaraConfig:
             or not 1 <= max_pending <= 64
         ):
             raise ConfigError("tool_approval.max_pending must be an integer from 1 to 64")
+        if not isinstance(approval_config.get("approvals_enabled", True), bool):
+            raise ConfigError("tool_approval.approvals_enabled must be true or false")
 
         tasks_config = config.get("tasks", {})
         if not isinstance(tasks_config, dict):
@@ -983,6 +989,13 @@ class ZaraConfig:
     def get_tool_approval_config(self) -> Dict[str, Any]:
         """Return validated server-side tool approval policy."""
         return self.get_section("tool_approval")
+
+    def get_approval_policy_config(self) -> Dict[str, Any]:
+        """Return the per-chat approval policy master defaults."""
+        approval_config = self.get_section("tool_approval")
+        return {
+            "approvals_enabled": bool(approval_config.get("approvals_enabled", True)),
+        }
 
     def get_experts_config(self) -> Dict[str, Any]:
         """Return ZARA-EXPERT/1 tool policy and extra canonical expert roots."""

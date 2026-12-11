@@ -136,3 +136,14 @@ def test_file_tool_data_access_rejects_invalid_values(tmp_path):
 
     text = config.config_file.read_text(encoding="utf-8")
     assert 'readable_roots = ["."]' in text, "rejected edits must not touch the file"
+
+
+def test_settings_document_updates_approval_master_toggle(tmp_path):
+    config = make_config(tmp_path)
+    document = SettingsDocument(config)
+
+    document.update({"tool_approval.approvals_enabled": False})
+
+    assert "approvals_enabled = false" in config.config_file.read_text(encoding="utf-8")
+    with pytest.raises(SettingsValidationError):
+        document.update({"tool_approval.approvals_enabled": "yes"})

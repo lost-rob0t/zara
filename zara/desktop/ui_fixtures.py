@@ -166,8 +166,16 @@ def _configure_fixture(state: str, window: CopilotWindow, service: ConversationS
                 prompt="Apply the verified update?",
             )
         )
-        window.runtime_status_label.setText("Approval required")
-        window.runtime_detail_label.setText("A side effect is waiting for your approval.")
+        window.sync_from_shared_state()
+        window.approval_bar.set_inputs(
+            "fixture-approval-tool",
+            '{"target": "kb/desktop_selfmod_wave.pl"}',
+        )
+        window.approval_bar.expand_button("fixture-approval-tool").click()
+        window.set_status(
+            DesktopStatus(DesktopRuntimeState.NEEDS_INPUT,
+                          "workspace.apply is waiting for your approval")
+        )
     elif state == "voice-listening":
         window.set_status(
             DesktopStatus(DesktopRuntimeState.LISTENING,

@@ -99,7 +99,7 @@ def test_host_resolver_reads_runtime_backend_policy():
 def test_window_hides_selector_without_control(tmp_path):
     application, service, window = make_window(tmp_path)
     try:
-        assert window.file_access_combo.isHidden()
+        assert window.permission_chip.isHidden()
     finally:
         close(window)
 
@@ -109,26 +109,21 @@ def test_window_selector_reflects_and_mutates_chat_mode(tmp_path):
     control = InProcessFileAccessControl(policy)
     application, service, window = make_window(tmp_path, file_access=control)
     try:
-        assert not window.file_access_combo.isHidden()
-        assert window.file_access_combo.currentData() == "sandbox"
+        assert not window.permission_chip.isHidden()
+        assert "Sandbox" in window.permission_chip.accessibleName()
 
         policy.set_mode(
             window.current_conversation_id, "ask", expected_revision=0, actor="test"
         )
-        window._sync_file_access_mode()
-        assert window.file_access_combo.currentData() == "ask"
+        window.sync_permission_scopes()
+        assert "Ask" in window.permission_chip.accessibleName()
 
-        full_index = [
-            index
-            for index in range(window.file_access_combo.count())
-            if window.file_access_combo.itemData(index) == "full"
-        ][0]
-        window.file_access_combo.setCurrentIndex(full_index)
+        window.permission_chip.file_mode_selected.emit("full")
         assert control.mode_for(window.current_conversation_id) == "full"
 
         other = service.create_conversation()
         window.bind_conversation(other.conversation.id)
-        assert window.file_access_combo.currentData() == "sandbox"
+        assert "Sandbox" in window.permission_chip.accessibleName()
     finally:
         close(window)
 
@@ -141,13 +136,8 @@ def test_selector_reports_failure_and_restores(tmp_path):
     control = _RejectingControl(FileAccessPolicy(default_mode="sandbox"))
     application, service, window = make_window(tmp_path, file_access=control)
     try:
-        full_index = [
-            index
-            for index in range(window.file_access_combo.count())
-            if window.file_access_combo.itemData(index) == "full"
-        ][0]
-        window.file_access_combo.setCurrentIndex(full_index)
+        window.permission_chip.file_mode_selected.emit("full")
         assert not window.command_error_label.isHidden()
-        assert window.file_access_combo.currentData() == "sandbox"
+        assert "Sandbox" in window.permission_chip.accessibleName()
     finally:
         close(window)

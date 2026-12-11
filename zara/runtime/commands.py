@@ -10,6 +10,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional
 
+from zara.agent.approval_policy import APPROVAL_POLICY_NAMES
 from zara.context import (
     ContextAttachmentError, ContextSensitivity, validate_context_acquisition, validate_context_reference,
 )
@@ -136,6 +137,52 @@ class RejectTool(RuntimeCommand):
             raise ValueError("tool_run_id must not be empty")
 
 
+def _require_bounded_name(value: str, label: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label} must not be empty")
+
+
+@dataclass(frozen=True, kw_only=True)
+class AllowToolAlways(RuntimeCommand):
+    conversation_id: str
+    tool_name: str
+    tool_run_id: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        _require_bounded_name(self.conversation_id, "conversation_id")
+        _require_bounded_name(self.tool_name, "tool_name")
+
+
+@dataclass(frozen=True, kw_only=True)
+class SetChatApprovalPolicy(RuntimeCommand):
+    conversation_id: str
+    policy: str
+
+    def __post_init__(self) -> None:
+        _require_bounded_name(self.conversation_id, "conversation_id")
+        if self.policy not in APPROVAL_POLICY_NAMES:
+            raise ValueError(
+                "policy must be one of: " + ", ".join(APPROVAL_POLICY_NAMES)
+            )
+
+
+@dataclass(frozen=True, kw_only=True)
+class FetchChatApprovalPolicy(RuntimeCommand):
+    conversation_id: str
+
+    def __post_init__(self) -> None:
+        _require_bounded_name(self.conversation_id, "conversation_id")
+
+
+@dataclass(frozen=True, kw_only=True)
+class FetchApprovalInputs(RuntimeCommand):
+    tool_run_id: str
+
+    def __post_init__(self) -> None:
+        if not self.tool_run_id:
+            raise ValueError("tool_run_id must not be empty")
+
+
 @dataclass(frozen=True, kw_only=True)
 class RestartRuntime(RuntimeCommand):
     reason: str = "user-requested restart"
@@ -197,3 +244,49 @@ class ContextAcquiredReceipt(CommandReceipt):
 class ContextRevokedReceipt(CommandReceipt):
     context_id: str = ""
     revoked: bool = False
+
+
+@dataclass(frozen=True)
+class ApprovalPolicyReceipt(CommandReceipt):
+    conversation_id: str = ""
+    policy: str = ""
+    allowed_tools: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ApprovalInputsReceipt(CommandReceipt):
+    tool_name: str = ""
+    inputs: str = ""
+
+
+@dataclass(frozen=True)
+class FileAccessReceipt(CommandReceipt):
+    conversation_id: str = ""
+    mode: str = ""
+    revision: int = 0
+
+
+@dataclass(frozen=True)
+class FetchFileAccess(RuntimeCommand):
+    conversation_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.conversation_id, str) or not self.conversation_id.strip():
+            raise ValueError("conversation_id must be a non-empty string")
+
+
+@dataclass(frozen=True)
+class SetFileAccess(RuntimeCommand):
+    conversation_id: str
+    mode: str
+    expected_revision: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.conversation_id, str) or not self.conversation_id.strip():
+            raise ValueError("conversation_id must be a non-empty string")
+        if self.mode not in ("readonly", "ask", "sandbox", "full"):
+            raise ValueError("mode must be one of: readonly, ask, sandbox, full")
+        if self.expected_revision is not None and (
+            isinstance(self.expected_revision, bool) or not isinstance(self.expected_revision, int)
+        ):
+            raise ValueError("expected_revision must be an integer when set")

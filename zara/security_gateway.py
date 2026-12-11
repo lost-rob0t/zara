@@ -152,7 +152,7 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
             return Capability.TURN_SUBMIT
         if message_type in {"turn.cancel", "audio.input.cancel"}:
             return Capability.TURN_CANCEL
-        if message_type in {"tool.approve", "tool.reject"}:
+        if message_type in {"tool.approve", "tool.reject", "approval.policy", "approval.always", "approval.inputs", "file.access"}:
             return Capability.TOOL_APPROVE
         if message_type == "prolog.query":
             return Capability.DAEMON_ADMIN
