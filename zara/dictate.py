@@ -120,11 +120,8 @@ def _handle_termination(signum, frame):
     raise SystemExit(0)
 
 
-def log(msg):
-    ts = time.strftime("%H:%M:%S")
-    print(msg, flush=True)
-    if not debug_log_enabled():
-        return
+def _append_private_log(line: str) -> None:
+    """Append one line to the protected debug sink, enforcing 0700/0600 modes."""
     path = pathlib.Path(LOGFILE)
     path.parent.mkdir(mode=LOG_DIR_MODE, parents=True, exist_ok=True)
     if stat.S_IMODE(path.parent.lstat().st_mode) != LOG_DIR_MODE:
@@ -133,17 +130,23 @@ def log(msg):
     fd = os.open(path, flags, LOG_FILE_MODE)
     try:
         os.fchmod(fd, LOG_FILE_MODE)
-        os.write(fd, (f"[{ts}] {msg}\n").encode("utf-8"))
+        os.write(fd, (line + "\n").encode("utf-8"))
     finally:
         os.close(fd)
 
 
-def _log_transcript_event(label: str, text: str) -> None:
-    """Log a transcript event; text only when debug file logging is on."""
+def log(msg):
+    ts = time.strftime("%H:%M:%S")
+    print(msg, flush=True)
     if debug_log_enabled():
-        log(f"{label}: {text!r}")
-    else:
-        log(f"{label}: chars={len(text)}")
+        _append_private_log(f"[{ts}] {msg}")
+
+
+def _log_transcript_event(label: str, text: str) -> None:
+    """Log a transcript event; stdout is marker-only, text only reaches the file."""
+    log(f"{label}: chars={len(text)}")
+    if debug_log_enabled():
+        _append_private_log(f"[{time.strftime('%H:%M:%S')}] {label}: {text!r}")
 
 
 def _get_input_sample_rate() -> float:

@@ -13,9 +13,13 @@ Contract pinned here:
 * transcript-bearing log lines carry length markers, never content: wake
   never persists transcript text even with debug on (marker-only, per the
   structured-latency rule); dictate may persist text only behind the
-  explicit ZARA_DICTATION_DEBUG_LOG gate, into the protected 0600 file;
+  explicit ZARA_DICTATION_DEBUG_LOG gate, into the protected 0600 file —
+  stdout stays transcript-free in every mode (the desktop launcher
+  redirects subprocess stdout into the sink file, so any text printed
+  there would leak to /tmp again);
 * the ZARA_DICTATION_LOGFILE env override still works, and the default
-  resolves to the protected state directory.
+  resolves to the protected state directory — both the Python helper and
+  the Prolog launcher agree on that sink.
 
 Migration note: legacy /tmp logs are transient and vanish on reboot; delete
 them manually if they should disappear before the next restart.
@@ -281,3 +285,20 @@ def test_no_tmp_transcript_log_defaults_remain_in_source():
 
     assert "/tmp/zara_wakeword.log" not in wake_source
     assert "/tmp/zara_dictation.log" not in dictate_source
+
+
+def test_dictate_debug_on_stdout_is_marker_only(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv(dictate.DICTATION_DEBUG_LOG_ENV, "1")
+    monkeypatch.setattr(dictate, "LOGFILE", str(tmp_path / DICTATE_SINK_NAME))
+
+    dictate._log_transcript_event("typed", SECRET_TRANSCRIPT)
+
+    output = capsys.readouterr().out
+    assert f"typed: chars={len(SECRET_TRANSCRIPT)}" in output
+    assert SECRET_TRANSCRIPT not in output
+
+
+def test_dictation_launcher_default_sink_not_in_tmp_source():
+    launcher_source = (REPO_ROOT / "modules" / "dictate.pl").read_text()
+
+    assert "/tmp/zara_dictation.log" not in launcher_source
