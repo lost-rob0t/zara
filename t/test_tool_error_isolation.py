@@ -39,7 +39,7 @@ class ExplodingRegistry:
     def to_langchain_tools(self):
         return [boom, fine, boom_long]
 
-    def requires_approval(self, name, conversation_id=None):
+    def requires_approval(self, name, conversation_id=None, args=None):
         return False
 
     def get_tool(self, name):
@@ -47,7 +47,7 @@ class ExplodingRegistry:
 
 
 class ApprovingRegistry(ExplodingRegistry):
-    def requires_approval(self, name, conversation_id=None):
+    def requires_approval(self, name, conversation_id=None, args=None):
         return name == "boom"
 
 
@@ -246,7 +246,7 @@ async def test_user_cancellation_still_unwinds_without_error_result():
         def to_langchain_tools(self):
             return [slow]
 
-        def requires_approval(self, name, conversation_id=None):
+        def requires_approval(self, name, conversation_id=None, args=None):
             return False
 
         def get_tool(self, name):
