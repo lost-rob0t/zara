@@ -126,7 +126,10 @@ def open_org_todos_tool(todo_id: Optional[str] = None) -> str:
 
 
 def build_todo_tools() -> list[StructuredTool]:
-    return [
+    # Destructive mutations and the editor launch join the canonical
+    # approval lifecycle; incremental mutations and reads stay ungated.
+    destructive = (edit_todo_tool, export_todos_tool, open_org_todos_tool)
+    tools = [
         list_todos_tool,
         add_todo_tool,
         edit_todo_tool,
@@ -138,3 +141,7 @@ def build_todo_tools() -> list[StructuredTool]:
         todo_brief_tool,
         open_org_todos_tool,
     ]
+    for tool_def in tools:
+        if tool_def in destructive:
+            tool_def.metadata = {"zara_requires_approval": True}
+    return tools
