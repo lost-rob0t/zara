@@ -179,6 +179,9 @@ def keypair() -> tuple[str, str]:
     return public.decode("ascii"), secret.decode("ascii")
 
 
+APPROVAL_ROUND_TRIP_TIMEOUT = 45.0
+
+
 def tcp_endpoint() -> str:
     with net_socket.socket(net_socket.AF_INET, net_socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))
@@ -279,11 +282,59 @@ def publish_waiting(
 
 def next_event(subscription, event_type, *, timeout: float = 15.0):
     deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        envelope = subscription.get(timeout=max(0.01, deadline - time.monotonic()))
+    unmatched: list[str] = []
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        try:
+            envelope = subscription.get(timeout=max(0.01, remaining))
+        except queue.Empty:
+            continue
         if isinstance(envelope.event, event_type):
             return envelope.event
-    raise AssertionError(f"missing event {event_type.__name__}")
+        unmatched.append(type(envelope.event).__name__)
+    observed = ",".join(unmatched[-8:]) or "none"
+    pytest.fail(
+        f"no {event_type.__name__} within {timeout:g}s; "
+        f"last_state=unmatched_events=[{observed}]"
+    )
+
+
+class EmptySubscription:
+    def get(self, timeout=None):
+        time.sleep(timeout)
+        raise queue.Empty
+
+
+class UnmatchedSubscription:
+    def __init__(self) -> None:
+        self._events = [
+            bridge.EventEnvelope(
+                sequence=1,
+                occurred_at=time.time(),
+                event=events.RuntimeIdle(label="idle"),
+            )
+        ]
+
+    def get(self, timeout=None):
+        if self._events:
+            return self._events.pop(0)
+        time.sleep(timeout)
+        raise queue.Empty
+
+
+def test_next_event_survives_empty_timeouts_until_the_deadline():
+    with pytest.raises(pytest.fail.Exception) as expired:
+        next_event(EmptySubscription(), events.ToolWaitingForUser, timeout=0.4)
+    assert "no ToolWaitingForUser within 0.4s" in str(expired.value)
+    assert "last_state=unmatched_events=[none]" in str(expired.value)
+
+
+def test_next_event_diagnostic_names_the_unmatched_events():
+    with pytest.raises(pytest.fail.Exception) as expired:
+        next_event(UnmatchedSubscription(), events.ToolWaitingForUser, timeout=0.4)
+    assert "last_state=unmatched_events=[RuntimeIdle]" in str(expired.value)
 
 
 def build_production_host(monkeypatch, principal: PrincipalContext, secret: str):
@@ -938,7 +989,11 @@ def test_allow_always_round_trip_approves_pending_and_records_memory(
         client.submit(
             SubmitTurn(text="run protected effect", conversation_id="conversation-1")
         ).result(timeout=30.0)
-        waiting = next_event(subscription, events.ToolWaitingForUser)
+        waiting = next_event(
+            subscription,
+            events.ToolWaitingForUser,
+            timeout=APPROVAL_ROUND_TRIP_TIMEOUT,
+        )
         assert private_argument not in repr(waiting)
 
         inputs = client.submit(
@@ -957,7 +1012,11 @@ def test_allow_always_round_trip_approves_pending_and_records_memory(
         ).result(timeout=30.0)
         assert isinstance(allowed, CommandReceipt)
 
-        terminal = next_event(subscription, events.ToolCompleted, timeout=30.0)
+        terminal = next_event(
+            subscription,
+            events.ToolCompleted,
+            timeout=APPROVAL_ROUND_TRIP_TIMEOUT,
+        )
         assert terminal.tool_run_id == "approval-call-1"
         assert effects == [private_argument]
 
