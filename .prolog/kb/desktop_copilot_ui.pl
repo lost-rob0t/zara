@@ -81,3 +81,9 @@ desktop_first_run_hint(explicit_dismiss_button, qsettings_once_means_once, dismi
 desktop_parity_migration(icon_first, calm_console_c8_equal_or_stronger_icon_assertions).
 desktop_ui_regression_test('t/test_desktop_icon_chrome.py', 15_gates).
 desktop_open_judgment_items(expanded_mode_rationale_owed, inspector_autocomplete_and_interaction_review_deferred, per_message_chip_click_toggle, tool_row_clipping_recheck, smallest_size_recheck).
+
+% Verified 2026-12-10: fork placement parity (#445 desktop mirror of the
+% Android ZaraApp user row, feat/fork-inline-placement). User rows render
+% [stretch, bubble, fork] in one horizontal band; the below-bubble
+% reply_actions row is assistant-only (copy, regenerate).
+desktop_fork_placement(user_bubble_inline, android_parity).

@@ -130,15 +130,19 @@ def test_assistant_column_spans_full_chat_width_centered():
         dispose_widget(qt_app, widget)
 
 
-def test_user_bubble_alignment_and_width_unchanged():
+def test_user_row_packs_bubble_and_fork_against_the_right_edge():
     qt_app = app()
     widget = MessageWidget(make_record(role=MessageRole.USER, content="question"))
     try:
         settle(qt_app, widget)
         margins = widget.layout().contentsMargins()
         assert widget.bubble.width() < widget.width() - margins.left() - margins.right()
-        right_edge = widget.bubble.x() + widget.bubble.width()
-        assert right_edge == widget.width() - margins.right()
+        bubble = widget.bubble.geometry()
+        fork = widget.fork_button.geometry()
+        assert fork.left() > bubble.right()
+        assert fork.x() + fork.width() == widget.width() - margins.right()
+        assert bubble.top() <= fork.top() and fork.bottom() <= bubble.bottom()
+        assert not widget.reply_actions.isVisibleTo(widget)
     finally:
         dispose_widget(qt_app, widget)
 
