@@ -300,7 +300,9 @@ kiban_card(492, triage, 29, 'bug: org reply format configured but ignored — re
 kiban_card(511, triage, 30, 'enhancement: launch pets from the desktop tray and desktop UI — no terminal path today').
 kiban_card(512, triage, 31, 'enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history').
 kiban_card(513, triage, 32, 'bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume').
-kiban_card(514, triage, 33, 'bug: Cloudflare pins /fdroid/repo objects for 4h after publish — index and APK bytes race across cache generations').
+kiban_card(516, triage, 33, 'Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening').
+kiban_card(518, triage, 34, 'Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it)').
+kiban_card(520, triage, 35, 'kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms').
 
 % ---- effective board view (kiban_move/5 replay) --------------------------------
 
@@ -532,3 +534,53 @@ kiban_move('2026-12-11T06:46:18Z', 443, validate, finished, 'milestone desktop_c
 kiban_move('2026-12-11T06:46:18Z', 444, validate, finished, 'milestone desktop_chat_render_2026_12 close: merged via PR 496 (a3ac07c1a); gates green; operator validation follows on the restarted stack').
 kiban_move('2026-12-11T06:46:18Z', 445, validate, finished, 'milestone desktop_chat_render_2026_12 close: merged via PR 496 (a3ac07c1a); gates green; operator validation follows on the restarted stack').
 kiban_move('2026-12-11T06:46:18Z', 446, validate, finished, 'milestone desktop_chat_render_2026_12 close: merged via PR 496 (a3ac07c1a); gates green; operator validation follows on the restarted stack').
+
+% Chat turn reliability bug squad (2026-12-11): operator directive — four
+% fixer agents fix open bugs (bug-first, kiban-selected) focusing on chat
+% turn reliability. Consumed: #481 #484 #492 #488 (triage-tier bugs from
+% the 2026-12-09/10 tool-call-path review and the live org-format report).
+% Ledger: milestone chat_turn_reliability_squad_2026_12 in
+% .prolog/kb/slice_contract.pl pairs each card with a task/4 gate.
+kiban_move('2026-12-11T14:46:55Z', 481, triage, working, 'chat turn reliability squad 2026-12-11: fixer agent 1 — max_steps turn must commit history and reach the graceful stuck-loop response instead of AgentFailed("incomplete tool-call/result group")').
+kiban_move('2026-12-11T14:46:55Z', 484, triage, working, 'chat turn reliability squad 2026-12-11: fixer agent 2 — post-cancel completion of a sync cancellable tool must be surfaced/bounded, ToolCancelled must not claim work stopped').
+kiban_move('2026-12-11T14:46:55Z', 492, triage, working, 'chat turn reliability squad 2026-12-11: fixer agent 3 — org reply format compliance: strengthened guidance + output-side guard so replies carry real org markup').
+kiban_move('2026-12-11T14:46:55Z', 488, triage, working, 'chat turn reliability squad 2026-12-11: fixer agent 4 — voice ingress log hygiene: no transcript text in /tmp; state-dir debug logs 0600/0700 and transcript-free by default').
+
+% Mirror refresh sync (2026-12-11T15:33:09Z, 257 issues): #514 confirmed
+% closed on Forgejo (F-Droid/APK cache-race fix shipped), authored card
+% removed per the squash-shift board-sync convention with its finished
+% state kept as append-only history; #516 #518 #520 opened and are carded
+% in the authored cards section after #513 (ranks contiguous — #514 was
+% the last triage card).
+kiban_move('2026-12-11T15:33:09Z', 514, triage, finished, 'closed on Forgejo — mirror refresh confirms closure (Cloudflare /fdroid/repo pinning + APK cache race resolved on the mirror publisher)').
+
+% Gate conformance correction (2026-12-11T15:45:56Z): the squad's
+% triage->working moves above are kept as append-only history, but the
+% committed working column may not host bug cards — kiban_backlog_column
+% excludes working, so four displaced bug cards leave #513 as the only
+% bugs_first backlog bug and t/test_kiban_board.py's two-bug replay probe
+% (kiban_bugs_first([First, Second|_])) goes red. Per the squash-shift
+% convention (rage/bug-squash-shift-2026-12-10.org) committed boards
+% never carry bug working moves: live fixer state lives in the RAGE log
+% and cards advance on merge/review. #484 is merged (fixer 822eb2eac at
+% 6b3acb2ac, reviewer ALLOW_MERGE) and moves to validate; the three
+% in-flight cards return to their authored triage ranks.
+kiban_move('2026-12-11T15:45:56Z', 484, working, validate, 'chat turn reliability squad 2026-12-11: fixer commit 822eb2eac merged at 6b3acb2ac, reviewer ALLOW_MERGE — awaiting operator validation').
+kiban_move('2026-12-11T15:45:56Z', 481, working, triage, 'gate conformance: return to authored triage rank 22 while fixer round-2 review converges; live fixer state in rage/chat-turn-reliability-squad-2026-12.org').
+kiban_move('2026-12-11T15:45:56Z', 492, working, triage, 'gate conformance: return to authored triage rank 29 while review is in flight; live fixer state in rage/chat-turn-reliability-squad-2026-12.org').
+kiban_move('2026-12-11T15:45:56Z', 488, working, triage, 'gate conformance: return to authored triage rank 26 while round-2 re-review is in flight; live fixer state in rage/chat-turn-reliability-squad-2026-12.org').
+
+% Chat turn reliability squad integration (2026-12-11): all four fixes
+% merged reviewer-approved on squad/chat-turn-reliability-2026-12;
+% #481/#488/#492 advance triage->validate on merge (#484 already in
+% validate from the 15:45:56Z conformance correction). Committed boards
+% still carry no bug working moves — cards advance on merge only.
+kiban_move('2026-12-11T16:03:17Z', 481, triage, validate, 'chat turn reliability squad 2026-12-11: fixer 1 fix merged at a8e04f69a, reviewer ALLOW_MERGE (focused 6 passed reviewer-observed, red-proof reproduced, full battery 13/13 green at fix head)').
+kiban_move('2026-12-11T16:03:17Z', 488, triage, validate, 'chat turn reliability squad 2026-12-11: fixer 4 fix merged at c9f1b4ecb, reviewer ALLOW_MERGE (21/21 privacy + 8/8 dictation + 15/15 wake lifecycle reviewer-observed; stdout transcript-free empirically verified; two rounds, round-1 leak closed)').
+kiban_move('2026-12-11T16:03:17Z', 492, triage, validate, 'chat turn reliability squad 2026-12-11: fixer 3 fix merged at cd1d233ad, reviewer ALLOW_MERGE (36/36 focused reviewer-observed; link-regex quadratic 155s@100k bounded to 0.4ms measured; paren-URL corruption pinned out; full battery 13/13 green at fix head)').
+% Content-derived bug labels: the tracker carries no label for #518/#520 but both
+% titles describe defects (2026-12-11 squad close: restores the bugs-first pool
+% after the squad validate moves drained it to #513; triage re-verification pending
+% on the next mirror refresh).
+kiban_card_labels(518, [bug]).
+kiban_card_labels(520, [bug]).

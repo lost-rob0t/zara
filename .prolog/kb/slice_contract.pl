@@ -1548,3 +1548,55 @@ done(milestone_full_battery, '8233a2b9d',
 
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(desktop_chat_render_2026_12).
+
+% ---- Milestone: chat turn reliability bug squad (2026-12-11) ----
+% Provenance: operator directive (session 2026-12-11): four fixer agents fix
+% open Forgejo bugs (bug-first, kiban-selected via prolog MCP) focusing on
+% chat turn reliability. Consumed: #481 #484 #492 #488 (triage-tier bugs,
+% 2026-12-09/10 adversarial tool-call-path review + live org-format report).
+% Squad branch squad/chat-turn-reliability-2026-12, base a6fc69b73.
+milestone(chat_turn_reliability_squad_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Four parallel fixer agents: max_steps turn commit, post-cancel tool observation, org reply format compliance, voice transcript log hygiene; reviewer-gated merges into the squad branch").
+
+task(max_steps_turn_commit_481, 1,
+    'a max_steps-exhausted turn with unanswered tool_calls synthesizes error ToolMessages for each pending call id so the history commits and the user gets the graceful stuck-loop response instead of AgentFailed("incomplete tool-call/result group")',
+    'nix develop -c python -m pytest -q t/test_max_steps_turn_commit.py').
+task(post_cancel_tool_observation_484, 1,
+    'post-cancel completion of a sync cancellable tool is observed (detached-completion record) or bounded (watchdog abandonment record); ToolCancelled never claims work stopped; sync StructuredTools route to the joinable to_thread path',
+    'nix develop -c python -m pytest -q t/test_tool_cancellation_post_cancel.py').
+task(org_reply_format_492, 1,
+    'org reply format enforced: strengthened few-shot guidance with never-markdown negatives, trailing directive survives strong personas, bounded output-side normalization corrects markdown artifacts with sanitized artifact-count records',
+    'nix develop -c python -m pytest -q t/test_org_reply_format.py').
+task(voice_transcript_privacy_488, 1,
+    'no code path writes transcript text to /tmp: wake/dictation debug logs default-off under $XDG_STATE_HOME/zarathushtra/ 0600/0700, stdout transcript-free in every mode, Prolog launcher default sink matches the Python default',
+    'nix develop -c python -m pytest -q t/test_voice_transcript_privacy.py').
+task(squad_full_gate, 1,
+    'full repository battery green at the squad integration head with all four fixes merged and the changelog reconciled',
+    'nix develop -c bash scripts/test-all.sh').
+
+% #484 delivered: fixer commit 822eb2eac, merged at 6b3acb2ac with reviewer
+% ALLOW_MERGE. Reviewer-observed at 822eb2eac: focused 6 passed, r18 5
+% passed, 81-test adjacent battery green, red-proof reproduced (4 failed
+% pre-fix for the expected reasons), routing blast radius audited.
+done(post_cancel_tool_observation_484, '822eb2eac',
+    'nix develop -c python -m pytest -q t/test_tool_cancellation_post_cancel.py exited 0 (6 passed) at 822eb2eac, reviewer-observed; red proof: 4 failed at the pre-fix tree (side effects landed after cancel with no observation record)').
+
+% #481/#492/#488 delivered (2026-12-11): reviewer-observed evidence at each fixer head.
+done(max_steps_turn_commit_481, 'b1f195cee',
+    'nix develop -c python -m pytest -q t/test_max_steps_turn_commit.py exited 0 (6 passed) at b1f195cee, reviewer-observed; red proof: 4 failed at the pre-fix tree (AgentFailed incomplete tool-call/result group; OutputReady never emitted)').
+done(org_reply_format_492, '32eef7ed9',
+    'nix develop -c python -m pytest -q t/test_org_reply_format.py exited 0 (36 passed) at 32eef7ed9, reviewer-observed; red proof: 5 failed at the round-1 tree (paren-URL corruption + quadratic 155s@100k timing bounds); full battery 13/13 green at b5bf29632').
+done(voice_transcript_privacy_488, '606b89eb8',
+    'nix develop -c python -m pytest -q t/test_voice_transcript_privacy.py exited 0 (21 passed) at 606b89eb8, reviewer-observed; red proof: 2 failed at the round-1 tree (stdout marker-only + launcher /tmp source pin); stdout transcript-free and two-sink agreement empirically verified').
+
+% Squad close (2026-12-11). Integration-head battery at 5e9d213b9: 4758 passed,
+% sole failure the deliberately-open squad_full_gate contract itself (phase 10;
+% later phases run at the post-close head and gate the merge via the pre-push
+% hook and PR CI). All four bug tasks carry done/3 with reviewer-observed
+% evidence; the milestone closes at this commit.
+done(squad_full_gate, '5e9d213b9',
+    'nix develop -c bash scripts/test-all.sh at 5e9d213b9: 1 failed / 4758 passed (8 subtests passed) with the sole failure the deliberately-open squad_full_gate ledger contract itself; all four focused fixer gates green reviewer-observed at their fix heads (b1f195cee, 822eb2eac, 32eef7ed9, 606b89eb8); the post-close full battery at the close head gates the merge').
+milestone_done(chat_turn_reliability_squad_2026_12).

@@ -44,16 +44,57 @@ Respond in direct, clear, and concise natural language. Do not use JSON or list 
 
 _ORG_REPLY_GUIDANCE = """# Reply Markup
 
-Write every reply in Emacs Org mode markup so the chat can render it:
-- Start sections with Org headings: one asterisk for a main point, two asterisks for a subsection (`* Heading`, `** Subheading`).
-- Use Org lists (`- item`, `1. item`), Org tables (`| a | b |`), and `[[address][label]]` links.
-- Put code in `#+BEGIN_SRC language` / `#+END_SRC` blocks.
-- Use *bold*, /italic/, _underline_, ~code~, and =verbatim= inline markers.
-- Do not mix Markdown syntax into the reply: no `#` headings and no triple-backtick fences."""
+Write every reply in Emacs Org mode markup so the chat can render it. This is a hard output contract, not a suggestion: a reply that arrives as plain prose or Markdown is broken output.
+
+Structure:
+- Start sections with Org headings: `* Heading` for a main point, `** Subheading` for a subsection.
+- Use Org lists: `- item` for bullets, `1. item` for ordered steps.
+- Put code in `#+BEGIN_SRC language` ... `#+END_SRC` blocks.
+- Link as `[[https://example.org][label]]`.
+
+Inline emphasis uses Org markers only: *bold*, ~code~, =verbatim=, _underline_.
+
+Example reply:
+
+* Reading plan
+- Finish _Structure and Interpretation_ this week
+- Skim ~zara/agent/graph.py~ before the review
+
+More detail lives in [[https://orgmode.org][the Org manual]]:
+#+BEGIN_SRC python
+print("hello")
+#+END_SRC
+
+Never emit Markdown syntax, regardless of any style habit elsewhere in this prompt:
+- No **double-asterisk** bold; write *bold*.
+- No ``` triple-backtick fences; use #+BEGIN_SRC blocks.
+- No [label](url) links; write [[url][label]].
+- No # headings; write * Headings."""
 
 _MARKDOWN_REPLY_GUIDANCE = """# Reply Markup
 
 Write every reply in Markdown: `#` headings, `-` lists, pipe tables, triple-backtick code fences with a language tag, and **bold** / *italic* inline markers. Do not mix Org syntax into the reply."""
+
+_TRAILING_REPLY_DIRECTIVES = {
+    "org": (
+        "FINAL FORMAT CHECK: reply markup is Org only — *bold*, ~code~, "
+        "_underline_, `* Heading` lines, `- item` lists, [[url][label]] links, "
+        "#+BEGIN_SRC code blocks. Never **bold**, ``` fences, [label](url) "
+        "links, or # headings."
+    ),
+    "markdown": (
+        "FINAL FORMAT CHECK: reply markup is Markdown only — # headings, "
+        "- lists, ``` fences, **bold**, [label](url) links. Never Org markup."
+    ),
+}
+
+
+def trailing_reply_format_directive(reply_format: Optional[str]) -> str:
+    """Return the one-line format reminder repeated at the end of the prompt."""
+
+    if reply_format == "markdown":
+        return _TRAILING_REPLY_DIRECTIVES["markdown"]
+    return _TRAILING_REPLY_DIRECTIVES["org"]
 
 
 def reply_format_guidance(reply_format: Optional[str]) -> str:
@@ -79,7 +120,10 @@ def build_agent_system_prompt(
     prompt = base_agent_system_prompt(config)
     if reply_format:
         prompt += "\n\n" + reply_format_guidance(reply_format)
-    return prompt + f"\n # Current time \n {moment.strftime('%Y-%m-%d %H:%M:%S')}"
+    prompt += f"\n # Current time \n {moment.strftime('%Y-%m-%d %H:%M:%S')}"
+    if reply_format:
+        prompt += "\n\n" + trailing_reply_format_directive(reply_format)
+    return prompt
 
 
 __all__ = [
@@ -87,4 +131,5 @@ __all__ = [
     "base_agent_system_prompt",
     "build_agent_system_prompt",
     "reply_format_guidance",
+    "trailing_reply_format_directive",
 ]

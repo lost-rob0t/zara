@@ -16,7 +16,10 @@ dictation_pidfile(Path) :-
 dictation_logfile(Path) :-
     ( getenv('ZARA_DICTATION_LOGFILE', Configured), Configured \= ''
     -> Path = Configured
-    ; Path = '/tmp/zara_dictation.log'
+    ; ( getenv('XDG_STATE_HOME', StateHome), StateHome \= ''
+      -> directory_file_path(StateHome, 'zarathushtra/zara_dictation.log', Path)
+      ; expand_file_name('~/.local/state/zarathushtra/zara_dictation.log', [Path])
+      )
     ).
 
 bundled_dictation_script(Path) :-
@@ -58,6 +61,11 @@ launch_dictation(Pid) :-
     ),
     process_executable(Executable, ProcessExecutable),
     dictation_logfile(LogPath),
+    file_directory_name(LogPath, LogDir),
+    ( exists_directory(LogDir)
+    -> true
+    ; make_directory_path(LogDir)
+    ),
     setup_call_cleanup(
         open(LogPath, append, Log),
         process_create(ProcessExecutable, Args,
