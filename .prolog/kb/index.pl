@@ -7,7 +7,6 @@
 :- ensure_loaded(android_toolchain).
 :- ensure_loaded(android_model_providers).
 :- ensure_loaded(android_pairing).
-:- ensure_loaded(android_automation_docs).
 :- ensure_loaded(remote_transport_selfheal).
 :- ensure_loaded(desktop_prolog_ide).
 :- ensure_loaded(desktop_selfmod_wave).
@@ -22,6 +21,7 @@
 :- ensure_loaded(coding_agents).
 :- ensure_loaded(intent_resolver).
 :- ensure_loaded(agent_chats).
+:- ensure_loaded(agent_context_budget).
 :- ensure_loaded(agent_tool_domains).
 :- ensure_loaded(local_gates).
 :- ensure_loaded(ci_forgejo_gate).
