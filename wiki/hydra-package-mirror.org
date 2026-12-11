@@ -114,6 +114,49 @@ links to the repository, releases, and Hydra. It is served as a static
 root from the shared web origin; the mirror publisher owns the =/apk=,
 =/fdroid=, and =/keys= subtrees inside it.
 
+* Edge consistency
+
+Clients reach the hub through Cloudflare, which caches =.apk= and =.jar=
+by extension for two hours when the origin is silent and rewrites the
+client header to the zone's default four-hour browser TTL. The mirror
+publisher replaces files in place, so a silent origin let the edge keep
+serving the previous build while =entry.jar= already advertised the new
+one; resumable F-Droid downloads then failed (issue #514, with #513 as
+the companion). Three properties keep the edge answering with the served
+generation, all implemented in =starintel-labs/starintel-infra=
+(=modules/zara-hub-site.nix= and =modules/zara-mirror-publisher.py=):
+
+- the hub origin sends =Cache-Control: no-cache=; Cloudflare then caches
+  each cacheable object and revalidates it on every request instead of
+  serving a stale copy;
+- every served file carries validators: files copied from the Nix store
+  keep mtime 1, for which Caddy sends neither =ETag= nor =Last-Modified=
+  (the CDN then invented a =Last-Modified= at cache-fill time), so the
+  publisher stamps them with the publish time;
+- after every cycle the publisher probes the served index files through
+  the public URL and fails its unit unless the edge answers with the
+  served =Last-Modified= and length. APK bodies are not probed: the CDN
+  pulls a whole cold =.apk= from the origin to answer even a HEAD, and
+  they sit behind the same policy as the probed =.jar= files. A change to
+  the origin headers does not reach objects the edge already holds: the
+  sweep fails its unit and names them until they expire or their URLs are
+  purged.
+
+The origin header governs the edge, not what clients are told. For the
+extensions Cloudflare caches by default (=.apk=, =.jar=, images) it
+rewrites the client header to the zone's Browser Cache TTL,
+=Cache-Control: max-age=14400=, even over the origin's =no-cache=;
+=.html= and =.sha256= pass =no-cache= through unchanged. The edge
+revalidates every request, but a client may reuse its own copy of a
+=.jar= or =.apk= for four hours. Making clients revalidate as well is a
+Cloudflare zone setting (Browser Cache TTL set to Respect Existing
+Headers, zone-wide or in a Cache Rule for the hub hostname), not part of
+the origin configuration.
+
+Nothing under the hub is immutable yet (#513): versioned names are still
+replaced in place, so no path may be cached longer than one
+revalidation.
+
 * Security model
 
 - The update-compatible Android keystore never enters git or the Nix
