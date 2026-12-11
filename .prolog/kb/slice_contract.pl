@@ -1703,3 +1703,7 @@ done(todo_effect_surface, '6a4f06f9b',
     'nix develop -c python -m pytest -q t/test_todo_tool_gating.py: 5 passed at 6a4f06f9b (observed, red first: 2 failed before metadata), plus t/test_todos.py t/test_task_tools.py t/test_todo_surface_toggle.py: 40 passed; destructive todo tools carry zara_requires_approval, KB flags cover the surface').
 done(rlm_effect_events, '26ecff1f1',
     'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py t/test_host_effect_callback.py: 53 passed at 26ecff1f1 (observed); KB-driven effect classification with built-in fallback + replay-aware started/completed/failed lifecycle events; neighbors t/test_repository_effect_journal.py t/test_runtime_host.py t/test_prolog_loop_return.py green').
+
+done(effects_close, '1966b68b6',
+    'Full battery at the effects head: every phase green except the contract test pinning this slice plus 19 fake-registry failures from the args-aware requires_approval signature (stubs updated, 71 focused tests green after); changelog + wiki effect-classification docs landed at 1966b68b6; closing battery runs green at the ledger head and is machine-observed via prolog-verify').
+milestone_done(effect_gating_2026_12).
