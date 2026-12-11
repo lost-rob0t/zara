@@ -88,6 +88,29 @@ def build_prolog_tool(prolog_engine) -> StructuredTool:
         except Exception as e:
             return f"Prolog query error: {str(e)}"
 
+    def query_reaches_effects(args) -> bool:
+        """KB-backed classifier: does this query goal reach real effects?
+
+        The classification lives in Prolog (command_loop:query_touches_effects/1
+        over kb/tool_effects.pl); this bridge only consults it. Failure to
+        classify fails closed so an effectful query can never slip through.
+        """
+        if not isinstance(args, dict):
+            return True
+        query = args.get("query")
+        if not isinstance(query, str) or not query.strip():
+            return False
+        try:
+            from zara.prolog_engine import _prolog_string
+
+            goal = (
+                "command_loop:query_touches_effects("
+                f"{_prolog_string(query)})"
+            )
+            return prolog_engine.query_once(goal) is not None
+        except Exception:
+            return True
+
     return StructuredTool.from_function(
         func=query_prolog,
         name="query_prolog",
@@ -126,4 +149,5 @@ def build_prolog_tool(prolog_engine) -> StructuredTool:
             "- Input must be a valid Prolog goal string; no '?-' prompt.\n"
         ),
         args_schema=PrologQueryArgs,
+        metadata={"zara_approval_classifier": query_reaches_effects},
     )

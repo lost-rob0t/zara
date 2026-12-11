@@ -496,7 +496,9 @@ def create_approval_node(tool_registry):
                 continue
             seen_ids.add(tool_run_id)
             if not tool_name or not tool_registry.requires_approval(
-                tool_name, conversation_id=conversation_id
+                tool_name,
+                conversation_id=conversation_id,
+                args=tool_call.get("args"),
             ):
                 continue
             resolution = interrupt(
@@ -656,7 +658,9 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
             kept_calls.append(tool_call)
 
             if tool_registry.requires_approval(
-                tool_name, conversation_id=conversation_id
+                tool_name,
+                conversation_id=conversation_id,
+                args=tool_call.get("args"),
             ):
                 decision = decisions.get(tool_run_id, {}).get("decision")
                 if decision != "approve":

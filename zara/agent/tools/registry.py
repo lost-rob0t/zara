@@ -47,6 +47,7 @@ CODE_SESSION_TOOL_NAMES = frozenset(
 )
 
 _APPROVAL_REQUIRED_METADATA_KEY = "zara_requires_approval"
+_APPROVAL_CLASSIFIER_METADATA_KEY = "zara_approval_classifier"
 
 logger = logging.getLogger(__name__)
 def _tool_requires_approval(tool: LangChainTool) -> bool:
@@ -57,6 +58,16 @@ def _tool_requires_approval(tool: LangChainTool) -> bool:
     if not isinstance(marker, bool):
         raise ValueError("zara_requires_approval tool metadata must be true or false")
     return marker
+
+
+def _tool_approval_classifier(tool: LangChainTool):
+    metadata = getattr(tool, "metadata", None)
+    if metadata is None:
+        return None
+    classifier = metadata.get(_APPROVAL_CLASSIFIER_METADATA_KEY)
+    if classifier is not None and not callable(classifier):
+        raise ValueError("zara_approval_classifier tool metadata must be callable")
+    return classifier
 
 
 
@@ -182,7 +193,10 @@ class ToolRegistry:
         return list(self._tools.values())
 
     def requires_approval(
-        self, name: str, conversation_id: Optional[str] = None
+        self,
+        name: str,
+        conversation_id: Optional[str] = None,
+        args: Optional[Mapping[str, Any]] = None,
     ) -> bool:
         policy = self._approval_policy
         if policy is not None and conversation_id:
@@ -196,8 +210,27 @@ class ToolRegistry:
         ):
             return True
         tool = self._tools.get(name)
-        if tool is not None and _tool_requires_approval(tool):
-            return True
+        if tool is not None:
+            if _tool_requires_approval(tool):
+                return True
+            classifier = _tool_approval_classifier(tool)
+            if classifier is not None:
+                # Args-driven classification: the tool runs only when the
+                # classifier (KB-backed) says this specific call reaches
+                # effects. Without args the answer is unknown, so the gate
+                # fails closed.
+                if args is None:
+                    return True
+                try:
+                    if classifier(dict(args)):
+                        return True
+                except Exception as error:
+                    logger.warning(
+                        "Approval classifier for %s failed; failing closed: %s",
+                        name,
+                        error,
+                    )
+                    return True
         policy = self._file_access_policy
         if policy is not None and name in FILE_WRITE_TOOL_NAMES:
             scope = (
