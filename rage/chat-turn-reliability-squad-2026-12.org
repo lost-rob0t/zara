@@ -174,3 +174,46 @@
 - Pending: the parent runs the full repository battery
   (scripts/test-all.sh) at the integration head, then closes the
   squad_full_gate task and the milestone.
+
+** Milestone close (2026-12-11)
+- Iteration outcomes: all four consumed bugs fixed, reviewer-approved,
+  and merged into squad/chat-turn-reliability-2026-12 — #481 at
+  a8e04f69a, #484 at 6b3acb2ac, #488 at c9f1b4ecb, #492 at cd1d233ad,
+  each on an explicit reviewer ALLOW_MERGE verdict at its fixer head
+  (b1f195cee, 822eb2eac, 606b89eb8, 32eef7ed9), with the red proof
+  reproduced pre-fix and the focused gate green post-fix.
+- Board sync resolution: the bugs-first pool constraint stands —
+  committed boards carry no bug working moves, and cards advance on
+  merge only (#484 keeps its append-only
+  triage->working->validate history; #481/#488/#492 moved
+  triage->validate at integration). The validate moves drained
+  kiban_bugs_first to [#513] and red the move-replay probe; resolved
+  at 5e9d213b9 via the triage rubric's content-derived label mechanism
+  (kiban_card_labels/2, precedent #364): #518 and #520 are open defect
+  reports with empty tracker label lists, appending [bug] for both
+  restores the pool to [#513,#518,#520] and the gate back to green —
+  nix develop -c python -m pytest -q t/test_kiban_board.py 24 passed.
+- Changelog obligation discharged: one reconciled bullet set in
+  CHANGELOG.md ## Unreleased -> ### Fixed in the integration commit
+  e0a5bfcd7 — four user-facing bullets, one per bug, each with the
+  explicit "Previously..." contrast, existing entries untouched, per
+  the reviewers' accepted condition (changelog reconciled before the
+  full battery).
+- Integration-head battery (parent-observed at 5e9d213b9):
+  nix develop -c bash scripts/test-all.sh = 1 failed / 4758 passed
+  (8 subtests passed), the sole failure
+  t/test_prolog_todo_contract.py::test_contract_structure_and_completion
+  on the deliberately-open squad_full_gate task itself — Regression
+  gate FAILED at phase 10, later phases deferred (the repo's
+  established milestone-branch pattern). The post-close full battery
+  at the final head gates the merge via the pre-push hook and PR CI.
+- Ledger: done(squad_full_gate, '5e9d213b9', ...) appended and
+  milestone_done(chat_turn_reliability_squad_2026_12) asserted in
+  .prolog/kb/slice_contract.pl at this close commit;
+  t/test_prolog_todo_contract.py re-verified green — the contract
+  test returns to its steady state now that no task is open.
+- Next steps: push the squad branch -> pre-push hook runs the full
+  battery at the final head -> PR -> CI -> merge -> close #481 #484
+  #492 #488 on Forgejo -> board validate->finished moves + mirror
+  refresh (triage re-verifies the content-derived #518/#520 labels on
+  the next import).

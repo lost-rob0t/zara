@@ -1591,3 +1591,12 @@ done(org_reply_format_492, '32eef7ed9',
     'nix develop -c python -m pytest -q t/test_org_reply_format.py exited 0 (36 passed) at 32eef7ed9, reviewer-observed; red proof: 5 failed at the round-1 tree (paren-URL corruption + quadratic 155s@100k timing bounds); full battery 13/13 green at b5bf29632').
 done(voice_transcript_privacy_488, '606b89eb8',
     'nix develop -c python -m pytest -q t/test_voice_transcript_privacy.py exited 0 (21 passed) at 606b89eb8, reviewer-observed; red proof: 2 failed at the round-1 tree (stdout marker-only + launcher /tmp source pin); stdout transcript-free and two-sink agreement empirically verified').
+
+% Squad close (2026-12-11). Integration-head battery at 5e9d213b9: 4758 passed,
+% sole failure the deliberately-open squad_full_gate contract itself (phase 10;
+% later phases run at the post-close head and gate the merge via the pre-push
+% hook and PR CI). All four bug tasks carry done/3 with reviewer-observed
+% evidence; the milestone closes at this commit.
+done(squad_full_gate, '5e9d213b9',
+    'nix develop -c bash scripts/test-all.sh at 5e9d213b9: 1 failed / 4758 passed (8 subtests passed) with the sole failure the deliberately-open squad_full_gate ledger contract itself; all four focused fixer gates green reviewer-observed at their fix heads (b1f195cee, 822eb2eac, 32eef7ed9, 606b89eb8); the post-close full battery at the close head gates the merge').
+milestone_done(chat_turn_reliability_squad_2026_12).
