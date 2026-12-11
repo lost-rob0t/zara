@@ -21,6 +21,7 @@ from langchain_core.tools import tool
 from zara.agent import AgentManager
 from zara.agent.context import ContextManager
 from zara.agent.graph import run_conversation_loop
+from zara.agent.stream_events import ToolResult
 from zara.principals import PrincipalContext
 from zara.runtime import events
 from zara.runtime.backend import LangGraphRuntimeBackend
@@ -104,7 +105,13 @@ def error_tool_results(messages):
 @pytest.mark.asyncio
 async def test_budget_ended_turn_synthesizes_one_error_result_per_pending_call():
     llm = AlwaysToolLLM()
-    result = await run_conversation_loop(llm, EchoToolRegistry(), max_steps_state())
+    published = []
+    result = await run_conversation_loop(
+        llm,
+        EchoToolRegistry(),
+        max_steps_state(),
+        stream_publisher=published.append,
+    )
 
     assert len(llm.calls) == 2, "the budget must end the turn on the second request"
     synthesized = error_tool_results(result["messages"])
@@ -113,17 +120,39 @@ async def test_budget_ended_turn_synthesizes_one_error_result_per_pending_call()
         assert message.status == "error"
         assert message.content == "step budget exhausted"
         assert message.name == "echo_tool"
+    streamed_results = [
+        event for event in published if isinstance(event, ToolResult)
+    ]
+    assert streamed_results == [
+        ToolResult(name="echo_tool", id="call-1-1"),
+        ToolResult(name="echo_tool", id="call-2-1"),
+    ]
 
 
 @pytest.mark.asyncio
 async def test_budget_ended_turn_with_multiple_pending_calls_closes_each_id():
     llm = AlwaysToolLLM(calls_per_response=2)
-    result = await run_conversation_loop(llm, EchoToolRegistry(), max_steps_state())
+    published = []
+    result = await run_conversation_loop(
+        llm,
+        EchoToolRegistry(),
+        max_steps_state(),
+        stream_publisher=published.append,
+    )
 
     synthesized = error_tool_results(result["messages"])
     assert [message.tool_call_id for message in synthesized] == [
         "call-2-1",
         "call-2-2",
+    ]
+    streamed_results = [
+        event for event in published if isinstance(event, ToolResult)
+    ]
+    assert streamed_results == [
+        ToolResult(name="echo_tool", id="call-1-1"),
+        ToolResult(name="echo_tool", id="call-1-2"),
+        ToolResult(name="echo_tool", id="call-2-1"),
+        ToolResult(name="echo_tool", id="call-2-2"),
     ]
 
 
