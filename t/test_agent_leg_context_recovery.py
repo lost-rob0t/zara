@@ -42,7 +42,7 @@ class FakeToolRegistry:
     def to_langchain_tools(self):
         return [big_tool]
 
-    def requires_approval(self, name, conversation_id=None):
+    def requires_approval(self, name, conversation_id=None, args=None):
         return False
 
     def get_tool(self, name):
