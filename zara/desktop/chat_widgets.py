@@ -568,7 +568,7 @@ class MessageWidget(QFrame):
         bubble_layout.addWidget(self.content_widget)
         bubble_layout.addWidget(self.error_label)
 
-        self.reply_actions = QWidget()
+        self.reply_actions = QWidget(self)
         self.reply_actions.setObjectName("zaraReplyActions")
         actions_row = QHBoxLayout(self.reply_actions)
         actions_row.setContentsMargins(0, 0, 0, 0)
@@ -585,7 +585,7 @@ class MessageWidget(QFrame):
         self.regenerate_button.setToolTip("Ask Zara again with the same message")
         make_icon_button(self.regenerate_button, "regenerate")
         self.regenerate_button.clicked.connect(self._request_regenerate)
-        self.fork_button = QPushButton()
+        self.fork_button = QPushButton(self)
         self.fork_button.setObjectName("zaraMessageAction")
         self.fork_button.setAccessibleName("Fork conversation here")
         self.fork_button.setToolTip("Fork conversation here")

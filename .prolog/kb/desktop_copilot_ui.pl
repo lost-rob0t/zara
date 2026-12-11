@@ -18,7 +18,7 @@ desktop_theme_projection('zara/desktop/theme.py', deterministic_semantic_roles).
 desktop_ui_regression_test('t/test_desktop_mobile_parity.py').
 
 % --- Verified 2026-11-27: high-priority desktop chat slice (feat/desktop-ui-high-priority) ---
-desktop_scroll_contract(bottom_pin, 'zara/desktop/chat_widgets.py' BottomPinScroller).
+desktop_scroll_contract(bottom_pin, 'zara/desktop/chat_widgets.py', BottomPinScroller).
 desktop_scroll_invariant(pinned_viewport_follows_rangeChanged_until_user_scrolls_above_tolerance).
 desktop_scroll_invariant(explicit_user_actions_force_bottom, [submit, new_chat, bind_conversation]).
 desktop_scroll_invariant(streaming_updates_never_force_scroll_when_unpinned).
@@ -33,7 +33,7 @@ desktop_render_rule(set_action_mode_idempotent_before_repolish).
 desktop_flash_cause(per_keystroke_refresh_dynamic_style_from_set_action_mode).
 
 desktop_attachment_contract(compose_turn_text, 'zara/desktop/attachments.py').
-desktop_attachment_bounds(8_files_x_20000_bytes_matching_file_tool_policy).
+desktop_attachment_bounds(eight_files_x_20000_bytes_matching_file_tool_policy).
 desktop_attachment_markers('[Attached file: name]' / '[/Attached file: name]').
 desktop_attachment_invariant(compose_time_read_failure_blocks_turn_and_keeps_attachment).
 desktop_attachment_ui(plus_button_in_prompt_row_chips_wrap_via_ChipFlowLayout_no_scrollbars).
@@ -58,7 +58,7 @@ desktop_prompt_injection(build_agent_system_prompt_reply_format_kwarg).
 
 desktop_daemon_pairing(free_desktop_needs_enrollment_before_zara_1_handshake).
 desktop_pairing_recipe(broker_api_mints_uri_then_zara_pair_client_then_approve).
-desktop_pairing_evidence('2026-11-27' enrolled_desktop-6f9d6968175b_handshake_green).
+desktop_pairing_evidence('2026-11-27', enrolled_desktop_6f9d6968175b_handshake_green).
 
 voice_daemon_turn_timeout(active_mode_async_cancels_abandoned_turn_before_next_utterance).
 voice_back_to_back_invariant(completed_turns_never_cancel_timed_out_turns_always_cancel).
@@ -79,7 +79,7 @@ desktop_fixture_pattern(synthetic_wire_events_and_real_set_status_through_real_r
 desktop_fixture_limitation(no_daemon_renders_honest_empty_inspector, inspector_facts_state_tasks_shots_identical_without_transport).
 desktop_first_run_hint(explicit_dismiss_button, qsettings_once_means_once, dismiss_hides_label_and_row).
 desktop_parity_migration(icon_first, calm_console_c8_equal_or_stronger_icon_assertions).
-desktop_ui_regression_test('t/test_desktop_icon_chrome.py', 15_gates).
+desktop_ui_regression_test('t/test_desktop_icon_chrome.py', gates_15).
 desktop_open_judgment_items(expanded_mode_rationale_owed, inspector_autocomplete_and_interaction_review_deferred, per_message_chip_click_toggle, tool_row_clipping_recheck, smallest_size_recheck).
 
 % Verified 2026-12-10: fork placement parity (#445 desktop mirror of the

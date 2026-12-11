@@ -322,10 +322,10 @@ def test_fork_button_on_user_messages_only():
         assert user.fork_button.toolTip() == "Fork conversation here"
         assert not user.reply_actions.isVisibleTo(user)
         # User rows expose fork only: no copy/regenerate on user messages.
-        assert not user.copy_button.isVisibleTo(user)
-        assert not user.regenerate_button.isVisibleTo(user)
+        assert user.copy_button.isHidden()
+        assert user.regenerate_button.isHidden()
         for widget in (assistant, tool):
-            assert not widget.fork_button.isVisibleTo(widget)
+            assert widget.fork_button.isHidden()
     finally:
         for widget in (assistant, user, tool):
             widget.deleteLater()
@@ -345,6 +345,9 @@ def test_fork_button_sits_beside_the_user_bubble():
         assert fork.top() < bubble.bottom() and bubble.top() < fork.bottom(), (
             "fork shares the bubble band instead of a row above the reply"
         )
+        fork_center = fork.top() + fork.height() / 2
+        bubble_center = bubble.top() + bubble.height() / 2
+        assert abs(fork_center - bubble_center) <= 1
         assert not widget.reply_actions.isVisibleTo(widget)
     finally:
         widget.deleteLater()

@@ -142,6 +142,8 @@ def test_user_row_packs_bubble_and_fork_against_the_right_edge():
         assert fork.left() > bubble.right()
         assert fork.x() + fork.width() == widget.width() - margins.right()
         assert bubble.top() <= fork.top() and fork.bottom() <= bubble.bottom()
+        assert fork.width() == widget.fork_button.sizeHint().width()
+        assert 0 < fork.left() - bubble.right() <= 12
         assert not widget.reply_actions.isVisibleTo(widget)
     finally:
         dispose_widget(qt_app, widget)
