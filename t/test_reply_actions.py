@@ -321,11 +321,13 @@ def test_fork_button_on_user_messages_only():
         assert user.fork_button.accessibleName() == "Fork conversation here"
         assert user.fork_button.toolTip() == "Fork conversation here"
         assert not user.reply_actions.isVisibleTo(user)
+        assert user.reply_actions.parent() is user
         # User rows expose fork only: no copy/regenerate on user messages.
         assert user.copy_button.isHidden()
         assert user.regenerate_button.isHidden()
         for widget in (assistant, tool):
             assert widget.fork_button.isHidden()
+            assert widget.fork_button.parent() is widget
     finally:
         for widget in (assistant, user, tool):
             widget.deleteLater()
