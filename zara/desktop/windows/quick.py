@@ -285,10 +285,10 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         shell_layout.addWidget(self.attach_bar)
         composer_row = QHBoxLayout()
         composer_row.setSpacing(8)
-        composer_row.addWidget(self.permission_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         composer_row.addWidget(
             self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
+        composer_row.addWidget(self.permission_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         composer_row.addWidget(self.approval_bar, 3, Qt.AlignmentFlag.AlignVCenter)
         composer_row.addWidget(self.composer, 2)
         composer_row.addLayout(buttons)

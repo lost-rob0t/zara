@@ -371,8 +371,11 @@ def test_approval_bar_sits_right_of_attach_button_full_chat(tmp_path):
         )
         assert row is not None
         attach_index = row.indexOf(window.attach_bar.attach_button)
+        chip_index = row.indexOf(window.permission_chip)
         approval_index = row.indexOf(window.approval_bar)
-        assert approval_index == attach_index + 1
+        # One merged permission control, right of the attach button, then the card.
+        assert chip_index == attach_index + 1
+        assert approval_index == chip_index + 1
         # The bar is no longer a full-width strip in the outer layout.
         assert window.layout().indexOf(window.approval_bar) == -1
     finally:
@@ -391,8 +394,10 @@ def test_approval_bar_sits_right_of_attach_button_copilot(tmp_path):
         )
         assert row is not None
         attach_index = row.indexOf(window.attach_bar.attach_button)
+        chip_index = row.indexOf(window.permission_chip)
         approval_index = row.indexOf(window.approval_bar)
-        assert approval_index == attach_index + 1
+        assert chip_index == attach_index + 1
+        assert approval_index == chip_index + 1
         assert window.layout().indexOf(window.approval_bar) == -1
     finally:
         close_window(window)
