@@ -17,6 +17,7 @@
 :- ensure_loaded(plugin_catalog).
 :- ensure_loaded(kiban).
 :- ensure_loaded(slice_contract).
+:- ensure_loaded(dev_worktree_stack).
 :- ensure_loaded(expert_tools_surface).
 :- ensure_loaded(skill_system).
 :- ensure_loaded(coding_agents).
