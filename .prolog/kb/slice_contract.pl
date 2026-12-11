@@ -1668,3 +1668,29 @@ done(android_approval_parity, '5c4ce7b24',
 done(reviewer_gate_and_close, 'c60e3b923',
     'Adversarial reviewer gate: 6 findings fixed TDD-first at c27668b90 + ad63cc49b (cross-session approval.inputs ownership hole, gateway-poller crash on mismatched receipts, lost-prime-receipt retry, two unbounded maps, conversationless-turn pin); 314 audit-surface tests + 420 neighbor tests observed green by the reviewer; desktop+wire gates re-observed 61 passed at c60e3b923; tool-approval screenshot fixture exercised; wiki + CHANGELOG updated (1d01e49ee, 494db7da5, 6d60c7e9f); first full-battery run found the stale default-config expectation (approvals_enabled missing from the pinned tool_approval dict), fixed at c60e3b923 with 64 config tests green; second full-battery run passed every phase except this contract test pinning this very open task').
 milestone_done(desktop_approval_menu_2026_12).
+
+milestone(effect_gating_2026_12, [
+    slice(29), slice(30), slice(31), slice(32), slice(33)
+]).
+
+slice(29, "KB effect classification: a Prolog-owned tool capability registry - every tool flags its access class (read/write/effect) and effect kinds (process, durable_state, network) as KB facts; command_loop gains a pure classifier deciding whether a query goal reaches real effects; Python never owns the classification, it bridges through PrologEngine").
+slice(30, "query_prolog approval gate: the agent's Prolog query tool consults the KB classifier per call, and effect-reaching queries route through the canonical approval lifecycle (registry approval node, ToolApprovalController, desktop card) before handle_command can dispatch anything; read-only queries stay prompt-free").
+slice(31, "Todo effect surface: destructive todo mutations declare approval requirements through the canonical metadata/KB flags, and todo mutation runs publish proper tool lifecycle events (queued/started/completed/failed) on both execution paths").
+slice(32, "Prolog-RLM effect tracking: sidecar tool effect classification comes from the KB facts instead of a hardcoded name set, and sidecar effect executions record through the effect journal and emit the same lifecycle events so approvals, history, and audit agree across backends; the LangGraph graph stays stateless").
+slice(33, "Close: desktop/Android chip merge parity, changelog, wiki, adversarial re-review of the new gate, full battery green at the final head").
+
+task(kb_effect_registry, 29,
+    'kb/tool_effects.pl declaring access class + effect kinds for the tool surface (sidecar tools, todo tools, canonical commands), command_loop:query_touches_effects/1 pure static classifier over the effect predicates, PrologEngine-consultable',
+    'nix develop -c python -m pytest -q t/test_kb_tool_effects.py').
+task(query_prolog_gate, 30,
+    'query_prolog requires approval exactly when the KB classifier says the query reaches effects: per-call classification in the canonical approval path (ToolRegistry/approval node), approve-then-execute semantics, read queries unchanged',
+    'nix develop -c python -m pytest -q t/test_query_prolog_gate.py').
+task(todo_effect_surface, 31,
+    'destructive todo tools flagged in the KB and gated via zara_requires_approval metadata, todo mutations verified to publish lifecycle events through the tools node',
+    'nix develop -c python -m pytest -q t/test_task_tools.py t/test_todos.py').
+task(rlm_effect_events, 32,
+    'prolog_rlm finalize_tools consults the KB effect registry (fallback to the current set when the KB lacks entries), sidecar effect executions emit queued/started/completed/failed through the runtime event publisher alongside the journal records',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py t/test_host_effect_callback.py').
+task(effects_close, 33,
+    'Android chip-position parity if contract-required, changelog + wiki updates, adversarial reviewer findings fixed, scripts/test-all.sh green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
