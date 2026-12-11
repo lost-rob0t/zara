@@ -568,7 +568,7 @@ class MessageWidget(QFrame):
         bubble_layout.addWidget(self.content_widget)
         bubble_layout.addWidget(self.error_label)
 
-        self.reply_actions = QWidget()
+        self.reply_actions = QWidget(self)
         self.reply_actions.setObjectName("zaraReplyActions")
         actions_row = QHBoxLayout(self.reply_actions)
         actions_row.setContentsMargins(0, 0, 0, 0)
@@ -585,7 +585,7 @@ class MessageWidget(QFrame):
         self.regenerate_button.setToolTip("Ask Zara again with the same message")
         make_icon_button(self.regenerate_button, "regenerate")
         self.regenerate_button.clicked.connect(self._request_regenerate)
-        self.fork_button = QPushButton()
+        self.fork_button = QPushButton(self)
         self.fork_button.setObjectName("zaraMessageAction")
         self.fork_button.setAccessibleName("Fork conversation here")
         self.fork_button.setToolTip("Fork conversation here")
@@ -594,13 +594,21 @@ class MessageWidget(QFrame):
         actions_row.addStretch(1)
         actions_row.addWidget(self.copy_button)
         actions_row.addWidget(self.regenerate_button)
-        actions_row.addWidget(self.fork_button)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 2, 4, 2)
         layout.setSpacing(3)
-        layout.addWidget(self.bubble)
-        layout.addWidget(self.reply_actions)
+        if message.role is MessageRole.USER:
+            user_row = QHBoxLayout()
+            user_row.setContentsMargins(0, 0, 0, 0)
+            user_row.setSpacing(6)
+            user_row.addStretch(1)
+            user_row.addWidget(self.bubble)
+            user_row.addWidget(self.fork_button, 0, Qt.AlignmentFlag.AlignVCenter)
+            layout.addLayout(user_row)
+        else:
+            layout.addWidget(self.bubble)
+            layout.addWidget(self.reply_actions)
 
         self.set_message(message)
 
@@ -654,10 +662,8 @@ class MessageWidget(QFrame):
         self.body_text = body_text
         self.role_label.setText(role_text)
         self.role_label.setVisible(message.role is not MessageRole.USER)
-        self.reply_actions.setVisible(
-            message.role in {MessageRole.ASSISTANT, MessageRole.USER}
-        )
         reply_role = message.role is MessageRole.ASSISTANT
+        self.reply_actions.setVisible(reply_role)
         self.copy_button.setVisible(reply_role)
         self.regenerate_button.setVisible(reply_role)
         self.fork_button.setVisible(message.role is MessageRole.USER)
@@ -671,11 +677,9 @@ class MessageWidget(QFrame):
             self._render_content(message, body_text)
         self._apply_expansion()
         self.setAccessibleName(f"{role_text or 'You'} message")
-        if message.role is MessageRole.USER:
-            self.layout().setAlignment(self.bubble, Qt.AlignmentFlag.AlignRight)
-        elif policy == "column":
+        if policy == "column":
             self.layout().setAlignment(self.bubble, Qt.AlignmentFlag.AlignHCenter)
-        else:
+        elif message.role is not MessageRole.USER:
             self.layout().setAlignment(self.bubble, Qt.AlignmentFlag.AlignLeft)
         self._fit_bubble_width()
         refresh_dynamic_style(self)

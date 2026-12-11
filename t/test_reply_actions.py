@@ -320,15 +320,39 @@ def test_fork_button_on_user_messages_only():
         assert user.fork_button.isVisibleTo(user)
         assert user.fork_button.accessibleName() == "Fork conversation here"
         assert user.fork_button.toolTip() == "Fork conversation here"
-        assert user.reply_actions.isVisibleTo(user)
+        assert not user.reply_actions.isVisibleTo(user)
+        assert user.reply_actions.parent() is user
         # User rows expose fork only: no copy/regenerate on user messages.
-        assert not user.copy_button.isVisibleTo(user)
-        assert not user.regenerate_button.isVisibleTo(user)
+        assert user.copy_button.isHidden()
+        assert user.regenerate_button.isHidden()
         for widget in (assistant, tool):
-            assert not widget.fork_button.isVisibleTo(widget)
+            assert widget.fork_button.isHidden()
+            assert widget.fork_button.parent() is widget
     finally:
         for widget in (assistant, user, tool):
             widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_fork_button_sits_beside_the_user_bubble():
+    qt_app = app()
+    widget = MessageWidget(record(id="u-row", role=MessageRole.USER, content="question"))
+    widget.resize(480, widget.sizeHint().height())
+    widget.show()
+    qt_app.processEvents()
+    try:
+        bubble = widget.bubble.geometry()
+        fork = widget.fork_button.geometry()
+        assert fork.left() >= bubble.right(), "fork trails the bubble edge"
+        assert fork.top() < bubble.bottom() and bubble.top() < fork.bottom(), (
+            "fork shares the bubble band instead of a row above the reply"
+        )
+        fork_center = fork.top() + fork.height() / 2
+        bubble_center = bubble.top() + bubble.height() / 2
+        assert abs(fork_center - bubble_center) <= 1
+        assert not widget.reply_actions.isVisibleTo(widget)
+    finally:
+        widget.deleteLater()
         qt_app.processEvents()
 
 
