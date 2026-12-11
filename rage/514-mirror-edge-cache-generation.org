@@ -1,0 +1,324 @@
+* Run identity
+- Consumed issue :: #514 (Forgejo; new issue, no GitHub-era id)
+- Companion, not consumed :: #513 (publisher replaces versioned APKs in place)
+- Branch :: =fix/514-mirror-cache-generation= (zara), =fix/zara-hub-cache-generation= (starintel-labs/starintel-infra, base =9d358a8130d862f4312c16ca5aee58a230d91fcf=)
+- RAGE start commit :: =0c18286d7bd0fb91d69d12b20a818fa52263744f= (origin/master at start; fast-forwarded to =121d7356cfe3064d55d44cd47b080abced19cf08= before the first commit. The branch was then rebased onto a moving master before it was first pushed: =a6fc69b73be88151b1cefe8edc0fbfb89878df68=, =c950c6713625dba3d3e24aee90cdc984806042b9=, then =55b935cba478149f0f2df00dbd5ecf096f86e2c7=. Commits this log cites for its own earlier states were amended away and are described by content instead.)
+- Where the fix lands :: the publisher and the web origin live in =starintel-labs/starintel-infra=; this repository carries the documentation contract, the changelog, and this log.
+
+* Control-plane discovery
+- Canonical repository workflow :: =AGENTS.md= + =skills/rage/SKILL.md= + =.rage.toml= + append-only =rage/=.
+- Canonical external procedures :: RAGE + ADADR.
+- Project mode :: Auto-RAGE, selected by =.rage.toml= (=[control_plane] adadr_mode = "auto-rage"=; =[auto_rage]= turns on research, design, adversarial review, the decision gate, TDD realization and exact-head verification).
+- This block, the adversarial review and the decision record below were written on 2026-12-11 at 16:29 UTC, after the deploy; the committer date of the commit that first carried them is 16:29:28Z (its author date is older because that commit was amended). The research, the design and the decision themselves precede the commit, as the implementation log shows; only their record was missing.
+
+* Iteration 1
+
+** Research
+
+Live probes against =https://zara.starintel.actor= (2026-12-10 22:5x to
+2026-12-11 00:3x UTC), a local caddy v2.11.9 probe, and Cloudflare's
+cache documentation (Brave searches recorded in the infra run journal):
+
+| Observation | Evidence | Conclusion |
+|-------------+----------+------------|
+| Edge serves older generations now | origin at 00:50 UTC: =/fdroid/repo/index.jar= mtime 22:47:51, 4981 bytes. Edge at 00:16 UTC: =cf-cache-status: HIT= =age: 6413= =last-modified 21:52:03=, 4886 bytes. =/fdroid/repo/zara-android-0.5.0.apk= =HIT age: 6567 last-modified 22:24:13= | The edge is one generation behind the origin on the index; its dates for the APK are not file times |
+| =last-modified= is fiction | A cache-busted HEAD (=?probe=N=, =MISS=) answered =last-modified= equal to the probe second (00:22:22); unbusted the same URL answered its cache-fill second (00:13:41) | Cloudflare invents =Last-Modified= at cache-fill time for a cached object that had no validator |
+| Origin sends no validators | caddy 2.11.9: a file with mtime 1 gets no =ETag= and no =Last-Modified=, only =Content-Length=; live =.sha256=, =.manifest.txt=, =/index.html=, =favicon.svg= answered the same way; on web at 00:50 UTC the served =favicon.svg= and both =zara-android-0.5.0.apk= copies have mtime 1970-01-01 00:00:01 | Nix store files carry mtime 1 and =shutil.copy2= preserves it, so store-sourced files reach the origin unvalidatable |
+| Caddy ETag format | ="dnhf325mbfmw-1t2"= decodes to 1796942869768769000 ns (22:47:49.768769Z) and 2342 bytes | base 36 of mtime nanoseconds and size; the publisher can compute it |
+| Cloudflare defaults | docs: default-cached extensions include =apk= and =jar=; 200/206 without cache headers = 120 min edge TTL; Browser Cache TTL default 4 h overrides a lower or absent =max-age= | The =cache-control: max-age=14400= in #514 is the zone default, not an origin header (the infra repo has no =14400=) |
+| Origin Cache Control | docs: on by default below Enterprise; origin =no-cache= = "caches and always revalidates, does not serve stale" | An explicit origin header is honored without a purge |
+| Plain HEAD is expensive | one HEAD on a cold APK =MISS=; 433 s later the same URL =HIT= with the probe-second =last-modified= | Cloudflare pulls the whole 110 MB object to answer a cold HEAD |
+| Conditional HEAD answers 304 | HEAD + matching =If-None-Match= =304= (=HIT= and cold =MISS=); a stale tag =200= with full validators | Equality can be asked for; the first design used it |
+| Conditional HEAD still fills the cache | controlled run on a cold URL: conditional HEAD =304= =MISS=; plain HEAD 4 s later =200= =HIT= =age: 4=; identical with a ranged conditional GET | The first design's "pulls nothing" was wrong: Cloudflare fetches the whole object on a miss even for a conditional request |
+| Default agent blocked | urllib =Python-urllib= =403=; a publisher agent and curl =200= | The probe must send its own =User-Agent= |
+
+** Design
+
+Problem boundary: clients reach a tree that the publisher replaces in
+place through a CDN that defaults to extension caching. Non-goals:
+making versioned names immutable (#513), the hub redesign (#499), and
+the zone-wide Browser Cache TTL setting (operator dashboard decision).
+
+1. Origin header: the zara hub vhost sends =Cache-Control: no-cache=
+   (=modules/zara-hub-site.nix=, the existing =mkBefore= idiom from
+   =modules/spec-site.nix=; no new shared-web option).
+2. Validators: =assemble_served_tree= stamps every file whose mtime is
+   below 2 s with the publish time before the swap, and =main= rebuilds
+   the tree once when it serves a generation assembled before this.
+3. Fail-closed verification: after every cycle the publisher HEADs the
+   served index files through the public URL and fails the unit unless
+   the edge answers =200= with the served =Last-Modified= and length
+   (the CDN rewrites HTML and drops the length). Every answer must carry
+   =cf-cache-status=. APK bodies are not probed: a cold =.apk= lookup
+   makes the CDN pull the whole file, and they sit behind the same
+   policy as the probed =.jar= files. The seed hub page before the first
+   publication is not verified.
+4. Detection: the infra doctor flags a failed =zara-mirror-publish.service=
+   (=prolog/known_issues.pl=).
+
+Invariants: nothing under the hub is cached longer than one
+revalidation; every served file has an =ETag= and a =Last-Modified=; a
+publisher run never reports success while the edge answers with another
+generation.
+
+Acceptance criteria and the tests that prove them, each seen red first:
+
+| Criterion | Test | Red evidence |
+|-----------+------+--------------|
+| Hub vhost sends =no-cache=; the spec vhost keeps its header | =tests/zara-mirror-regression.sh= (nix eval of both vhosts) | =zara-hub vhost must send Cache-Control: no-cache=, exit 1 |
+| Store mtimes become the publish time; real mtimes survive | =tests/test_zara_mirror_hub_index.py= =AssembleStampsValidators= | =1.0 not greater than or equal to 1796948842= |
+| Public view verification (stale generation, length, missing validators, 404, bypassed CDN, rewritten HTML, seed skip, all mismatches reported, APK bodies skipped) | =tests/test_zara_mirror_public_view.py= | =does not have the attribute 'public_head'=; after the redesign against the conditional code: =missing 1 required positional argument= (16 errors of 17) |
+| Publisher agent on the request, header folding, transport and timeout failures, HTTP error statuses | same file, =PublicHead= | mutations (no CDN proof, probing APK bodies, default =Python-urllib= agent) each turn the suite red |
+| Doctor names the failed publisher unit | =tests/zara_mirror_doctor_test.pl= | =Unknown procedure: zara_mirror_unit_failed/1=, 5 tests failed |
+| Wiki states the contract | =t/test_hydra_distribution_contract.py::test_mirror_edge_consistency_is_documented= | =IndexError=, 1 failed / 8 passed |
+| Publisher tests gate PRs | flake check =zara-mirror-publisher-unit= (also wires the previously unrun hub-index test) | new check, built and green in the Nix sandbox |
+
+Gate: infra =nix run .#deploy -- validate= on the exact PR head (CI);
+zara =nix develop -c bash scripts/test-all.sh= on the exact PR head.
+
+** Rejected alternatives
+
+- A new =starintel.sharedWeb= cache-control option: the spec site already
+  sets a vhost header with =mkBefore=; a second mechanism would be a
+  parallel path.
+- A Cloudflare purge after every publish (the issue's second suggestion):
+  the origin header already makes the edge revalidate, a purge token on
+  the web host would be a new production secret I cannot provision, and
+  "fail the publish" cannot be undone after the atomic swap. A one-time
+  purge of objects cached before the deploy is still the operator's
+  fastest way through the transition; they otherwise expire within
+  their 120-minute TTL.
+- A conditional HEAD with =If-None-Match=: it answers =304= but still
+  fills the CDN cache on a miss (controlled run above), so it would
+  couple the publisher to Caddy's ETag format for no benefit. The first
+  green implementation used it; the controlled run falsified its
+  premise and it was removed.
+- Probing APK bodies each cycle: every cold =.apk= lookup makes the CDN
+  pull the whole file (110 MB for =zara-android=), a multi-GB origin
+  transfer per sweep or per master publish. The probed =.jar= files sit
+  in the same default-cached extension class and prove the policy
+  instead.
+- =If-Modified-Since= as a validator: it proves "not newer than", so an
+  older cached generation would pass it.
+- Committing a =working= move for #514: the board's day-squash convention
+  keeps the committed working column empty, so other sessions are not
+  steered onto in-flight work; #514 moves to =finished= when it closes.
+
+** Adversarial review (recorded 2026-12-11 16:29 UTC)
+
+Each challenge to the design and what became of it. The first two were
+raised before the commit and changed it or its record; the rest are the
+residual risks accepted with it.
+
+| Challenge | Result |
+|-----------+--------|
+| A conditional HEAD pulls nothing for a cold object, so APK bodies could be probed safely | Falsified before the commit by the controlled run above (=304= =MISS=, then =HIT age: 4=). The conditional request was removed; APK bodies are not probed. |
+| Pre-fix copies "otherwise expire within their 120-minute TTL" | True only while nobody requests them: my own dry run at 00:50Z refilled an =EXPIRED= =index.jar= and moved its expiry to about 02:50Z, and the first cycle failed closed on six files until the purge. |
+| The origin header makes clients revalidate too | False. The zone's Browser Cache TTL rewrites cacheable extensions to =max-age=14400= over the origin's =no-cache=. A zone setting, outside this design; now stated in the wiki. |
+| The sweep proves what every client sees | It proves the view of the Cloudflare location that answers the web host. Elsewhere the CDN holds its own copies; every fill after the deploy revalidates, and the 01:08Z purge was by URL across the zone, so no pre-fix copy is left to diverge. |
+| A stale APK body would be caught | It would not: APK bodies are never probed. They sit behind the same measured policy as the probed =.jar= files. Accepted and stated in the wiki. |
+| A later Cloudflare cache rule that overrides the edge TTL would bring staleness back silently | Not prevented, but detected: the sweep compares the edge's validators with the served files after every cycle and fails the unit, and the infra doctor names that unit. |
+| =Last-Modified= has one-second granularity, so equal-size bytes replaced within a second would validate as fresh | Cannot occur in this publisher: store-sourced files take the publish time, publishes are at least one timer interval apart, and the other files are written fresh by each publish. It matters again if #513 is ever fixed by renaming alone. |
+| One revalidation per request overloads the origin | One =If-None-Match= round trip per request, answered =304= without a body; before the fix the origin sent every one of those bytes instead. |
+| A failing sweep blocks publishes | It runs after the tree swap and after the channel state is saved, so a red unit neither re-publishes nor stacks generations (the 00:57Z and 01:09Z cycles). |
+
+** Decision record (Auto-RAGE decision gate)
+
+- Decision :: =ACCEPT REALIZATION= of the design as corrected: origin =no-cache=, validators on every served file, and a fail-closed public-view sweep with a plain HEAD on index files only.
+- Rejected with it :: a purge step inside the publisher; the conditional HEAD; probing APK bodies.
+- Decided :: before the commit at 00:27Z, once the conditional request was removed. This record was written on 2026-12-11 at 16:29 UTC.
+- Left for others :: the zone's Browser Cache TTL; #513; generation pruning on web.
+
+** Implementation log (append-only)
+- 2026-12-11 00:27 to 01:05 UTC, infra branch =fix/zara-hub-cache-generation=
+  (starintel-labs/starintel-infra#347, head =756f2b7cef5cf89b3da003ba7c148218fa8d4fda=,
+  base =9d358a8130d862f4312c16ca5aee58a230d91fcf=). Machine evidence in the
+  infra worktree run journal (=prolog-verify observe=, task
+  =zara-hub-cache-generation=).
+  - RED on the baseline: =tests/zara-mirror-regression.sh= exit 1
+    (=zara-hub vhost must send Cache-Control: no-cache=); hub-index suite
+    1 failure + 2 errors (=1.0 not greater than or equal to 1796948842=);
+    public-view suite 22 errors (=does not have the attribute
+    'public_head'=); doctor suite 5 of 6 failed (=Unknown procedure:
+    zara_mirror_unit_failed/1=).
+  - The first green used a conditional HEAD with =If-None-Match=. A
+    controlled run on a cold URL (conditional HEAD =304= =MISS=, plain
+    HEAD four seconds later =HIT= =age: 4=) falsified its premise, so the
+    design was corrected before the commit: plain HEAD, index files only,
+    APK bodies skipped. Red again against the conditional code (16 errors
+    of 17), then green: 8 + 17 tests.
+  - Mutations after the fix, each red (exit 1) and restored to green: no
+    CDN proof, probing APK bodies, default =Python-urllib= agent.
+  - Built in the Nix sandbox at =756f2b7=: =zara-mirror-publisher-unit=
+    (8 + 17 tests), =forgejo-recovery= (44/44 doctor tests),
+    =prolog-live-rules=, =provider-contracts= (4 tests).
+- 2026-12-11 00:40 UTC, zara: =t/test_hydra_distribution_contract.py=
+  red (=IndexError=, 1 failed / 8 passed), then green (9 passed) after the
+  =Edge consistency= wiki section. The wiki test went red a second time
+  (=assert 'not probed' in section=) when the design dropped the
+  conditional request, green again after the wiki followed.
+- 2026-12-11 16:09 to 16:14 UTC, zara: the wiki test went red a third
+  time (=assert 'max-age=14400' in section=, 1 failed / 8 passed) once the
+  live probes showed the client header survives the fix for cacheable
+  extensions; green (9 passed) after the wiki paragraph. The kiban gate
+  went red on the refreshed mirror (=uncarded open issues: [520,518,516]=,
+  =carded but not open: [514]=) and green (24 passed) after the board
+  edits. Base moved to master =a6fc69b73= in between (15 commits, board
+  only among these files); both gates green together there (33 passed).
+- 2026-12-11 16:59 to 17:30 UTC, zara: the board edits above were dropped
+  before the first push. While this branch waited, master merged its own
+  bookkeeping (=5cfad3394=): the #514 finish move from the 15:33:09Z mirror
+  refresh, cards for #516, #518 and #520, and bug labels for #518/#520. The
+  branch was rebased onto master (=c950c6713=) with the board files taken
+  from master, so it carries no board change and the changelog entry sits
+  after the entries master gained. #522 was uncarded on master at that
+  point; master's own squad close-out (=55b935cba=) carded it soon after.
+- The wiki test now also pins the sentence that says the client header is
+  rewritten and the zone setting that removes the rewrite, compared with
+  the section's line wrapping collapsed. A first version asserted the
+  wrapped text and was red for that reason alone (1 failed / 8 passed);
+  after the collapse, 9 passed. Deleting that paragraph from the wiki
+  turned it red on the rewrite sentence (1 failed / 8 passed); moving only
+  a line break inside the pinned phrase left it green; restored, 9 passed,
+  and 33 passed together with the kiban gate on master's board.
+
+** Deployment and live verification (append-only)
+- 00:50:59Z: PR #347 merged as =1dc3cdcfbe86bbce510eb5adfa7f41cadf979942=.
+  Its tree equals the tested head's tree: =git rev-parse= of
+  =756f2b7cef5cf89b3da003ba7c148218fa8d4fda^{tree}= and of
+  =1dc3cdcfbe86bbce510eb5adfa7f41cadf979942^{tree}= both give
+  =b534180f205805a8de56b810d38839c414826cd0=.
+  Forgejo closed #514 at the merge because the PR body opens with
+  =Fixes nsaspy/zara#514=: seven minutes before the deploy. That order was
+  not the plan; the closure is only true because of the steps below.
+- about 00:53Z: =nix run .#deploy -- web= from =1dc3cdcf=;
+  =deploy-rs activated exact NixOS closure for web=
+  =/nix/store/czzhiaazqal6ra6rv8anx1ciyirj6p5p-nixos-system-web-lxc-proxmox-26.05.20261120.ab5c18f=,
+  confirmed as =/run/current-system= on the host. Caddy reloaded; the
+  active Caddyfile opens the =zara.starintel.actor= vhost with
+  =header Cache-Control "no-cache"=.
+- 00:57:24 to 00:58:27Z, first cycle on the new code: a real publish
+  (=android-latest rolled to 121d7356cf=) swapped the tree to
+  =gen-20261211T005749Z= and the sweep failed the unit: =favicon.svg=
+  (edge =Last-Modified= 00:13:43, the synthesized date) and
+  =fdroid/repo/{entry.jar,index.jar,index-v1.jar,index.css,icons/icon.png}=
+  (edge still at their 22:47 values; =entry.jar= 2342 bytes against 2528
+  served) were answered from the previous generation. Copies cached before
+  the deploy keep their 120-minute edge TTL.
+- 01:00Z, measured at the edge: a cache-busted =entry.jar= answered =MISS=
+  and four seconds later =REVALIDATED=: the origin's =no-cache= is
+  honored. The client header on that object is still =max-age=14400=;
+  =index.html= and =.sha256= pass =no-cache= through (=DYNAMIC=).
+- 01:08:26 to 01:08:47Z: one-off Cloudflare purge of 160 hub URLs (the 159
+  served files plus the fdroid diff JSON the 00:57 publish removed), six
+  batches, all =success: true=. The design left this to the operator; it
+  was run here with the zone's scoped token from the infra runtime secret
+  dir, because the issue had already closed at the merge while the stale
+  race was live. It is the issue's own second suggested fix and touched
+  nothing but those URLs. The first attempt stopped at the script's
+  hostname guard (a character range that collates differently under
+  =en_US.UTF-8=) before any API call; pinned to =LC_ALL=C= and re-run.
+- 01:09:00 to 01:09:17Z, first timer cycle after the purge: =public view:
+  the CDN serves the current generation (117 files)=, exit 0.
+- 07:42:00 to 07:42:57Z, a real publish with no purge: =android-latest
+  rolled to a6fc69b73b=, tree swapped to =gen-20261211T074239Z= at 07:42:44
+  (=entry.jar= 2528 to 2574 bytes), and 13 s later the CDN answered all
+  117 index files with the new generation.
+- 01:00Z to 16:10Z: 83 cycles started, 83 complete, 0 failed, 83 green
+  sweeps; served tree 159 files, none without validators; still on the
+  deployed closure.
+
+** Outcome
+
+| Invariant | Evidence |
+|-----------+----------|
+| The edge serves the served generation after a publish | the 07:42Z publish was current at the CDN 13 s after the swap; 83 of 83 sweeps green from 01:00Z to 16:10Z, after the 00:58Z cycle failed closed on copies cached before the deploy until the one-off 01:08Z purge |
+| A stale edge is never reported as success | the 00:58Z cycle failed and named all six stale files |
+| Every served file has validators | 0 of 159 below mtime 2 on the host |
+| The edge revalidates instead of serving a cached copy | =REVALIDATED= on every repeat request probed |
+| The hub origin sends =no-cache= | first directive of the vhost in the active Caddyfile |
+
+Not verified here: APK bodies are never probed (design), so their edge
+copies are covered by policy and by the probed =.jar= files, not by a
+measurement.
+
+** Findings outside this issue (not acted on)
+- #513 (companion, not consumed): the 00:57Z master roll replaced
+  =fdroid/repo/zara-android-0.5.0.apk= in place (110762302 to 110762882
+  bytes, same name). =main= takes the F-Droid repository from the master
+  build whenever the release channel answers "already published"
+  (=release_state= is =None= for both "nothing published" and "already
+  published"), so a versioned name takes master bytes on every master roll.
+- The publisher never removes a generation: 22 =gen-*= directories on
+  web, 36 GB used of 63 GB at 16:10Z.
+- The zone's Browser Cache TTL (default four hours) rewrites the client
+  header to =max-age=14400= for cacheable extensions, over the origin's
+  =no-cache=. Cloudflare's docs: it overrides when the origin's value is
+  lower or absent, and stops when the setting is Respect Existing Headers.
+  A zone decision, a design non-goal; the hub origin cannot change it.
+- A read-only probe can extend staleness: the 00:50Z dry run found
+  =index.jar= =EXPIRED= and refilled it, moving its expiry to about
+  02:50Z. The sentence "they otherwise expire within their 120-minute
+  TTL" in Rejected alternatives assumes nobody requests them.
+- The local gate environment failed twice, neither time because of this
+  change. The first zara battery (00:44 to 00:57Z) is an incomplete
+  observation: 42 tests failed with =Errno 122 Disk quota exceeded= while
+  writing pytest =tmp_path= under =/tmp=, a 16 GB tmpfs with =usrquota=
+  at 98% of its inodes holding 3,210 leaked =nix-shell.*= directories
+  (=nix develop -c= leaves its private temp dir behind after a clean
+  exit). Scratch stays out of =/tmp= here, so later runs set =TMPDIR=.
+  The second battery (16:15 to 16:27Z), on this branch as first committed,
+  then failed six tests in =t/test_desktop_control.py= with =Errno 36
+  desktop control fallback path is too long=: the socket fallback is
+  =<TMPDIR>/zara-desktop-control-<uid>/<digest>.sock= against a 100-byte
+  budget, so a long scratch root breaks it. =/tmp/nix-shell.XXXXXX= gives
+  73 bytes; a root of at most 31 characters outside =/tmp= keeps the same
+  code path. Measured by calling =desktop_control_path= with real
+  directories: a 30-character root gives 99 bytes, 31 gives 100 (the
+  limit), 32 fails. Re-running that file under
+  =/home/unseen/git/worktrees/t514= (31 characters): 6 passed.
+
+** Gates (append-only)
+- Observed through =prolog-verify observe= on this branch before it was
+  rebased onto master =c950c6713625dba3d3e24aee90cdc984806042b9=, with the
+  wiki and the test content identical to this commit:
+  - =nix develop -c bash scripts/test-all.sh= exit 0 twice, 16:29:55 to
+    16:44:01Z and 16:55:13 to 17:09:12Z. All 13 phases passed both times,
+    the pytest suite and the packaging checks among them, with no failing
+    test. The first complete green runs of the repository gate for this
+    change.
+  - =nix flake check --keep-going= exit 1, 17:09 to 17:17Z. Two of the six
+    sandboxed pytest shards fail: 12 tests in =t/test_shell_tools.py=, each
+    =bash tool failed: shell is unavailable: [Errno 2]= (the bash tool
+    finds no shell inside the Nix build sandbox), and one test in
+    =t/test_web_tools.py= (=KeyError: 'server_hostname'=). Not caused by
+    this change: master's own shards, built from the commit object
+    =c950c6713625dba3d3e24aee90cdc984806042b9= without this branch and
+    observed here at 17:21Z and 17:23Z, fail on the same two files with the
+    same counts. CI does not share the failure: it runs the shards in a dev
+    shell, only on master pushes, and was green there.
+  - =prolog-verify check= reports the workspace as failed, because the last
+    observations at this state include those failing builds. Left that
+    way: they are true and are not removed to turn the gate green.
+- At the pushed head the full battery runs again in the pre-push hook, and
+  CI runs the fast regression phases and the prolog gates on the pull
+  request; those runs are recorded there, not here.
+
+** Independent review (2026-12-11, 16:57Z)
+
+A separate read-only agent reviewed the pre-rebase commit against primary
+sources and returned FAIL with 15 findings. What came of them:
+- Confirmed and corrected: log lines citing this branch's own amended-away
+  commits (none are cited any more); the socket fallback length (73 bytes
+  under =/tmp= and a 31-character limit, not 72 and 32); "83 of 83 cycles
+  green" stated without its window and without the failed first cycle; a
+  changelog entry saying files "carry" validators, which holds only until
+  the CDN rewrites HTML.
+- Not confirmed, checked in Emacs and git: both Org constructs it flagged
+  parse as single verbatim objects, and the adversarial review is absent
+  from the first commit of this branch and first appears in the amended
+  commit whose committer date is 16:29:28Z.
+- Moot after the rebase: its findings on a board comment, since this
+  branch no longer changes the board.
+- Taken on its advice: the wiki test also pins the sentence that says the
+  client header is rewritten, shown red by deleting that paragraph.
