@@ -39,7 +39,7 @@ class EchoToolRegistry:
     def to_langchain_tools(self):
         return [echo_tool]
 
-    def requires_approval(self, _name, conversation_id=None):
+    def requires_approval(self, _name, conversation_id=None, args=None):
         return False
 
     def get_tool(self, name):
