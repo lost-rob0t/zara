@@ -827,6 +827,35 @@ def create_agent_graph(
     return workflow.compile(checkpointer=checkpointer)
 
 
+def _synthesize_budget_tool_results(messages, stream_publisher):
+    """Close unanswered tool calls left when the step budget ends the turn.
+
+    Ending the turn on max_steps can leave the final AIMessage carrying
+    tool_calls that never executed; committing that history is rejected as
+    an incomplete tool-call/result group and discards the whole turn. One
+    error ToolMessage per pending call id completes the group so the turn
+    commits and the graceful stuck-loop response stays reachable.
+    """
+    last = messages[-1]
+    if not (isinstance(last, AIMessage) and getattr(last, "tool_calls", None)):
+        return
+    for tool_call in last.tool_calls:
+        call_id = _tool_call_id(tool_call)
+        call_name = _tool_call_name(tool_call)
+        messages.append(
+            ToolMessage(
+                content="step budget exhausted",
+                name=call_name,
+                tool_call_id=call_id,
+                status="error",
+            )
+        )
+        if stream_publisher is not None:
+            stream_publisher(
+                stream_events.ToolResult(name=call_name or "", id=call_id or "")
+            )
+
+
 async def run_conversation_loop(
     llm_client,
     tool_registry,
@@ -921,6 +950,7 @@ async def run_conversation_loop(
         return result
 
     last = messages[-1]
+    _synthesize_budget_tool_results(messages, stream_publisher)
 
     # Prefer a final AIMessage without tool_calls
     if isinstance(last, AIMessage) and not getattr(last, "tool_calls", None):
