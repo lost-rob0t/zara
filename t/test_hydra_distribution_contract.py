@@ -118,3 +118,16 @@ def test_hydra_distribution_is_documented():
         assert channel in wiki, f"wiki must document the {channel} distribution channel"
     changelog = (ROOT / "CHANGELOG.md").read_text()
     assert "hydra" in changelog.lower(), "CHANGELOG must carry the hydra distribution change"
+
+
+def test_mirror_edge_consistency_is_documented():
+    wiki = (ROOT / "wiki" / "hydra-package-mirror.org").read_text()
+    section = " ".join(wiki.split("* Edge consistency", 1)[1].split("\n*", 1)[0].split())
+    assert "no-cache" in section
+    assert "revalidat" in section
+    assert "Last-Modified" in section
+    assert "not probed" in section
+    assert "starintel-labs/starintel-infra" in section
+    assert "rewrites the client header to the zone's Browser Cache TTL" in section
+    assert "Cache-Control: max-age=14400" in section
+    assert "set to Respect Existing Headers" in section
