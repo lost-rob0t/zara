@@ -1238,6 +1238,46 @@ def test_sidecar_pending_approval_exposes_bounded_inputs_preview(sidecar, tmp_pa
         Handler.do_POST = original
 
 
+def test_sidecar_prompts_despite_allow_all_without_conversation_id(sidecar, tmp_path):
+    from zara.agent.approval_policy import ChatApprovalPolicy
+    from zara.runtime.events import ToolWaitingForUser
+
+    state, original = _scripted_effect_handler()
+    try:
+        async def run():
+            store = ChatApprovalPolicy(default_enabled=True)
+            backend = _effect_backend(sidecar, tmp_path, approval_policy=store)
+            backend.set_chat_approval_policy("chat-allow", "allow_all", actor="test")
+            waiting = asyncio.Event()
+
+            def publish(event):
+                state["events"].append(event)
+                if isinstance(event, ToolWaitingForUser):
+                    waiting.set()
+
+            backend.bind_event_publisher(publish)
+            await backend.start()
+            try:
+                lease = TurnCapabilityLease("turn-anon")
+                with bind_turn_capability_lease(lease):
+                    task = asyncio.create_task(backend.submit_turn(
+                        "run it", turn_id="turn-anon", conversation_id=None))
+                    await asyncio.wait_for(waiting.wait(), timeout=5)
+                    assert not task.done()
+                    await backend.approve_tool("approval-1")
+                    return await asyncio.wait_for(task, timeout=5)
+            finally:
+                await backend.stop()
+
+        result = asyncio.run(run())
+        assert result.response == "effect resumed"
+        assert any(
+            isinstance(event, ToolWaitingForUser) for event in state["events"]
+        )
+    finally:
+        Handler.do_POST = original
+
+
 def test_sidecar_unknown_tool_approval_fails_closed_despite_allow_all(sidecar, tmp_path):
     from zara.agent.approval_policy import ChatApprovalPolicy
 
