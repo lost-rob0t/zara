@@ -1,0 +1,124 @@
+* chat turn reliability bug squad (2026-12-11)
+- Start commit (master): a6fc69b73 — master base of the squad branch
+  squad/chat-turn-reliability-2026-12; squad integration head at log time:
+  6b3acb2ac (carries the merged, reviewer-approved #484 fix).
+- Consumed issues (Forgejo nsaspy/zara, post-migration — no GitHub-era
+  ids): #481 (bug, triage rank 22: max_steps turn dies with "incomplete
+  tool-call/result group" — graceful stuck-loop response unreachable),
+  #484 (bug, rank 23: cancelled sync cancellable tool keeps running
+  detached — ToolCancelled published while side effects land afterward),
+  #492 (bug, rank 29: org reply format configured but ignored — replies
+  render as markdown-ish plain prose), #488 (bug, rank 26: raw voice
+  transcripts written to /tmp logs outside any protection).
+- Operator directive: four fixer agents fix open bugs bug-first,
+  kiban-selected (prolog MCP), focused on chat turn reliability.
+- Flow: prolog MCP kiban selection -> forgejo issue fetch -> 4 fixer
+  agents in parallel worktrees -> reviewer subagent per finished diff ->
+  merge into the squad branch only on reviewer ALLOW_MERGE -> full
+  battery + ledger close at integration.
+
+** Iteration plan
+- Research: each fixer verified the issue body against the code sites
+  (agent loop turn-commit path, tool cancellation plumbing, prompt org
+  guidance + reply rendering, voice wake/dictation log sinks) before
+  writing tests.
+- Design: file-ownership partition across the 4 fixers (disjoint test
+  files t/test_max_steps_turn_commit.py, t/test_tool_cancellation_post_cancel.py,
+  t/test_org_reply_format.py, t/test_voice_transcript_privacy.py and
+  their production surfaces), reviewer-gated merges into the squad
+  branch — no fixer writes outside its partition.
+- TDD: per fixer — failing test first for the exact bug behavior, then
+  the smallest coherent fix, then green.
+- Evaluate: focused gate per fixer at its own head, reviewer
+  re-verification of the diff, and the full repository battery
+  (scripts/test-all.sh) at the squad integration head once all four
+  fixes are merged and the changelog is reconciled.
+- Outcome: pending — the squad milestone
+  chat_turn_reliability_squad_2026_12 deliberately holds open tasks in
+  .prolog/kb/slice_contract.pl until integration closes it.
+
+** Iteration 1 status per issue
+- #484 post-cancel tool observation: DONE. Fixer commit 822eb2eac,
+  merged at squad head 6b3acb2ac with reviewer ALLOW_MERGE.
+  Reviewer-observed evidence at 822eb2eac:
+  t/test_tool_cancellation_post_cancel.py 6 passed,
+  t/test_plugin_tool_cancellation_r18.py 5 passed, 81-test adjacent
+  battery green, red proof reproduced (4 failed pre-fix for the expected
+  reasons — side effects landed after cancel with no observation
+  record), routing blast radius audited. Ledger:
+  done(post_cancel_tool_observation_484, '822eb2eac', ...).
+- #481 max_steps turn commit: round 2 in review convergence — fixer
+  delivered the turn-commit redesign (synthesize error ToolMessages for
+  each pending call id so history commits and the graceful stuck-loop
+  response is reached); reviewer convergence in flight.
+- #492 org reply format: review in flight — strengthened few-shot
+  guidance with never-markdown negatives, trailing directive surviving
+  strong personas, bounded output-side normalization with sanitized
+  artifact-count records.
+- #488 voice transcript privacy: round-2 re-review in flight —
+  wake/dictation debug logs default-off under $XDG_STATE_HOME/zarathushtra/
+  0600/0700, stdout transcript-free in every mode, Prolog launcher
+  default sink matching the Python default.
+
+** Board sync (2026-12-11, this bookkeeping commit)
+- Mirror refreshed: python3 .zara/plugins/kiban/import_issues.py
+  --source forgejo --repo nsaspy/zara -> "kiban mirror written:
+  .zara/kiban/issues.pl (257 issues)" (was 254 at
+  2026-12-11T00:17:43Z).
+- Divergence the refresh surfaced against the authored board, both of
+  which t/test_kiban_board.py checks: #514 (Cloudflare /fdroid/repo
+  pinning) confirmed CLOSED on Forgejo while still carded, and three
+  new open issues #516 #518 #520 uncarded (triage coverage rule: every
+  open issue carded exactly once, cards only on open issues).
+- Reconciliation followed the squash-shift board-sync precedent
+  (rage/bug-squash-shift-2026-12-10.org): authored card of #514 removed
+  (it was the last triage card at rank 33, so no rank renumbering was
+  needed), its finished state recorded as an append-only kiban_move
+  ('...15:33:09Z', 514, triage, finished, ...), and #516/#518/#520
+  carded at triage ranks 33/34/35. All kiban_move/5 history is
+  append-only; the one card deletion is the documented exception the
+  convention defines for mirror-confirmed closures.
+- Squad working moves: the ordered triage -> working kiban_move/5 block
+  for #481/#484/#492/#488 was appended VERBATIM as ordered (timestamp
+  2026-12-11T14:46:55Z). The first gate run then went red —
+  TestMoveReplaySemantics::test_two_displaced_cards_rank_in_arrival_order
+  (1 failed, 23 passed): kiban_backlog_column/1 covers only
+  triage/p0/p1/p2, so four bug cards displaced to working leave #513 as
+  the sole kiban_bugs_first backlog bug (measured: bugs_first = [513])
+  and the test's two-bug probe kiban_bugs_first([First, Second|_]) fails.
+  This is the exact contract the squash-shift log recorded
+  (rage/bug-squash-shift-2026-12-10.org: "No committed squash has ever
+  carried working moves ... Live spawn state lives in the ** Log
+  section; cards move to finished only on reviewer PASS") — the newer
+  move-replay test tolerates a committed working column, but the
+  bugs-first pool constraint still applies to bug cards.
+- Conformance correction (append-only, 2026-12-11T15:45:56Z): the
+  ordered block is preserved as history; #484 advances to validate
+  (merged: fixer 822eb2eac at 6b3acb2ac, reviewer ALLOW_MERGE — same
+  merge->validate convention as the 440-446 batch), and #481/#492/#488
+  return to their authored triage ranks (22/29/26). Effective board
+  state: Next (bug-first) = #481, #484 in validate, live fixer state
+  tracked in this file, not on the committed board.
+- Ledger: milestone chat_turn_reliability_squad_2026_12 opened in
+  .prolog/kb/slice_contract.pl with slice(1) and task/4 gates pairing
+  each card with its focused pytest gate plus the squad full gate;
+  done/3 recorded for post_cancel_tool_observation_484 only. The
+  milestone-branch contract test (t/test_prolog_todo_contract.py) is
+  EXPECTED red on this branch while the squad holds open tasks; the
+  parent closes the milestone at integration.
+
+** Log
+- 2026-12-11T14:46:55Z: squad opened on branch
+  squad/chat-turn-reliability-2026-12 (base master a6fc69b73); four
+  fixer agents spawned against #481/#484/#492/#488.
+- 2026-12-11 (integration): #484 fixer commit 822eb2eac merged at
+  6b3acb2ac, reviewer ALLOW_MERGE; #481/#492/#488 remain in
+  review/convergence loops.
+- 2026-12-11T15:33:09Z: coordination bookkeeping pass in the squad
+  worktree — mirror refresh (257 issues), board sync (see ** Board
+  sync), BOARD.md re-rendered, kiban gate run.
+- 2026-12-11T15:45:56Z: first gate run red
+  (test_two_displaced_cards_rank_in_arrival_order: 1 failed / 23
+  passed — bugs_first pool drained to [513] by the committed bug
+  working moves); conformance correction appended (see ** Board sync),
+  BOARD.md re-rendered, gate re-run.

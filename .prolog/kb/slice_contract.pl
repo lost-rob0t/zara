@@ -1548,3 +1548,38 @@ done(milestone_full_battery, '8233a2b9d',
 
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(desktop_chat_render_2026_12).
+
+% ---- Milestone: chat turn reliability bug squad (2026-12-11) ----
+% Provenance: operator directive (session 2026-12-11): four fixer agents fix
+% open Forgejo bugs (bug-first, kiban-selected via prolog MCP) focusing on
+% chat turn reliability. Consumed: #481 #484 #492 #488 (triage-tier bugs,
+% 2026-12-09/10 adversarial tool-call-path review + live org-format report).
+% Squad branch squad/chat-turn-reliability-2026-12, base a6fc69b73.
+milestone(chat_turn_reliability_squad_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Four parallel fixer agents: max_steps turn commit, post-cancel tool observation, org reply format compliance, voice transcript log hygiene; reviewer-gated merges into the squad branch").
+
+task(max_steps_turn_commit_481, 1,
+    'a max_steps-exhausted turn with unanswered tool_calls synthesizes error ToolMessages for each pending call id so the history commits and the user gets the graceful stuck-loop response instead of AgentFailed("incomplete tool-call/result group")',
+    'nix develop -c python -m pytest -q t/test_max_steps_turn_commit.py').
+task(post_cancel_tool_observation_484, 1,
+    'post-cancel completion of a sync cancellable tool is observed (detached-completion record) or bounded (watchdog abandonment record); ToolCancelled never claims work stopped; sync StructuredTools route to the joinable to_thread path',
+    'nix develop -c python -m pytest -q t/test_tool_cancellation_post_cancel.py').
+task(org_reply_format_492, 1,
+    'org reply format enforced: strengthened few-shot guidance with never-markdown negatives, trailing directive survives strong personas, bounded output-side normalization corrects markdown artifacts with sanitized artifact-count records',
+    'nix develop -c python -m pytest -q t/test_org_reply_format.py').
+task(voice_transcript_privacy_488, 1,
+    'no code path writes transcript text to /tmp: wake/dictation debug logs default-off under $XDG_STATE_HOME/zarathushtra/ 0600/0700, stdout transcript-free in every mode, Prolog launcher default sink matches the Python default',
+    'nix develop -c python -m pytest -q t/test_voice_transcript_privacy.py').
+task(squad_full_gate, 1,
+    'full repository battery green at the squad integration head with all four fixes merged and the changelog reconciled',
+    'nix develop -c bash scripts/test-all.sh').
+
+% #484 delivered: fixer commit 822eb2eac, merged at 6b3acb2ac with reviewer
+% ALLOW_MERGE. Reviewer-observed at 822eb2eac: focused 6 passed, r18 5
+% passed, 81-test adjacent battery green, red-proof reproduced (4 failed
+% pre-fix for the expected reasons), routing blast radius audited.
+done(post_cancel_tool_observation_484, '822eb2eac',
+    'nix develop -c python -m pytest -q t/test_tool_cancellation_post_cancel.py exited 0 (6 passed) at 822eb2eac, reviewer-observed; red proof: 4 failed at the pre-fix tree (side effects landed after cancel with no observation record)').
