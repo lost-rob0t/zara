@@ -4,6 +4,7 @@ bounded output-side normalization, and sanitized correction logging."""
 from __future__ import annotations
 
 import logging
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -183,6 +184,37 @@ def test_link_target_must_be_url_shaped():
     assert artifacts == {}
 
 
+def test_paren_url_target_is_left_untouched_not_corrupted():
+    text = "see [Emphasis](https://en.wikipedia.org/wiki/Emphasis_(typography)) here"
+    normalized, artifacts = normalize_org_reply(text)
+    assert normalized == text
+    assert artifacts == {}
+
+
+def test_plain_url_target_still_converts():
+    normalized, artifacts = normalize_org_reply(
+        "see [Emphasis](https://en.wikipedia.org/wiki/Emphasis) here"
+    )
+    assert normalized == (
+        "see [[https://en.wikipedia.org/wiki/Emphasis][Emphasis]] here"
+    )
+    assert artifacts == {"link": 1}
+
+
+def test_overlong_label_is_left_untouched():
+    text = "[" + "x" * 301 + "](https://example.org/x)"
+    normalized, artifacts = normalize_org_reply(text)
+    assert normalized == text
+    assert artifacts == {}
+
+
+def test_overlong_url_is_left_untouched():
+    text = "[docs](https://example.org/" + "x" * 600 + ")"
+    normalized, artifacts = normalize_org_reply(text)
+    assert normalized == text
+    assert artifacts == {}
+
+
 def test_existing_org_link_is_untouched():
     text = "see [[https://example.org][docs]] now"
     normalized, artifacts = normalize_org_reply(text)
@@ -235,6 +267,34 @@ def test_oversized_input_returns_original():
     normalized, artifacts = normalize_org_reply(text)
     assert normalized == text
     assert artifacts == {}
+
+
+# ---------------------------------------------------------------------------
+# Bounded work: the size cap bounds the input, so per-position regex work
+# must stay bounded too (degenerate replies arrive on the reply critical path).
+
+
+def test_degenerate_bracket_repetition_normalizes_in_bounded_time():
+    text = "[" * MAX_ORG_NORMALIZE_CHARS
+    start = time.monotonic()
+    normalized, artifacts = normalize_org_reply(text)
+    elapsed = time.monotonic() - start
+    assert normalized == text
+    assert artifacts == {}
+    # The old unbounded regex took ~155s on this input (quadratic in the
+    # number of '[' positions); assert far below that curve with CI margin.
+    assert elapsed < 1.0
+
+
+def test_fenced_bracket_repetition_normalizes_in_bounded_time():
+    body = "[" * 50_000
+    text = f"```text\n{body}\n```"
+    start = time.monotonic()
+    normalized, artifacts = normalize_org_reply(text)
+    elapsed = time.monotonic() - start
+    assert normalized == f"#+begin_src text\n{body}\n#+end_src"
+    assert artifacts == {"fence": 1}
+    assert elapsed < 1.0
 
 
 def test_paragraph_structure_is_not_reflowed():

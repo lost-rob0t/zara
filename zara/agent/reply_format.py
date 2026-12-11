@@ -2,8 +2,10 @@
 
 The prompt guidance asks for Org markup, but a strong configured persona can
 still push the model into Markdown. This module applies a deterministic,
-bounded cleanup to the final reply so the desktop Org renderer receives Org
-markup. Corrections are reported as sanitized counts by kind; reply content
+bounded cleanup to the final reply. The normalized text is what reaches
+memory persistence, the CLI, and task results; the desktop conversation view
+renders the raw streamed deltas untouched (renderer-side Org support is
+#441). Corrections are reported as sanitized counts by kind; reply content
 never reaches logs.
 
 Conversions (conservative, never reflowing paragraphs):
@@ -13,7 +15,8 @@ Conversions (conservative, never reflowing paragraphs):
   org bold)
 - markdown fenced code blocks -> org ``#+begin_src`` blocks
 - markdown ``[text](url)`` links -> org ``[[url][text]]`` (URL-shaped targets
-  only)
+  only; parenthesised targets and overlong labels/URLs stay Markdown rather
+  than being corrupted)
 Content inside existing org src blocks and backtick code spans is never
 touched.
 """
@@ -23,15 +26,24 @@ from __future__ import annotations
 import re
 from typing import Dict, List, Tuple
 
-# Bounded work: replies above this size are returned untouched.
+# Bounded work: replies above this size are returned untouched, and the link
+# regex below uses bounded possessive quantifiers plus a literal anchor check
+# so scan work stays linear in the input size.
 MAX_ORG_NORMALIZE_CHARS = 100_000
 
 _MD_BOLD_RE = re.compile(r"\*\*(\S(?:[^*\n]*\S)?)\*\*")
 _MD_FENCE_OPEN_RE = re.compile(r"^```([A-Za-z0-9_+-]*)\s*$")
 _MD_SPAN_RE = re.compile(r"(`[^`\n]+`)")
+# Possessive, length-capped quantifiers keep the scan linear on degenerate
+# input (e.g. thousands of '['). The target class excludes parentheses, so
+# parenthesised URLs stay Markdown instead of being truncated at the ')'.
 _MD_LINK_RE = re.compile(
-    r"(?<!\!)\[([^\]\n]+)\]\((https?://[^)\s]+|www\.[^)\s]+|mailto:[^)\s]+)\)"
+    r"(?<!\!)\[([^\]\n]{1,300}+)\]\("
+    r"(https?://[^\s()]{1,600}+|www\.[^\s()]{1,600}+|mailto:[^\s()]{1,600}+)\)"
 )
+# Every link match contains the literal '](', so texts without it skip the
+# link regex entirely.
+_MD_LINK_ANCHOR = "]("
 _ORG_SRC_OPEN_RE = re.compile(r"^\s*#\+BEGIN_SRC\b", re.IGNORECASE)
 _ORG_SRC_CLOSE_RE = re.compile(r"^\s*#\+END_SRC\s*$", re.IGNORECASE)
 
@@ -44,7 +56,9 @@ _BOLD_ONLY_RE = re.compile(r"\*\*(\S(?:[^*\n]*\S)?)\*\*")
 def _has_markdown_evidence(text: str) -> bool:
     """True when the reply carries unambiguous Markdown markers."""
 
-    if _MD_BOLD_RE.search(text) or _MD_LINK_RE.search(text):
+    if _MD_BOLD_RE.search(text) or (
+        _MD_LINK_ANCHOR in text and _MD_LINK_RE.search(text)
+    ):
         return True
     in_fence = False
     for line in text.split("\n"):
@@ -127,7 +141,8 @@ def _convert_inline(chunk: str, italic_enabled: bool, bump) -> str:
         if index % 2 == 1:
             converted.append(part)
             continue
-        part = _MD_LINK_RE.sub(link_replace, part)
+        if _MD_LINK_ANCHOR in part:
+            part = _MD_LINK_RE.sub(link_replace, part)
         pattern = _EMPHASIS_RE if italic_enabled else _BOLD_ONLY_RE
         converted.append(pattern.sub(emphasis_replace, part))
     return "".join(converted)
