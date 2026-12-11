@@ -66,3 +66,20 @@ self_contained_fixture_fix(per_test_tmp_path_config_dir, 'ApprovalConfig takes i
 % reproduced the CI failure byte-for-byte and the store contained
 % conversation-1 -> allow_all.
 red_first_protocol(fake_ambient_state_as_plugin, 'reproduce the CI machine condition, not just env hygiene').
+
+% Round 3 (2026-12-11, fast-gate artifact 528, head 646a7b4fe): the SAME
+% failure mode recurred one phase later in t/test_runtime_tool_approval.py
+% (ApprovalConfig.config_dir = Path("/nonexistent-zara-approval-test-config"),
+% 5 failed / 39 passed: allow-always memory from
+% test_allow_tool_always_approves_pending_run_and_records_memory poisoned
+% every later waiting assertion, and test_set_chat_approval_policy_allow_all's
+% persisted allow_all made fetch_chat_approval_policy see allow_all instead
+% of ask). Fixing only the consumed failure guarantees the next fixture
+% file re-trips it; sweep the whole test tree in one round instead.
+sweep_rule(round_3_pr519, 'after one confirmed leak, grep the WHOLE test tree: config_dir = Path("/nonexistent"), ApprovalConfig(, ChatApprovalPolicy(, FileAccessPolicy(, approval_policies.json, file_access_modes.json, "/nonexistent in t/*.py - and classify by leak capability, not by grep hit').
+leak_capability_criterion(store_attached_and_persisted_mutation_possible,
+    'a fixed config_dir can only leak when the config exposes get_approval_policy_config/get_file_access_config AND some test persists a mutation (allow_tool_always/set_policy); a store attached but never written is inert, and a config without those hooks attaches no store at all').
+inert_fixed_dir_example('t/test_query_prolog_gate.py GateConfig: store attached at a fixed path but no test persists; verified green under the round-3 CI-sim plugin with no store file written - left unchanged, one allow-always test away from the same bug').
+no_store_examples('t/test_agent_turn_failure_history.py, t/test_shell_tools.py, t/test_task_turn_context.py, t/test_max_steps_turn_commit.py, t/test_task_host_wiring.py: fixed config_dir but no get_approval_policy_config/get_file_access_config, so AgentManager attaches no policy store; config_dir only reaches the disabled UserHookLoader').
+ci_sim_plugin_round3('/tmp/opencode/ci-sim/zara_ci_root_sim.py',
+    'patches ChatApprovalPolicy/FileAccessPolicy.__init__ to redirect any store_path under /nonexistent-zara* to one shared writable dir (PYTEST_PLUGINS env var injects it into EVERY pytest process, which is how scripts/test-fast.sh phases get the CI condition); once fixtures use tmp_path the plugin is provably inert - the shared dir is never even created').
