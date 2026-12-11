@@ -201,6 +201,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport):
 
         self.composer = ChatComposer(minimum_height=70)
         self.composer.setPlaceholderText("Message Zara…")
+        self.composer.setMinimumWidth(160)
         self.composer.setMaximumHeight(200)
         self.action_button = ComposerActionButton()
         self.action_button.setEnabled(False)

@@ -520,7 +520,7 @@ class ApprovalBar(QFrame):
         self.rows_layout.setSpacing(4)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setContentsMargins(10, 8, 10, 8)
         layout.setSpacing(4)
         layout.addWidget(self.rows_host)
         self._sync_visibility()
@@ -651,7 +651,7 @@ class ApprovalBar(QFrame):
         prompt = QLabel(prompt_text)
         prompt.setObjectName("zaraApprovalPrompt")
         metrics = QFontMetrics(prompt.font())
-        prompt.setText(metrics.elidedText(prompt_text, Qt.TextElideMode.ElideRight, 320))
+        prompt.setText(metrics.elidedText(prompt_text, Qt.TextElideMode.ElideRight, 300))
         prompt.setToolTip(prompt_text)
         self._prompt_labels[request.tool_run_id] = prompt
 
@@ -662,9 +662,15 @@ class ApprovalBar(QFrame):
         body.hide()
         self._inputs_bodies[request.tool_run_id] = body
 
+        detail = QWidget(row)
+        detail_layout = QVBoxLayout(detail)
+        detail_layout.setContentsMargins(21, 0, 0, 0)
+        detail_layout.setSpacing(2)
+        detail_layout.addWidget(prompt)
+        detail_layout.addWidget(body)
+
         row_layout.addLayout(top)
-        row_layout.addWidget(prompt)
-        row_layout.addWidget(body)
+        row_layout.addWidget(detail)
         self._rows[request.tool_run_id] = row
         self.rows_layout.addWidget(row)
         refresh_dynamic_style(body)

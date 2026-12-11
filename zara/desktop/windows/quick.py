@@ -257,6 +257,7 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         self.composer = QuickComposer()
         self.composer.setPlaceholderText("Ask Zara…")
         self.composer.setMinimumHeight(32)
+        self.composer.setMinimumWidth(160)
         self.composer.setMaximumHeight(80)
         self.setFocusProxy(self.composer)
         self.action_button = ComposerActionButton()
