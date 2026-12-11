@@ -288,7 +288,8 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         composer_row.addWidget(
             self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
-        composer_row.addWidget(self.composer, 1)
+        composer_row.addWidget(self.approval_bar, 3, Qt.AlignmentFlag.AlignVCenter)
+        composer_row.addWidget(self.composer, 2)
         composer_row.addLayout(buttons)
         shell_layout.addLayout(composer_row)
 
@@ -298,7 +299,6 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         layout.addWidget(self.header_frame)
         layout.addWidget(self.command_error_label)
         layout.addWidget(self.message_scroll, 1)
-        layout.addWidget(self.approval_bar)
         layout.addWidget(self.steering_bar)
         layout.addWidget(self.composer_shell)
 

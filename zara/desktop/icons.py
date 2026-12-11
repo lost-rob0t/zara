@@ -277,6 +277,25 @@ def _draw_permissions(painter, rect, color):
                   rect.right() - 1.5, rect.top() + 13.5)))
 
 
+def _draw_shield_check(painter, rect, color):
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 8.5, rect.top() + 1.5),
+        p.lineTo(rect.left() + 14, rect.top() + 3.5),
+        p.lineTo(rect.left() + 14, rect.top() + 8),
+        p.cubicTo(rect.left() + 14, rect.top() + 11.5,
+                  rect.left() + 11, rect.top() + 13.5,
+                  rect.left() + 8.5, rect.top() + 15),
+        p.cubicTo(rect.left() + 6, rect.top() + 13.5,
+                  rect.left() + 3, rect.top() + 11.5,
+                  rect.left() + 3, rect.top() + 8),
+        p.lineTo(rect.left() + 3, rect.top() + 3.5),
+        p.closeSubpath()))
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 6, rect.top() + 8),
+        p.lineTo(rect.left() + 7.8, rect.top() + 9.8),
+        p.lineTo(rect.left() + 11.2, rect.top() + 6)))
+
+
 _GLYPHS = {
     "mic": _draw_mic,
     "send": _draw_send,
@@ -297,6 +316,7 @@ _GLYPHS = {
     "question": _draw_question,
     "plug": _draw_plug,
     "permissions": _draw_permissions,
+    "shield-check": _draw_shield_check,
 }
 
 _STATE_GLYPHS = {

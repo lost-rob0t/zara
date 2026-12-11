@@ -486,13 +486,15 @@ class SteeringQueueBar(QFrame):
 
 
 class ApprovalBar(QFrame):
-    """Pending runtime approvals, stacked directly above the prompt.
+    """Pending runtime approvals as a compact card beside the prompt.
 
-    Each request renders one row: tool name and prompt, an expandable
-    on-demand inputs section, and the two operator decisions. There is no
-    deny action; the watchdog timeout still bounds neglected requests. The
-    bar hides itself while nothing is pending so the prompt area keeps its
-    density.
+    The bar lives in the composer row, right of the attach button, so the
+    decision sits where the operator's hands already are. Each request
+    renders one row: a shield glyph, the tool name in mono, the prompt on
+    its own line, an expandable on-demand inputs section, and the two
+    operator decisions. There is no deny action; the watchdog timeout
+    still bounds neglected requests. The bar hides itself while nothing
+    is pending so the composer keeps its space.
     """
 
     approval_decided = Signal(str, str)
@@ -502,6 +504,9 @@ class ApprovalBar(QFrame):
         self.setObjectName("zaraApprovalBar")
         self._requests: tuple[ApprovalRequest, ...] = ()
         self._rows: dict[str, QWidget] = {}
+        self._glyph_labels: dict[str, QLabel] = {}
+        self._tool_labels: dict[str, QLabel] = {}
+        self._prompt_labels: dict[str, QLabel] = {}
         self._allow_buttons: dict[str, QPushButton] = {}
         self._always_buttons: dict[str, QPushButton] = {}
         self._expand_buttons: dict[str, QPushButton] = {}
@@ -515,8 +520,8 @@ class ApprovalBar(QFrame):
         self.rows_layout.setSpacing(4)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(6)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(4)
         layout.addWidget(self.rows_host)
         self._sync_visibility()
 
@@ -528,6 +533,15 @@ class ApprovalBar(QFrame):
 
     def expand_button(self, tool_run_id: str) -> QPushButton:
         return self._expand_buttons[tool_run_id]
+
+    def tool_label(self, tool_run_id: str) -> QLabel:
+        return self._tool_labels[tool_run_id]
+
+    def prompt_label(self, tool_run_id: str) -> QLabel:
+        return self._prompt_labels[tool_run_id]
+
+    def glyph_label(self, tool_run_id: str) -> QLabel:
+        return self._glyph_labels[tool_run_id]
 
     def inputs_visible(self, tool_run_id: str) -> bool:
         body = self._inputs_bodies.get(tool_run_id)
@@ -557,9 +571,18 @@ class ApprovalBar(QFrame):
             button.deleteLater()
         for label in self._inputs_bodies.values():
             label.deleteLater()
+        for label in self._tool_labels.values():
+            label.deleteLater()
+        for label in self._prompt_labels.values():
+            label.deleteLater()
+        for label in self._glyph_labels.values():
+            label.deleteLater()
         for row in self._rows.values():
             row.deleteLater()
         self._rows.clear()
+        self._glyph_labels.clear()
+        self._tool_labels.clear()
+        self._prompt_labels.clear()
         self._allow_buttons.clear()
         self._always_buttons.clear()
         self._expand_buttons.clear()
@@ -577,13 +600,19 @@ class ApprovalBar(QFrame):
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(6)
 
-        prompt_text = f"{request.tool_name}: {request.prompt or 'Approve this tool?'}"
-        text_label = QLabel(prompt_text)
-        text_label.setObjectName("zaraApprovalText")
-        metrics = QFontMetrics(text_label.font())
-        text_label.setText(metrics.elidedText(prompt_text, Qt.TextElideMode.ElideRight, 420))
-        text_label.setToolTip(prompt_text)
-        top.addWidget(text_label, 1)
+        glyph = QLabel()
+        glyph.setObjectName("zaraApprovalGlyph")
+        glyph.setPixmap(icon("shield-check", "active").pixmap(QSize(15, 15)))
+        glyph.setToolTip("Zara needs your approval to run this tool")
+        top.addWidget(glyph, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._glyph_labels[request.tool_run_id] = glyph
+
+        tool = QLabel(request.tool_name)
+        tool.setObjectName("zaraApprovalTool")
+        top.addWidget(tool, 0, Qt.AlignmentFlag.AlignVCenter)
+        self._tool_labels[request.tool_run_id] = tool
+
+        top.addStretch(1)
 
         expand = QPushButton()
         expand.setObjectName("zaraApprovalExpand")
@@ -618,6 +647,14 @@ class ApprovalBar(QFrame):
         self._always_buttons[request.tool_run_id] = always
         top.addWidget(always)
 
+        prompt_text = request.prompt or "Approve this tool?"
+        prompt = QLabel(prompt_text)
+        prompt.setObjectName("zaraApprovalPrompt")
+        metrics = QFontMetrics(prompt.font())
+        prompt.setText(metrics.elidedText(prompt_text, Qt.TextElideMode.ElideRight, 320))
+        prompt.setToolTip(prompt_text)
+        self._prompt_labels[request.tool_run_id] = prompt
+
         body = QLabel()
         body.setObjectName("zaraApprovalInputs")
         body.setWordWrap(True)
@@ -626,6 +663,7 @@ class ApprovalBar(QFrame):
         self._inputs_bodies[request.tool_run_id] = body
 
         row_layout.addLayout(top)
+        row_layout.addWidget(prompt)
         row_layout.addWidget(body)
         self._rows[request.tool_run_id] = row
         self.rows_layout.addWidget(row)

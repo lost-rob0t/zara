@@ -891,17 +891,28 @@ QPushButton#zaraSteeringRemove:hover {{
 }}
 
 QFrame#zaraApprovalBar {{
-    background: {colors["panel_lift"]};
-    border: 1px solid {colors["line_strong"]};
-    border-radius: 12px;
+    background: {colors["panel_deep"]};
+    border: 1px solid {colors["line"]};
+    border-radius: 10px;
 }}
 
-QLabel#zaraApprovalText {{ color: {colors["text"]}; font-weight: 600; }}
+QLabel#zaraApprovalGlyph {{ background: transparent; border: none; }}
+
+QLabel#zaraApprovalTool {{
+    color: {colors["text"]};
+    font-family: "Adwaita Mono", monospace;
+    font-size: 11px;
+    font-weight: 600;
+}}
+
+QLabel#zaraApprovalPrompt {{ color: {colors["text_muted"]}; font-size: 11px; }}
 
 QLabel#zaraApprovalInputs {{
     color: {colors["text_muted"]};
     font-family: "Adwaita Mono", monospace;
     font-size: 11px;
+    padding-left: 8px;
+    border-left: 1px solid {colors["line"]};
 }}
 
 QPushButton#zaraApprovalExpand {{
@@ -915,17 +926,18 @@ QPushButton#zaraApprovalExpand {{
 }}
 
 QPushButton#zaraApprovalAllow, QPushButton#zaraApprovalAlways {{
-    min-height: 26px;
-    max-height: 26px;
+    min-height: 24px;
+    max-height: 24px;
     padding: 0 10px;
-    border-radius: 8px;
-    font-size: 12px;
+    border-radius: 7px;
+    font-size: 11px;
 }}
 
 QPushButton#zaraApprovalAllow {{
     background: {colors["primary"]};
     border: 1px solid {colors["primary"]};
     color: {colors["panel_deep"]};
+    font-weight: 600;
 }}
 
 QPushButton#zaraApprovalAlways {{
@@ -934,8 +946,12 @@ QPushButton#zaraApprovalAlways {{
     color: {colors["text"]};
 }}
 
-QPushButton#zaraApprovalAllow:hover, QPushButton#zaraApprovalAlways:hover {{
-    background: {colors["panel_deep"]};
+QPushButton#zaraApprovalAllow:hover {{
+    border: 1px solid {colors["text"]};
+}}
+
+QPushButton#zaraApprovalAlways:hover {{
+    background: {colors["panel_lift"]};
 }}
 
 QPushButton#zaraPermissionChip {{

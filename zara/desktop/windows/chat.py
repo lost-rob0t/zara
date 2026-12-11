@@ -231,6 +231,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport):
         composer_row.addWidget(
             self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignBottom
         )
+        composer_row.addWidget(self.approval_bar, 3, Qt.AlignmentFlag.AlignBottom)
         composer_row.addWidget(self.composer, 1)
         composer_row.addLayout(composer_buttons)
         shell_layout.addLayout(composer_row)
@@ -244,7 +245,6 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport):
         conversation_layout.addWidget(self.status_frame)
         conversation_layout.addWidget(self.command_error_label)
         conversation_layout.addWidget(self.message_scroll, 1)
-        conversation_layout.addWidget(self.approval_bar)
         conversation_layout.addWidget(self.steering_bar)
         conversation_layout.addWidget(self.composer_shell)
 

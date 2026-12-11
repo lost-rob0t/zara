@@ -8,12 +8,12 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLayout, QWidget
 
 from zara.desktop.chat_widgets import ApprovalBar
 from zara.desktop.conversation import ConversationService, ConversationStore
 from zara.desktop.conversation.models import ApprovalRequest
-from zara.desktop.windows.chat import FullChatWindow
+from zara.desktop.windows import CopilotWindow, FullChatWindow
 from zara.database import DatabaseManager
 from zara.runtime import events
 from zara.runtime.commands import ApproveTool
@@ -330,3 +330,71 @@ def test_window_surfaces_failed_decision_and_reenables(tmp_path):
     assert "approval no longer pending" in window.command_error_label.text()
     assert window.approval_bar.allow_button("call-1").isEnabled()
     close_window(window)
+
+
+# Composer-row placement -------------------------------------------------------
+
+
+def _row_layout_containing(window, *widgets):
+    """Search every layout in the widget tree for the one holding all widgets."""
+
+    for layout in window.findChildren(QLayout):
+        if all(layout.indexOf(widget) != -1 for widget in widgets):
+            return layout
+    return None
+
+
+def test_approval_bar_sits_right_of_attach_button_full_chat(tmp_path):
+    application, _service, _bridge, window = make_window(tmp_path)
+    try:
+        row = _row_layout_containing(
+            window, window.attach_bar.attach_button, window.approval_bar
+        )
+        assert row is not None
+        attach_index = row.indexOf(window.attach_bar.attach_button)
+        approval_index = row.indexOf(window.approval_bar)
+        assert approval_index == attach_index + 1
+        # The bar is no longer a full-width strip in the outer layout.
+        assert window.layout().indexOf(window.approval_bar) == -1
+    finally:
+        close_window(window)
+
+
+def test_approval_bar_sits_right_of_attach_button_copilot(tmp_path):
+    application = qt_app()
+    service = make_service(tmp_path)
+    window = CopilotWindow(FakeBridge(), service)
+    window.show()
+    application.processEvents()
+    try:
+        row = _row_layout_containing(
+            window, window.attach_bar.attach_button, window.approval_bar
+        )
+        assert row is not None
+        attach_index = row.indexOf(window.attach_bar.attach_button)
+        approval_index = row.indexOf(window.approval_bar)
+        assert approval_index == attach_index + 1
+        assert window.layout().indexOf(window.approval_bar) == -1
+    finally:
+        close_window(window)
+
+
+# Redesigned row anatomy --------------------------------------------------------
+
+
+def test_approval_row_separates_tool_name_from_prompt():
+    application = qt_app()
+    bar = ApprovalBar()
+    bar.set_requests((ApprovalRequest("call-1", "bash", "Approve bash?"),))
+    application.processEvents()
+
+    tool = bar.tool_label("call-1")
+    assert tool.objectName() == "zaraApprovalTool"
+    assert tool.text() == "bash"
+
+    prompt = bar.prompt_label("call-1")
+    assert prompt.objectName() == "zaraApprovalPrompt"
+    assert prompt.text() == "Approve bash?"
+
+    glyph = bar.glyph_label("call-1")
+    assert glyph.pixmap() is not None and not glyph.pixmap().isNull()
