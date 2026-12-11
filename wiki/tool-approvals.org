@@ -109,13 +109,34 @@ inputs fetched on demand (=FetchApprovalInputs= → bounded
 =ApprovalInputsReceipt=; arguments never ride events), and two
 decisions — **Allow once** (=ApproveTool=) and **Always allow**
 (=AllowToolAlways=, which registers the per-chat memory and approves
-the pending run through the canonical approve path). There is no deny
-button; the watchdog timeout still bounds neglected prompts. Decided
-rows disable until the runtime terminal lands; a failed decision
-re-enables the row and surfaces the error. The full-chat window
-shares the same components. The card hides itself while nothing is
-pending, and the bar is exercised by the =tool-approval= screenshot
-fixture.
+the pending run through the canonical approve path). The merged
+lock+person permission chip sits directly right of the attach button,
+so every approval surface lives on the same side of the composer.
+There is no deny button; the watchdog timeout still bounds neglected
+prompts. Decided rows disable until the runtime terminal lands; a
+failed decision re-enables the row and surfaces the error. The
+full-chat window shares the same components. The card hides itself
+while nothing is pending, and the bar is exercised by the
+=tool-approval= screenshot fixture.
+
+* Effect classification
+
+The KB owns tool effect classification (=kb/tool_effects.pl=): every
+tool declares an access class (read / write / effect) and effect kinds
+(process, durable_state, network), and =effect_predicate/1= names the
+goals that reach real effects. The agent's =query_prolog= tool
+consults =command_loop:query_touches_effects/1= — a pure static
+classifier over that registry — on every call: a query that reaches
+effects (the =command_loop:handle_command(...)= route that can launch
+apps) interrupts through the canonical approval node before anything
+dispatches, while read queries never prompt. Unclassifiable calls fail
+closed. Destructive todo tools (edit / export / open-editor) carry the
+approval marker; incremental mutations and reads stay prompt-free.
+The Prolog-RLM sidecar derives its effect-tool set from the same KB
+facts (built-in fallback when the KB cannot answer) and publishes
+started/completed/failed lifecycle events for effect executions next
+to the journal records — the tracking lives in the Prolog runtime, and
+the LangGraph graph stays stateless about it.
 
 * Lifecycle
 
