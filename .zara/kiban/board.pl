@@ -518,3 +518,17 @@ kiban_move('2026-12-10T05:42:54Z', 443, working, validate, 'PR 496 merged a3ac07
 kiban_move('2026-12-10T05:42:54Z', 444, working, validate, 'PR 496 merged a3ac07c1a: full-width assistant column, no inner scrollbars, bubble policy per chat-tool sends; Android mirror in-branch').
 kiban_move('2026-12-10T05:42:54Z', 445, working, validate, 'PR 496 merged a3ac07c1a: fork action on user messages, prefix copy on both desktop windows + Android ConversationStore').
 kiban_move('2026-12-10T05:42:54Z', 446, working, validate, 'PR 496 merged a3ac07c1a: prompts stop self-naming, prompt-contract test; shared server-side fix (no Android work needed)').
+
+% Milestone desktop_chat_render_2026_12 close (2026-12-11): the whole
+% batch shipped via CI-verified PR merges (476/485/496); issues #440-#446
+% closed on Forgejo by their own PRs. Cards were already removed from the
+% authored board by master's mirror refreshes, so the finished state is
+% recorded here as append-only history per the established convention;
+% the effective board view is unchanged.
+kiban_move('2026-12-11T06:46:18Z', 440, validate, finished, 'milestone desktop_chat_render_2026_12 close: merged via PR 476 (fa178d87e); gates green; operator validation follows on the restarted stack').
+kiban_move('2026-12-11T06:46:18Z', 441, validate, finished, 'milestone desktop_chat_render_2026_12 close: merged via PR 485 (5cd3a1c0b); gates green; operator validation follows on the restarted stack').
+kiban_move('2026-12-11T06:46:18Z', 442, validate, finished, 'milestone desktop_chat_render_2026_12 close: merged via PR 476 (fa178d87e); gates green; operator validation follows on the restarted stack').
+kiban_move('2026-12-11T06:46:18Z', 443, validate, finished, 'milestone desktop_chat_render_2026_12 close: merged via PR 496 (a3ac07c1a); gates green; operator validation follows on the restarted stack').
+kiban_move('2026-12-11T06:46:18Z', 444, validate, finished, 'milestone desktop_chat_render_2026_12 close: merged via PR 496 (a3ac07c1a); gates green; operator validation follows on the restarted stack').
+kiban_move('2026-12-11T06:46:18Z', 445, validate, finished, 'milestone desktop_chat_render_2026_12 close: merged via PR 496 (a3ac07c1a); gates green; operator validation follows on the restarted stack').
+kiban_move('2026-12-11T06:46:18Z', 446, validate, finished, 'milestone desktop_chat_render_2026_12 close: merged via PR 496 (a3ac07c1a); gates green; operator validation follows on the restarted stack').
