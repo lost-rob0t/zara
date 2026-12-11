@@ -282,14 +282,25 @@ kiban_card(459, triage, 19, 'Quick-model role for summaries and chat titles — 
 kiban_card(471, triage, 20, 'enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block').
 kiban_card(472, triage, 21, 'enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy').
 kiban_card(481, triage, 22, 'bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output)').
-kiban_card(483, triage, 23, 'bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed').
-kiban_card(484, triage, 24, 'bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward').
-kiban_card(486, triage, 25, 'file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept').
-kiban_card(487, triage, 26, '[CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read)').
-kiban_card(488, triage, 27, 'bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection').
-kiban_card(490, triage, 28, 'grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources').
-kiban_card(491, triage, 29, 'inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice').
-kiban_card(492, triage, 30, 'bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup').
+kiban_card(484, triage, 23, 'bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward').
+kiban_card(486, triage, 24, 'file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept').
+kiban_card(487, triage, 25, '[CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read)').
+kiban_card(488, triage, 26, 'bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection').
+kiban_card(490, triage, 27, 'grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources').
+kiban_card(491, triage, 28, 'inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice').
+kiban_card(492, triage, 29, 'bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup').
+
+% ---- day-shift final bookkeeping (new open issues #511..#514) -------------------
+% The 2026-12-11T00:17:43Z mirror refresh opened exactly four new issues while
+% confirming #483 closed: #513/#514 are the F-Droid publishing bugs from the
+% 2026-12-10 incident (infra PRs #345/#346 already merged + deployed; the
+% residual is Cloudflare edge staleness), #511/#512 are pets/UI enhancements.
+% Carded at the next free triage ranks, matching the #499 sync precedent, so
+% the triage-coverage gate stays green. No severity triage applied yet.
+kiban_card(511, triage, 30, 'enhancement: launch pets from the desktop tray and desktop UI — no terminal path today').
+kiban_card(512, triage, 31, 'enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history').
+kiban_card(513, triage, 32, 'bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume').
+kiban_card(514, triage, 33, 'bug: Cloudflare pins /fdroid/repo objects for 4h after publish — index and APK bytes race across cache generations').
 
 % ---- effective board view (kiban_move/5 replay) --------------------------------
 
@@ -479,3 +490,9 @@ kiban_move('2026-12-10T18:19:50Z', 392, p0, finished, 'day squash 2026-12-10: ni
 kiban_move('2026-12-10T20:09:38Z', 416, p0, finished, 'day squash 2026-12-10: rlm async workers joined on documented engine-shutdown path, merged as PR #506 (ed7bddcd5), Reviewer A PASS after doc/test-contract round; issue closed on Forgejo').
 kiban_move('2026-12-10T20:09:38Z', 460, p1, finished, 'day squash 2026-12-10: fail-closed refusal gated to pure-symbolic mode per #468 ruling, informational questions fall back to LLM, merged as PR #507 (38f33d734), Reviewer B2 PASS; issue closed on Forgejo').
 kiban_move('2026-12-10T20:09:38Z', 482, triage, finished, 'day squash 2026-12-10: malformed tool-call metadata degrades per call instead of aborting the turn, merged as PR #509 (f638cb09d), Reviewer B3 PASS; issue closed on Forgejo').
+
+% Day squash 2026-12-10 (final bookkeeping): #483 finished — reviewer PASS
+% on the 10-path security trace, merged to master, issue closed on Forgejo
+% (confirmed by the mirror refresh above). Authored card removed with the
+% refresh; triage renumbered for contiguity. #481 stays open/in flight.
+kiban_move('2026-12-11T00:17:59Z', 483, triage, finished, 'day squash 2026-12-10: composed-path approval resolves under the bound conversation + unbound composed writes refuse closed, merged as PR #510 (0c18286d7), Reviewer C3 PASS (security trace); issue closed on Forgejo').

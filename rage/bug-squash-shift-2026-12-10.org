@@ -131,3 +131,30 @@ refresh now shows 416/460/482 closed on Forgejo (132 open / 118 closed,
   mid-suite failures) and passed on relocated retry at identical heads;
   the full-suite map run proved the combined tree green between the
   failures.
+
+** Merges (final)
+- #483 triage (composed/capability approval scope bypass):
+  - Fix branch fix/483-approval-scope, final head 3a14d9745
+    ("cleanup(483): drop the unguarded ToolRegistry.execute_tool path").
+  - Review rounds: Reviewer C3 YES (10-path security trace: composed-path
+    approval resolves under the bound conversation; unbound composed
+    writes refuse closed).
+  - Merged as PR #510, merge SHA 0c18286d7 ("Merge pull request
+    'fix(483): composed/capability tool path resolves approval under the
+    bound conversation - per-chat ask gate no longer bypassed'").
+  - Issue closed on Forgejo; CI run queued on merge SHA 0c18286d7.
+- #481 (max_steps) remains in flight; its triage card is untouched and it
+  stays the bug-first pick.
+
+** F-Droid incident (2026-12-10)
+- User-reported F-Droid download failure root-caused to SHA1withRSA
+  signatures on the index jars: weak-algorithm rejection makes clients
+  treat the jars as unsigned.
+- Infra PRs #345 + #346 merged and deployed to the web host (two
+  deploy-rs activations, exact closures confirmed). Live origin verified
+  clean on index.jar/index-v1.jar/entry.jar.
+- Remaining staleness is Cloudflare edge copies only: self-heals by
+  ~04:09 UTC Dec 11 or via operator purge.
+- Follow-up bugs from the incident carded at sync: #513 (HTTP 416 from
+  in-place versioned-APK replacement) and #514 (Cloudflare 4h object
+  pinning race), both triage.

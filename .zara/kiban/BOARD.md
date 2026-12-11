@@ -2,7 +2,7 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-10T20:09:27Z — 250 issues (132 open, 118 closed)
+synced: forgejo nsaspy/zara 2026-12-11T00:17:43Z — 254 issues (135 open, 119 closed)
 
 Next (bug-first): #481 — bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) [triage, rank 22, bug]
 > bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output)
@@ -33,14 +33,17 @@ Next (bug-first): #481 — bug: max_steps turn dies with "incomplete tool-call/r
 | 20 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
 | 21 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
 | 22 | #481 | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) | bug | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) |
-| 23 | #483 | bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed | bug | bug: composed/capability tool path resolves approval without conversation scope — per-chat "ask" write gate bypassed |
-| 24 | #484 | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward | bug | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward |
-| 25 | #486 | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept | - | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept |
-| 26 | #487 | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) | - | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) |
-| 27 | #488 | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection | bug | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection |
-| 28 | #490 | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources | - | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources |
-| 29 | #491 | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice | - | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice |
-| 30 | #492 | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup | bug | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup |
+| 23 | #484 | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward | bug | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward |
+| 24 | #486 | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept | - | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept |
+| 25 | #487 | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) | - | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) |
+| 26 | #488 | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection | bug | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection |
+| 27 | #490 | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources | - | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources |
+| 28 | #491 | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice | - | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice |
+| 29 | #492 | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup | bug | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup |
+| 30 | #511 | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today | - | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today |
+| 31 | #512 | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history | - | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history |
+| 32 | #513 | bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume | bug | bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume |
+| 33 | #514 | bug: Cloudflare pins /fdroid/repo objects for 4h after publish — index and APK bytes race across cache generations | bug | bug: Cloudflare pins /fdroid/repo objects for 4h after publish — index and APK bytes race across cache generations |
 
 ## update issues (`update`)
 
@@ -183,7 +186,7 @@ Next (bug-first): #481 — bug: max_steps turn dies with "incomplete tool-call/r
 
 | column | cards |
 |--------|-------|
-| triage | 30 |
+| triage | 33 |
 | update | 5 |
 | p0 | 8 |
 | p1 | 44 |
