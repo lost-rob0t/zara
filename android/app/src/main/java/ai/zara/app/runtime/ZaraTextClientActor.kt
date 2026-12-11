@@ -42,6 +42,34 @@ data class TextTurnResult(
     val activity: List<TurnActivityBlock> = emptyList(),
 )
 
+/** Receipt for one approval/file-access authority command (desktop parity). */
+sealed interface ApprovalReceipt {
+    val requestId: String
+
+    /** `tool.approve.accepted` / `approval.always.accepted`. */
+    data class Approved(override val requestId: String) : ApprovalReceipt
+
+    data class Policy(
+        override val requestId: String,
+        val conversationId: String,
+        val policy: String,
+        val allowedTools: List<String>,
+    ) : ApprovalReceipt
+
+    data class Inputs(
+        override val requestId: String,
+        val toolName: String,
+        val inputs: String,
+    ) : ApprovalReceipt
+
+    data class FileAccess(
+        override val requestId: String,
+        val conversationId: String,
+        val mode: String,
+        val revision: Long,
+    ) : ApprovalReceipt
+}
+
 class ZaraTextClientActor(
     private val dealerFactory: TextDealerFactory,
     private val requestIds: Iterator<String> = generateSequence { java.util.UUID.randomUUID().toString().replace("-", "") }.iterator(),
@@ -59,6 +87,13 @@ class ZaraTextClientActor(
     companion object {
         private const val MAX_INTERLEAVED_VOICE_EVENTS = 256
         private const val MAX_TERMINAL_DEVICE_ACTIONS = 256
+
+        /**
+         * Upper bound for each blocking wait inside the turn event stream so
+         * queued approval decisions are sent while the daemon holds the turn
+         * open. The overall turn budget is unchanged.
+         */
+        private const val APPROVAL_COMMAND_POLL_MILLIS = 250
 
         /** Budget for hello, capability negotiation, turn acceptance, and voice acknowledgements. */
         const val DEFAULT_REQUEST_TIMEOUT_MILLIS = 15_000
@@ -83,6 +118,8 @@ class ZaraTextClientActor(
     private var dealer: TextDealer? = null
     private var session: ConnectedTextSession? = null
     private val correlations = RequestCorrelations(limit = 256)
+    private val approvalCommands = java.util.concurrent.ConcurrentLinkedQueue<ApprovalCommand>()
+    private val pendingApprovalAcks = LinkedHashMap<String, ApprovalCommand>()
     private val terminalDeviceActions = linkedSetOf<String>()
     private var voiceStreamObserver: ((VoiceStreamEvent) -> Unit)? = null
     private var voiceStreamFailureObserver: ((Throwable) -> Unit)? = null
@@ -154,6 +191,7 @@ class ZaraTextClientActor(
             replaceDealer(profile)
             correlations.clear()
             terminalDeviceActions.clear()
+            failPendingApprovalCommands(StaleTextSessionException("approval command belongs to a stale session"))
             session = null
             negotiatedTurnEventBudgetMillis = turnEventBudgetMillis
             val requestId = nextRequestId()
@@ -302,6 +340,208 @@ class ZaraTextClientActor(
         throw StaleTextSessionException("text session closed during plugin catalog request")
     }
 
+    /**
+     * Approve the pending tool run once. Safe to call while a turn is open:
+     * the daemon processes the decision mid-turn and publishes
+     * `tool.approve.accepted` on the same stream.
+     */
+    override fun approveTool(
+        generation: Long,
+        sessionId: String,
+        toolRunId: String,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeToolApprove(requestId, sessionId, toolRunId, timestampNs)
+    }
+
+    /** Remember `toolName` as always-allowed for the chat and approve the pending run atomically. */
+    override fun allowToolAlways(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+        toolName: String,
+        toolRunId: String?,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeApprovalAlways(
+            requestId, sessionId, conversationId, toolName, toolRunId, timestampNs,
+        )
+    }
+
+    override fun setApprovalPolicy(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+        policy: String,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeApprovalPolicy(requestId, sessionId, conversationId, policy, timestampNs)
+    }
+
+    override fun fetchApprovalPolicy(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeApprovalPolicy(requestId, sessionId, conversationId, null, timestampNs)
+    }
+
+    override fun fetchApprovalInputs(
+        generation: Long,
+        sessionId: String,
+        toolRunId: String,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeApprovalInputs(requestId, sessionId, toolRunId, timestampNs)
+    }
+
+    override fun fetchFileAccess(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeFileAccess(requestId, sessionId, conversationId, null, timestampNs)
+    }
+
+    override fun setFileAccess(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+        mode: String,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeFileAccess(requestId, sessionId, conversationId, mode, timestampNs)
+    }
+
+    /**
+     * Queue one authority command. The frame is sent on the executor: either
+     * by the open turn stream (which drains the queue between event polls) or
+     * by a dedicated drain task when no turn is active. Receipts complete the
+     * returned future from either path.
+     */
+    private fun submitApprovalCommand(
+        generation: Long,
+        sessionId: String,
+        frames: (requestId: String, timestampNs: Long) -> List<ByteArray>,
+    ): CompletableFuture<ApprovalReceipt> {
+        val requestId = java.util.UUID.randomUUID().toString().replace("-", "")
+        val command = ApprovalCommand(
+            requestId = requestId,
+            generation = generation,
+            sessionId = sessionId,
+            frames = frames(requestId, System.nanoTime()),
+            future = CompletableFuture(),
+        )
+        approvalCommands.add(command)
+        executor.execute { runApprovalCommand(command) }
+        return command.future
+    }
+
+    private fun runApprovalCommand(command: ApprovalCommand) {
+        if (command.future.isDone()) return
+        if (closed) {
+            command.future.completeExceptionally(IllegalStateException("text client is closed"))
+            return
+        }
+        val current = session
+        if (
+            current == null ||
+            current.generation != command.generation ||
+            current.sessionId != command.sessionId
+        ) {
+            command.future.completeExceptionally(
+                StaleTextSessionException("approval command belongs to a stale session"),
+            )
+            return
+        }
+        val active = dealer
+        if (active == null) {
+            command.future.completeExceptionally(StaleTextSessionException("text dealer is unavailable"))
+            return
+        }
+        try {
+            if (!command.sent) sendApprovalCommand(active, command)
+        } catch (error: Throwable) {
+            command.future.completeExceptionally(error)
+            pendingApprovalAcks.remove(command.requestId)
+            return
+        }
+        if (command.future.isDone()) return
+        try {
+            while (!command.future.isDone()) {
+                val reply = receiveMessage(active, requestBudgetMillis)
+                if (!routeApprovalAck(reply)) {
+                    if (reply is TextServerMessage.ProtocolError) {
+                        throw ZaraWireException(
+                            "approval command failed: ${reply.code}",
+                            code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_SERVER_ERROR,
+                            serverCode = reply.code,
+                            retryable = reply.retryable,
+                        )
+                    }
+                    throw ZaraWireException(
+                        "unexpected response while awaiting an approval receipt",
+                        code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
+                    )
+                }
+            }
+        } catch (error: Throwable) {
+            command.future.completeExceptionally(error)
+            pendingApprovalAcks.remove(command.requestId)
+        }
+    }
+
+    private fun sendApprovalCommand(active: TextDealer, command: ApprovalCommand) {
+        if (command.future.isDone()) return
+        active.send(command.frames)
+        command.sent = true
+        pendingApprovalAcks[command.requestId] = command
+    }
+
+    /** Sends every queued approval command; called from the turn stream between event polls. */
+    private fun sendPendingApprovalCommands(active: TextDealer) {
+        while (true) {
+            val command = approvalCommands.poll() ?: return
+            try {
+                sendApprovalCommand(active, command)
+            } catch (error: Throwable) {
+                command.future.completeExceptionally(error)
+                pendingApprovalAcks.remove(command.requestId)
+            }
+        }
+    }
+
+    /** Completes the matching queued decision future from a wire receipt; false for other messages. */
+    private fun routeApprovalAck(message: TextServerMessage): Boolean {
+        val requestId = when (message) {
+            is TextServerMessage.CommandAcknowledged -> message.replyTo
+            is TextServerMessage.ApprovalPolicyAccepted -> message.replyTo
+            is TextServerMessage.ApprovalInputsAccepted -> message.replyTo
+            is TextServerMessage.FileAccessAccepted -> message.replyTo
+            else -> return false
+        }
+        val command = pendingApprovalAcks.remove(requestId) ?: return false
+        command.future.complete(
+            when (message) {
+                is TextServerMessage.ApprovalPolicyAccepted -> ApprovalReceipt.Policy(
+                    requestId, message.conversationId, message.policy, message.allowedTools,
+                )
+                is TextServerMessage.ApprovalInputsAccepted -> ApprovalReceipt.Inputs(
+                    requestId, message.toolName, message.inputs,
+                )
+                is TextServerMessage.FileAccessAccepted -> ApprovalReceipt.FileAccess(
+                    requestId, message.conversationId, message.mode, message.revision,
+                )
+                else -> ApprovalReceipt.Approved(requestId)
+            }
+        )
+        return true
+    }
+
+    private fun failPendingApprovalCommands(cause: Exception) {
+        pendingApprovalAcks.values.forEach { it.future.completeExceptionally(cause) }
+        pendingApprovalAcks.clear()
+        while (true) {
+            val command = approvalCommands.poll() ?: return
+            command.future.completeExceptionally(cause)
+        }
+    }
+
     private fun submitTextInternal(
         generation: Long,
         sessionId: String,
@@ -355,8 +595,30 @@ class ZaraTextClientActor(
 
             var assistantCompletion: TextTurnResult? = null
             val activityTracker = ai.zara.app.conversations.TurnActivityTracker()
+            // The daemon holds the turn open while a tool waits for a decision,
+            // so the stream goes quiet; from the first tool.waiting the stream
+            // polls in short slices so queued approval commands are sent and
+            // their receipts routed while the user decides, bounded by the same
+            // turn budget. Turns without approvals keep the exact per-wait
+            // full-budget receive semantics.
+            var approvalHold = false
+            val turnStartNs = System.nanoTime()
             while (true) {
-                when (val event = receiveMessage(active, negotiatedTurnEventBudgetMillis)) {
+                sendPendingApprovalCommands(active)
+                val waitMillis =
+                    if (approvalHold) APPROVAL_COMMAND_POLL_MILLIS else negotiatedTurnEventBudgetMillis
+                when (val poll = pollTurnEvent(active, waitMillis)) {
+                    TurnPoll.Quiet -> {
+                        if (!approvalHold) {
+                            throw TextRequestTimeoutException("ZARA/1 response timed out")
+                        }
+                        val elapsedNs = System.nanoTime() - turnStartNs
+                        if (elapsedNs >= negotiatedTurnEventBudgetMillis * 1_000_000L) {
+                            throw TextRequestTimeoutException("ZARA/1 response timed out")
+                        }
+                    }
+                    TurnPoll.Consumed -> Unit
+                    is TurnPoll.Message -> when (val event = poll.message) {
                     is TextServerMessage.Progress -> verifyEvent(
                         event.sessionId,
                         event.turnId,
@@ -383,6 +645,9 @@ class ZaraTextClientActor(
                             event.conversationId,
                             accepted.conversationId,
                         )
+                        if (event.kind is TextServerMessage.ToolEvent.Kind.WaitingForUser) {
+                            approvalHold = true
+                        }
                         activityTracker.observe(event.toActivityEvent())
                         notifyTurnStream(activityTracker)
                     }
@@ -479,11 +744,20 @@ class ZaraTextClientActor(
                             "unexpected response during assistant turn",
                             code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
                         )
+                    is TextServerMessage.CommandAcknowledged,
+                    is TextServerMessage.ApprovalPolicyAccepted,
+                    is TextServerMessage.ApprovalInputsAccepted,
+                    is TextServerMessage.FileAccessAccepted,
+                    -> throw ZaraWireException(
+                        "unexpected response during assistant turn",
+                        code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
+                    )
                     is TextServerMessage.HelloOk, is TextServerMessage.TurnAccepted ->
                         throw ZaraWireException(
                             "unexpected response during assistant turn",
                             code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
                         )
+                    }
                 }
             }
             error("unreachable")
@@ -571,6 +845,7 @@ class ZaraTextClientActor(
         correlations.clear()
         terminalDeviceActions.clear()
         selectedAudioOutputFormat = null
+        failPendingApprovalCommands(StaleTextSessionException("approval command belongs to a stale session"))
         dealer?.close()
         dealer = null
     }
@@ -721,6 +996,10 @@ class ZaraTextClientActor(
             is TextServerMessage.AssistantResponse,
             is TextServerMessage.ToolEvent,
             is TextServerMessage.PluginCatalogCompleted,
+            is TextServerMessage.CommandAcknowledged,
+            is TextServerMessage.ApprovalPolicyAccepted,
+            is TextServerMessage.ApprovalInputsAccepted,
+            is TextServerMessage.FileAccessAccepted,
             -> return null
         }
     }
@@ -816,8 +1095,36 @@ class ZaraTextClientActor(
                 continue
             } catch (_: ZaraWireException) {
                 if (handleDeviceServerMessage(active, frames)) continue
-                return ZaraTextCodec.decode(frames)
+                val message = ZaraTextCodec.decode(frames)
+                if (routeApprovalAck(message)) continue
+                return message
             }
+        }
+    }
+
+    /**
+     * One turn-stream wait: voice frames, device actions, and queued approval
+     * receipts are consumed; a decoded turn message is returned. `Quiet` means
+     * the wait elapsed with no frame at all; `Consumed` means frames were
+     * handled inside this poll and the caller must keep waiting.
+     */
+    private sealed interface TurnPoll {
+        data object Quiet : TurnPoll
+        data object Consumed : TurnPoll
+        data class Message(val message: TextServerMessage) : TurnPoll
+    }
+
+    private fun pollTurnEvent(active: TextDealer, timeoutMillis: Int): TurnPoll {
+        val frames = active.receive(timeoutMillis) ?: return TurnPoll.Quiet
+        try {
+            val voiceEvent = ai.zara.app.voice.ZaraVoiceStreamCodec.decode(frames)
+            dispatchVoiceStream(voiceEvent)
+            return TurnPoll.Consumed
+        } catch (_: ZaraWireException) {
+            if (handleDeviceServerMessage(active, frames)) return TurnPoll.Consumed
+            val message = ZaraTextCodec.decode(frames)
+            if (routeApprovalAck(message)) return TurnPoll.Consumed
+            return TurnPoll.Message(message)
         }
     }
 
@@ -943,4 +1250,16 @@ class ZaraTextClientActor(
         }
         return future
     }
+}
+
+/** One queued approval/file-access authority command awaiting its wire receipt. */
+private class ApprovalCommand(
+    val requestId: String,
+    val generation: Long,
+    val sessionId: String,
+    val frames: List<ByteArray>,
+    val future: CompletableFuture<ApprovalReceipt>,
+) {
+    @Volatile
+    var sent: Boolean = false
 }

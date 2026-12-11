@@ -166,6 +166,39 @@ sealed interface TextServerMessage {
         val entries: List<ai.zara.app.plugins.PluginCatalogEntry>,
         val truncated: Boolean,
     ) : TextServerMessage
+
+    /** Plain acknowledgement for `tool.approve` and `approval.always`. */
+    data class CommandAcknowledged(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+    ) : TextServerMessage
+
+    data class ApprovalPolicyAccepted(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val conversationId: String,
+        val policy: String,
+        val allowedTools: List<String>,
+    ) : TextServerMessage
+
+    data class ApprovalInputsAccepted(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val toolName: String,
+        val inputs: String,
+    ) : TextServerMessage
+
+    data class FileAccessAccepted(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val conversationId: String,
+        val mode: String,
+        val revision: Long,
+    ) : TextServerMessage
 }
 
 object ZaraTextCodec {
@@ -173,6 +206,9 @@ object ZaraTextCodec {
     private const val maxEnvelopeBytes = 64 * 1024
     private const val maxIdBytes = 128
     private const val maxTextBytes = 1024 * 1024
+    private const val maxApprovalTextBytes = 256
+    private const val maxApprovalInputsBytes = 1024
+    private const val maxConversationIdBytes = 128
     private val TOOL_NAME_REGEX = Regex("[A-Za-z0-9_.:-]+")
     private val envelopeKeys = setOf(
         "type", "id", "reply_to", "session_id", "conversation_id", "turn_id",
@@ -240,6 +276,141 @@ object ZaraTextCodec {
                 "session_id" to session,
                 "timestamp_ns" to timestampNs,
                 "type" to "plugin.catalog",
+            )
+        )
+    }
+
+    fun encodeToolApprove(
+        requestId: String,
+        sessionId: String,
+        toolRunId: String,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        val run = token("tool_run_id", toolRunId)
+        requireTimestamp(timestampNs)
+        return frames(
+            linkedMapOf(
+                "body" to linkedMapOf<String, Any?>("tool_run_id" to run),
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to "tool.approve",
+            )
+        )
+    }
+
+    /** `policy == null` fetches the effective per-chat policy; otherwise it must be ask or allow_all. */
+    fun encodeApprovalPolicy(
+        requestId: String,
+        sessionId: String,
+        conversationId: String,
+        policy: String?,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        val conversation = token("conversation_id", conversationId)
+        requireTimestamp(timestampNs)
+        val body: Map<String, Any?> = if (policy == null) {
+            emptyMap()
+        } else {
+            requireApprovalPolicy(policy)
+            linkedMapOf<String, Any?>("policy" to policy)
+        }
+        return frames(
+            linkedMapOf(
+                "body" to body,
+                "conversation_id" to conversation,
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to "approval.policy",
+            )
+        )
+    }
+
+    fun encodeApprovalAlways(
+        requestId: String,
+        sessionId: String,
+        conversationId: String,
+        toolName: String,
+        toolRunId: String?,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        val conversation = token("conversation_id", conversationId)
+        requireTimestamp(timestampNs)
+        require(toolName.isNotBlank()) { "tool_name is required" }
+        requireBoundedSafeText("tool_name", toolName, maxApprovalTextBytes)
+        val body = linkedMapOf<String, Any?>("tool_name" to toolName)
+        if (!toolRunId.isNullOrBlank()) body["tool_run_id"] = token("tool_run_id", toolRunId)
+        return frames(
+            linkedMapOf(
+                "body" to body,
+                "conversation_id" to conversation,
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to "approval.always",
+            )
+        )
+    }
+
+    fun encodeApprovalInputs(
+        requestId: String,
+        sessionId: String,
+        toolRunId: String,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        val run = token("tool_run_id", toolRunId)
+        requireTimestamp(timestampNs)
+        return frames(
+            linkedMapOf(
+                "body" to linkedMapOf<String, Any?>("tool_run_id" to run),
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to "approval.inputs",
+            )
+        )
+    }
+
+    /** `mode == null` fetches the effective per-chat mode; otherwise it must be a known mode. */
+    fun encodeFileAccess(
+        requestId: String,
+        sessionId: String,
+        conversationId: String,
+        mode: String?,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        val conversation = token("conversation_id", conversationId)
+        requireTimestamp(timestampNs)
+        val body: Map<String, Any?> = if (mode == null) {
+            emptyMap()
+        } else {
+            requireFileMode(mode)
+            linkedMapOf<String, Any?>("mode" to mode)
+        }
+        return frames(
+            linkedMapOf(
+                "body" to body,
+                "conversation_id" to conversation,
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to "file.access",
             )
         )
     }
@@ -422,6 +593,81 @@ object ZaraTextCodec {
                     truncated = truncated,
                 )
             }
+            "tool.approve.accepted" -> {
+                rejectUnknown(body, emptySet(), "tool.approve.accepted body")
+                if (conversationId != null || turnId != null || sequence != null) {
+                    throw ZaraWireException("tool.approve.accepted has invalid fields")
+                }
+                TextServerMessage.CommandAcknowledged(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "tool.approve.accepted requires reply_to"),
+                    sessionId = wireRequired(sessionId, "tool.approve.accepted requires session_id"),
+                )
+            }
+            "approval.always.accepted" -> {
+                rejectUnknown(body, emptySet(), "approval.always.accepted body")
+                if (turnId != null || sequence != null) {
+                    throw ZaraWireException("approval.always.accepted has invalid fields")
+                }
+                TextServerMessage.CommandAcknowledged(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "approval.always.accepted requires reply_to"),
+                    sessionId = wireRequired(sessionId, "approval.always.accepted requires session_id"),
+                )
+            }
+            "approval.policy.accepted" -> {
+                rejectUnknown(
+                    body,
+                    setOf("conversation_id", "policy", "allowed_tools"),
+                    "approval.policy.accepted body",
+                )
+                if (turnId != null || sequence != null) {
+                    throw ZaraWireException("approval.policy.accepted has invalid fields")
+                }
+                val policy = requireString(body, "policy", 16)
+                requireApprovalPolicy(policy)
+                TextServerMessage.ApprovalPolicyAccepted(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "approval.policy.accepted requires reply_to"),
+                    sessionId = wireRequired(sessionId, "approval.policy.accepted requires session_id"),
+                    conversationId = wireApprovalConversation(body, "approval.policy.accepted", conversationId),
+                    policy = policy,
+                    allowedTools = requireBoundedStringList(body, "allowed_tools", 64, maxApprovalTextBytes),
+                )
+            }
+            "approval.inputs.accepted" -> {
+                rejectUnknown(body, setOf("tool_name", "inputs"), "approval.inputs.accepted body")
+                if (conversationId != null || turnId != null || sequence != null) {
+                    throw ZaraWireException("approval.inputs.accepted has invalid fields")
+                }
+                TextServerMessage.ApprovalInputsAccepted(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "approval.inputs.accepted requires reply_to"),
+                    sessionId = wireRequired(sessionId, "approval.inputs.accepted requires session_id"),
+                    toolName = requireBoundedSafeText(body, "tool_name", maxApprovalTextBytes),
+                    inputs = requireBoundedSafeText(body, "inputs", maxApprovalInputsBytes),
+                )
+            }
+            "file.access.accepted" -> {
+                rejectUnknown(
+                    body,
+                    setOf("conversation_id", "mode", "revision"),
+                    "file.access.accepted body",
+                )
+                if (turnId != null || sequence != null) {
+                    throw ZaraWireException("file.access.accepted has invalid fields")
+                }
+                val mode = requireString(body, "mode", 16)
+                requireFileMode(mode)
+                TextServerMessage.FileAccessAccepted(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "file.access.accepted requires reply_to"),
+                    sessionId = wireRequired(sessionId, "file.access.accepted requires session_id"),
+                    conversationId = requireBoundedConversationId(body, "file.access.accepted"),
+                    mode = mode,
+                    revision = requireLong(body, "revision", minimum = 0),
+                )
+            }
             else -> throw ZaraWireException(
                 "unsupported server text message type",
                 code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNSUPPORTED_MESSAGE,
@@ -490,6 +736,78 @@ object ZaraTextCodec {
         val value = requireString(objectValue, key, 256)
         if (value.any { it.code < 0x20 || it.code == 0x7F }) {
             throw ZaraWireException("$key contains control characters")
+        }
+        return value
+    }
+
+    private fun requireApprovalPolicy(policy: String) {
+        if (policy != "ask" && policy != "allow_all") {
+            throw ZaraWireException("policy must be ask or allow_all")
+        }
+    }
+
+    private fun requireFileMode(mode: String) {
+        if (mode !in setOf("readonly", "ask", "sandbox", "full")) {
+            throw ZaraWireException("mode must be one of: readonly, ask, sandbox, full")
+        }
+    }
+
+    private fun requireBoundedSafeText(objectValue: Map<String, Any?>, key: String, maximumBytes: Int): String {
+        val value = requireString(objectValue, key, maximumBytes)
+        if (value.any { it.code < 0x20 || it.code == 0x7F }) {
+            throw ZaraWireException("$key contains control characters")
+        }
+        return value
+    }
+
+    private fun requireBoundedSafeText(key: String, value: String, maximumBytes: Int): String {
+        if (value.encodeToByteArray().size > maximumBytes) throw ZaraWireException("$key exceeds byte limit")
+        if (value.any { it.code < 0x20 || it.code == 0x7F }) {
+            throw ZaraWireException("$key contains control characters")
+        }
+        return value
+    }
+
+    private fun requireBoundedStringList(
+        objectValue: Map<String, Any?>,
+        key: String,
+        maxEntries: Int,
+        maxEntryBytes: Int,
+    ): List<String> {
+        val value = objectValue[key] as? List<*> ?: throw ZaraWireException("$key must be a list")
+        if (value.size > maxEntries) throw ZaraWireException("$key exceeds the entry limit")
+        return value.map { entry ->
+            val text = entry as? String ?: throw ZaraWireException("$key entries must be strings")
+            if (text.isEmpty() || text.encodeToByteArray().size > maxEntryBytes) {
+                throw ZaraWireException("$key entry is invalid")
+            }
+            if (text.any { it.code < 0x20 || it.code == 0x7F }) {
+                throw ZaraWireException("$key entry contains control characters")
+            }
+            text
+        }
+    }
+
+    /** The receipt body conversation id wins; the envelope echo is the desktop-compatible fallback. */
+    private fun wireApprovalConversation(
+        body: Map<String, Any?>,
+        messageType: String,
+        envelopeConversationId: String?,
+    ): String {
+        val bodyValue = body["conversation_id"]
+        if (bodyValue == null) {
+            if (envelopeConversationId.isNullOrBlank()) {
+                throw ZaraWireException("$messageType requires conversation_id")
+            }
+            return envelopeConversationId
+        }
+        return requireBoundedConversationId(body, messageType)
+    }
+
+    private fun requireBoundedConversationId(objectValue: Map<String, Any?>, messageType: String): String {
+        val value = requireString(objectValue, "conversation_id", maxConversationIdBytes)
+        if (value.isEmpty()) {
+            throw ZaraWireException("$messageType conversation_id must not be empty")
         }
         return value
     }

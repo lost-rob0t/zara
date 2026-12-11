@@ -42,6 +42,7 @@ import ai.zara.ui.icon.BoltIcon
 import ai.zara.ui.icon.CallSplitIcon
 import ai.zara.ui.icon.ChatBubbleIcon
 import ai.zara.ui.icon.CheckCircleIcon
+import ai.zara.ui.icon.CheckIcon
 import ai.zara.ui.icon.ClockIcon
 import ai.zara.ui.icon.CloseIcon
 import ai.zara.ui.icon.CodeIcon
@@ -150,7 +151,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -276,6 +279,19 @@ fun ZaraApp(
     pluginCatalogState: PluginCatalogState? = null,
     pluginCatalogBusy: Boolean = false,
     onRefreshPluginCatalog: () -> Unit = {},
+    pendingApprovals: List<ApprovalPrompt> = emptyList(),
+    approvalInputs: Map<String, String> = emptyMap(),
+    expandedApprovalRuns: Set<String> = emptySet(),
+    decidedApprovalRuns: Set<String> = emptySet(),
+    permissionsAvailable: Boolean = false,
+    approvalPolicy: String = "ask",
+    fileMode: String = "sandbox",
+    allowedToolCount: Int = 0,
+    onApprovalExpand: (ApprovalPrompt) -> Unit = {},
+    onAllowOnce: (ApprovalPrompt) -> Unit = {},
+    onAllowAlways: (ApprovalPrompt) -> Unit = {},
+    onApprovalPolicySelected: (String) -> Unit = {},
+    onFileModeSelected: (String) -> Unit = {},
     onSelectTheme: (ZaraTheme) -> Unit,
     onSelectRuntimeMode: (RuntimeMode) -> Unit,
     onSetLocalEmbeddingEnabled: (Boolean) -> Unit,
@@ -499,6 +515,19 @@ fun ZaraApp(
                                                     onMicToggle = onMicToggle,
                                                     dictationDraft = dictationDraft,
                                                     padding = padding,
+                                                    pendingApprovals = pendingApprovals,
+                                                    approvalInputs = approvalInputs,
+                                                    expandedApprovalRuns = expandedApprovalRuns,
+                                                    decidedApprovalRuns = decidedApprovalRuns,
+                                                    permissionsAvailable = permissionsAvailable,
+                                                    approvalPolicy = approvalPolicy,
+                                                    fileMode = fileMode,
+                                                    allowedToolCount = allowedToolCount,
+                                                    onApprovalExpand = onApprovalExpand,
+                                                    onAllowOnce = onAllowOnce,
+                                                    onAllowAlways = onAllowAlways,
+                                                    onApprovalPolicySelected = onApprovalPolicySelected,
+                                                    onFileModeSelected = onFileModeSelected,
                                                 )
                                             }
                                             AppSurface.Logic -> PrologStudioSurface(
@@ -1259,6 +1288,30 @@ private fun conversationStatusColor(
     ConversationStatus.Interrupted -> tokens.warning
 }
 
+/** One tool run the daemon is holding for a user decision (desktop ApprovalBar row). */
+data class ApprovalPrompt(
+    val toolRunId: String,
+    val toolName: String,
+    val prompt: String,
+)
+
+private val approvalPolicyItems = listOf(
+    "ask" to "Ask",
+    "allow_all" to "Allow all",
+)
+
+private val approvalPolicyDescriptions = mapOf(
+    "ask" to "Prompt before tools with side effects",
+    "allow_all" to "Allow every command in this chat without asking (YOLO)",
+)
+
+private val fileAccessModeItems = listOf(
+    "ask" to "Ask",
+    "sandbox" to "Sandbox",
+    "readonly" to "Read-only",
+    "full" to "Full access",
+)
+
 @Composable
 private fun ChatSurface(
     state: RuntimeState,
@@ -1286,6 +1339,19 @@ private fun ChatSurface(
     dictating: Boolean = false,
     onMicToggle: (() -> Unit)? = null,
     dictationDraft: String? = null,
+    pendingApprovals: List<ApprovalPrompt> = emptyList(),
+    approvalInputs: Map<String, String> = emptyMap(),
+    expandedApprovalRuns: Set<String> = emptySet(),
+    decidedApprovalRuns: Set<String> = emptySet(),
+    permissionsAvailable: Boolean = false,
+    approvalPolicy: String = "ask",
+    fileMode: String = "sandbox",
+    allowedToolCount: Int = 0,
+    onApprovalExpand: (ApprovalPrompt) -> Unit = {},
+    onAllowOnce: (ApprovalPrompt) -> Unit = {},
+    onAllowAlways: (ApprovalPrompt) -> Unit = {},
+    onApprovalPolicySelected: (String) -> Unit = {},
+    onFileModeSelected: (String) -> Unit = {},
 ) {
     var input by rememberSaveable { mutableStateOf("") }
     val remoteReady = state.server is ServerConnection.Connected &&
@@ -1418,6 +1484,17 @@ private fun ChatSurface(
             entries = steeringEntries,
             onRemove = onRemoveSteering,
         )
+        pendingApprovals.forEach { prompt ->
+            ApprovalCard(
+                prompt = prompt,
+                inputs = approvalInputs[prompt.toolRunId],
+                expanded = prompt.toolRunId in expandedApprovalRuns,
+                decided = prompt.toolRunId in decidedApprovalRuns,
+                onExpand = { onApprovalExpand(prompt) },
+                onAllowOnce = { onAllowOnce(prompt) },
+                onAllowAlways = { onAllowAlways(prompt) },
+            )
+        }
         CompactComposer(
             value = input,
             onValueChange = { input = it },
@@ -1444,6 +1521,12 @@ private fun ChatSurface(
             onCancelReply = onCancelTextReply,
             dictating = dictating,
             onMicToggle = onMicToggle,
+            permissionsAvailable = permissionsAvailable,
+            approvalPolicy = approvalPolicy,
+            fileMode = fileMode,
+            allowedToolCount = allowedToolCount,
+            onApprovalPolicySelected = onApprovalPolicySelected,
+            onFileModeSelected = onFileModeSelected,
         )
         Text(
             chatFooter(
@@ -1585,6 +1668,12 @@ private fun CompactComposer(
     onQueue: () -> Unit = {},
     dictating: Boolean = false,
     onMicToggle: (() -> Unit)? = null,
+    permissionsAvailable: Boolean = false,
+    approvalPolicy: String = "ask",
+    fileMode: String = "sandbox",
+    allowedToolCount: Int = 0,
+    onApprovalPolicySelected: (String) -> Unit = {},
+    onFileModeSelected: (String) -> Unit = {},
 ) {
     val tokens = LocalZaraTokens.current
     Surface(
@@ -1672,6 +1761,15 @@ private fun CompactComposer(
                         tint = if (ready) tokens.accentCyan else tokens.textMuted,
                     )
                 }
+                PermissionChip(
+                    available = permissionsAvailable,
+                    approvalPolicy = approvalPolicy,
+                    fileMode = fileMode,
+                    allowedToolCount = allowedToolCount,
+                    enabled = ready,
+                    onApprovalPolicySelected = onApprovalPolicySelected,
+                    onFileModeSelected = onFileModeSelected,
+                )
                 Spacer(Modifier.weight(1f))
                 if (operationBusy && value.isNotBlank()) {
                     IconButton(
@@ -1704,6 +1802,219 @@ private fun CompactComposer(
         }
     }
 }
+
+@Composable
+private fun ApprovalCard(
+    prompt: ApprovalPrompt,
+    inputs: String?,
+    expanded: Boolean,
+    decided: Boolean,
+    onExpand: () -> Unit,
+    onAllowOnce: () -> Unit,
+    onAllowAlways: () -> Unit,
+) {
+    val tokens = LocalZaraTokens.current
+    val inputsText = inputs?.ifBlank { "No inputs recorded" } ?: "Inputs not fetched yet"
+    Surface(
+        color = tokens.surfaceElevated,
+        border = BorderStroke(1.dp, tokens.accentCyan),
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp)
+            .testTag("zara.approval.card"),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    "${prompt.toolName}: ${prompt.prompt.ifBlank { "Approve this tool?" }}",
+                    modifier = Modifier.weight(1f),
+                    color = tokens.text,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 12.sp,
+                )
+                IconButton(
+                    onClick = onExpand,
+                    modifier = Modifier.semantics {
+                        contentDescription = if (expanded) {
+                            "Hide tool inputs"
+                        } else {
+                            "Show tool inputs for ${prompt.toolName}"
+                        }
+                    }.testTag("zara.approval.expand"),
+                ) {
+                    Icon(
+                        if (expanded) ExpandLessIcon else ExpandMoreIcon,
+                        contentDescription = null,
+                        tint = tokens.textMuted,
+                    )
+                }
+            }
+            if (expanded) {
+                Text(
+                    inputsText,
+                    color = tokens.textMuted,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.sp,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onAllowOnce,
+                    enabled = !decided,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Allow once ${prompt.toolName}"
+                    }.testTag("zara.approval.allow-once"),
+                ) {
+                    Text("Allow once", style = MaterialTheme.typography.labelMedium)
+                }
+                Button(
+                    onClick = onAllowAlways,
+                    enabled = !decided,
+                    modifier = Modifier.semantics {
+                        contentDescription = "Always allow ${prompt.toolName}"
+                    }.testTag("zara.approval.allow-always"),
+                ) {
+                    Text("Always allow", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionChip(
+    available: Boolean,
+    approvalPolicy: String,
+    fileMode: String,
+    allowedToolCount: Int,
+    enabled: Boolean,
+    onApprovalPolicySelected: (String) -> Unit,
+    onFileModeSelected: (String) -> Unit,
+) {
+    if (!available) return
+    val tokens = LocalZaraTokens.current
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val policyLabel = approvalPolicyItems
+        .firstOrNull { it.first == approvalPolicy }?.second ?: approvalPolicy
+    val fileLabel = fileAccessModeItems
+        .firstOrNull { it.first == fileMode }?.second ?: fileMode
+    val summary = buildString {
+        append("Permissions: ")
+        append(policyLabel)
+        if (allowedToolCount > 0) append(" — $allowedToolCount tool(s) always allowed")
+        append(" — files: ")
+        append(fileLabel)
+    }
+    Box {
+        IconButton(
+            onClick = { menuOpen = true },
+            enabled = enabled,
+            modifier = Modifier.semantics {
+                contentDescription = summary
+            }.testTag("zara.permissions.chip"),
+        ) {
+            Icon(
+                PermissionsIcon,
+                contentDescription = null,
+                tint = if (enabled) tokens.accentCyan else tokens.textMuted,
+            )
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        "Approvals for this chat",
+                        color = tokens.textMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                    )
+                },
+                enabled = false,
+                onClick = {},
+            )
+            approvalPolicyItems.forEach { (policy, label) ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            "$label — ${approvalPolicyDescriptions[policy]}",
+                            color = tokens.text,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                        )
+                    },
+                    leadingIcon = {
+                        if (approvalPolicy == policy) {
+                            Icon(CheckIcon, contentDescription = null, tint = tokens.accentCyan)
+                        }
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onApprovalPolicySelected(policy)
+                    },
+                )
+            }
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        "File access for this chat",
+                        color = tokens.textMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                    )
+                },
+                enabled = false,
+                onClick = {},
+            )
+            fileAccessModeItems.forEach { (mode, label) ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            label,
+                            color = tokens.text,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                        )
+                    },
+                    leadingIcon = {
+                        if (fileMode == mode) {
+                            Icon(CheckIcon, contentDescription = null, tint = tokens.accentCyan)
+                        }
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onFileModeSelected(mode)
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Lock+person permissions glyph (24dp monochrome, desktop `permissions` icon mirror). */
+private val PermissionsIcon: ImageVector = ImageVector.Builder(
+    name = "ZaraPermissions",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).addPath(
+    pathData = addPathNodes(
+        "M6.5 2.5a4 4 0 0 0-4 4V12h2V6.5a2 2 0 0 1 4 0V12h2V6.5a4 4 0 0 0-4-4z" +
+            "M2 10h9v11H2zM17.5 12.5c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4z" +
+            "M22 21v-1.5c0-2-2.67-3-4.5-3s-4.5 1-4.5 3V21h9z",
+    ),
+    name = "Permissions",
+    fill = SolidColor(Color.Black),
+).build()
 
 @Composable
 private fun UserMessage(text: String) {

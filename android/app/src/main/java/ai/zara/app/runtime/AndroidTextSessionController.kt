@@ -29,6 +29,64 @@ interface TextSessionClient : AutoCloseable {
     ): CompletableFuture<ai.zara.app.plugins.PluginCatalogState> =
         CompletableFuture.failedFuture(UnsupportedOperationException("plugin catalog is not supported"))
 
+    /**
+     * Approval + file-access authority commands over the ZARA/1 approval.* and
+     * file.access channels (ledger slice 27). Default: unsupported, so session
+     * fakes stay valid without a third loader surface.
+     */
+    fun approveTool(
+        generation: Long,
+        sessionId: String,
+        toolRunId: String,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("tool approval is not supported"))
+
+    fun allowToolAlways(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+        toolName: String,
+        toolRunId: String? = null,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("allow-always is not supported"))
+
+    fun setApprovalPolicy(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+        policy: String,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("approval policy is not supported"))
+
+    fun fetchApprovalPolicy(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("approval policy is not supported"))
+
+    fun fetchApprovalInputs(
+        generation: Long,
+        sessionId: String,
+        toolRunId: String,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("approval inputs are not supported"))
+
+    fun fetchFileAccess(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("file access is not supported"))
+
+    fun setFileAccess(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+        mode: String,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("file access is not supported"))
+
     fun disconnect(): CompletableFuture<Unit>
 
     override fun close()
@@ -138,6 +196,54 @@ class AndroidTextSessionController(
         }
         return client.pluginCatalog(request.first, request.second)
     }
+
+    /** Snap the live session and run one approval/file-access authority command. */
+    private fun approvalCommand(
+        command: (generation: Long, sessionId: String) -> CompletableFuture<ApprovalReceipt>,
+    ): CompletableFuture<ApprovalReceipt> {
+        val request = synchronized(lock) {
+            check(!closed) { "Android text session controller is closed" }
+            val connected = runtimeState.server as? ServerConnection.Connected
+                ?: throw IllegalStateException("Android text client is not connected")
+            val sessionId = runtimeState.sessionId
+                ?: throw IllegalStateException("connected state requires a session id")
+            connected.generation to sessionId
+        }
+        return command(request.first, request.second)
+    }
+
+    fun approveTool(toolRunId: String): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId -> client.approveTool(generation, sessionId, toolRunId) }
+
+    fun allowToolAlways(
+        conversationId: String,
+        toolName: String,
+        toolRunId: String? = null,
+    ): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId ->
+            client.allowToolAlways(generation, sessionId, conversationId, toolName, toolRunId)
+        }
+
+    fun setApprovalPolicy(conversationId: String, policy: String): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId ->
+            client.setApprovalPolicy(generation, sessionId, conversationId, policy)
+        }
+
+    fun fetchApprovalPolicy(conversationId: String): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId ->
+            client.fetchApprovalPolicy(generation, sessionId, conversationId)
+        }
+
+    fun fetchApprovalInputs(toolRunId: String): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId -> client.fetchApprovalInputs(generation, sessionId, toolRunId) }
+
+    fun fetchFileAccess(conversationId: String): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId -> client.fetchFileAccess(generation, sessionId, conversationId) }
+
+    fun setFileAccess(conversationId: String, mode: String): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId ->
+            client.setFileAccess(generation, sessionId, conversationId, mode)
+        }
 
     private fun submitTextInternal(
         text: String,
