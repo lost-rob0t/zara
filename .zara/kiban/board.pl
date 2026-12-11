@@ -31,6 +31,9 @@
 %     remote board.
 
 :- dynamic(kiban_move/5).
+% Content-derived label extras (kiban_issue_labels/2 unions these into the
+% mirror labels); absence of facts means no extras.
+:- dynamic(kiban_card_labels/2).
 
 % ---- board identity and columns ----------------------------------------------
 
