@@ -35,6 +35,7 @@ from .graph import run_conversation_loop
 from .hooks import AgentLoopAdviceRegistry, HookDiagnostic
 from .loops import AgentLoopBackendOverrideDisabled, AgentLoopDiagnostic, AgentLoopRegistry
 from .prompting import build_agent_system_prompt
+from .reply_format import normalize_org_reply
 from .tools.registry import ToolRegistry
 from .tools.file_access import FileAccessPolicy, bind_file_access_scope
 from .user_hooks import UserHookLoader
@@ -249,6 +250,23 @@ class AgentManager:
         reply_format = str(result.get("Format", "")).strip().lower()
         return reply_format or None
 
+    def _normalize_org_reply(self, response):
+        """Apply the bounded org markup guard when the kb reply format is org."""
+
+        if self._reply_format() != "org" or not isinstance(response, str):
+            return response
+        normalized, artifacts = normalize_org_reply(response)
+        if artifacts:
+            import logging
+
+            summary = " ".join(
+                f"{kind}={count}" for kind, count in sorted(artifacts.items())
+            )
+            logging.getLogger(__name__).info(
+                "[ReplyFormat] org normalization applied %s", summary
+            )
+        return normalized
+
     def _create_llm_client(self, llm_config: Dict[str, Any]):
         provider = llm_config.get("provider", "ollama")
         model = llm_config.get("model")
@@ -433,7 +451,9 @@ class AgentManager:
             raise
 
         return {
-            "response": result.get("response", "I'm not sure how to respond to that."),
+            "response": self._normalize_org_reply(
+                result.get("response", "I'm not sure how to respond to that.")
+            ),
             "tool_results": result.get("tool_results", []),
             "turn_id": turn_id,
             "conversation_id": conversation_id,
