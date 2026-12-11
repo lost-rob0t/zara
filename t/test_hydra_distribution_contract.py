@@ -126,7 +126,9 @@ def test_mirror_edge_consistency_is_documented():
     assert "no-cache" in section
     assert "revalidat" in section
     assert "Last-Modified" in section
-    assert "not probed" in section
+    assert "fails its unit" in section
+    assert "APK bodies are not probed" in section
+    assert "mtime 1" in section
     assert "starintel-labs/starintel-infra" in section
     assert "rewrites the client header to the zone's Browser Cache TTL" in section
     assert "Cache-Control: max-age=14400" in section
