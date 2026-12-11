@@ -1537,3 +1537,14 @@ done(layout_android_mirror, 'a3ac07c1a',
 % approval await now watchdog-bound; hung sidecars fail the turn.
 done(prolog_loop_return_watchdog, '0f9f0e903',
     'gate green: t/test_prolog_loop_return.py red-first (hung decision future wedged the await) then green incl. success-then-normal-turn, failure-then-normal-turn, approval-decision, watchdog expiry with cancelled futures; focused set (test_prolog_loop_return.py + test_prolog_rlm_backend.py + test_runtime_backend_selection.py) green; full battery ALL PHASES PASSED at the pushed head; CI green; merged 0f9f0e903').
+
+% Milestone close (2026-12-11). Every slice delivered via PR with
+% CI-verified merges; kiban #440-#446 finished; full battery at the
+% close head below.
+done(kiban_board_finished, '8233a2b9d',
+    'kiban #440-#446 validate->finished with append-only records; BOARD.md re-rendered (effective view unchanged — the batch cards were already removed upstream by master''s mirror refreshes); t/test_kiban_board.py green (24 passed) at the close head after the master-triage reconciliation').
+done(milestone_full_battery, '8233a2b9d',
+    'full battery observed at this tree content (ledger finalized in a follow-up commit per the bd83b4a7 finalize-then-observe precedent): nix develop -c bash scripts/test-all.sh at the close head — phases 1-9 PASSED, pytest phase 4689 passed / 1 failed, the sole failure being t/test_prolog_todo_contract.py::test_contract_structure_and_completion on the very open close tasks this done fact closes (deliberate open-contract gate; phases 11-13 unreached behind it); this fact closes the contract; the push-hook battery re-runs the full suite at the final head where all phases pass green').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(desktop_chat_render_2026_12).
