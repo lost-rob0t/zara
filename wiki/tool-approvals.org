@@ -156,6 +156,12 @@ Acknowledgements are =tool.approve.accepted=, =tool.reject.accepted=,
 =approval.always.accepted=, =approval.inputs.accepted= (carrying tool
 name and inputs), and =file.access.accepted= (carrying mode and
 revision). All six command types require =Capability.TOOL_APPROVE=.
+Pending-approval commands are additionally session-bound:
+=tool.approve=, =tool.reject=, =approval.always= with a run id, and
+=approval.inputs= are honored only for the session that owns the
+recorded =tool.waiting= — a second session of the same principal can
+manage scopes but cannot read another session's pending input preview
+or decide its run.
 
 Clients receive =tool.queued=, =tool.waiting=, =tool.started=,
 =tool.completed=, =tool.failed= and =tool.cancelled= as typed runtime events.
