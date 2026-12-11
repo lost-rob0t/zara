@@ -1583,3 +1583,11 @@ task(squad_full_gate, 1,
 % pre-fix for the expected reasons), routing blast radius audited.
 done(post_cancel_tool_observation_484, '822eb2eac',
     'nix develop -c python -m pytest -q t/test_tool_cancellation_post_cancel.py exited 0 (6 passed) at 822eb2eac, reviewer-observed; red proof: 4 failed at the pre-fix tree (side effects landed after cancel with no observation record)').
+
+% #481/#492/#488 delivered (2026-12-11): reviewer-observed evidence at each fixer head.
+done(max_steps_turn_commit_481, 'b1f195cee',
+    'nix develop -c python -m pytest -q t/test_max_steps_turn_commit.py exited 0 (6 passed) at b1f195cee, reviewer-observed; red proof: 4 failed at the pre-fix tree (AgentFailed incomplete tool-call/result group; OutputReady never emitted)').
+done(org_reply_format_492, '32eef7ed9',
+    'nix develop -c python -m pytest -q t/test_org_reply_format.py exited 0 (36 passed) at 32eef7ed9, reviewer-observed; red proof: 5 failed at the round-1 tree (paren-URL corruption + quadratic 155s@100k timing bounds); full battery 13/13 green at b5bf29632').
+done(voice_transcript_privacy_488, '606b89eb8',
+    'nix develop -c python -m pytest -q t/test_voice_transcript_privacy.py exited 0 (21 passed) at 606b89eb8, reviewer-observed; red proof: 2 failed at the round-1 tree (stdout marker-only + launcher /tmp source pin); stdout transcript-free and two-sink agreement empirically verified').

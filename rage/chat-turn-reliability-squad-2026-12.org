@@ -122,3 +122,55 @@
   passed — bugs_first pool drained to [513] by the committed bug
   working moves); conformance correction appended (see ** Board sync),
   BOARD.md re-rendered, gate re-run.
+
+** Integration (2026-12-11)
+- All four fixes merged on squad/chat-turn-reliability-2026-12, each
+  on a reviewer ALLOW_MERGE verdict:
+  - #481 fixer head b1f195cee -> merge a8e04f69a (focused
+    t/test_max_steps_turn_commit.py 6 passed reviewer-observed; red
+    proof reproduced — 4 failed pre-fix at the exact
+    AgentFailed/ContextError reason; 45-test adjacent battery;
+    reviewer round 1 ran the full battery 13/13 green).
+  - #484 fixer head 822eb2eac -> merge 6b3acb2ac (done/3 already
+    recorded in the ledger).
+  - #488 fixer head 606b89eb8 -> merge c9f1b4ecb (focused
+    t/test_voice_transcript_privacy.py 21 passed, 8/8 dictation
+    lifecycle, 15/15 wake lifecycle, 41-test adjacent battery, all
+    reviewer-observed; empirical stdout-transcript-free + two-sink
+    agreement verified).
+  - #492 fixer head 32eef7ed9 -> merge cd1d233ad (focused
+    t/test_org_reply_format.py 36 passed, 57-test adjacent, full
+    battery 13/13 green at round-1 HEAD; pathological regex input
+    measured 0.4ms@100k vs ~68-155s before; paren-URL corruption
+    pinned out; empirical org attestation reproduced).
+- Board sync convention confirmed on this squad: the bugs-first pool
+  constraint means committed boards carry no bug working moves — the
+  committed working column drains kiban_bugs_first and reds the gate's
+  two-bug replay probe. Live fixer state lives in this RAGE log; cards
+  advance on merge only (#484 triage->working->validate history kept
+  append-only, #481/#488/#492 moved triage->validate at integration).
+- Changelog obligation discharged in the integration commit: one
+  reconciled bullet set in CHANGELOG.md ## Unreleased -> ### Fixed —
+  four user-facing bullets (#481 turn commit on step budget, #484
+  post-cancel observation, #492 enforced org reply format, #488 voice
+  log hygiene), each with the explicit "Previously..." contrast, per
+  the two reviewers' accepted condition (changelog reconciled before
+  the full battery, existing entries untouched).
+- Ledger: done/3 recorded for max_steps_turn_commit_481,
+  org_reply_format_492, voice_transcript_privacy_488 at their fixer
+  heads with reviewer-observed evidence. squad_full_gate stays OPEN.
+- Kiban gate at the integration tree:
+  nix develop -c python -m pytest -q t/test_kiban_board.py = 1 failed /
+  23 passed. The red is TestMoveReplaySemantics::
+  test_two_displaced_cards_rank_in_arrival_order — the replay probe
+  needs >=2 carded bugs in backlog columns, and moving the last three
+  merged squad bugs to validate drains kiban_bugs_first to [#513]
+  (#516/#518/#520 carry no bug label; the mirror has no uncarded open
+  bugs; measured at the pre-integration HEAD the probe passed with pool
+  [481,488,492,513]). The moves stay (cards advance on merge — the
+  alternative re-offers fixed bugs to kiban_select_next); resolving the
+  drained pool is a board-ownership call left to the parent at
+  milestone close, where validate->finished drains it identically.
+- Pending: the parent runs the full repository battery
+  (scripts/test-all.sh) at the integration head, then closes the
+  squad_full_gate task and the milestone.

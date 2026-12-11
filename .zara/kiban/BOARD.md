@@ -4,8 +4,8 @@ canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
 synced: forgejo nsaspy/zara 2026-12-11T15:33:09Z — 257 issues (137 open, 120 closed)
 
-Next (bug-first): #481 — bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) [triage, rank 22, bug]
-> bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output)
+Next (bug-first): #513 — bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume [triage, rank 32, bug]
+> bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume
 
 ## Triage (`triage`)
 
@@ -32,13 +32,10 @@ Next (bug-first): #481 — bug: max_steps turn dies with "incomplete tool-call/r
 | 19 | #459 | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) | - | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) |
 | 20 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
 | 21 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
-| 22 | #481 | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) | bug | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) |
 | 24 | #486 | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept | - | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept |
 | 25 | #487 | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) | - | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) |
-| 26 | #488 | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection | bug | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection |
 | 27 | #490 | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources | - | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources |
 | 28 | #491 | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice | - | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice |
-| 29 | #492 | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup | bug | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup |
 | 30 | #511 | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today | - | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today |
 | 31 | #512 | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history | - | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history |
 | 32 | #513 | bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume | bug | bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume |
@@ -178,6 +175,9 @@ Next (bug-first): #481 — bug: max_steps turn dies with "incomplete tool-call/r
 |---|-------|-------|-----|--------|
 | 1 | #360 | EPIC — Unified native Copilot, voice-chat continuity, and visual CI | - | epic unified native Copilot — parked in remote validate column pending closure evidence |
 | 2 | #484 | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward | bug | bug: cancelled sync cancellable tool keeps running detached — ToolCancelled published while side effects land afterward |
+| 3 | #481 | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) | bug | bug: max_steps turn dies with "incomplete tool-call/result group" — graceful stuck-loop response is unreachable (commit_result rejects the graph output) |
+| 4 | #488 | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection | bug | bug: raw voice transcripts written to /tmp logs (zara_wakeword.log, zara_dictation.log) outside any protection |
+| 5 | #492 | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup | bug | bug: org reply format configured but ignored — replies render as markdown-ish plain prose instead of org markup |
 
 ## Finished (`finished`)
 
@@ -188,13 +188,13 @@ Next (bug-first): #481 — bug: max_steps turn dies with "incomplete tool-call/r
 
 | column | cards |
 |--------|-------|
-| triage | 34 |
+| triage | 31 |
 | update | 5 |
 | p0 | 8 |
 | p1 | 44 |
 | p2 | 44 |
 | working | 0 |
-| validate | 2 |
+| validate | 5 |
 | finished | 0 |
 
 selection: resume `working` head, else first open bug (p0<p1<p2<triage), else tier heads.

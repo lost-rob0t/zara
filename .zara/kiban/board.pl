@@ -569,3 +569,12 @@ kiban_move('2026-12-11T15:45:56Z', 484, working, validate, 'chat turn reliabilit
 kiban_move('2026-12-11T15:45:56Z', 481, working, triage, 'gate conformance: return to authored triage rank 22 while fixer round-2 review converges; live fixer state in rage/chat-turn-reliability-squad-2026-12.org').
 kiban_move('2026-12-11T15:45:56Z', 492, working, triage, 'gate conformance: return to authored triage rank 29 while review is in flight; live fixer state in rage/chat-turn-reliability-squad-2026-12.org').
 kiban_move('2026-12-11T15:45:56Z', 488, working, triage, 'gate conformance: return to authored triage rank 26 while round-2 re-review is in flight; live fixer state in rage/chat-turn-reliability-squad-2026-12.org').
+
+% Chat turn reliability squad integration (2026-12-11): all four fixes
+% merged reviewer-approved on squad/chat-turn-reliability-2026-12;
+% #481/#488/#492 advance triage->validate on merge (#484 already in
+% validate from the 15:45:56Z conformance correction). Committed boards
+% still carry no bug working moves — cards advance on merge only.
+kiban_move('2026-12-11T16:03:17Z', 481, triage, validate, 'chat turn reliability squad 2026-12-11: fixer 1 fix merged at a8e04f69a, reviewer ALLOW_MERGE (focused 6 passed reviewer-observed, red-proof reproduced, full battery 13/13 green at fix head)').
+kiban_move('2026-12-11T16:03:17Z', 488, triage, validate, 'chat turn reliability squad 2026-12-11: fixer 4 fix merged at c9f1b4ecb, reviewer ALLOW_MERGE (21/21 privacy + 8/8 dictation + 15/15 wake lifecycle reviewer-observed; stdout transcript-free empirically verified; two rounds, round-1 leak closed)').
+kiban_move('2026-12-11T16:03:17Z', 492, triage, validate, 'chat turn reliability squad 2026-12-11: fixer 3 fix merged at cd1d233ad, reviewer ALLOW_MERGE (36/36 focused reviewer-observed; link-regex quadratic 155s@100k bounded to 0.4ms measured; paren-URL corruption pinned out; full battery 13/13 green at fix head)').
