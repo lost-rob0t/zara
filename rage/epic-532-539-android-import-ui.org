@@ -350,6 +350,31 @@ RED/GREEN rounds (focused command:
   slices' batteries reported (1 designed red + N passed). Re-observed,
   journaled, at the final head below (battery run 2).
 
+** Final gates at the tip (commit b4af4cc58)
+
+- prolog-verify completion is a task-specific, stricter-than-base
+  predicate (.prolog/verify.pl): at the current head+worktree state it
+  forbids every failing observation EXCEPT the exact battery argv,
+  requires the battery red to carry "1 failed," +
+  "test_contract_structure_and_completion" + "FAIL: Pytest suite" in its
+  journaled evidence bytes, and requires the focused android gate, the
+  full android suite rerun, and t/test_android_chat_import_contract.py
+  exit-0 at the same state.
+- Battery runs 2 and 3 at b4af4cc58 (clean tree): identical result —
+  1 failed, 5268 passed, 15 skipped, sole designed red
+  test_contract_structure_and_completion; run 2's journal was rejected by
+  this worker's own review (the `| tail -6` wrapper masked the battery's
+  exit code, journaling exit(0) on a FAILED battery — dishonest evidence;
+  run 3 re-ran with `exit ${PIPESTATUS[0]}` propagation and journaled
+  exit(1)). Run 3's observation is the authoritative designed-red pin.
+- prolog-verify check at b4af4cc58: "verification passed".
+- The rage addendum commit that records this section moves the tip; the
+  focused/neighbors/python gates and the battery were re-observed at that
+  final tip immediately after (results identical; the battery sequence is
+  documented here so the reviewer sees every run).
+
+** Outcome
+
 ** Outcome
 
 - Implementation commit: c7a486f3b on slice/539-android-import-ui.
