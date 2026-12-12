@@ -64,17 +64,40 @@ state_control(passive, [end|_], end_conversation).
 %% the past action. It resolves to ask instead, which every consumer
 %% routes to the conversational agent. The probe watches the raw
 %% normalized tokens, not just the core: "could"/"would" are normalizer
-%% fillers and would otherwise vanish before classification
-%% ("could you open youtube?" resolving exactly like "open youtube").
-%% The branch sits before the
+%% fillers and would otherwise vanish before classification, and the
+%% auxiliary may trail filler openers ("hey did you open youtube?").
+%% do/does only count before a subject pronoun, so "do a search for
+%% cats" stays an imperative search. The branch sits before the
 %% timer branch so "did you set a timer for 5 minutes?" can never
 %% re-set one. What-led questions need no clause here: the KB maps
 %% "what" to ask(rest), so the verb head is already ask.
 %% ============================================================
 
-aux_question_tokens([Aux|_], Core, Core) :-
+aux_question_tokens(Toks, Core, Core) :-
+    aux_question_split(Toks, Aux, Rest),
     kb_intents:aux_question_word(Aux),
+    aux_question_opener_ok(Aux, Rest),
+    Rest = [_|_],
     Core = [_|_].
+
+% The auxiliary may trail greeting/filler openers ("hey did you ...",
+% "please did you ..."). could/would are fillers themselves, so the
+% walk stops on an auxiliary word while skipping plain fillers.
+aux_question_split([Aux|Rest], Aux, Rest).
+aux_question_split([Tok|Toks], Aux, Rest) :-
+    normalizer:is_filler(Tok),
+    \+ kb_intents:aux_question_word(Tok),
+    aux_question_split(Toks, Aux, Rest).
+
+% do/does are imperatives ("do a search for cats") unless they
+% address a subject ("do you have my todos?", "does it still work?")
+aux_question_opener_ok(do, [Subject|_]) :-
+    !,
+    kb_intents:aux_question_subject(Subject).
+aux_question_opener_ok(does, [Subject|_]) :-
+    !,
+    kb_intents:aux_question_subject(Subject).
+aux_question_opener_ok(_, _).
 
 todo_search([Word|Rest], Rest) :-
     memberchk(Word, [search, find]),

@@ -313,6 +313,45 @@ corpus_case(aux_recall_does_work, "does it still work?", passive, [],
         complete)],
     [builtin, conversation, recall]).
 
+% --- capability recall review round 1 (#495) --------------------------------
+%
+% The aux probe must watch past greeting/filler openers ("hey did you
+% ...", "hey could you ..." — could/would are themselves fillers), and
+% do/does are imperatives unless they address a subject pronoun.
+
+corpus_case(aux_recall_hey_did, "hey did you open youtube", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, filler_led]).
+
+corpus_case(aux_recall_please_did, "please did you open youtube", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, filler_led]).
+
+corpus_case(aux_recall_just_did, "just did you see the news", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('see news')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, filler_led]).
+
+corpus_case(aux_recall_hey_could, "hey could you open youtube", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, filler_led, modal]).
+
+corpus_case(imperative_do_search, "do a search for cats", passive, [],
+    [frame(intent(ns(web), name(search)),
+        [slot(name(query), value(text('cats')), origin(utterance))],
+        complete)],
+    [builtin, search, imperative]).
+
+corpus_case(imperative_do_fall_through, "do a barrel roll", passive, [], [],
+    [imperative, fallthrough]).
+
 % --- empty / unknown --------------------------------------------------------
 
 corpus_case(empty_input, "", passive, [], [], [boundary, empty]).

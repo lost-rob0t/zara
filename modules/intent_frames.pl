@@ -11,7 +11,7 @@
 %
 % Pure: no assert/retract, no dynamic goals from user strings, no I/O.
 
-:- use_module('../modules/normalizer', [normalize_string/2, strip_fillers/2]).
+:- use_module('../modules/normalizer', [normalize_string/2, strip_fillers/2, is_filler/1]).
 :- use_module('../kb/intents').
 
 %% ============================================================
@@ -70,15 +70,39 @@ resolve_fresh(RawTokens, _State, Frames) :-
 %% a conversation.ask recall frame instead, before the generic
 %% frame_for_core fall-through. The probe watches the raw tokens:
 %% "could"/"would" are normalizer fillers and would otherwise vanish
-%% before classification. What-led questions need no clause
+%% before classification, and the auxiliary may trail filler openers
+%% ("hey did you open youtube"). do/does only count before a subject
+%% pronoun, so "do a search for cats" stays an imperative search.
+%% What-led questions need no clause
 %% here: the KB maps "what" to ask(rest), so the verb head is
 %% already ask.
 %% ============================================================
 
-aux_question_tokens([Aux|Rest], QueryTokens) :-
+aux_question_tokens(RawTokens, QueryTokens) :-
+    aux_question_split(RawTokens, Aux, Rest),
     kb_intents:aux_question_word(Aux),
+    aux_question_opener_ok(Aux, Rest),
     strip_fillers(Rest, QueryTokens),
     QueryTokens = [_|_].
+
+% The auxiliary may trail greeting/filler openers ("hey did you ...",
+% "hey could you ..."). could/would are fillers themselves, so the
+% walk stops on an auxiliary word while skipping plain fillers.
+aux_question_split([Aux|Rest], Aux, Rest).
+aux_question_split([Tok|Toks], Aux, Rest) :-
+    normalizer:is_filler(Tok),
+    \+ kb_intents:aux_question_word(Tok),
+    aux_question_split(Toks, Aux, Rest).
+
+% do/does are imperatives ("do a search for cats") unless they
+% address a subject ("do you have my todos?", "does it still work?")
+aux_question_opener_ok(do, [Subject|_]) :-
+    !,
+    kb_intents:aux_question_subject(Subject).
+aux_question_opener_ok(does, [Subject|_]) :-
+    !,
+    kb_intents:aux_question_subject(Subject).
+aux_question_opener_ok(_, _).
 
 %% ============================================================
 %% Cancellation (contract section 4; host closes the open frame)

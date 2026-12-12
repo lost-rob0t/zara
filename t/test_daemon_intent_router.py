@@ -117,6 +117,10 @@ REOPENED_AUX_QUESTIONS = (
     "do you have my todos?",
     "was there an error?",
     "does it still work?",
+    "hey did you open youtube",
+    "please did you open youtube",
+    "just did you see the news",
+    "hey could you open youtube",
 )
 
 
@@ -163,6 +167,24 @@ async def test_reopened_auxiliary_questions_delegate_and_never_execute(utterance
         )
     assert decision.action == "delegate", f"{utterance!r} must recall, not dispatch"
     assert prolog.executed == [], f"{utterance!r} must never execute an intent"
+
+
+@pytest.mark.asyncio
+async def test_imperative_do_search_executes_instead_of_recalling():
+    prolog = RealResolverProlog()
+    router = build_router(prolog=prolog)
+
+    await router.route("do a search for cats")
+
+    resolved = prolog.resolved.get("do a search for cats")
+    assert resolved is not None and resolved.name == "search", (
+        "do a search for cats is an imperative and must resolve to the search intent, "
+        f"got {resolved and resolved.name}"
+    )
+    assert list(resolved.args) == ["cats"]
+    assert ("search", ["cats"]) in prolog.executed, (
+        "the search intent must reach the execution boundary, not the recall path"
+    )
 
 
 @pytest.mark.asyncio

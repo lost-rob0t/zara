@@ -150,6 +150,17 @@ aux_question_word(does).
 aux_question_word(could).
 aux_question_word(would).
 
+% do/does read as question auxiliaries only before a subject pronoun
+% ("do you have my todos?", "does it still work?"). "do a search for
+% cats" is an imperative search; "do a barrel roll" is no intent.
+aux_question_subject(i).
+aux_question_subject(you).
+aux_question_subject(it).
+aux_question_subject(he).
+aux_question_subject(she).
+aux_question_subject(they).
+aux_question_subject(we).
+
 % Fun
 verb_intent(say, speak, rest).
 

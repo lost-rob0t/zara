@@ -64,6 +64,16 @@ intent_fixture(passive, "was there an error?", ask, [was,there,error]).
 intent_fixture(passive, "does it still work?", ask, [does,it,still,work]).
 intent_fixture(passive, "could you set a timer for 5 minutes?", ask, [set,timer,'5',minutes]).
 
+% Review round 1 (#495): filler-led questions keep the auxiliary probe
+% (the aux may trail greeting openers), and imperative "do" stays an
+% execution verb — only "do/does + subject pronoun" is a question.
+intent_fixture(passive, "hey did you open youtube", ask, [did,open,youtube]).
+intent_fixture(passive, "please did you open youtube", ask, [did,open,youtube]).
+intent_fixture(passive, "just did you see the news", ask, [did,see,news]).
+intent_fixture(passive, "hey could you open youtube", ask, [open,youtube]).
+intent_fixture(passive, "do a search for cats", search, [cats]).
+intent_fixture(passive, "do you have my todos", ask, [do,have,my,todos]).
+
 % Issue #495 regression locks: imperative forms keep resolving.
 intent_fixture(passive, "open youtube", open, [youtube]).
 intent_fixture(passive, "list todos", python(list_todos), [todos]).
