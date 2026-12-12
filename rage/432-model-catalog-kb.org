@@ -1,0 +1,131 @@
+#+title: Forgejo #432 — Multi-provider 1/8: Prolog model catalog KB (kb/models.pl)
+#+author: orchestrator (opencode) + workers
+#+date: <2026-12-11>
+
+* Consumption
+
+- Consumed issue: Forgejo #432 (nsaspy/zara), "Multi-provider 1/8 — Prolog
+  model catalog KB (kb/models.pl) with runtime assertz API". First slice of
+  epic #396; no GitHub-era predecessor (id >= 398).
+- Exact immutable RAGE start commit: =36419c4b8= (master,
+  "Merge pull request 'fix(context): derive budget from the running model
+  + degrade protected overflow gracefully (#529)' (#548)").
+- Worktree: =/home/unseen/git/worktrees/zarathushtra-slice-432-model-catalog-kb=
+  branch =slice/432-model-catalog-kb=.
+- Orchestration: max 3 subagents at any one time; workers first, then a
+  reviewer per worker changeset (operator directive).
+
+* Issue contract (from #432)
+
+Problem: model knowledge is scattered as hardcoded literals in five places
+with no single authority and no runtime mutation:
+1. =zara/desktop/windows/settings.py= =_MODEL_PRESETS= (~line 92)
+2. =zara/agent/__init__.py= =_create_llm_client= (~line 248) per-provider
+   construction fallbacks (claude-3-5-sonnet-20241022, gpt-4,
+   openrouter/free, llama3)
+3. =zara/llm.py= — third set of defaults for the standalone client
+   (claude-sonnet-4-20250514, gpt-4o-mini, openrouter/free, llama3.2)
+4. =modules/llm_client.pl= — pure-Prolog client defaults
+   (claude-sonnet-4-20250514) + endpoint table
+5. =.prolog/kb/android_model_providers.pl= — Android-local presets
+   (provider_preset_default_model/2: z_ai_coding_plan -> glm-4.6)
+
+Deliverables:
+- New =kb/models.pl=: dynamic catalog facts =model_provider(ModelId,
+  ProviderKind)= and =model_entry(ProviderKind, ModelId, Tags)=, loaded
+  alongside =kb/config.pl= with clean module boundaries.
+- Runtime mutation API: validated assertz/retract wrappers (non-empty model
+  id, provider kind in the known set, idempotent duplicates) so Python and
+  UI layers can register fetched models later.
+- Seed the catalog from the existing hardcoded presets so behavior is
+  unchanged at first land.
+- Android stays authoritative for Android-local presets until the UI parity
+  slice consumes the shared catalog.
+- CHANGELOG.md under Unreleased in the landing PR.
+
+Acceptance:
+- swipl loads kb/models.pl together with kb/config.pl without predicate
+  conflicts
+- Mutation API validates input, rejects junk, and is idempotent on
+  duplicates
+- Default model resolution everywhere is unchanged (no behavior change in
+  this slice)
+
+* Reconnaissance (pre-iteration, at 36419c4b8)
+
+- =kb/config.pl= declares module =kb_config= with =llm_provider/1=,
+  =llm_model/1=, =llm_endpoint/1= dynamic facts; user overlay loaded via
+  =modules/config_loader.pl=.
+- Boot chain: =main.pl= uses =kb/config=, =kb/device_providers=,
+  =kb/android_control=, =kb/intents=. Python boot:
+  =PrologEngine(main_file)= consults main.pl
+  (=zara/prolog_engine.py~351=).
+- Established KB-slice pattern to mirror: =kb/tool_effects.pl= (module
+  =kb_tool_effects=, dynamic+multifile facts) with pytest gate
+  =t/test_kb_tool_effects.py= driving =PrologEngine(main.pl)= and
+  =query_once/query_all=. Focused gate:
+  =nix develop -c python -m pytest -q t/test_kb_tool_effects.py=.
+- Presets to seed (desktop =_MODEL_PRESETS=):
+  - ollama: llama3.2:latest, llama3, mistral
+  - openai: gpt-4, gpt-4o, gpt-4o-mini, glm-4.6
+  - anthropic: claude-sonnet-4-20250514, claude-3-5-sonnet-20241022,
+    claude-opus-4-5-20251101
+  - openrouter: anthropic/claude-sonnet-4.5, openai/gpt-4o-mini,
+    z-ai/glm-4.6, deepseek/deepseek-chat
+- Construction/standalone fallback defaults (not desktop presets):
+  claude-3-5-sonnet-20241022 (agent anthropic fallback), gpt-4 (agent
+  openai fallback), gpt-4o-mini (llm.py openai), claude-sonnet-4-20250514
+  (llm.py + llm_client.pl anthropic), openrouter/free (llm.py +
+  agent openrouter fallback), llama3/llama3.2 (ollama fallbacks).
+  Endpoints (llm_client.pl): ollama
+  http://localhost:11434/api/chat, openai
+  https://api.openai.com/v1/chat/completions, openrouter
+  https://openrouter.ai/api/v1/chat/completions, anthropic
+  https://api.anthropic.com/v1/messages.
+- Provider kinds in play: ollama | openai | anthropic | openrouter (kb
+  config + presets) plus z_ai_coding_plan (Android preset; Android stays
+  authoritative until slice 8, but the shared catalog mirrors its default).
+- Slice ledger: last closed milestone =effect_gating_2026_12=; no active
+  milestone. This slice adds a new milestone
+  =multi_provider_catalog_2026_12= with the #432 tasks (append-only rules).
+- kiban mirror: =kiban_issue(432, open, ...)= in =.zara/kiban/issues.pl=
+  (triage state only, not the tracker). Operator explicitly ordered #432.
+
+* Design decisions
+
+- Module =kb_models= in =kb/models.pl=, exported surface:
+  =model_provider/2=, =model_entry/3=, =known_provider_kind/1=,
+  =model_register/3=, =model_register/2=, =model_unregister/2=,
+  =model_models/2= (models of a provider kind), =provider_kind_register/1=.
+- =model_provider(ModelId, ProviderKind)= is the flat lookup;
+  =model_entry(ProviderKind, ModelId, Tags)= is the catalog row; registration
+  keeps both consistent, unregistration removes both.
+- Validation fail-closed: model id non-empty atom/string without
+  whitespace/control chars with a sane length bound; provider kind must be
+  known (extensible only via validated =provider_kind_register/1=); tags a
+  list from the known vocabulary (preset, default, fallback, android,
+  bench). Unknown kind/tag or junk id never mutates the catalog.
+- Idempotency: registering an existing (kind, id) never duplicates; same
+  tags = success no-op; different tags = single canonical entry updated.
+- Seeds carry origin tags: =preset= (desktop =_MODEL_PRESETS= rows),
+  =default= (provider's first/default preset or construction default),
+  =fallback= (construction/standalone fallback models), =android= (Android
+  preset mirror), plus =openrouter/free= as openrouter fallback. The five
+  hardcoded sites stay untouched in this slice (acceptance: no behavior
+  change); the catalog is additive authority.
+- Loading: =main.pl= gains =:- use_module('kb/models').= right after
+  =kb/config= so any host booting main.pl gets the catalog; raw swipl
+  co-load with kb/config.pl must stay conflict-free.
+- Ledger: new milestone =multi_provider_catalog_2026_12=, slice(34) = this
+  slice (next free global slice number); tasks =models_kb_catalog= (gate
+  =nix develop -c python -m pytest -q t/test_models_kb.py=) and
+  =models_kb_close= (changelog + no-behavior-change verification + full
+  battery gate =nix develop -c bash scripts/test-all.sh=). The milestone
+  closes only when both carry done/3.
+
+* Iteration 1
+
+- <2026-12-11> Worker W1 (implementation): TDD kb/models.pl +
+  t/test_models_kb.py + main.pl wiring + ledger milestone + seeds; red
+  first, then green; focused gates + swipl co-load proof; prolog-verify
+  observed. Evidence appended below.
