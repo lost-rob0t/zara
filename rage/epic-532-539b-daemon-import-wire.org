@@ -529,3 +529,98 @@ with test_chat_import_fixtures.py added. Corrected in place above.
   focused file in the same run).
 - No battery re-run: production diff zero (verified by
   =git diff d136e9248..HEAD -- zara/= being empty before push).
+
+** Follow-up round — python client half (epic-gate request)
+
+The epic gate found the client-side gap: =ZmqZaraClient.submit= raised
+"does not support this runtime command in ZARA/1 v1" for the six import
+commands, and the client reply path did not decode the import receipts.
+The daemon side (merged) already dispatches them; the android app
+encodes its own frames (ZaraImportWire.kt = binding wire reference).
+
+Plan (TDD): module-level pure encoder =_client_import_message(command,
+session_id, *, timestamp_ns=None)= reused by =submit= (early-return
+block before the existing chain — the chain itself stays untouched);
+COMMAND-pending reply decode gains the six receipt types with the
+house validation guards; loopback tests drive submit() through the real
+gateway + ImportWireSupervisor; byte-exact encoder tests against the
+Kotlin vectors (timestamp injected for determinism); direct
+=_resolve_pending= tests for the six receipt decodes and their
+malformed-body refusals. Coverage adjudication enumerates every branch
+of the new helper up front (six command branches + the forget
+channel_id conditional + the chunk payload tuple path).
+
+*** TDD evidence — client round
+
+RED (journaled, expected reasons): =ImportError: cannot import name
+'_client_import_message' from 'zara.zmq_transport'= (encoder absent),
+=TypeError: ZmqZaraClient does not support this runtime command in
+ZARA/1 v1= (the exact gap the epic gate reported), and
+=ProtocolValidationError: invalid command response= (reply types
+undecoded). 4 failed / 10 passed on the -k client subset.
+
+GREEN: =_client_import_message= (six command branches; chunk returns
+the payload tuple; forget omits channel_id when empty — matching the
+optional Kotlin field; final =TypeError= for non-import commands);
+=submit()= early-return import block (the v1 chain untouched);
+COMMAND-pending decode gains the six receipt types with per-field
+guards mirroring the file's existing =ProtocolValidationError("invalid
+… response")= style. Focused file 218 passed.
+
+Byte-exact encoder tests pin the Kotlin vectors verbatim (timestamp
+injected): begin/chunk/commit/cancel/run/bare-forget reproduce the
+android frames byte-for-byte through =encode_message=; scoped forget
+asserted JSON-key-exact (the android writes channel_id after source).
+
+Loopback round trip (real =ZmqZaraClient= against the real gateway +
+ImportWireSupervisor): all six commands submit→typed-receipt, the
+supervisor observes field-for-field-equal typed commands, and the
+cancel leaves the scratch dir empty. Direct =_resolve_pending= tests
+cover the six receipt decodes and ten malformed-body refusals.
+
+*** Client-round coverage adjudication (helpers enumerated up front)
+
+New-code regions and their final union coverage
+(t/test_protocol_import_wire.py + t/test_protocol.py +
+t/test_protocol_runtime.py, =--cov=zara.zmq_transport=): module-level
+encoder helper lines 2015-2105 (six branches + forget conditional +
+payload tuple + final raise) — 0 missing; COMMAND reply decode import
+region 2440-2560 (accepted-set entries, six receipt branches, ten
+malformed guards, and the extended =invalid command response=
+rejection line) — 0 missing; =submit= import block 2961-2973 — 0
+missing. Two dedicated tests pin the helper's non-command =TypeError=
+and the unrelated-reply-type rejection (the adjudicated branches the
+loopback cannot reach). Module-level remainder is pre-existing
+client/gateway machinery covered by the other transport suites.
+
+*** Client-round gates
+
+- Focused (journaled): =nix develop -c python -m pytest -q
+  t/test_protocol_import_wire.py= -> 218 passed.
+- Neighbors (journaled): =nix develop -c python -m pytest -q
+  t/test_protocol.py t/test_protocol_runtime.py
+  t/test_daemon_security_transport.py t/test_zmq_turn_session_demux.py
+  t/test_android_chat_import_contract.py= -> 187 passed; wider
+  transport/host set (test_zmq_transport* family, runtime host,
+  pure-symbolic backend, qt bridge) -> 83 passed.
+- Daemon-side zero-diff check: =git diff cf57d5ffe --
+  zara/zmq_transport.py= shows exactly four hunks — the
+  IMPORT_UPLOAD_CONTENT_TYPE import, the module-level client encoder
+  helper (after =_ClientOutbound=), the =_resolve_pending= reply
+  decode, and the =submit= early-return block. Zero hunks touch the
+  daemon gateway regions (the =_receive= routing set,
+  =_dispatch_runtime=, response_types, receipt body building) — the
+  merged daemon routing is byte-identical.
+- FULL battery once at the committed head 6fe2639f3 (journaled, honest
+  exit-code propagation): phases 1-9 green; Phase 10 Pytest suite =
+  1 failed, 5543 passed, 16 skipped, 8 subtests passed in 661.57s with
+  the single failure exactly
+  t/test_prolog_todo_contract.py::test_contract_structure_and_completion
+  (designed red — the open chat_import_epic_532 milestone ledger; never
+  touched; the +24 passed vs the previous battery are the new client
+  tests). Battery exit 1 journaled as the expected designed-red
+  evidence.
+- CHANGELOG (orchestrator-owned; NOT touched): intended Unreleased line
+  addition for the merge unit: "Desktop runtime: python clients can
+  drive the android chat-import wire — submit() typed import upload /
+  run / forget commands and typed receipts over ZARA/1 (#539)."
