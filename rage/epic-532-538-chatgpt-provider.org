@@ -1,0 +1,206 @@
+#+TITLE: Slice 37 — #538 chat-import ChatGPT provider (worker log)
+#+AUTHOR: worker-538@opencode
+#+STARTUP: lognoteclock-out
+
+* Consumption
+:PROPERTIES:
+:ID: epic-532-538-consumption
+:AUTHOR: worker-538@opencode
+:END:
+- Consumed issue: nsaspy/zara#538 (slice 37 =task chatgpt_provider= of milestone
+  =chat_import_epic_532=, epic #532).
+- Exact starting commit: =f13656da456b0246afb4dfa0049ddcbc6847d752=
+  (slice/538-chatgpt-provider, based on epic/chat-import-532 with #535 merged).
+- Date: 2026-12-11.
+- Frozen seam consumed read-only: zara/chat_import/{provider,record,digest}.py,
+  t/test_chat_import_provider.py, fixtures under t/fixtures/chat_import/.
+
+* Research (real-archive structural evidence, read-only)
+:PROPERTIES:
+:AUTHOR: worker-538@opencode
+:END:
+
+Sources: local real 2026 export zip
+(~/Documents/AI/data_exports_archives/397b5118...-2026-12-10-02-53-25-....zip,
+5,211,561,103 bytes) and its already-extracted dir
+(export-2026-12-10/). COUNTS AND SHAPES ONLY — zero personal content recorded.
+
+** Zip layout (central directory, 3,939 entries)
+- Flat zip root: conversations-000.json … conversations-045.json = *46 shards*
+  (epic expectation ~57 was approximate; observed 46 in both zip and dir).
+- Media-heavy dirs skipped by design: pages/ (91 entries), sites/ (21),
+  spaces/ (2).
+- Other entries: conversation_summaries.json, user_settings.json, user.json
+  (NEVER read by this provider — privacy), export_manifest.json,
+  sectioned_conversations.json, group_chats.json, shared_conversations.json,
+  message_feedback.json, library_files.json, ads.json, codex.json, index.html,
+  THIRD_PARTY_NOTICES.txt, conversation_asset_file_names.json, .dat assets.
+
+** Conversation shape (2026)
+- 4,557 conversations total across 46 shards — matches the epic-mined
+  expectation ~4,557 exactly.
+- Conversation keys: conversation_id, id (equal), title, create_time,
+  update_time, is_archived, is_read_only, is_do_not_remember, memory_scope,
+  default_model_slug, mapping, current_node (+ extras: is_starred,
+  is_study_mode, pinned_time, plugin_ids, voice, conversation_template_id).
+- Mapping node keys: *{id, message, parent} — parent only, no children*
+  (researched 2026 shape confirmed). Message keys: {id, author{name,role},
+  content{content_type,parts}, create_time, metadata}.
+- Role census: user 26,456; assistant 141,547. content_type census: thoughts
+  79,764; text 61,774; reasoning_recap 18,005; multimodal_text 8,460.
+- Flags: is_do_not_remember true on *6* conversations; 0 conversations with
+  both conv-level timestamps None in this export (fixture-level undated
+  support still required and tested).
+
+** Real-shape surprises (design falsification checks passed)
+1. *Empty stub conversation*: exactly 1 of 4,557 is a bare ={}= (shard 26,
+   index 85) — no conversation_id/mapping/title. Provider must skip stubs
+   defensively instead of crashing.
+2. *Blank title*: 1 conversation has an empty/blank title → provider falls
+   back to "(untitled)" (ChatRecord requires non-empty title).
+3. *Summaries*: 4 entries in conversation_summaries.json; keys are 32-hex
+   ids that match NO conversation_id, dashless conversation id, or md5/sha1/
+   sha256 (full or 32-char prefix) of any conversation id — a separate
+   keyspace. Values are MIXED shapes: 3 are strings whose content is
+   JSON-encoded {memory, reason, confidence:"High"} (double-encoded), 1 is a
+   plain string. Fixture (chatgpt_2026) models the plain-string shape.
+4. *default_model_slug* values like gpt-5-6-thinking, gpt-6-pro, auto →
+   era bucketing by prefix needed (gpt-3/4/5/6-era, else raw slug).
+
+** Design decisions
+- provider_id = "chatgpt" (single unified source for memory-side collection
+  naming); export_format_version = "2024+2026" (provider capability
+  declaration); per-record provenance carries export_generation 2024|2026.
+- Detection (zip central directory or dir listing only, never entry reads):
+  2026 sharded (conversations-NNN.json present) → 0.9, +1.0 when
+  conversation_summaries.json or user_settings.json present; 2024
+  (conversations.json) → 0.9, +1.0 when message_feedback.json or
+  model_comparisons.json present; both present → 2026 wins (more specific
+  marker); neither → 0.0. Entries matched at any depth (basename match) so
+  prefix-wrapped zips also detect. Non-zip non-dir/missing → 0.0.
+- Node ordering: single canonical algorithm for both generations — walk the
+  parent chain from current_node (cycle-guarded), reverse, keep nodes with
+  messages. Children arrays (2024) are ignored. Dangling current_node (not
+  in mapping) falls back to mapping insertion order. msg_counts is a role
+  census of that ACTIVE path only (real-archive delta vs full mapping
+  census: user 25,997 vs 26,456; assistant 137,868 vs 141,547 — side
+  branches from regenerations are not counted).
+- Content handling: gist turns from content types {text,
+  real_time_user_audio_transcript, multimodal_text} for roles
+  user/assistant/tool (tool role included regardless of content type);
+  parts filtered to str and joined. thoughts/reasoning_recap and non-
+  user/assistant/tool roles are excluded from gist turns but counted in
+  msg_counts (raw role census over all mapped messages).
+- Flags contract: parse() EMITS flagged conversations as ChatRecords with
+  is_do_not_remember/memory_scope carried through — marked, never silently
+  dropped, never silently imported; downstream (#536 consent/exclusions)
+  is the enforcement point.
+- Summaries: parsed to (text, confidence); confidence map High→0.9,
+  Medium→0.7, Low/unknown/missing→0.5 (conservative floor, documented);
+  JSON-string-encoded dict values parsed through json.loads. Matching rule:
+  key == conversation_id or dashless conversation_id. Matched to a
+  conversation WITH usable turns → distilled gist wins (real dates +
+  first-hand turns outrank a second-hand undatable summary; summary
+  dropped). Matched to a conversation with no usable turns → summary text
+  becomes the gist with the summary's confidence. Unmatched → standalone
+  candidate record (conversation_id = summary key, title "(memory summary)",
+  created/updated/effective_time None → interface damping applies; dates are
+  never fabricated). Gist = text truncated to DEFAULT_GIST_MAX_CHARS.
+- export_sha: zip paths use the frozen digest helper (streams archive
+  bytes); directory layouts get a provider-internal composite blake2b over
+  the needed files (name + b"\0" + streamed bytes + b"\0" in shard order)
+  because the frozen helper is file-only — an interface gap NOT worth
+  blocking on (documented here instead of editing frozen digest.py).
+- ZIP streaming: ZipFile opened over a provider-opened file object (so tests
+  can wrap builtins.open with a byte counter); namelist() for detection and
+  shard enumeration (names only); only needed entries opened; media dirs
+  (pages/, sites/, spaces/) filtered by name without opening.
+
+* Acceptance criteria → tests (t/test_chat_import_chatgpt.py)
+- detection matrix: 2024 zip ±boost, 2026 zip, 2024 dir, 2026 dir, neither
+  (empty zip, json zip, missing path) → test_detect_*.
+- mapping walk: chronological order via parent chain, voice transcript,
+  tool turn, dangling unanswered turn preserved, empty conversation,
+  stub skipped, blank title fallback, non-string parts ignored,
+  dangling current_node fallback → test_parse_* / test_walk_*.
+- shard ordering + media-dir skip with byte-counter proof (8 MiB stored
+  dummy media entry, patched export_sha, bounded total reads) →
+  test_zip_streaming_*.
+- flags marking (2024 + 2026) → test_flagged_*.
+- summary gist confidence passthrough + undated damping + distilled-wins
+  rule → test_summary_*.
+- determinism (same zip twice; two byte-identical builds; dir composite sha)
+  → test_determinism_*.
+- provider_id/export_format_version values → test_provider_seam.
+
+* Red-green evidence
+:PROPERTIES:
+:AUTHOR: worker-538@opencode
+:END:
+
+** RED (module absent)
+- Command: =nix develop -c python -m pytest -q t/test_chat_import_chatgpt.py=
+- Observed: =ModuleNotFoundError: No module named 'zara.chat_import.providers'=
+  (collection interrupted, 1 error) — the frozen seam has no ChatGPT adapter
+  yet, exactly the expected failure.
+
+** GREEN iteration 1
+- Implemented zara/chat_import/providers/{__init__,chatgpt}.py on the frozen
+  seam (no seam edits).
+- Focused: =nix develop -c python -m pytest -q t/test_chat_import_chatgpt.py=
+  → 23 passed.
+- Coverage pass 1 (--cov=zara.chat_import.providers --cov-branch): 92% —
+  reachable branches untested; three guards found UNREACHABLE (message
+  non-dict checks downstream of _ordered_messages typing; dead monolith-None
+  raise in _parse_zip) → removed per code-cleanup policy instead of testing
+  dead code.
+
+** GREEN iteration 2 (refactor green, coverage ratchet)
+- Edge fixtures added (NEW files only; #535 fixtures untouched):
+  t/fixtures/chat_import/chatgpt_edge/{2026-dir,2024-dir}/ covering tool
+  turns, thoughts census, multimodal parts, dangling current_node, broken
+  chain (null node in chain), cyclic chain (parent back-edge), malformed
+  messages (system role, authorless, author null, non-list parts, non-dict
+  content), blank title, empty stub {}, matched (dashless + dashed keys) and
+  unmatched summaries, JSON-string-encoded summary dict, invalid-JSON summary
+  string, blank memory, numeric confidence, mapping-less conversation.
+- Focused: 31 passed; coverage 100% line + 100% branch on
+  zara.chat_import.providers (307 stmts / 132 branches).
+- Two test bugs fixed during the cycle (wrong census expectation for an
+  authorless message; contradictory gist assertions on the summary-wins
+  path) — production code unchanged in both fixes.
+
+** Real-archive evidence (read-only; counts/shapes only)
+- Archive: local 2026 export zip, 5,211,561,103 bytes (5.2 GB), 3,939
+  central-directory entries, 46 conversations-NNN.json shards at zip root,
+  media dirs pages/ sites/ spaces/.
+- detect(): 1.0 confidence in 0.019 s (central directory only).
+- export_sha (frozen helper): streamed blake2b over the full 5.2 GB in
+  10.2 s; digest recorded in evidence only by length/prefix (128 hex).
+- parse(): 4,560 records in 5.3 s =
+  4,556 conversation records (4,557 raw minus exactly 1 skipped {} stub,
+  matching the epic-mined ~4,557 expectation) + 4 summary candidates.
+- Flagged is_do_not_remember: 6 (marked, emitted, never dropped).
+- Undated conversations: 0 in this export (fixture-level support tested).
+- Date envelope: created min 2024-11-15T09:42:52Z, updated max
+  2026-12-09T14:08:15Z.
+- memory_scope: global_enabled ×4556 (carried through).
+- model eras: gpt-5-era 3852, gpt-6-era 356, auto 330, gpt-4-era 13,
+  research 4, o3 1.
+- Summary candidate confidences: 0.45 ×3 (High → 0.9 damped), 0.25 ×1
+  (plain string → 0.5 floor damped).
+- Streaming proof on the real archive (byte-counting file wrapper around
+  builtins.open, export_sha stubbed to isolate the digest pass): 107,763,414
+  bytes read = 2.07% of the archive (central directory + the 46 needed
+  shards + summaries); max single read 4,891,702 bytes. The ~5.1 GB of
+  pages/sites/spaces media entries were never read.
+- Zero personal content in this log: counts and shapes only.
+
+** Focused + neighbors gates (prolog-verify observed at candidate head)
+- Focused: =nix develop -c python -m pytest -q t/test_chat_import_chatgpt.py=
+  → 31 passed.
+- Neighbors: =nix develop -c python -m pytest -q t/test_chat_import_provider.py
+  t/test_chat_import_fixtures.py t/test_memory.py t/test_memory_provider_bridge.py
+  t/test_principal_memory_isolation.py= → 98 passed (#535 suites green
+  untouched; worker-533 memory tests green at this head).
+

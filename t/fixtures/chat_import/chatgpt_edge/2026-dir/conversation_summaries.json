@@ -1,0 +1,28 @@
+[
+  {
+    "000000000000400080000000000000e0": "Synthetic summary text for the placeholder empty conversation."
+  },
+  {
+    "000000000000400080000000000000b0": {
+      "memory": "Synthetic memory digest for the placeholder tool usage conversation.",
+      "reason": "Synthetic reason placeholder.",
+      "confidence": "High"
+    }
+  },
+  {
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa1": "Synthetic unmatched plain summary placeholder."
+  },
+  {
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb2": "{\"memory\": \"Synthetic encoded summary placeholder.\", \"reason\": \"Synthetic.\", \"confidence\": \"Medium\"}"
+  },
+  {
+    "ccccccccccccccccccccccccccccccc3": "{not valid json placeholder"
+  },
+  {
+    "ddddddddddddddddddddddddddddddd4": {
+      "memory": "   ",
+      "reason": "Synthetic blank memory placeholder.",
+      "confidence": "High"
+    }
+  }
+]
