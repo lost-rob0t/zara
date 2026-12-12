@@ -4,6 +4,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+<<<<<<< HEAD
 ### Added
 
 - Peer chat browsing, desktop half (#569): a new file-backed chat record seam addressed per principal and device (private 0600/0700 files, seeded from the existing SQLite conversation store), `chats.list`/`chats.read` ZARA/1 operations authorized through the `memory.read` capability (denied fail-closed), and a tray "Remote Chats" browser on the desktop. Serving populates as chat persistence lands (#486); the Android mirror of the browse surface and its protocol codecs remain open work.
@@ -16,6 +17,15 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 - Desktop chat: message rows no longer clip out of the viewport in narrow windows — bubble and actions-row widths were pinned while the widget was still parentless at Qt's default 640px and acted as hard minimums, so the conversation stayed ~658px wide and the trailing fork icon fell off-screen; widths now act as ceilings and the conversation tracks the window on resize. The fork affordance now also appears on every user message on Android (it previously hid while a turn was in flight) and both surfaces share the same "Fork conversation" label (#518).
 - Persistent memory no longer splits its own storage after a backend failure: when ChromaDB rejects the configured embedding function at startup or dies mid-session, the fallback to the local memory store now fully tears down the retained Chroma client and collection handles, and a later lazy re-creation attempt is refused loudly instead of silently attaching a fresh ephemeral collection. Writes and reads therefore always agree on one canonical store — previously a fallback could leave memories invisible to retrieval for the rest of the process (#565).
 
+||||||| c392bea2e
+=======
+### Fixed
+
+- Five desktop Copilot knowledge-base facts silently stated nothing: unquoted capitalized identifiers (`BottomPinScroller`, `QPlainTextEdit_document_size_height_is_unreliable`, `ConversationService_mutates_MessageRecord_in_place`, `SettingsDocument_toml_array_validators_reject_edits_never_touch_file`, `QTextDocument_size_height_stale_use_lineCount`) parsed as singleton variables, so the clauses loaded with zero syntax errors but "matched anything" and could not be queried for their intended values. They are now quoted atoms that read back ground, and a new KB load-conformance gate (`t/test_desktop_copilot_kb_atoms.py`, wired into the prolog gates) fails on any unquoted capitalized identifier in the file so this silent-corruption class cannot recur (#520).
+
+- The desktop Settings → Plugins page works again on daemon-backed desktops: the security gateway classified the read-only `plugin.catalog` request as an unknown message type and answered "request is not authorized" before it ever reached the plugin runtime, so the page showed "Plugin runtime state is unavailable: ProtocolRemoteError: request is not authorized" with an empty list. The gateway now authorizes `plugin.catalog` under the `session.basic` capability every enrolled local-owner client already holds (no re-pairing needed), and a new conformance guard fails when a runtime-dispatched message type lacks a gateway capability mapping, so the two tables can't drift apart silently again (#530).
+
+>>>>>>> squad/w2-gateway
 ## 0.5.1 - 2026-12-11
 
 ### Added
