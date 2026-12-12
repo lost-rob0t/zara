@@ -98,3 +98,15 @@
 - Non-blocking follow-ups recorded for the epic: Android fork
   affordance-vs-outcome parity (desktop silently forks in-flight pivots,
   Android store refuses), Kotlin parity test runs nightly-only.
+
+** W1 merge (2026-12-12)
+- Review-fix round landed at 7359c1962: e2e gateway denial test
+  (red proven by mutation), scoped-listing per-record ownership
+  (red first: planted foreign record listed first), changelog retitled
+  "Peer chat browsing, desktop half (#569)".
+- Gates re-observed at the merged head 8d0a66bb0 via prolog-verify:
+  #565 gate 73 passed, #568 gate 6 passed, #569 gate 26 passed.
+- Merge: 8d0a66bb0 "merge: W1 memory queue — #565 #568 #569 + review
+  round 1 (reviewer ALLOW_MERGE)". done/3 appended for mem_split_brain,
+  memory_timestamps, remote_chat_visibility. Forgejo #569 deliberately
+  stays open for the Android mirror + Kotlin codecs obligation.
