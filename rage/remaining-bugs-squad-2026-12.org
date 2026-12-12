@@ -39,4 +39,20 @@
 - 2026-12-12T16:30:17Z: squad opened on the coordinator worktree
   zarathushtra-squad-remaining-bugs-2026-12; mirror regenerated (289
   issues) picking up #567/#568/#569; board cards + ledger milestone
-  appended; kiban gate runs before the open commit.
+  appended; kiban gate green (24 passed) before the open commit.
+- 2026-12-12T16:45Z: squad-open committed at c392bea2e (board, ledger,
+  rage, mirror 289 issues, BOARD.md re-rendered).
+- 2026-12-12T16:47Z: worker 1 spawned in worktree
+  zarathushtra-squad-w1-memory (branch squad/w1-memory, base
+  c392bea2e); queue #565 -> #568 -> #569; gates: t/test_memory.py +
+  t/test_memory_provider_bridge.py, t/test_memory_timestamp_surfaces.py,
+  t/test_remote_chat_visibility.py.
+- 2026-12-12T16:47Z: worker 2 spawned in worktree
+  zarathushtra-squad-w2-gateway (branch squad/w2-gateway, base
+  c392bea2e); queue #530 -> #520; gates: t/test_plugin_catalog_gateway.py,
+  t/test_desktop_copilot_kb_atoms.py.
+- 2026-12-12T16:47Z: worker 3 spawned in worktree
+  zarathushtra-squad-w3-ui-resolver (branch squad/w3-ui-resolver, base
+  c392bea2e); queue #518 -> #495; gates: t/test_copilot_layout.py +
+  t/test_desktop_mobile_parity.py, t/test_semantic_corpus.py +
+  t/test_daemon_intent_router.py.
