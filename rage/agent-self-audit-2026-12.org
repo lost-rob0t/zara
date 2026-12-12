@@ -349,3 +349,44 @@
   lands at the pushed rebased head via the pre-push hook).
   t/test_memory.py + t/test_mcp_agent_integration.py + t/test_prompt_contract.py:
   44 passed.
+
+** Rebase round 2 onto master 0ee9fde28 (2026-12-12)
+- Old head 44d914a91 -> new head after rebase + repair (see git log).
+  Master moved by the merge of PR #559: model catalog KB #432
+  (0ee9fde28; its branch merged master mid-flight and closed its own
+  milestone multi_provider_catalog_2026_12 in the shared ledger).
+- Overlap was exactly two append-only ledgers; both resolved append-both:
+  - .prolog/kb/slice_contract.pl: their closed
+    multi_provider_catalog_2026_12 block (slice 34, tasks
+    models_kb_catalog/models_kb_close, done facts, milestone_done)
+    stays first, our agent_self_audit_2026_12 block lands after theirs
+    — pure concatenation of two append-only sections, rebase order,
+    no fact edited or dropped. Both milestones use the slice(34)
+    ordinal under distinct milestone names; both milestones are
+    milestone_done, so the contract has no active milestone and no
+    fact ambiguity.
+  - CHANGELOG.md auto-merged (no conflict): their model-catalog
+    Unreleased Added bullet + our five slice Fixed entries + upstream
+    #556 + master's remainder, newest-first preserved.
+- Repair during this round (recorded honestly): the first splice of
+  the ledger conflict removed three of the four diff3 markers but left
+  the `||||||| parent of 0f1210604 ...` line plus its empty
+  parent-section line between the two blocks; the stray `|` opens an
+  unclosed quoted atom, so swipl failed with
+  end_of_file_in_quasi_quotation at EOF and the rebase carried the
+  broken file forward. Fix d13ba7c55 deletes exactly that stray marker
+  line (a non-parseable artifact, not a fact); after the fix the
+  ledger parses with both milestones, all done/3 facts, and both
+  milestone_done/1 present.
+- No other file changed: git diff origin/master...HEAD --stat lists
+  only this branch's 25 files (upstream's kb/models.pl, main.pl,
+  t/test_models_kb.py and their rage log are now part of the base).
+- Gate results at the rebased head (prolog-verify observed):
+  t/test_prolog_todo_contract.py + t/test_kiban_board.py: 28 passed
+  (both milestones closed; the ledger's done/3 facts still cite
+  pre-rebase SHAs as historical observed evidence, append-only — the
+  SHA note is unchanged; final battery evidence binds to the pushed
+  rebased head via the pre-push hook). Combined focused batch
+  t/test_memory.py t/test_context_model_budget.py
+  t/test_agent_leg_context_recovery.py t/test_context_management.py
+  t/test_mcp_agent_integration.py t/test_prompt_contract.py: 81 passed.
