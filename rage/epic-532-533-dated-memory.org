@@ -1,0 +1,284 @@
+#+TITLE: Slice 35 — #533 dated memory records (created/updated/effective_time + time-aware retrieval)
+#+AUTHOR: worker-533@opencode
+#+STARTUP: lognoteclock-out
+
+* Iteration 1 — consumption
+:PROPERTIES:
+:ID: epic-532-slice-533-consumption
+:AUTHOR: worker-533@opencode
+:END:
+- Consumed issue: nsaspy/zara#533 (memory: dated memory records —
+  created/updated/effective timestamps + time-aware retrieval), slice 35 of
+  epic milestone =chat_import_epic_532= (epic #532).
+- Exact starting commit: =cedddf69f859a67dfccefd5f8712424839a56bf2=
+  (branch =slice/533-dated-memory=, based on =epic/chat-import-532=).
+- Date: 2026-12-11.
+- Boundaries honored: owns =zara/memory.py=, =t/test_memory_dates.py=,
+  behavior-change extensions to =t/test_memory.py=,
+  =t/test_memory_provider_bridge.py=, =t/test_principal_memory_isolation.py=,
+  this log. Does NOT touch =zara/chat_import/**=, =t/test_chat_import_*=,
+  =t/fixtures/**=, =CHANGELOG.md= (skipped by directive: becomes user-visible
+  with the import slices), =.prolog/kb/slice_contract.pl=,
+  =t/test_desktop_mobile_parity.py=, =android/=, =zara/desktop/=.
+- Ledger cross-check (read-only, swipl consult of
+  =.prolog/kb/slice_contract.pl=): =slice(35, "#533 memory: dated memory
+  records …")= with =task(dated_memory, 35, …)= matches this directive.
+  The ledger is the orchestrator's to close; I do not append =done/3=.
+
+* Iteration 1 — research findings
+:PROPERTIES:
+:AUTHOR: worker-533@opencode
+:END:
+
+- =zara/memory.py= (688 lines): =_store_memory= writes a single
+  =created_at= (UTC =datetime.now().isoformat()=) into metadata; no =updated=,
+  no =effective_time=, no way to pass an externally-supplied time.
+- =retrieve()= (line 307) takes =query, k, include_kinds, tags= only.
+  =_retrieve_chroma= over-fetches =3x= candidates and sorts purely by chroma
+  distance; =_retrieve_local= sorts by negative term-overlap score. Both are
+  "lower is better" scores but with inverted polarity between paths
+  (distance ≥ 0 vs negative overlap).
+- =list_memories= sorts newest-first by metadata =created_at= string.
+- Consumers:
+  - =zara/agent/__init__.py:610= =_build_memory_context= injects
+    =retrieve(user_input, k=…)= results as =Relevant memories:= lines
+    =- [kind] text= (no dates).
+  - =zara/agent/tools/memory_tools.py=: =remember= (→ =remember_fact=),
+    =recall= (→ =retrieve=, renders =- (id: …) [kind] text=),
+    =memory_list= (→ =list_memories=, renders =- (id: …) [kind] text=).
+  - =replace_memory_manager= contract (agent/__init__.py:177) requires only
+    callable =remember_fact/retrieve/list_memories/forget/start_session/
+    add_message/summarise_session=; external plugin providers implement
+    =retrieve(self, query, k=5)=.
+- Constraint from the provider contract: the agent injection call site MUST
+  NOT pass new kwargs to =retrieve()= (plugin providers would break with
+  TypeError). Time awareness therefore defaults inside =retrieve()= and new
+  parameters are keyword-only with defaults.
+- Test infra: =t/test_memory.py= has =FakeCollection/FakeClient/install_chroma=
+  fakes; =test_successful_persistent_memory= asserts the exact retrieve entry
+  dict (behavior change → extend). Provider-bridge and principal-isolation
+  tests assert fields selectively (no forced changes). Python is 3.13 in the
+  flake (=fromisoformat= accepts =Z= and offsets).
+- Summaries: =summarise_session= → =store_session_summary= → =_store_memory=
+  (kind =summary=); summaries surface through the same =retrieve()= rendering,
+  so surfacing dates in retrieval rendering covers them.
+
+* Iteration 1 — design decisions
+:PROPERTIES:
+:AUTHOR: worker-533@opencode
+:END:
+
+** Metadata schema
+- =created_at=: canonical creation timestamp (existing key kept for
+  backward compatibility with existing collections).
+- =updated_at=: new; defaults to =created_at= when not supplied.
+- =effective_time=: new; defaults to =created_at= for live memories
+  (≈ created, per issue). The ChatGPT import slice feeds the real
+  conversation =create_time= through it later.
+- Store API parameter names per the issue: =created=, =updated=,
+  =effective_time= (ISO-8601 strings). Values are stored verbatim (trimmed)
+  — never rewritten, never fabricated. Comparisons parse to aware UTC;
+  naive timestamps are interpreted as UTC (documented).
+- Invalid timestamps raise =ValueError= (explicit errors per AGENTS.md).
+
+** Retrieval time semantics (design choice, documented)
+- New keyword-only parameters: =time_start=, =time_end= (inclusive bounds on
+  =effective_time=) and =sort_by_time=.
+- Chosen semantics: *similarity stays primary; time is a filter + damping +
+  tie-break signal alongside similarity*; =sort_by_time=True= flips time to
+  primary (newest first, similarity breaks ties, undated last).
+  Rationale: default memory injection is similarity-driven; silently
+  reordering by recency would degrade classic recall, while a hard recency
+  default would break existing behavior for every caller. The explicit
+  =sort_by_time= flag gives import/citation callers deterministic ordering.
+- Time bounds filter post-query (uniform across chroma + local backends;
+  no chroma =where= changes; documented limitation: candidates come from the
+  existing 3x over-fetch window). Inclusive bounds; =time_start == time_end=
+  is a legal point query; inverted bounds raise =ValueError=.
+- Undated records (legacy =created_at=-only metadata, and the chroma-disabled
+  in-memory fallback) are NEVER assigned a date and NEVER hidden: they pass
+  bounds filtering, rank with damped similarity (=UNDATED_RANK_DAMPING=0.5=:
+  chroma distance halved, local negative-overlap score halved — applied
+  per-path because the two score polarities are inverted), and carry
+  =dated=False=. A legacy record's =created_at= is surfaced as =created= but
+  does NOT fabricate an =effective_time=.
+- Result entries gain top-level =created=, =updated=, =effective_time=
+  (resolved from metadata with legacy =created_at= fallback for =created=)
+  plus =dated= (true only when =effective_time= exists), so callers and
+  injection render dates without digging into metadata.
+
+** Rendering surface (minimal, reported)
+- =_build_memory_context= (zara/agent/__init__.py): append =(YYYY-MM-DD)=
+  from =effective_time= (fallback =created=) when present; provider entries
+  without dates render exactly as before.
+- =recall= and =memory_list= tools (zara/agent/tools/memory_tools.py): same
+  date suffix. Both files sit outside =zara/chat_import/= and are the
+  identified minimal injection-rendering surface per the directive.
+- Summaries render through the same retrieval path, so they inherit dates.
+
+* Iteration 1 — TDD red
+:PROPERTIES:
+:AUTHOR: worker-533@opencode
+:END:
+
+- Command: =prolog-verify observe -- nix develop -c python -m pytest -q
+  t/test_memory_dates.py=
+- Result: =24 failed, 1 passed in 3.55s= — every failure is missing new
+  behavior (unexpected kwargs on store paths, missing metadata keys, missing
+  top-level dates, missing bounds validation, missing date rendering).
+  The single pass =test_retrieve_without_time_arguments_keeps_similarity_order=
+  is the deliberate no-time-arguments regression guard (current behavior).
+- Red evidence recorded by prolog-verify (exit code 1, output hashed).
+
+* Iteration 1 — TDD green
+:PROPERTIES:
+:AUTHOR: worker-533@opencode
+:END:
+
+- =prolog-verify observe -- nix develop -c python -m pytest -q
+  t/test_memory_dates.py= → =34 passed in ~3s= at final head.
+- =prolog-verify observe -- nix develop -c python -m pytest -q
+  t/test_memory.py t/test_memory_provider_bridge.py
+  t/test_principal_memory_isolation.py= → =64 passed=.
+- Wider consumers (context/summary/backend suites:
+  test_agent_context_integration, test_context_summary_work,
+  test_runtime_context_attachments, test_backend_turn_services,
+  test_max_steps_turn_commit, test_agent_turn_failure_history,
+  test_prolog_rlm_backend, test_prolog_loop_return) → =113 passed=.
+- =t/test_memory.py= =test_successful_persistent_memory= exact-shape
+  assertion extended with the four new entry fields (documented behavior
+  change; the scripted legacy metadata also exercises the legacy read path).
+
+** Defects caught by the red/green loop
+- =updated_at= lookup mismatch: =_retrieve_entry= initially read
+  =metadata["updated"]= while the store writes =updated_at= — found by the
+  round-trip test, fixed with the =created_at= fallback chain.
+- =dated= honesty: initially =bool(raw string)=; an unparseable stored
+  =effective_time= reported =dated=True= while ranking treated it as undated.
+  Fixed: =dated= means "parseable to a timeline instant" — consistent with
+  damping semantics.
+
+** Pre-existing limitation discovered (documented, not a regression)
+- On chroma query failure the manager degrades to the in-memory fallback,
+  but records that lived only in the chroma collection are NOT hydrated
+  into =_memories= (pre-existing =_use_local_fallback= behavior). Time
+  bounds still apply to post-fallback local records (tested). Out of slice
+  scope; flagged for a future hardening slice.
+
+* Iteration 1 — coverage
+:PROPERTIES:
+:AUTHOR: worker-533@opencode
+:END:
+
+- Command: =nix develop -c python -m pytest -q t/test_memory_dates.py
+  t/test_memory.py t/test_memory_provider_bridge.py
+  t/test_principal_memory_isolation.py --cov=zara.memory
+  --cov=zara.agent.tools.memory_tools --cov-report=term-missing=
+- HEAD (this slice): =zara/memory.py= 484 stmts, 79 miss, =84%=;
+  =zara/agent/tools/memory_tools.py= 96 stmts, 18 miss, =81%=.
+- Base =cedddf69f= (same three neighbor suites, before this slice):
+  =zara/memory.py= 395 stmts, 79 miss, =80%=; memory_tools =64%=.
+- Delta: memory.py =+4pp= while adding 89 statements (89 new statements
+  covered — every new line/branch reachable in these suites is covered);
+  memory_tools =+17pp=. The +10pp-per-slice ambition on the whole file is
+  bounded by pre-existing misses that belong to other surfaces (ollama
+  embedding paths, =clear_principal_state= chroma branch, =_all_records=
+  error paths, =_find_duplicate_fact= except, string-tags parsing,
+  =build_memory_manager=) — none of this slice's new lines remain
+  uncovered; the residual list is identical to the base's pre-existing
+  gaps. Assertion strength never weakened; 30 new tests added.
+- Boundary edges tested: None bounds (default + explicit no-bounds),
+  =time_start=-only, =time_end=-only, inclusive edges, equal bounds (point
+  query), inverted bounds (ValueError), invalid bounds (ValueError),
+  non-string timestamps (ValueError), naive timestamps (UTC), undated-only
+  corpora, corrupt stored =effective_time=, corrupt legacy =created_at=,
+  empty collection, chroma results without =distances=, provider entries
+  that are non-dict or carry =metadata=None=.
+
+* Iteration 1 — full battery (gate)
+:PROPERTIES:
+:AUTHOR: worker-533@opencode
+:END:
+
+- Command: =prolog-verify observe -- nix develop -c bash scripts/test-all.sh=
+- Result tail: =1 failed, 4955 passed, 230 warnings, 8 subtests passed in
+  658.17s (0:10:58)=; =*** Regression gate FAILED at phase 10 (Pytest
+  suite) ***=
+- The ONLY failure:
+  =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  with =AssertionError: open tasks remain: [provider_interface,dated_memory,
+  multi_source,chatgpt_provider,forget_purge,chat_import_plugin,
+  social_corpus,desktop_import_ui,android_import_ui,import_parity_test,
+  claude_provider,discord_provider,opencode_provider,epic_gate] (slice 34)=
+  — red BY DESIGN per AGENTS.md (the milestone ledger is open until every
+  epic slice lands; the orchestrator closes it). Not weakened, not skipped.
+  Every other suite in the battery passed, including the desktop/android
+  parity suites this slice must not touch.
+- CHANGELOG: intentionally NOT updated in this slice (directive: dated
+  memory becomes user-visible with the ChatGPT import slices; the epic's
+  consolidated =Unreleased= entries land with the final merge PR).
+
+* Iteration 1 — outcome
+:PROPERTIES:
+:AUTHOR: worker-533@opencode
+:END:
+
+- Commits on =slice/533-dated-memory=:
+  - =43e712a1f= memory: created/updated/effective_time on records with
+    time-aware retrieval (=zara/memory.py= + =t/test_memory_dates.py=);
+  - =54f64daa1= agent: surface memory dates in injected context and memory
+    tools (=zara/agent/__init__.py=, =zara/agent/tools/memory_tools.py=,
+    =t/test_memory.py= extension, =wiki/memory-providers.org=);
+  - =b68a731a5= rage: this log.
+- Re-observed at =b68a731a5=: focused =34 passed=; neighbors =64 passed=;
+  consumer suites =113 passed=.
+- Full battery re-observed at =b68a731a5= (machine-observed, no workspace
+  change during run): =1 failed, 4955 passed … (0:11:05)= — identical
+  result, the sole failure is
+  =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  =open tasks remain: […, dated_memory, …] (slice 34)=, red by design.
+- Push performed with the orchestrator's sanctioned pre-push override
+  (=ZARA_PRE_PUSH_CMD= running only the three structural contract tests),
+  which also re-runs the full battery at the pushed head via the hook.
+- Design decision for the record (issue deliverable 2): time acts as a
+  filter + damping + tie-break signal ALONGSIDE similarity by default, with
+  an explicit =sort_by_time= flip to recency-primary. Rationale: default
+  injection is similarity-driven (changing that would alter behavior for
+  every existing caller, including duck-typed plugin providers); the flag
+  gives import/citation callers deterministic newest-first ordering.
+- API surface added:
+  - =remember_fact(text, tags=None, session_id=None, source="agent",
+    created=None, updated=None, effective_time=None)=
+  - =store_session_summary(session_id, summary_text, source="wake",
+    created=None, updated=None, effective_time=None)=
+  - =summarise_session(session_id, summary_text=None, source="wake",
+    created=None, updated=None, effective_time=None)=
+  - =retrieve(query, k=None, include_kinds=("fact","summary"), tags=None,
+    *, time_start=None, time_end=None, sort_by_time=False)=
+  - retrieval entries gain top-level =created=, =updated=,
+    =effective_time=, =dated=; =memory_entry_date_suffix(entry)= shared
+    rendering helper.
+- Deviations: none from the directive. The uncovered-residual note in the
+  coverage section documents the +10pp ambition gap on =zara/memory.py=
+  (+4pp achieved; all NEW lines covered; residual misses are pre-existing
+  surfaces owned by other slices).
+
+* Iteration 1 — push
+:PROPERTIES:
+:AUTHOR: worker-533@opencode
+:END:
+
+- Pushed =slice/533-dated-memory= → =git.starintel.actor/nsaspy/zara=
+  at final HEAD =4c61ea31b89a01a4bc799b8cbbf848c0e0bb43c9=
+  (base =cedddf69f= on =epic/chat-import-532=; epic head moved to
+  =3600491d0= rage-only — no rebase needed per orchestrator).
+- Pre-push hook ran with the orchestrator's sanctioned
+  =ZARA_PRE_PUSH_CMD= override: the three structural contract tests
+  =3 passed in 0.16s=. The authoritative full battery for this slice ran
+  twice locally at the code-identical candidate head (=1 failed, 4955
+  passed=; sole failure the by-design contract completion test).
+- =prolog-verify check= at the final head: =verification passed=
+  (=workspace_verification:complete passed=).
+- PR/merge: per the epic merge model the orchestrator merges slice branches
+  into =epic/chat-import-532= and files the single milestone merge PR;
+  Forgejo offered the compare URL master...slice/533-dated-memory.

@@ -143,6 +143,10 @@ def test_successful_persistent_memory(monkeypatch):
             "text": "remembered text",
             "metadata": {"kind": "fact", "tags": ""},
             "score": 0.1,
+            "created": None,
+            "updated": None,
+            "effective_time": None,
+            "dated": False,
         }
     ]
 

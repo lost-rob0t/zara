@@ -9,6 +9,8 @@ from typing import List, Literal, Optional
 from langchain_core.tools import StructuredTool, tool
 from pydantic import BaseModel, Field
 
+from zara.memory import memory_entry_date_suffix
+
 
 class RememberArgs(BaseModel):
     text: str = Field(
@@ -103,7 +105,7 @@ def build_recall_tool(memory_manager) -> Optional[StructuredTool]:
             prefix = f"[{kind}] " if kind else ""
             memory_id = entry.get("id", "") if isinstance(entry, dict) else ""
             identifier = f"(id: {memory_id}) " if memory_id else ""
-            lines.append(f"- {identifier}{prefix}{text}")
+            lines.append(f"- {identifier}{prefix}{text}{memory_entry_date_suffix(entry)}")
 
         if not lines:
             return "No relevant memories found."
@@ -133,6 +135,7 @@ def build_memory_list_tool(memory_manager) -> Optional[StructuredTool]:
         return "\n".join(
             f"- (id: {entry.get('id', '')}) "
             f"[{entry.get('metadata', {}).get('kind', '')}] {entry.get('text', '')}"
+            f"{memory_entry_date_suffix(entry)}"
             for entry in memories
         )
 

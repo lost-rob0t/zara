@@ -64,13 +64,26 @@ must match. The provider must preserve that principal's isolation and lifetime
 policy, including transient guest/ephemeral behavior. Its methods implement the existing
 MemoryManager call contract:
 
-- =remember_fact(text, tags, session_id, source)=;
-- =retrieve(query, k)=;
+- =remember_fact(text, tags, session_id, source)=, plus optional
+  =created=, =updated=, =effective_time= ISO-8601 strings (external
+  conversation times; the built-in manager defaults =effective_time= to
+  =created= and =updated= to =created= for live memories);
+- =retrieve(query, k)=, plus optional keyword-only =time_start=,
+  =time_end= (inclusive =effective_time= bounds) and =sort_by_time=
+  (newest-first ordering with undated records last);
 - =list_memories(limit, kind)=;
 - =forget(...)=, matching the existing forget tool;
 - =start_session()=;
 - =add_message(session_id, role, text)=;
-- =summarise_session(session_id)=.
+- =summarise_session(session_id)=, plus the same optional timestamp
+  parameters as =store_session_summary=.
+
+Retrieval entries carry =created=, =updated=, =effective_time= and =dated=
+at the top level so callers and context injection can render real dates.
+Similarity remains the primary ranking signal: time bounds filter dated
+records, undated records are kept with damped confidence and are never
+assigned a fabricated date. Records from collections created before this
+contract (only =created_at= metadata) surface =created= but stay =dated=False=.
 
 Principal binding runs with the configured plugin lifecycle timeout. The plugin owns the
 provider resources and must clean them in its normal stop
