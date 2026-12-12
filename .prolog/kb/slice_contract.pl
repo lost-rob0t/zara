@@ -8,7 +8,12 @@
 %
 % Rules:
 %   - Exactly one active milestone (no milestone_done/1 fact). CI fails while
-%     the active milestone has any task without a done/3 record.
+%     the active milestone has any task without a done/3 record (halt 6), and
+%     it also fails with a bare swipl exit 1 once every task carries done/3
+%     but the close record is still missing: the gate only accepts a fully
+%     closed ledger. Close order: adversarial reviewer PASS -> append the
+%     milestone close record -> full battery green at that milestone-closed
+%     head (.prolog/kb/local_gates.pl, slice_ledger_close_order/1).
 %   - done(Id, Commit, Evidence) is provenance, not self-certification:
 %     Commit must name the exact commit whose gate passed; Evidence must name
 %     the observed command. Local machine observation lives in .prolog/runs/.
