@@ -4,6 +4,8 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+## 0.5.1 - 2026-12-11
+
 ### Added
 
 - Desktop and Android steering queue rows gain a send-now (➤) button after the remove button: it submits that queued message immediately instead of waiting for the in-flight reply to finish. When a reply is generating, send-now stops the in-flight turn through the same stop mechanism and delivers the chosen entry first; the rest of the queue keeps its order (#531).
