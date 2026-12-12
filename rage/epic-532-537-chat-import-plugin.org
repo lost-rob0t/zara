@@ -318,7 +318,15 @@
 
 * Final battery at the candidate head
 
-TODO-RECORDED-BELOW
+- Strict re-run at the final head f510954471 (=nix develop -c bash
+  scripts/test-all.sh=): =1 failed, 5251 passed, 12 skipped, 8 subtests
+  passed in 633.16s= — the sole failure remains
+  =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  (designed red, open-milestone pin). The +6 skips vs the first run are
+  =t/test_chat_import_plugin.py= skipping cleanly in the battery
+  environment (no plugin registry artifact discoverable there — by
+  design until the zara-plugins branch merges). This is the expected
+  epic-branch battery signature; no other failure of any kind.
 
 * Default install set finding (final)
 
