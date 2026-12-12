@@ -1727,3 +1727,6 @@ task(models_kb_catalog, 34,
 task(models_kb_close, 34,
     'CHANGELOG Unreleased entry, no-behavior-change verification across the five hardcoded default sites, full battery green at the final head',
     'nix develop -c bash scripts/test-all.sh').
+
+done(models_kb_catalog, 'fedc94943',
+    'nix develop -c python -m pytest -q t/test_models_kb.py: 40 passed at fedc94943 (observed via prolog-verify); no-behavior-change gate t/test_models_kb.py t/test_config.py t/test_prolog_engine.py t/test_kb_tool_effects.py: 128 passed at the same head; the five hardcoded default sites diff empty against 36419c4b8').
