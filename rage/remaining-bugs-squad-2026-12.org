@@ -247,3 +247,23 @@
   milestone_done(remote_chats_completion_2026_12) per the close-window
   invariant. Ledger: completion_close + squad_close await the observed
   closing battery.
+
+** Closing battery — first attempt failed on environment (2026-12-12)
+- Battery attempt 1 at 6ecf491e8 (prolog-verify observed) FAILED at phase
+  10 (pytest suite) with a failure/error cluster ending in
+  `OSError: [Errno 122] Disk quota exceeded` — the shared /tmp tmpfs was
+  at 80% (13G/16G), including 3.4G of this session's stale scratch
+  (gh-fresh, zara-gate-home, stable-verify, zara-review, plugin-types,
+  packages, kgp-extract, live-fdroid-0.5.1.apk) and 2276 dead
+  /tmp/nix-shell.* dirs. Same failure mode the W4 compile fixer had
+  documented (its JVM workaround: TMPDIR=/var/tmp/opencode-build).
+- Cleanup: removed this session's stale scratch + nix-shell dirs older
+  than 60 min; /tmp now 15% (2.4G/16G). Attempt 1's observe record is a
+  failure by the protocol; window re-inited (--force, justified: new
+  verification window after an environment failure, not evidence
+  weakening — the failed run stays recorded here), gates re-observed
+  green (46 + 44).
+- Battery attempt 2 launched with TMPDIR=/var/tmp/opencode-build at
+  6ecf491e8 (prolog-verify observed, 60-min window). If failures persist
+  with quota eliminated, they are real and get fixed before anything
+  ships.
