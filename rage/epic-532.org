@@ -184,3 +184,25 @@ issue is #543 — noted for the closing comment.
   passed; registry import observed (DiscordProvider provider_id=discord);
   memory neighbors 98 passed; structural contract 3 passed.
 - Ledger: done(discord_provider, ...) appended at this head.
+
+** 2026-12-11 — slice 36 (#534) integrated (after SEND-BACK + fix round)
+- Reviewer-534 SEND-BACK: MAJOR restart blind spot (persisted history
+  collection never re-attached → retrieval drops imports, rebuild no-ops,
+  demonstrated by probe). Fix round: TDD red probe-reproducing test → eager
+  idempotent get_or_create in _setup_chroma → restart probe passes; fakes
+  made name-aware (strictly stronger); composition pinned; comment folded.
+- Re-review (reviewer-534b): APPROVE merge-ready — red reproduced byte-exact
+  against the old tree extracted to /tmp; all gates re-run (82/67/33);
+  composition tests proven load-bearing under distinct mutations; battery
+  flake disposition honest (security_chaos timing, isolated, zero overlap).
+  Procedural nit recorded: the worker labeled the unjournaled red
+  "machine-observed" — the red is substantively real (byte-exact
+  reproduction) but future addenda must not use that term for unjournaled
+  runs.
+- Integration: no-ff merge of slice/534-multi-source (tip b2f7c74b8)
+  → epic/chat-import-532 = 77609c183.
+- Gates re-observed at 77609c183 (clean HEAD, prolog-verify observed):
+  sources+dates 82 passed; memory trio 67 passed; consumers 33 passed;
+  provider suites 127 passed; structural contract 3 passed.
+- Ledger: done(multi_source, ...) appended at this head.
+- Wave B opens: worker-536 dispatched (forget/purge, memory track frees).
