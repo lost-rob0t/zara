@@ -304,3 +304,48 @@
 - Final worktree state: branch agent-self-audit-2026-12, clean tree,
   ledger closed, milestone agent_self_audit_2026_12 done. Awaiting the
   final reviewer pass, then push/PR.
+
+** Rebase onto master d8b6d9c7b (2026-12-12)
+- Old head 965187133 -> new head after rebase (see git log; the push
+  below carries it). Master moved by the merge of PR #558: commit
+  17216d943 "fix(context): degrade commit-time history overflow instead
+  of discarding completed turns (#556)".
+- Upstream surface studied before rebasing: commit-time degradation in
+  ContextManager (commit_result -> _bound_committed_history: clip the
+  oldest tool outputs via _clip_tool_overflow toward _LEG_TOOL_FLOOR,
+  then drop oldest turn groups, then keep only the protected tail —
+  summary plus final assistant reply; ContextAudit gains
+  clipped_tool_results and reason commit_degrade), _clip_tool_overflow
+  signature now returns (messages, clipped_ids), and a new upstream
+  test file t/test_commit_turn_degrade.py. The upstream degrade path
+  emits no zara_truncated metadata and does NOT touch
+  trim_provider_context — no semantic contradiction with our leg-trim
+  semantics; the two intents compose on disjoint code paths in one
+  file.
+- Conflict resolutions:
+  - CHANGELOG.md (the only real conflict, at the slice-34 commit):
+    kept upstream's #556 entry AND our five slice entries, our newer
+    branch work on top of the master-landed #556 entry, newest-first
+    ordering preserved.
+  - zara/agent/context.py auto-merged (disjoint regions); verified
+    post-rebase that both intents survive verbatim — upstream's
+    _COMMIT_DEGRADE_REASON / ContextAudit.clipped_tool_results /
+    build_messages unpack / commit_result audit / _bound_committed_history /
+    _protected_turn_tail / tuple _clip_tool_overflow, and our
+    trim_provider_context with the fresh floor, loud None, and
+    shown = keep + suffix_length (final content length).
+  - wiki/context-management.org auto-merged (both documentations
+    present); applied the reviewer F3 factual fix while in there — the
+    leg trim and the turn-start/commit-time clippers append a visible
+    =[truncated]= marker, while the tools-node history clip appends a
+    short =...= suffix.
+- Gate results at the rebased head (prolog-verify observed):
+  t/test_context_model_budget.py + t/test_agent_leg_context_recovery.py +
+  t/test_context_management.py + t/test_agent_context_integration.py:
+  38 passed. Upstream t/test_commit_turn_degrade.py: 8 passed.
+  t/test_prolog_todo_contract.py + t/test_kiban_board.py: 28 passed
+  (ledger untouched — its done/3 facts cite PRE-REBASE SHAs as
+  historical observed evidence, append-only; the FINAL battery evidence
+  lands at the pushed rebased head via the pre-push hook).
+  t/test_memory.py + t/test_mcp_agent_integration.py + t/test_prompt_contract.py:
+  44 passed.

@@ -58,9 +58,11 @@ into a fragment), and per-turn transient context drops before the leg fails
 loudly with the budget error when even the fresh floor cannot fit. Every
 clipped tool result — on this trim and on the tools-node history clip —
 carries machine-readable =zara_truncated= metadata (=$additional_kwargs=
-"shown" = final content length including the marker, "total" = original
-length) next to its visible =[truncated]= marker, so degraded evidence is
-observable instead of a bare suffix.
+"shown" = final content length including its marker, "total" = original
+length), so degraded evidence is observable instead of a bare suffix. The
+visible markers differ by surface: this trim and the turn-start/commit-time
+clippers append =[truncated]=, while the tools-node history clip appends a
+short =...= suffix.
 
 The default counter is a conservative, local serialized UTF-8 payload estimate
 including tool arguments and message overhead. It is not a measured provider
