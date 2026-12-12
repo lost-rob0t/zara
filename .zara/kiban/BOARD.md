@@ -2,10 +2,10 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-12T16:31:46Z — 289 issues (155 open, 134 closed)
+synced: forgejo nsaspy/zara 2026-12-12T21:19:17Z — 290 issues (150 open, 140 closed)
 
-Next (bug-first): #568 — bug: memory timestamps are invisible — records carry metadata.created_at internally but users never see created/updated time in replies, memory listings, or the desktop UI (design: #533) [p1, rank 46, bug]
-> bug: memory timestamps invisible — created_at stored internally but never surfaced in replies, listings, or the desktop UI (design #533)
+Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in kb/plugin_catalog.pl load as variables — wire receipt/validator/decoder facts match anything (follow-up of #520) [p1, rank 45, bug]
+> bug: three unquoted capitalized identifiers in kb/plugin_catalog.pl match anything + consult-time syntax error at line 46 (follow-up of #520)
 
 ## Triage (`triage`)
 
@@ -38,28 +38,24 @@ Next (bug-first): #568 — bug: memory timestamps are invisible — records carr
 | 25 | #511 | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today | - | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today |
 | 26 | #512 | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history | - | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history |
 | 27 | #516 | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening | - | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening |
-| 28 | #518 | Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) | bug | Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) |
-| 29 | #520 | kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms | bug | kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms |
-| 30 | #522 | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees (digest churn) | - | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent) |
-| 31 | #495 | bug: past-tense capability questions misroute to prolog_execute — resolver needs auxiliary-question stripping (follow-up of #473) | - | bug: past-tense capability questions misroute to prolog_execute — resolver needs auxiliary-question stripping (follow-up of #473) |
-| 32 | #526 | approvals: allow-always memory has no revocation surface + doc the file-access Ask override | - | approvals: allow-always memory has no revocation surface + doc the file-access Ask override |
-| 33 | #530 | security gateway denies plugin.catalog ("request is not authorized"): desktop Plugins page broken on daemon-backed desktops | - | security gateway denies plugin.catalog ("request is not authorized"): desktop Plugins page broken on daemon-backed desktops |
-| 34 | #532 | [EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture | - | [EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture |
-| 35 | #533 | memory: dated memory records — created/updated/effective timestamps + time-aware retrieval | - | memory: dated memory records — created/updated/effective timestamps + time-aware retrieval |
-| 36 | #534 | memory: multi-source collections — backfilled/imported memories with weighted retrieval merge | - | memory: multi-source collections — backfilled/imported memories with weighted retrieval merge |
-| 37 | #535 | chat-import: ChatProvider interface + ChatRecord schema + golden fixtures | - | chat-import: ChatProvider interface + ChatRecord schema + golden fixtures |
-| 38 | #536 | memory: forget/purge API — forget-by-source + per-record exclusion (consent analog) | - | memory: forget/purge API — forget-by-source + per-record exclusion (consent analog) |
-| 39 | #537 | chat-import: service plugin in default install set (import/search/fetch/status/forget tools) | - | chat-import: service plugin in default install set (import/search/fetch/status/forget tools) |
-| 40 | #538 | chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs | - | chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs |
-| 41 | #539 | android UI: chat history import flow — SAF content-resolver streaming | - | android UI: chat history import flow — SAF content-resolver streaming |
-| 42 | #540 | desktop UI: chat history import flow — detect/preview/consent/progress/report | - | desktop UI: chat history import flow — detect/preview/consent/progress/report |
-| 43 | #541 | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories | - | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories |
-| 44 | #542 | chat-import: desktop/android import parity contract test | - | chat-import: desktop/android import parity contract test |
-| 45 | #543 | chat-import: Discord provider (DiscordChatExporter exports) | - | chat-import: Discord provider (DiscordChatExporter exports) |
-| 46 | #544 | chat-import: Claude provider (claude.ai data export) | - | chat-import: Claude provider (claude.ai data export) |
-| 47 | #545 | chat-import: opencode provider (local session DB, read-only) | - | chat-import: opencode provider (local session DB, read-only) |
-| 48 | #546 | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only | - | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only |
-| 49 | #547 | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) | - | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) |
+| 28 | #522 | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees (digest churn) | - | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent) |
+| 29 | #526 | approvals: allow-always memory has no revocation surface + doc the file-access Ask override | - | approvals: allow-always memory has no revocation surface + doc the file-access Ask override |
+| 30 | #532 | [EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture | - | [EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture |
+| 31 | #533 | memory: dated memory records — created/updated/effective timestamps + time-aware retrieval | - | memory: dated memory records — created/updated/effective timestamps + time-aware retrieval |
+| 32 | #534 | memory: multi-source collections — backfilled/imported memories with weighted retrieval merge | - | memory: multi-source collections — backfilled/imported memories with weighted retrieval merge |
+| 33 | #535 | chat-import: ChatProvider interface + ChatRecord schema + golden fixtures | - | chat-import: ChatProvider interface + ChatRecord schema + golden fixtures |
+| 34 | #536 | memory: forget/purge API — forget-by-source + per-record exclusion (consent analog) | - | memory: forget/purge API — forget-by-source + per-record exclusion (consent analog) |
+| 35 | #537 | chat-import: service plugin in default install set (import/search/fetch/status/forget tools) | - | chat-import: service plugin in default install set (import/search/fetch/status/forget tools) |
+| 36 | #538 | chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs | - | chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs |
+| 37 | #539 | android UI: chat history import flow — SAF content-resolver streaming | - | android UI: chat history import flow — SAF content-resolver streaming |
+| 38 | #540 | desktop UI: chat history import flow — detect/preview/consent/progress/report | - | desktop UI: chat history import flow — detect/preview/consent/progress/report |
+| 39 | #541 | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories | - | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories |
+| 40 | #542 | chat-import: desktop/android import parity contract test | - | chat-import: desktop/android import parity contract test |
+| 41 | #543 | chat-import: Discord provider (DiscordChatExporter exports) | - | chat-import: Discord provider (DiscordChatExporter exports) |
+| 42 | #544 | chat-import: Claude provider (claude.ai data export) | - | chat-import: Claude provider (claude.ai data export) |
+| 43 | #545 | chat-import: opencode provider (local session DB, read-only) | - | chat-import: opencode provider (local session DB, read-only) |
+| 44 | #546 | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only | - | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only |
+| 45 | #547 | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) | - | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) |
 
 ## update issues (`update`)
 
@@ -132,8 +128,7 @@ Next (bug-first): #568 — bug: memory timestamps are invisible — records carr
 | 42 | #194 | EPIC — Samsung Galaxy system-assistant, native application integrations, and SmartThings | - | EPIC container: Samsung system-assistant + SmartThings |
 | 43 | #321 | [EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes | - | EPIC container: Android UI/UX overhaul (children #316-#320 carded above) |
 | 44 | #399 | [EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement | - | EPIC container: daemon/ZMQ/multi-user/voice (older twin #127) |
-| 45 | #565 | memory: chroma-rejected custom embedding leaves MemoryManager split-brained — _client survives _use_local_fallback, lazy re-create writes ephemeral while reads stay local | - | bug: MemoryManager split-brain — chroma-rejected custom embedding leaves _client alive past _use_local_fallback; lazy re-create writes ephemeral while reads stay local |
-| 46 | #568 | bug: memory timestamps are invisible — records carry metadata.created_at internally but users never see created/updated time in replies, memory listings, or the desktop UI (design: #533) | bug | bug: memory timestamps invisible — created_at stored internally but never surfaced in replies, listings, or the desktop UI (design #533) |
+| 45 | #570 | bug: three more unquoted capitalized identifiers in kb/plugin_catalog.pl load as variables — wire receipt/validator/decoder facts match anything (follow-up of #520) | bug | bug: three unquoted capitalized identifiers in kb/plugin_catalog.pl match anything + consult-time syntax error at line 46 (follow-up of #520) |
 
 ## P2 backlog (`p2`)
 
@@ -206,10 +201,10 @@ Next (bug-first): #568 — bug: memory timestamps are invisible — records carr
 
 | column | cards |
 |--------|-------|
-| triage | 49 |
+| triage | 45 |
 | update | 5 |
 | p0 | 8 |
-| p1 | 46 |
+| p1 | 45 |
 | p2 | 46 |
 | working | 0 |
 | validate | 1 |
