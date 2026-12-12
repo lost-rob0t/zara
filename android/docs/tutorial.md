@@ -9,11 +9,14 @@ app.
 Zara Android ships as a sideloaded APK — there is no Play Store listing.
 
 1. Pick a channel:
-   - **Rolling `android-latest`**: the newest fully green `master` artifact.
-     Download `zara-android-latest.apk` from the `android-latest` CI channel.
    - **Immutable release**: published only from an explicit `v*` tag whose
      name matches `version.properties` after promotion. Each release carries
-     the APK, a checksum, and a provenance manifest.
+     the release-signed APK (canonical ids, label "Zara"), a checksum, and a
+     provenance manifest. This is the mainlined daily app.
+   - **Rolling `android-latest`**: the newest green `master` build.
+     Debug-signed under `.debug` application ids and labeled "Zara Debug",
+     so it installs side-by-side with the mainlined app instead of
+     replacing it.
 2. Install: open the APK on the phone and confirm the sideload prompt
    (Settings → Apps → Special access → Install unknown apps, once).
 3. The install produces separate launchers: **Zara** (the assistant),
@@ -183,9 +186,12 @@ retained on a failed chat message stay until you delete the conversation.
 ## 10. Updates
 
 Settings → **Updates** performs the verified APK download/install flow.
-Immutable releases require the matching `v*` tag; `android-latest` moves
-with green `master`. The updater refuses packages whose signing certificate
-does not match the repository's update-compatible key.
+Immutable releases require the matching `v*` tag and are signed with the
+release key; `android-latest` moves with green `master` and is signed with
+the update-compatible debug key. Each build is offered only the channel it
+can install (the debug side-by-side app rolls master, the mainlined app
+takes versioned releases), and the updater refuses packages whose signing
+certificate or checksum does not match the release metadata.
 
 ## Where to go next
 
