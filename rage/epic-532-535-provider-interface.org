@@ -1,0 +1,183 @@
+#+TITLE: Epic #532 Slice 34 — Issue #535 chat-import provider interface
+#+AUTHOR: worker-535@opencode
+#+STARTUP: lognoteclock-out
+
+* Iteration 1 — consumption
+:PROPERTIES:
+:ID: epic-532-535-consumption
+:AUTHOR: worker-535@opencode
+:END:
+
+- Consumed issue: nsaspy/zara#535 "chat-import: ChatProvider interface +
+  ChatRecord schema + golden fixtures" (slice 34 of epic milestone
+  =chat_import_epic_532=).
+- Exact starting commit: =cedddf69f859a67dfccefd5f8712424839a56bf2=
+  (branch =slice/535-provider-interface=, based on =epic/chat-import-532=).
+- Worktree: =/home/unseen/git/worktrees/zarathushtra-epic-532-slice535=.
+- Ledger task: =provider_interface=, slice 34; gate command
+  =nix develop -c python -m pytest -q t/test_chat_import_provider.py t/test_chat_import_fixtures.py=
+  (confirmed identical in =.prolog/kb/slice_contract.pl= line ~1726).
+- Ownership boundaries per epic directive: I own =zara/chat_import/**=,
+  =t/test_chat_import_provider.py=, =t/test_chat_import_fixtures.py=,
+  =t/fixtures/chat_import/**=, this log. I do NOT touch =zara/memory.py=,
+  =t/test_memory*=, =zara/context.py=, =CHANGELOG.md=,
+  =.prolog/kb/slice_contract.pl=, =t/test_desktop_mobile_parity.py=,
+  =android/=, =zara/desktop/=.
+
+* Research
+:PROPERTIES:
+:AUTHOR: worker-535@opencode
+:END:
+
+** Real export structure (READ-ONLY inspection of the local archive)
+
+Read =unzip -l= plus JSON structure (keys/types only, zero content copied)
+from
+=~/Documents/AI/data_exports_archives/397b51182cae3d953848c65ea70e3796ee8f57690265e282f768e6ae6be5c814-2026-12-10-02-53-25-8c8ab86efb904854a1a0825f838bf4f5.zip=:
+
+- 2026 export layout: =conversations-000.json= .. =conversations-0NN.json=
+  (2-23 MB each), =conversation_summaries.json=, =user_settings.json=,
+  =ads.json=, =codex.json=, =THIRD_PARTY_NOTICES.txt= (no monolithic
+  =conversations.json= in this export line).
+- =conversations-NNN.json=: top-level JSON *list* of conversations.
+  Conversation keys (observed): =conversation_id=, =id=, =title=,
+  =create_time= (epoch float), =update_time= (epoch float),
+  =current_node=, =mapping=, =memory_scope= (observed value shape
+  =global_enabled=), =is_do_not_remember=, =is_read_only=, =is_archived=,
+  =is_starred=, =is_study_mode=, =default_model_slug=,
+  =conversation_template_id=, =plugin_ids=, =voice=, =pinned_time=.
+- Mapping nodes (2026): ={"id": str, "message": dict|None, "parent":
+  str|None}= — *no =children= key*; child lists are derivable from =parent=
+  links (=metadata.parent_id= also exists on messages). This differs from
+  the classic 2024 monolithic shape where nodes carry =children= arrays.
+- Message: ={"id", "author": {"role", "name"}, "create_time": float,
+  "content": {"content_type", "parts"}, "metadata": {...}}=. Observed
+  roles: =user=, =assistant=. Observed =content_type=: =text= (parts are
+  plain strings), =multimodal_text=, =thoughts=, =reasoning_recap=. Voice
+  transcripts use =content_type= =real_time_user_audio_transcript= per
+  issue #535 (not present in shard 000 sample).
+- =conversation_summaries.json=: JSON list of single-key dicts; key is a
+  32-char hex-like conversation digest, value is the summary string.
+- =user_settings.json=: JSON list with one settings dict
+  (announcements/settings/user_id) — PERSONAL; fixture carries only
+  synthetic structural keys.
+- 2024 monolithic shape (per issue + well-known export format):
+  =conversations.json= list; nodes carry =id/message/parent/children=;
+  same conversation fields.
+
+** Tooling / environment
+
+- =nix develop -c python -m pytest= works; Python 3.13.15; =pytest-cov=
+  IS importable in the dev shell → focused coverage runs are possible.
+- No =pyproject.toml=/=setup.cfg= coverage config and no
+  =coverage-baseline.json= / =scripts/test-coverage.sh= exist on this
+  branch → the AGENTS.md coverage-ratchet floor files are absent here; I
+  will report focused =--cov=zara.chat_import --cov-branch= numbers and
+  keep changed-code coverage at the practical ceiling instead.
+- Ledger task =provider_interface= gate command matches the directive
+  verbatim.
+
+** Design decisions (derived from research; falsification check: none —
+the inherited design matches observed reality)
+
+1. Package layout (stdlib only):
+   =zara/chat_import/{__init__,record,digest,provider}.py=.
+   =record.py= (ChatRecord + damping), =digest.py= (=export_sha=,
+   =distill_gist=), =provider.py= (ChatProvider protocol), =__init__.py=
+   (public API re-exports). Providers for concrete formats land in later
+   slices (#538 chatgpt, #543/#544 others) inside the same package.
+2. =ChatProvider= = @runtime_checkable Protocol: attrs =provider_id: str=,
+   =export_format_version: str=; methods =detect(path: str) -> float=,
+   =parse(path: str) -> Iterator[ChatRecord]=. =path= documented as opaque
+   (filesystem path OR =content://= SAF URI; providers interpret).
+   =runtime_checkable= enables isinstance conformance tests (issubclass is
+   intentionally not used: runtime protocols with data members forbid it).
+3. =ChatRecord= frozen dataclass, field order exactly per issue:
+   conversation_id, source, title, created, updated, effective_time, gist,
+   model_era, msg_counts, memory_scope, is_do_not_remember, confidence,
+   provenance. =msg_counts= / =provenance= are defensively copied into
+   =types.MappingProxyType= in =__post_init__= so "frozen" actually holds
+   for mapping content.
+4. Validation in =__post_init__= (documented, tested):
+   - non-empty =conversation_id= / =source= / =title= strings;
+   - =created/updated/effective_time= are =datetime= or None;
+   - =msg_counts= keys non-empty strs, values non-bool ints >= 0;
+   - =provenance= mapping str->str that MUST contain a non-empty
+     =export_sha= entry (schema requirement "at least export_sha");
+   - =confidence= finite float in [0.0, 1.0].
+5. Undated damping: =UNDATED_RECORD_CONFIDENCE_DAMPING = 0.5= (Final
+   constant). Applied in =__post_init__= when =created is None and
+   updated is None and effective_time is None= →
+   =confidence *= UNDATED_RECORD_CONFIDENCE_DAMPING=. Dates are NEVER
+   fabricated; any single date anchor suppresses damping.
+6. =export_sha(path, chunk_size=EXPORT_SHA_CHUNK_BYTES=1 MiB)=:
+   deterministic blake2b hexdigest streamed in chunks via =open(path,
+   "rb")=; opaque path semantics identical to the protocol; unopenable
+   paths raise OSError naturally (explicit, not silent).
+7. =distill_gist(title, turns, max_chars=DEFAULT_GIST_MAX_CHARS=512)=:
+   pure + deterministic; =GistTurn(role, text)= frozen dataclass input;
+   whitespace-collapsed per turn; selects first user turn then subsequent
+   turns up to =GIST_MAX_TURNS= (6) with per-turn cap
+   =GIST_TURN_MAX_CHARS= (160, ASCII "..." ellipsis); formats
+   ="<title>\n" + "role: text"= lines; hard-truncates the assembled text
+   to =max_chars=; empty conversations degrade to the title line alone;
+   =distill_gist("", []) -> ""=. Same inputs → byte-identical output.
+8. Fixtures =t/fixtures/chat_import/=: =chatgpt_2024/conversations.json=
+   (6 conversations: normal, empty, dangling unanswered turn, voice
+   transcript =real_time_user_audio_transcript=, =is_read_only=, flags
+   =memory_scope= + =is_do_not_remember=; nodes WITH =children= per 2024
+   shape); =chatgpt_2026/conversations-000.json=,
+   =conversations-001.json=, =conversation_summaries.json=,
+   =user_settings.json= (nodes WITHOUT =children= per real 2026 shape;
+   shard 001 additionally carries an *undated* conversation so the
+   damping contract is exercisable end-to-end by the later provider
+   slice #538). All content synthetic; UUID-shaped ids chosen so they
+   cannot collide with the privacy tripwire regexes (no 3-3-4 digit
+   groupings, no =+=, no parens); no emails/phones/real names; no
+   =user.json= anywhere.
+9. Privacy self-check (in =t/test_chat_import_fixtures.py=): scan every
+   fixture file (recursive) for email-like
+   =[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+.[A-Za-z]{2,}=, E.164 =+…= phones,
+   =(xxx) xxx-xxxx=, and =xxx-xxx-xxxx= grouped phones; plus assert no
+   =user.json= exists. Documented residual limits (regex tripwire, not a
+   semantic guarantee).
+10. CHANGELOG: SKIPPED for this slice — internal seam only, nothing
+    user-visible ships (per epic merge model, consolidated Unreleased
+    entries accumulate on the epic branch at user-visible slices).
+
+** TDD cycle 1 — provider interface + ChatRecord + digests
+
+Red (exact command):
+=nix develop -c python -m pytest -q t/test_chat_import_provider.py=
+→ =ModuleNotFoundError: No module named 'zara.chat_import'= (collection
+error, 24 tests pending) — expected failure reason.
+
+Implementation: =zara/chat_import/{__init__,record,digest,provider}.py=
+as designed. One test-side correction mid-cycle: the chunking observation
+test first tried to patch =digest.open= (module has no such attribute —
+=export_sha= uses the builtin); corrected to patch =builtins.open=
+filtered to the exact archive path + binary mode so unrelated binary
+opens cannot pollute the read-size assertions.
+
+Green (exact command):
+=nix develop -c python -m pytest -q t/test_chat_import_provider.py= →
+=24 passed in 0.13s=.
+
+** TDD cycle 2 — golden fixtures + structural/privacy tests
+
+** Test plan (acceptance criteria → tests)
+
+
+| Acceptance criterion                          | Test                                                        |
+|-----------------------------------------------+-------------------------------------------------------------|
+| protocol shape + structural conformance       | test_chat_import_provider.py::test_chat_provider_protocol_* |
+| ChatRecord defaults + freezing                | ...::test_chat_record_defaults_and_freezing                 |
+| mapping fields defensively immutable          | ...::test_chat_record_mappings_are_not_mutable              |
+| validation failure paths                      | ...::test_chat_record_rejects_*                             |
+| undated damping documented + deterministic    | ...::test_undated_record_confidence_is_damped / test_dated_record_keeps_confidence |
+| export_sha determinism                        | ...::test_export_sha_is_deterministic / differs for different bytes |
+| export_sha streaming (no whole-file load)     | ...::test_export_sha_reads_in_chunks                        |
+| gist determinism / bounds / empty edge        | ...::test_distill_gist_*                                    |
+| every fixture parses + shapes faithful        | test_chat_import_fixtures.py::test_*                        |
+| edge cases present and exercisable            | ...::test_chatgpt_2024_* / test_chatgpt_2026_*              |
+| privacy self-check                            | ...::test_fixtures_contain_no_personal_data                 |
