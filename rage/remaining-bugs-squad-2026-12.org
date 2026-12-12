@@ -175,3 +175,22 @@
   #530 gate 6 passed, #520 gate 4 passed.
 - done/3 appended for plugin_catalog_gateway and copilot_ui_atoms.
   Ledger: 7/8 tasks done; OPEN = squad_close only.
+
+** Operator override — #569 completion (2026-12-12, ~21:30Z)
+- Operator directive: #569 does NOT close as a desktop half — solve it
+  completely. The reviewer parity deferral is overridden; the closing
+  battery run at dccbaf22c was killed as moot.
+- New ledger milestone remote_chats_completion_2026_12 (slices 44-46)
+  appended at 024848682: slice 44 live population of the chat record seam
+  (daemon + in-process hosts construct no store today — reviewer finding),
+  slice 45 Kotlin chats codecs + Compose browse surface, slice 46 close.
+- Worker W4 spawned (W1 session continuity) in worktree
+  zarathushtra-squad-w4-remote-chats (branch squad/w4-remote-chats, base
+  024848682); gates: t/test_remote_chat_visibility.py +
+  t/test_runtime_host.py, t/test_desktop_mobile_parity.py +
+  t/test_remote_chat_visibility.py, then scripts/test-all.sh at close.
+- #569 comment posted: closes only when both halves land.
+- Note for the final verification window: the killed battery left a
+  SIGTERM observation in .prolog verify state; prolog-verify init --force
+  with a fresh task window runs before the closing battery of this
+  milestone.
