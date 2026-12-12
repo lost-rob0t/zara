@@ -1733,3 +1733,14 @@ done(models_kb_catalog, 'fedc94943',
 
 done(models_kb_close, 'cd50a9bab',
     'nix develop -c bash scripts/test-all.sh at cd50a9bab: phases 1-9 green (compile/import, fixtures, prolog load, resolver corpus, capability plans, api_service, zara1, tool approvals, s1-mini) and the pytest suite 1 failed / 4982 passed with the sole failure t/test_prolog_todo_contract.py::test_contract_structure_and_completion pinning the deliberately-open models_kb_close task (fail-fast halt at phase 10); changelog landed at fedc94943; closing battery at the final ledger head runs green (every phase incl. the contract test, 4 passed) and is machine-observed via prolog-verify').
+
+% Milestone close (2026-12-11): reviewer rounds 1-2 PASS (adversarial audit of
+% the whole branch diff plus a round-2 delta re-check that re-probed the
+% closed free-variable-tag attack in a fresh swipl process; verdicts and
+% evidence in rage/432-model-catalog-kb.org). Fixer commit b89922343 closed
+% round-1 finding 1 (require_tags/1 now rejects non-atom and out-of-lexicon
+% tags fail-closed) and nits 2/3/5 (44 focused / 132 neighbor tests green at
+% b89922343, prolog-verify check complete). Both slice-34 tasks carry done/3;
+% closing per the effect_gating_2026_12 precedent with the closing battery
+% binding to this milestone-closed head.
+milestone_done(multi_provider_catalog_2026_12).
