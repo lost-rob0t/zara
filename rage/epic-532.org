@@ -128,3 +128,24 @@ issue is #543 — noted for the closing comment.
 - In-flight: #538 (worker-538, battery), #534 (worker-534, starting).
 - Ledger state: provider_interface done @ 49882a0c6; dated_memory done @
   e6d17790f; 12 tasks open.
+
+** 2026-12-11 — slice 37 (#538) integrated
+- Reviewer-538: APPROVE (A-H pass; independently reproduced the real-archive
+  evidence byte-exact: 4,556+4 records, 46 shards, media 91/21/2, streaming
+  proof 107,763,414 bytes = 2.07%, date envelope 2024-11-15→2026-12-09).
+- Findings 1-2 (missing assert; weak detect assertion) fixed by worker-538 in
+  a bounded round with mutation-verified TDD; finding 3 (CHANGELOG streaming
+  clause) fixed; production diff zero — battery evidence at ae25d2ba3 stands.
+- Integration: no-ff merge of slice/538-chatgpt-provider (tip a50e8a899)
+  → epic/chat-import-532 = 5c0cd1e37.
+- Gates re-observed at 5c0cd1e37 (prolog-verify observed): chatgpt focused
+  31 passed; provider+fixtures+changelog 37 passed; memory neighbors 98
+  passed; structural contract 3 passed.
+- Ledger: done(chatgpt_provider, '5c0cd1e37', ...) appended.
+- Note: master's concurrent CHANGELOG entries (#531, #529) reconcile at the
+  epic→master merge PR (reviewer flagged; orchestrator owns that merge unit).
+- Wave D opens: #544 claude + #543 discord dispatched (2 workers; in-flight
+  cap 3 respected with #534); providers/__init__.py registry is
+  ORCHESTRATOR-owned for this wave — workers deliver provider modules +
+  tests + fixtures; registry lines land at integration. #545 opencode
+  dispatches when #534 integrates and a slot frees.
