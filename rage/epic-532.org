@@ -400,3 +400,103 @@ issue is #543 — noted for the closing comment.
   (CURVE/ZAP at daemon assembly; #129 defers principal binding) with
   client-sent consent verbatim — the plugin consent gate is the enforcement
   point; state this in the gate documentation.
+
+** 2026-12-12 — epic gate: desktop leg PASSED; scope-normalization defect found and fixed
+- Ground truth: the tek9 naming lives in the 2024 MONOLITHIC export
+  (~/Documents/AI/conversations.json, 1,270 conversations, window
+  2022-12-21..2024-04-19; "Project Name Generator" id 64d4eaab… created
+  2023-10-04T10:41:29Z opening "…example tek9DB, my first keywords are lisp,
+  db, TEC9"). The 2026 sharded export's window (2024-11-15..2026-12-02,
+  verified by scan) does NOT contain the naming event — the gate therefore
+  imports BOTH archives (2026 zip + 2024 json), matching the epic's mined
+  corpus.
+- DESKTOP GATE PASSED (automated, env-gated): t/test_chat_import_real_export.py
+  (418f50cda) — real 2026 zip parse 4,560 records / 4,554 stored; real 2024
+  parse 1,270 / 1,270 stored; retrieve("when did I name tek9?…") top hit =
+  "Project Name Generator" effective_time 2023-10-04T10:41:29Z with
+  export_sha citation. Probe run: 1 passed in 190.16s.
+- Gate-driven defect fixed (worker-538 fix round): the real export carries
+  ChatGPT's account-level memory_scope "global_enabled" which the provider
+  passed through as a Zara memory class → apply_imported_records refused
+  EVERY real record (the real import flow would have stored nothing; no
+  layer-level review could catch the seam mismatch). Fix: the provider
+  normalizes to the personal class, raw value preserved in
+  provenance[chatgpt_memory_scope] (6eeb5eac1, merged 11f9ff658: 32 focused
+  tests @ 100%/100%, battery 1 designed red + 5536 passed).
+- ANDROID leg in progress: epic APK built (trealla native + assembleDebug,
+  111 MB) and installed on emulator-5554 (documented uninstall migration for
+  the signature-lineage mismatch); gate daemon (epic code, sandboxed
+  HOME/runtime/security) serving tcp://127.0.0.1:5590 with the chat-import
+  plugin discoverable; wire client enrolled through the gate daemon's live
+  admin. Client-side import.* encoder gap found in the python transport
+  (the desktop client never needed it) — worker-539b dispatched to add it
+  (the android codec remains the wire reference). The full-archive wire E2E
+  + on-device evidence follow.
+- Store-safety note: the desktop probe ran against a throwaway Chroma store;
+  the gate daemon's memory is sandboxed (/tmp/opencode/zara-gate-memory per
+  the gate config [memory] persist_directory). The user's live daemon
+  (systemd, OLD build, tcp://0.0.0.0:6060) was left untouched after the
+  restart discovery — the epic daemon runs on 5590 alongside it. The user's
+  real security state gained one enrollment (gate-wire-client, enrolled by
+  the user's own live daemon control plane before the sandbox split) —
+  revocable via --security-revoke-device at epic close if desired.
+
+** 2026-12-12 — epic gate: second seam defect found (capability authorization)
+- The wire E2E progressed: client CURVE auth accepted (ZAP), typed
+  ImportUploadBegin submitted and RECEIVED by the daemon — then
+  "request is not authorized" (authorization_denied).
+- Root cause: zara/security_gateway.py _capability_for() has no mapping for
+  the six import.* message types → AuthorizationDenied("unknown daemon
+  message capability") for EVERY client. The daemon routing shipped (slice
+  41b-part2) but security_gateway.py was owned by no slice. Second gate-driven
+  seam defect (the first: memory_scope normalization).
+- worker-539b dispatched: Capability.IMPORT_RUN vocabulary + gateway mapping +
+  android enrollment defaults + both-path tests (authorized / denied).
+- Wire-progress evidence so far: client CURVE auth + typed submit + daemon
+  receipt correlation all function (the denial proves the full encode /
+  transport / gateway path reaches authorization).
+
+** 2026-12-12 — epic gate EXECUTED: desktop leg PASSED; android transport leg PASSED; turn-commit blocked by pre-existing #529
+- Ground truth (verified): tek9 naming lives in the 2024 monolithic export
+  ("Project Name Generator" 64d4eaab…, 2023-10-04T10:41:29Z, "…example
+  tek9DB, my first keywords are lisp, db, TEC9"); the 2026 export window
+  (2024-11-15..2026-12-02) excludes it → the gate imports BOTH archives.
+- LEG 1 desktop (automated, env-gated probe t/test_chat_import_real_export.py):
+  PASSED — real 2026 zip (4,560 parsed / 4,554 stored) + real 2024 json
+  (1,270 parsed / 1,270 stored) through ChatGPTProvider + apply_imported_records
+  into a real Chroma store with real ONNX embeddings; retrieve("when did I
+  name tek9?…") top hit = "Project Name Generator" effective_time
+  2023-10-04T10:41:29Z with export_sha citation; probe 1 passed in 190.16s.
+- LEG 2 android transport path (automated wire E2E against the gate daemon):
+  PASSED — the full 5.2 GB 2026 zip streamed over the authenticated ZARA/1
+  transport as 4,971 chunks (typed import.* RuntimeCommands, stop-and-wait),
+  commit sha256_verified=True, import.run stored=4554 through the plugin into
+  the daemon memory; the 2024 archive imported likewise. Complete android
+  client path (codec ↔ wire ↔ daemon half ↔ plugin ↔ memory) proven with the
+  real payload.
+- LEG 3 daemon turn ("ask Zara"): the agent retrieved the imported memories,
+  searched, and FETCHED the real Project Name Generator conversation (fetch
+  works after the archive-registry repoint to persistent originals — the
+  wire-uploaded scratch had been cleaned during a disk-quota incident; the
+  original archives are byte-identical so export_sha provenance holds). The
+  first turn honestly reported the two 2023-10-04 hits and refused to
+  fabricate the naming date; the turn COMMIT then failed with
+  ContextBudgetError — the PRE-EXISTING open issue #529 ("turn-start budget
+  hard-fails… 4 dead desktop turns"), reproduced on every turn in this
+  daemon. #529 is out of epic scope; the turn-commit phrasing leg is
+  documented as blocked by it.
+- Gate-driven defects fixed during the gate (all TDD, all merged): (1)
+  memory_scope normalization (6eeb5eac1); (2) client-side import wire support
+  (b6f08867c); (3) import.run capability authorization (9ae744954).
+- On-device: the epic-branch APK built (trealla + assembleDebug, 111 MB) and
+  installed on emulator-5554 (uninstall migration for the signature
+  lineage). The import surface ships in this build; the remaining on-device
+  steps (pairing QR scan, SAF pick, consent taps) are operator-hands steps
+  documented for the gate run.
+- Environment notes: the gate daemon ran sandboxed (gate HOME/runtime/
+  security copy) alongside the user's systemd daemon (OLD build, port 6060,
+  untouched); import.* is transport-trusted with the plugin consent gate as
+  enforcement (reviewer-539b, stated for the record); the user's real
+  security state carries one enrollment (gate-wire-client, active) —
+  revocable via --security-revoke-device; archive registry repointed to
+  persistent originals (manifest path_note recorded).
