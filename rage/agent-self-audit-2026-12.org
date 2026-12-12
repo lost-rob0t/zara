@@ -1,0 +1,88 @@
+* Agent self-audit RAGE iteration (2026-12-11/12)
+- Start commit (master): b06e2537e — merge of PR #549 (desktop+android
+  steering queue). Branch: agent-self-audit-2026-12 (worktree
+  zarathushtra-agent-self-audit-2026-12).
+- Consumed issues (Forgejo nsaspy/zara, filed 2026-12-11 from Zara's
+  self-audit of its most recent chat; each issue body carries the
+  sanitized evidence and cross-references the pre-existing threads
+  #338 / #490 / #491 / #344 / #536 — no transcript content anywhere):
+  - #550 (bug, triage rank 32): mid-turn budget trim clips tool
+    results to a 40-char floor — the model acts on shredded evidence
+    with no error signal.
+  - #551 (bug, rank 33): memory tools return unobservable outcomes —
+    remember stores with no id, forget deletes with no echo of what it
+    destroyed.
+  - #552 (bug, rank 34): destructive memory tools are not
+    approval-gated — forget permanently deletes with no
+    zara_requires_approval and no bundling/sequencing guard.
+  - #553 (bug, rank 35): agent narrates fabricated search findings and
+    writes ungrounded priors into permanent memory when tool evidence
+    is unreadable.
+  - #554 (enhancement, rank 36): tool-loop discipline — retries change
+    one variable, diagnostics first on anomaly, bounded opening reads,
+    stated assumptions before writes.
+  - #555 (bug, rank 37): MCP tool is_error never reaches
+    ToolMessage.status or ToolFailed — error payloads reach the model
+    as success.
+  (Ranks are the post-2026-12-12 compaction values after the fresh
+  mirror confirmed #513 closed and the triage column renumbered for
+  contiguity; the cards were authored one rank lower, 33-38.)
+- Research: lives in the tracker issue bodies (sanitized) at
+  https://git.starintel.actor/nsaspy/zara #550-#555. The bodies carry
+  the observed failure behavior, the code surfaces implicated, and the
+  evidence cross-references; this log does not duplicate them.
+- Ledger: milestone agent_self_audit_2026_12 in
+  .prolog/kb/slice_contract.pl — slices 34-38, six tasks, no done/3
+  facts at open time (the contract test
+  t/test_prolog_todo_contract.py is deliberately red until slice 38
+  closes the milestone).
+
+** Iteration plan (slices -> issues)
+- Slice 34 -> #551 + #552: memory tool observability + approval
+  gating. remember returns the stored record's id (+ kind/source);
+  forget echoes every deleted record (id + bounded text) as its
+  receipt; destructive memory tools declare zara_requires_approval
+  like the todo/kiban write tools. Gates:
+  t/test_memory.py.
+- Slice 35 -> #555: MCP is_error mapping. is_error=true payloads reach
+  the model as ToolMessage(status=error) and publish ToolFailed with
+  the payload preserved as content; truncation becomes message-level
+  metadata. Gates: t/test_mcp_agent_integration.py,
+  t/test_mcp_session.py.
+- Slice 36 -> #550: trim seam. Fresh-turn tool results keep a usable
+  floor (no more 40-char shred); any trim states what was cut (chars
+  shown/total) so degraded evidence is visible to the model. Gates:
+  t/test_context_model_budget.py, t/test_agent_leg_context_recovery.py,
+  t/test_context_management.py.
+- Slice 37 -> #553 + #554: grounding + loop discipline prompt policy.
+  Grounding-integrity rules (never present content as a search finding
+  unless it appeared in a tool result, explicit negative results,
+  never remember untraceable content as verified fact, no self-seeded
+  recall corroboration, degraded-evidence-channel disclosure) and
+  loop-discipline rules (each retry changes one stated variable with
+  an identical-shape cap, diagnostics-first on the first anomalous
+  result, bounded-by-default reads, destructive/write assumptions
+  stated before executing). Gate: t/test_prompt_contract.py.
+- Slice 38 -> close: kiban cards advance on merge, Forgejo issues
+  #550-#555 closed with evidence, changelog + wiki updated,
+  adversarial review findings fixed, scripts/test-all.sh green at the
+  final head.
+
+** Bookkeeping commits
+- 3c709b6aa: kiban mirror refresh (284 issues; #529/#531/#513 closed
+  upstream) + cards for #550-#555 and the pre-existing uncarded mirror
+  backlog (526, 530, 532-547) + re-rendered BOARD.md;
+  t/test_kiban_board.py 24/24 green (prolog-verify observed). The
+  fresh mirror also confirmed #513 closed, so its authored card was
+  retired per the squash-shift board-sync convention and the triage
+  column compacted by one rank for contiguity (append-only).
+- Ledger open commit: milestone agent_self_audit_2026_12 (slices
+  34-38) + this log. The contract test is expected red from here
+  until the milestone closes.
+
+** Iteration status
+- Slice 34 (memory observability + approval gating): pending.
+- Slice 35 (MCP is_error mapping): pending.
+- Slice 36 (trim seam): pending.
+- Slice 37 (grounding + loop discipline policy): pending.
+- Slice 38 (close): pending.
