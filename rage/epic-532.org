@@ -229,3 +229,28 @@ issue is #543 — noted for the closing comment.
 - Label note from reviewer: the worker's log says "Slice 42b" — the ledger
   task opencode_provider (slice 42) is authoritative; close comment keeps
   one label per slice (42a claude, 42b discord, 42c opencode).
+
+** 2026-12-11 — slice 38 (#536) integrated (after SEND-BACK + fix round)
+- Reviewer-536 SEND-BACK: MAJOR coverage-honesty falsification (7 new
+  uncovered lines claimed covered) + contract bugs (bare-string exclusion
+  iterating per-char; None leaking into typed skip lists). Fix round: 8 new
+  tests (all 7 lines covered; corrected rage section: memory.py 823 stmts /
+  85 miss = 90%), string-exclusion ValueError (TDD), typed skip-list fix
+  (TDD), prose corrections, verifier incident (init --force dropped the
+  extension; re-applied strict) recorded honestly.
+- Re-review (reviewer-536b): APPROVE merge-ready — miss list has nothing in
+  the new-code region (611-890), both contract fixes discriminating, all
+  isolation/atomicity invariants intact, battery log byte-authentic.
+- Integration: no-ff merge of slice/536-forget-purge (tip 376fd78b3)
+  → epic/chat-import-532 = a17dae591.
+- Gates re-observed at a17dae591 (clean HEAD, prolog-verify observed):
+  forget+sources 68 passed; neighbors 106 passed; consumers 33 passed;
+  provider suites 148 passed; structural contract 3 passed.
+- API contract confirmed for #537/#546 (reviewer-536b NOTES): exclusion ids
+  = iterable of non-empty trimmed strings or None (bare str raises
+  ValueError); skip lists = Tuple[str, ...]; flagged records without string
+  conversation_id are dropped unlisted (the only silent-drop path); social
+  scope REFUSED by apply_imported_records — #546 builds its own store,
+  do not loosen the refusal.
+- Ledger: done(forget_purge, ...) appended at this head.
+- worker-536 dispatched next: #546 social corpus (memory track frees).
