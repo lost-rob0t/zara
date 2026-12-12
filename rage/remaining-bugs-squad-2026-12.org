@@ -223,3 +223,27 @@
   repair PASS (no markers, all entries present).
 - Fix round dispatched to W4: exhaustive when arms + local compile green +
   the missing loud-refusal test. Merge hold until re-review.
+
+** W4 round 2 + merge (2026-12-12)
+- Stand-down + takeover per operator directive: W4 session stood down mid-
+  fix; a fresh fixer subagent inherited the dirty worktree, kept the
+  correct in-progress arms (they already followed the PluginCatalogCompleted
+  convention in both contexts), completed the refusal-test strengthening,
+  and found a second latent defect — AppRoute.RemoteChats missing from
+  AppNavigationContract.completeRouteInventory (unit-red) — repaired.
+- Compile fix a990ddaf18: :app:compileDebugKotlin BUILD SUCCESSFUL and
+  :app:testDebugUnitTest BUILD SUCCESSFUL (1108 tests, 0 failures, 3
+  skipped) — the FULL local Android unit suite is green, retiring the
+  CI-deferral assumption entirely. /tmp tmpfs quota workaround documented
+  (TMPDIR=/var/tmp/opencode-build).
+- Reviewer round 2: delta verified (3 files, no scope creep), uncached
+  compile re-executed by the reviewer, AppNavigationTest green, refusal
+  test pins UnsupportedRuntimeCommand + message for both commands, gates
+  46 + 44. VERDICT: ALLOW_MERGE.
+- Merge 2396c6616 (22 files, +1354/-47, CHANGELOG repair included).
+  Gates re-observed at the merged head via prolog-verify (fresh task
+  window after the killed battery's SIGTERM record): gate A 46 passed,
+  gate B 44 passed. done/3 for chats_population + android_remote_chats;
+  milestone_done(remote_chats_completion_2026_12) per the close-window
+  invariant. Ledger: completion_close + squad_close await the observed
+  closing battery.
