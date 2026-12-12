@@ -6,6 +6,8 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- Remote chat visibility (#569): a desktop connected to a phone or remote daemon can now browse that peer's chats. New tray action "Remote Chats" opens a browser fed by two new ZARA/1 operations — `chats.list` (bounded summaries: title, device, timestamps, message count) and `chats.read` (the full bounded conversation) — authorized through the `memory.read` capability so unqualified keys are denied fail-closed. Chats ride a new file-backed record seam (`zara/chat_records.py`) addressed per principal and device with private 0600/0700 files, seeded from the existing SQLite conversation store without replacing it. The Android mirror of the browsing surface and the Kotlin protocol codecs remain open work.
+
 - Memory records now show when they were stored (and when an import updated them): retrieval results carry `created_at`/`updated_at` in their metadata, and every memory presentation surface cites the time — the injected "Relevant memories:" context, the `recall` tool, and the `memory_list` listing the desktop and Android chat render show `(stored 2026-12-12 16:40 UTC)` per record, becoming `(updated ...)` when a record's update time differs from its creation time. Records without timestamps (legacy or plugin-provided) keep rendering unchanged (#568).
 
 ### Fixed

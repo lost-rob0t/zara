@@ -1,0 +1,57 @@
+#+title: Remote chat visibility (peer chat browsing)
+
+Tracking: Forgejo nsaspy/zara issue #569 (visible half of the daemon/ZMQ
+epic #127; chat persistence dependency #486).
+
+* What exists
+
+Desktop and a connected peer (phone/remote daemon) can list and read each
+other's chats over ZARA/1:
+
+- =chats.list= / =chats.list.completed= — bounded chat summaries (id,
+  title, principal, device, timestamps, message count, truncated flag).
+- =chats.read= / =chats.read.completed= — one full chat record with its
+  bounded messages (role, text, timestamp).
+
+The schemas are closed and bounded in =zara/protocol.py= (256 summaries,
+500 messages, 8 KiB per message text); the codec in
+=zara/protocol_runtime.py= maps the messages to =ListPeerChats= /
+=ReadPeerChat= runtime commands and back. Both messages authorize through
+the =memory.read= capability (=SecureZaraZmqGateway._capability_for=), so a
+paired key without read capability is denied fail-closed.
+
+* The file-backed record seam
+
+=zara/chat_records.py= owns the canonical seam: one JSON record per
+conversation under a per-principal directory (blake2s directory keys, raw
+principal ids inside the record), 0700 directories and 0600 files, atomic
+writes, and bounded content. =ChatRecordStore.save/list_chats/read/read_any=
+address records per principal and device; a corrupt record degrades
+listing with a warning but fails a direct read loudly, and a record that
+disagrees with its addressing is rejected. =project_conversation= seeds the
+seam from the existing SQLite =ConversationStore= without replacing it.
+
+The runtime serves the seam when constructed with =chat_records=;
+=RuntimeHost= without a seam refuses the commands loudly instead of
+inventing an empty answer.
+
+* Desktop surface
+
+The tray gains "Remote Chats" =->= =RemoteChatsDialog=
+(=zara/desktop/windows/remote_chats.py=). The controller binds it the same
+shape-aware way as the plugin catalog: an embedded runtime host answers
+directly, a daemon connection goes through the ZARA/1 chats protocol with a
+bounded wait. Provider failures surface in the dialog status line instead
+of crashing the browse.
+
+* Remaining work
+
+- Android mirror: the parity directive requires the phone to gain the same
+  browse surface and the Kotlin ZARA/1 codecs to carry the chats messages
+  before the desktop-side behavior is mirrored end to end.
+- Seam population: =project_conversation= is the intake seam; automatic
+  write-through from live conversation persistence (and the #486 opt-in
+  file export mode) lands with the chat persistence epic.
+
+=t/test_remote_chat_visibility.py= pins the seam, protocol, runtime
+serving, authorization, gateway/client round trip, and the desktop dialog.
