@@ -403,13 +403,20 @@ def test_runtime_host_lists_and_reads_chats_from_the_seam(tmp_path: Path):
 
 
 def test_runtime_host_without_chat_records_refuses_loudly():
+    from zara.runtime.backend import UnsupportedRuntimeCommand
     from zara.runtime.host import RuntimeHost, RuntimeHostState
 
     host = RuntimeHost(_stub_backend())
     try:
         host.start().result(timeout=5.0)
-        with pytest.raises(Exception, match="chat records"):
-            host.submit(ListPeerChats(request_id="r-list")).result(timeout=5.0)
+        for command in (
+            ListPeerChats(request_id="r-list"),
+            ReadPeerChat(request_id="r-read", conversation_id="conv-1"),
+        ):
+            with pytest.raises(
+                UnsupportedRuntimeCommand, match="chat records are unavailable"
+            ):
+                host.submit(command).result(timeout=5.0)
     finally:
         if host.state not in {RuntimeHostState.NEW, RuntimeHostState.STOPPED, RuntimeHostState.FAILED}:
             host.shutdown("test cleanup").result(timeout=5.0)

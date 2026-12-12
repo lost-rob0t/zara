@@ -832,11 +832,13 @@ class ZaraTextClientActor(
                             retryable = true,
                         )
                     }
-                    is TextServerMessage.PluginCatalogCompleted ->
-                        throw ZaraWireException(
-                            "unexpected response during assistant turn",
-                            code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
-                        )
+                    is TextServerMessage.PluginCatalogCompleted,
+                    is TextServerMessage.ChatsListCompleted,
+                    is TextServerMessage.ChatsReadCompleted,
+                    -> throw ZaraWireException(
+                        "unexpected response during assistant turn",
+                        code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
+                    )
                     is TextServerMessage.CommandAcknowledged,
                     is TextServerMessage.ApprovalPolicyAccepted,
                     is TextServerMessage.ApprovalInputsAccepted,
@@ -1089,6 +1091,8 @@ class ZaraTextClientActor(
             is TextServerMessage.AssistantResponse,
             is TextServerMessage.ToolEvent,
             is TextServerMessage.PluginCatalogCompleted,
+            is TextServerMessage.ChatsListCompleted,
+            is TextServerMessage.ChatsReadCompleted,
             is TextServerMessage.CommandAcknowledged,
             is TextServerMessage.ApprovalPolicyAccepted,
             is TextServerMessage.ApprovalInputsAccepted,
