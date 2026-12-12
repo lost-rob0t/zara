@@ -340,6 +340,99 @@ class ZaraTextClientActor(
         throw StaleTextSessionException("text session closed during plugin catalog request")
     }
 
+    override fun remoteChats(
+        generation: Long,
+        sessionId: String,
+        deviceId: String?,
+    ): CompletableFuture<ai.zara.app.peer.RemoteChatsState> = submit {
+        val current = session
+            ?: throw StaleTextSessionException("text client is not connected")
+        if (current.generation != generation || current.sessionId != sessionId) {
+            throw StaleTextSessionException("text request belongs to a stale session")
+        }
+        val active = dealer ?: throw StaleTextSessionException("text dealer is unavailable")
+        val requestId = nextRequestId()
+        active.send(
+            ZaraTextCodec.encodeChatsList(requestId, current.sessionId, nextTimestamp(), deviceId)
+        )
+        while (true) {
+            when (val reply = receiveMessage(active, requestBudgetMillis)) {
+                is TextServerMessage.ChatsListCompleted -> {
+                    if (reply.replyTo != requestId) {
+                        throw ZaraWireException("remote chats reply correlation mismatch")
+                    }
+                    verifySession(reply.sessionId, current.sessionId)
+                    return@submit ai.zara.app.peer.RemoteChatsState(
+                        origin = ai.zara.app.peer.RemoteChatsOrigin.REMOTE,
+                        chats = reply.chats,
+                        truncated = reply.truncated,
+                        error = null,
+                    )
+                }
+                is TextServerMessage.ProtocolError -> {
+                    if (reply.replyTo != null && reply.replyTo != requestId) continue
+                    throw ZaraWireException(
+                        "remote chats request failed: ${reply.code}",
+                        code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_SERVER_ERROR,
+                        serverCode = reply.code,
+                        retryable = reply.retryable,
+                    )
+                }
+                is TextServerMessage.RuntimeStopped -> throw ZaraWireException(
+                    "server runtime stopped during remote chats request: ${reply.reason}",
+                    code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_RUNTIME_STOPPED,
+                    retryable = true,
+                )
+                else -> Unit
+            }
+        }
+        throw StaleTextSessionException("text session closed during remote chats request")
+    }
+
+    override fun readRemoteChat(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+    ): CompletableFuture<ai.zara.app.peer.RemoteChatRecord> = submit {
+        val current = session
+            ?: throw StaleTextSessionException("text client is not connected")
+        if (current.generation != generation || current.sessionId != sessionId) {
+            throw StaleTextSessionException("text request belongs to a stale session")
+        }
+        val active = dealer ?: throw StaleTextSessionException("text dealer is unavailable")
+        val requestId = nextRequestId()
+        active.send(
+            ZaraTextCodec.encodeChatsRead(requestId, current.sessionId, conversationId, nextTimestamp())
+        )
+        while (true) {
+            when (val reply = receiveMessage(active, requestBudgetMillis)) {
+                is TextServerMessage.ChatsReadCompleted -> {
+                    if (reply.replyTo != requestId) {
+                        throw ZaraWireException("remote chat reply correlation mismatch")
+                    }
+                    verifySession(reply.sessionId, current.sessionId)
+                    return@submit reply.chat
+                }
+                is TextServerMessage.ProtocolError -> {
+                    if (reply.replyTo != null && reply.replyTo != requestId) continue
+                    throw ZaraWireException(
+                        "remote chat request failed: ${reply.code}",
+                        code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_SERVER_ERROR,
+                        serverCode = reply.code,
+                        retryable = reply.retryable,
+                    )
+                }
+                is TextServerMessage.RuntimeStopped -> throw ZaraWireException(
+                    "server runtime stopped during remote chat request: ${reply.reason}",
+                    code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_RUNTIME_STOPPED,
+                    retryable = true,
+                )
+                else -> Unit
+            }
+        }
+        throw StaleTextSessionException("text session closed during remote chat request")
+    }
+
     /**
      * Approve the pending tool run once. Safe to call while a turn is open:
      * the daemon processes the decision mid-turn and publishes
