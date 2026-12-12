@@ -2,10 +2,11 @@
 
 Drives the installed Zara app on an emulator against the deterministic
 recovery fixture (remote_recovery_fixture.py): a successful text turn, a
-real voice turn through capture -> STT stream -> TTS playback, one injected
-malformed frame mid-turn, one injected transport close, typed UI error
-truth, Diagnostics v2 evidence, reconnect recovery, a second successful
-turn, and activity recreation fencing.
+second text turn on the same connection (the stranded-turn.completed
+regression), a real voice turn through capture -> STT stream -> TTS
+playback, one injected malformed frame mid-turn, one injected transport
+close, typed UI error truth, Diagnostics v2 evidence, reconnect recovery,
+a second successful turn, and activity recreation fencing.
 """
 
 from __future__ import annotations
@@ -214,6 +215,8 @@ def exercise_recovery(device: Device, fixture: dict[str, str]) -> dict[str, obje
 
     send_chat_turn(device, "recovery device ping", "stock server response")
     evidence["first_text_turn"] = True
+    send_chat_turn(device, "second ping same session", "stock server response")
+    evidence["second_text_turn_same_session"] = True
     assert_footer_truth(device, "REMOTE")
     device.capture("recovery-text-turn")
 

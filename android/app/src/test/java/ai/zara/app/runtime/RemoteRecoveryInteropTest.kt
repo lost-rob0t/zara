@@ -59,6 +59,19 @@ class RemoteRecoveryInteropTest {
         assertEquals("stock server response", firstTurn.text)
         assertEquals(0, failures.size)
 
+        // Regression: the daemon sends assistant.response before turn.completed,
+        // so a client that stopped at assistant.response stranded the
+        // turn.completed terminal and the second turn on this session failed
+        // with protocol.unexpected_message ("expected turn.accepted").
+        val sameSessionSecondTurn = actor.submitText(
+            generation,
+            session.sessionId,
+            null,
+            "second ping same session",
+        ).get(20, TimeUnit.SECONDS)
+        assertEquals("stock server response", sameSessionSecondTurn.text)
+        assertEquals(0, failures.size)
+
         val voiceSession = voiceTurn(actor, session.sessionId)
         assertEquals("voice events: ${streamEvents.joinToString()} failures: ${failures.joinToString()}", true, voiceSession)
         assertTrue(streamEvents.contains("SpeechStarted"))

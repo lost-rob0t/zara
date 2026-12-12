@@ -184,6 +184,11 @@ def _complete_text_turn(dealer, session: str, text: str = "hello") -> ProtocolMe
         seen.append(message.type)
         if message.type == "turn.completed":
             assert message.body["success"] is True
+            # The fixture must mirror the real daemon's terminal order: the
+            # committed assistant.response precedes the turn.completed barrier,
+            # so clients that stop early strand a terminal frame.
+            assert "assistant.response" in seen, f"turn stream missing assistant.response: {seen}"
+            assert seen.index("assistant.completed") < seen.index("assistant.response") < seen.index("turn.completed"), seen
             return message
         if message.type == "protocol.error":
             raise AssertionError(f"unexpected protocol error: {message.body}")

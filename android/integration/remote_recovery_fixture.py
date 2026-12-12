@@ -407,6 +407,16 @@ class RecoveryFixture:
         self._send(
             identity,
             self._message(
+                "assistant.response",
+                session=state.session_id,
+                turn=turn_id,
+                conversation=conversation,
+                body={"text": "stock server response", "truncated": False},
+            ),
+        )
+        self._send(
+            identity,
+            self._message(
                 "turn.completed",
                 session=state.session_id,
                 turn=turn_id,
