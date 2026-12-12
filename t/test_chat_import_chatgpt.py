@@ -187,9 +187,7 @@ def test_detect_directory_layouts():
     provider = ChatGPTProvider()
     assert provider.detect(str(EDGE_2026_DIR)) == pytest.approx(1.0)
     assert provider.detect(str(EDGE_2024_DIR)) == pytest.approx(1.0)
-
-    with_file = EDGE_2024_DIR.parent
-    assert provider.detect(str(EDGE_2024_DIR / "conversations.json")) != 1.0
+    assert provider.detect(str(EDGE_2024_DIR / "conversations.json")) == 0.0
 
 
 def test_detect_rejects_non_matching_paths(tmp_path):
@@ -334,7 +332,7 @@ def test_parse_2026_unmatched_summaries_become_damped_candidates(tmp_path):
 
     candidates = records[4:]
     for candidate in candidates:
-        candidate.title == "(memory summary)"
+        assert candidate.title == "(memory summary)"
         assert candidate.created is None
         assert candidate.updated is None
         assert candidate.source == "chatgpt"

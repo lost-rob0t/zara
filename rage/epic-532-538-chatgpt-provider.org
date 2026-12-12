@@ -227,4 +227,35 @@ Sources: local real 2026 export zip
   remaining-phase scripts outside =nix develop -c=, numpy missing) was
   caught and corrected before recording.
 
+* Review round — reviewer-538 APPROVE, 3 MINOR findings fixed
+:PROPERTIES:
+:AUTHOR: worker-538@opencode
+:END:
+
+** Findings → fixes
+1. t/test_chat_import_chatgpt.py:337 — bare expression
+   =candidate.title == "(memory summary)"= never asserted the
+   unmatched-summary title → added =assert=.
+2. t/test_chat_import_chatgpt.py:191-192 — unused local =with_file= and a
+   weak =!= 1.0= assertion on the non-zip path → local dropped, assertion
+   tightened to === 0.0= (detect must return 0.0 for a plain file path).
+3. CHANGELOG.md Added entry overstated streaming (a full parse() also
+   streams 100% of the archive once for the export_sha digest) → added the
+   clause "plus one sequential pass for the provenance digest".
+
+** Red/green evidence for the assert fix (mutation check)
+- Mutation: SUMMARY_TITLE temporarily changed to "(mutated summary title)".
+- =nix develop -c python -m pytest -q
+  t/test_chat_import_chatgpt.py::test_parse_2026_unmatched_summaries_become_damped_candidates=
+  → RED: =AssertionError: assert '(mutated summary title)' ==
+  '(memory summary)'= — the new assert catches a regression the bare
+  expression never could.
+- Production file reverted (=git diff= empty); same test → GREEN 1 passed.
+- Net production diff of this round: none (tests + CHANGELOG prose only);
+  battery evidence at ae25d2ba3 stands.
+
+** Gates at the fix tip (observed)
+(append-only tails below)
+
+
 
