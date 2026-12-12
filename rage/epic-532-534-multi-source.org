@@ -1,0 +1,233 @@
+#+TITLE: Slice 36 — #534 memory: multi-source collections (backfilled/imported memories, weighted retrieval merge, rebuild lifecycle)
+#+AUTHOR: worker-534@opencode
+#+STARTUP: lognoteclock-out
+
+* Iteration 1 — consumption
+:PROPERTIES:
+:ID: epic-532-slice-534-consumption
+:AUTHOR: worker-534@opencode
+:END:
+- Consumed issue: nsaspy/zara#534 (memory: multi-source collections —
+  backfilled/imported memories with weighted retrieval merge), slice 36 of
+  epic milestone =chat_import_epic_532= (epic #532).
+- Exact starting commit: =ca8c58992= (branch =slice/534-multi-source=, based
+  on =epic/chat-import-532=; already carries integrated slices 34 (#535
+  provider seam) and 35 (#533 dated records)).
+- Date: 2026-12-11.
+- Boundaries honored: owns =zara/memory.py=,
+  =zara/agent/tools/memory_tools.py=, =zara/agent/__init__.py= (only if the
+  retrieval signature demands it), =t/test_memory_sources.py= (new),
+  =t/test_memory_dates.py=, =t/test_memory.py=, =t/test_memory_provider_bridge.py=,
+  =t/test_principal_memory_isolation.py= (behavior-change extensions only),
+  =wiki/memory-providers.org=, this log. Does NOT touch =zara/chat_import/**=
+  (frozen seam + worker-538's live providers), =t/test_chat_import_chatgpt.py=,
+  =t/fixtures/**=, =CHANGELOG.md= (skipped by directive: internal memory
+  layering becomes user-visible with the plugin slice #537), 
+  =.prolog/kb/slice_contract.pl=, =zara/desktop/=, =android/=.
+- Ledger cross-check (read-only grep of =.prolog/kb/slice_contract.pl=):
+  =slice(36, "#534 memory: multi-source collections — imported-history
+  source axis with weighted retrieval merge and rebuild lifecycle")= with
+  =task(multi_source, 36, …)= and gate =nix develop -c python -m pytest -q
+  t/test_memory_sources.py= matches this directive. The ledger is the
+  orchestrator's to close; I do not append =done/3=.
+- Carry-over (REQUIRED, reviewer-533 finding 3 via integrator addendum):
+  =memory_entry_date_suffix= renders =str(stamp)[:10]= from any truthy
+  string without parseability — a hand-corrupted =effective_time= renders
+  truncated garbage ("(not-a-tim)") while =dated=False= honestly says
+  undated. Fix with the SAME parse the dated flag uses; unparseable stamps
+  render no suffix. TDD first.
+
+* Iteration 1 — research findings
+:PROPERTIES:
+:AUTHOR: worker-534@opencode
+:END:
+
+- =zara/memory.py= (890 lines post slice 35): single implicit source (live
+  sessions) in one per-principal collection =zara_memory[_<blake2s-digest>]=.
+  =_store_memory= writes metadata (kind, tags, session_id, source, created_at,
+  updated_at, effective_time, principal_id); =source= already carries live
+  values ("agent" for facts, "wake" for summaries) — it is NOT free as an
+  import-axis discriminator by itself.
+- =retrieve()= defaults =include_kinds=("fact","summary")=; =_retrieve_chroma=
+  over-fetches 3x candidates and ranks purely by chroma distance (lower
+  better) with slice-35 undated damping (distance / 0.5); =_retrieve_local=
+  ranks by negative term overlap (lower better) damped by * 0.5. The two
+  score polarities are inverted — any source weighting must be applied
+  per-path like the damping already is.
+- Slice-35 API I build on: =created/updated/effective_time= store params
+  (verbatim ISO strings, ValueError on garbage, naive=UTC), keyword-only
+  =time_start/time_end/sort_by_time= on retrieve, =_UNDATED_RANK_DAMPING=0.5=,
+  entry fields =created/updated/effective_time/dated=, and
+  =memory_entry_date_suffix= shared rendering.
+- Provider contract constraint (wiki + slice-35 rage): agent injection calls
+  =retrieve(user_input, k=…)= positionally-with-k only; duck-typed plugin
+  providers implement =retrieve(self, query, k=5)=. No new required retrieve
+  parameters; weighting must default inside =retrieve()=.
+- Principal machinery: =_collection_name_for_principal()= → bare name for
+  local-owner, ={name}_{blake2s(principal_id,10)}= otherwise; records carry
+  =principal_id=; non-local-owner chroma queries add =where={"principal_id":…}=.
+  =clear_principal_state= currently deletes only from the live collection —
+  with a second collection this becomes an isolation hole that MUST be
+  closed in this slice.
+- Chroma facts: metadata values cannot be None (existing code writes "" for
+  absent session_id — imports must do the same); =collection.delete(ids=…)=
+  is the delete surface existing fakes implement; two collections sharing
+  one embedding function produce comparable distances (same manager, same
+  embedding function instance — comparability documented as a requirement).
+- Issue metadata schema (source, conversation_id, export_sha, created,
+  updated, kind, confidence, title) maps onto existing stored keys
+  (created_at/updated_at/effective_time) plus new keys; conversation_id is
+  the import-world analogue of session_id (no live session). confidence is
+  ChatGPT's cross-chat fact confidence passthrough (slice 37 consumes).
+- Slice-38 overlap check: =task(…, 38)= owns "forget/purge API —
+  delete_by_source, per-record exclusion, manifest answerability". So THIS
+  slice does not extend =forget()=; the rebuild lifecycle here is a separate
+  explicit =rebuild_imported_source()= API (wipe half; re-derive is the
+  caller re-storing through the import API).
+- Fallback behavior: chroma-unavailable and setup-failure degrade silently to
+  in-memory lists; =health_status="local_fallback"= with a one-line warning.
+  Issue's explicit requirement: when backfilled sources are CONFIGURED but
+  Chroma is disabled/unavailable, the warning must be loud and name the
+  affected sources.
+- Test infra: =ScriptedCollection.script()= fakes (dates test) give precise
+  distance control for ranking proofs; =FakeClient= (test_memory.py) and
+  =RecordingClient= (principal test) ignore/record collection names — lazy
+  history-collection creation keeps all existing single-collection tests
+  untouched.
+
+* Iteration 1 — design decisions
+:PROPERTIES:
+:AUTHOR: worker-534@opencode
+:END:
+
+** Source model: second per-principal collection + source axis inside it (hybrid)
+
+Chosen: a second per-principal Chroma collection
+=zara_ai_history[_<blake2s-digest>]= (same digest scheme as the live
+collection) that holds ALL imported sources, with a =source= metadata axis
+(provider name: "chatgpt", later "claude", …) distinguishing them inside the
+history collection.
+
+Why this over the two pure options in the issue:
+- Pure metadata axis in the live collection rejected: the issue's hard
+  constraint is "live memories must never be touched by import operations".
+  One collection means every import/rebuild bug has live records in its
+  blast radius; a rebuild wipe becomes a =where=-filtered delete scanning the
+  collection that also holds the user's live facts. Physical separation
+  makes the invariant structural, not disciplinary.
+- Pure collection-per-provider rejected: N collections means N query surfaces
+  and a third naming dimension (provider × principal); the issue names ONE
+  =zara_ai_history_= pattern, and per-source rebuild granularity is already
+  achieved by the source axis + id-scoped deletes inside the history
+  collection.
+- Hybrid gives: physical live↔imported isolation (weighting class = which
+  collection a record came from — robust even for odd imported metadata),
+  per-source rebuild (delete by source-filtered ids inside the history
+  collection only), coexistence of many imported sources (chatgpt + claude
+  as two =source= values in one history collection), and a single merge
+  point in retrieve().
+- Live =metadata["source"]= ("agent"/"wake") is untouched and keeps its
+  meaning; imported records write the provider name there. Weighting class
+  is decided by collection origin, never by string-matching source values.
+
+** Weighting model: per-source rank weight applied per score path
+
+Each source resolves to a rank weight (default live 1.0, imported 0.7 —
+imported backfill ranks below live at equal similarity). Applied per score
+path, mirroring the existing undated damping convention so both paths get
+worse with weight < 1:
+- chroma distance path: =effective = raw / weight= (bigger distance = worse);
+- local negative-overlap path: =effective = raw * weight= (less negative = worse).
+Composition: weight transform first, then slice-35 undated damping — an
+undated imported record is damped twice (import penalty + undated penalty),
+never fabricated a date. =sort_by_time= uses the weighted similarity as its
+tie-break so cross-source citation ordering stays deterministic.
+Configuration (constructor + config): =source_rank_weights= mapping with
+origin keys =live=/=imported= plus exact provider-name overrides (exact name
+wins over origin default); scalars =live_rank_weight=/=imported_rank_weight=
+seed the defaults. Weights must be finite floats > 0 (ValueError otherwise).
+A weight > 1 boosting a source above live is the operator's explicit choice;
+the default relationship satisfies the issue invariant.
+Defaults: =DEFAULT_LIVE_RANK_WEIGHT=1.0=, =DEFAULT_IMPORTED_RANK_WEIGHT=0.7=.
+
+** Default include_kinds extended to the imported kinds
+
+=include_kinds= default becomes =("fact","summary","imported-chat-gist",
+"imported-memory")= so the weighted merge is core retrieve behavior, not an
+opt-in — the epic's point is that backfilled history informs answers, ranked
+below live and damped when undated. Callers can still narrow (e.g.
+=("fact",)= for live-only, =("imported-chat-gist",)= for gists). No existing
+test changes: all currently-scripted kinds are "fact"/"summary"/absent and
+filter identically under both defaults.
+
+** Imported record schema + write path
+
+=store_imported_memory(text, *, source, kind, conversation_id=None,
+export_sha=None, title=None, confidence=None, tags=None, created=None,
+updated=None, effective_time=None)= is the ONLY import write surface (the
+#537 plugin and backfill call this; no chromadb access below MemoryManager).
+- =source=: required non-empty trimmed provider name (ValueError otherwise);
+- =kind=: required, ∈ {"imported-chat-gist","imported-memory"} (ValueError);
+- =confidence=: optional, 0.0–1.0 (ValueError outside), ChatGPT passthrough;
+- time semantics DIFFER from live memories: =created= defaults to ingest
+  time, =updated= defaults to =created=, but =effective_time= defaults to
+  ABSENT — an import without a real conversation timestamp stays undated
+  (damped in ranking, =dated=False=) and is NEVER fabricated from ingest
+  time. When present, the real conversation window passes through verbatim.
+- metadata: conversation_id/export_sha/title stored as "" when absent (chroma
+  metadata cannot hold None); confidence key omitted when unknown; no live
+  =session_id= ("" as today); =principal_id= stamped as with live records.
+- No exact-duplicate suppression (unlike live "fact"): the same gist
+  legitimately recurs across conversations — distinct conversation_id is
+  evidence; rebuild wipes before re-derive so no duplicates arise there.
+- In-memory fallback mirror: separate =_history_memories= list; the live
+  mirror is never touched by imports.
+
+** Rebuild lifecycle
+
+=rebuild_imported_source(source)= — wipe half of "wipe + re-derive": deletes
+only that source's records (id-scoped delete after a source-filtered read of
+the history collection), filters the in-memory history mirror, returns the
+deleted count. Live collection and live mirror are structurally untouched.
+Re-derive is the caller re-storing via =store_imported_memory= with the new
+export_sha.
+
+** Degraded-backfill loud warning
+
+Settings key =imported_sources= (list of provider names) declares configured
+backfilled sources. When the manager cannot persist (memory disabled, Chroma
+unavailable, or Chroma setup failed at init) AND =imported_sources= is
+non-empty, init logs a WARNING naming every configured source ("backfill
+will not persist for: chatgpt, claude"). Transient principals
+(guest/ephemeral) do not warn — ephemerality is their designed contract.
+Runtime query/upsert failures keep the existing single warning (per-query
+backfill warnings would spam).
+
+** Isolation hardening in the same stroke
+
+=clear_principal_state= now also wipes the history collection (records +
+mirror) — principal teardown must destroy all principal state; leaving
+imported records behind would be a cross-restart isolation hole.
+=list_memories= merges both collections (kind/tag filters apply; the
+memory_list tool can list imported kinds). =forget()= stays live-only by
+design (slice 38 owns delete_by_source).
+
+** Rendering surface
+
+No =zara/agent/__init__.py= change required: injection renders
+=[imported-chat-gist] … (date)= through the existing kind-prefix +
+date-suffix path, and calls retrieve with no new kwargs (provider contract
+holds). memory_tools =MemoryListArgs.kind= Literal gains the two imported
+kinds. Retrieval entries gain top-level =source=, =conversation_id=,
+=export_sha=, =title=, =confidence= (None when absent) so callers never dig
+into metadata.
+
+** Carry-over renderer honesty
+
+=memory_entry_date_suffix= parse-validates every candidate (effective_time →
+created → metadata.effective_time) with the SAME =_parse_iso_timestamp= the
+dated flag uses, and renders the parsed instant's UTC date; unparseable
+stamps render no suffix (aligning rendering with =dated=False= honesty).
+Note: parseable non-UTC offsets now render the UTC-normalized date (one
+canonical timeline, consistent with bounds/sort semantics) instead of a
+literal string prefix.
