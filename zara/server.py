@@ -41,6 +41,7 @@ _SAFE_REMOTE_CAPABILITIES = frozenset(
         "turn.submit",
         "turn.cancel",
         "tool.approve",
+        "import.run",
     }
 )
 

@@ -624,3 +624,119 @@ client/gateway machinery covered by the other transport suites.
   addition for the merge unit: "Desktop runtime: python clients can
   drive the android chat-import wire — submit() typed import upload /
   run / forget commands and typed receipts over ZARA/1 (#539)."
+
+** Epic-gate follow-up round — import authorization capability
+
+The epic gate hit the daemon half's authorization seam: the enrolled,
+CURVE-authenticated wire client sent =import.upload.begin= and received
+protocol.error =authorization_denied "request is not authorized"= —
+=zara/security_gateway.py::_capability_for= had no mapping for the six
+import.* message types, so =authorize= raised AuthorizationDenied
+("unknown daemon message capability") for EVERY client. Neither this
+slice nor any other owned security_gateway.py; the gate caught the seam.
+
+Root cause verified against the current tree before changing anything
+(the mapping ends at the context.text branch with the catch-all raise,
+and the Capability enum carries ten values with no import entry).
+
+*** Design (smallest security-surface change)
+
+- Capability vocabulary: =Capability.IMPORT_RUN = "import.run"= —
+  dot-separated lowercase wire-style name matching the enum's existing
+  conventions (session.basic, turn.submit, tool.approve); ONE capability
+  covers the whole import surface (the upload stages are transport
+  chunks of the same granted flow, not separately grantable powers).
+- Gateway mapping: the six import.* message types →
+  =Capability.IMPORT_RUN= in =_capability_for= (inserted before the
+  prolog.query branch; the existing branches and the final
+  AuthorizationDenied raise untouched).
+- Enrollment defaults: the default grant surface is
+  =zara/server.py::_SAFE_REMOTE_CAPABILITIES= (research finding: NOT
+  zara/client_enrollment.py — that store is the CLIENT-side pairing
+  record and never lists server-granted capabilities). The set feeds
+  both the offline =--security-enroll-key= path and the live
+  =SecurityAdminServer= (whose =self._capabilities= the pairing
+  approval path enrolls with), so ONE set addition covers CLI
+  enrollment and QR pairing. "import.run" added. zara/client_enrollment.py
+  needed no change.
+- Existing enrolled clients: keep their persisted capability sets
+  (by design — enrollments are immutable grants, not ambient
+  policies); they gain the capability through re-enrollment or a
+  capability update on their record (the operator's
+  =zara-server --security-enroll-key= re-run or an admin record edit).
+
+*** TDD evidence
+
+RED (journaled, expected reasons): 
+- test_import_capability_authorizes_the_chat_import_wire →
+  =AttributeError: type object 'Capability' has no attribute
+  'IMPORT_RUN'= (vocabulary absent);
+- test_enrollment_defaults_grant_the_import_capability → "import.run"
+  not in =_SAFE_REMOTE_CAPABILITIES=;
+- test_clients_without_import_capability_are_denied → ALREADY GREEN
+  before the change (the current unknown-capability denial produces the
+  exact wire behavior the gate hit: protocol.error authorization_denied
+  "request is not authorized", supervisor.commands == []) — this test
+  pins the deny path on BOTH sides of the fix and must stay green.
+
+GREEN: Capability.IMPORT_RUN added; the six-type mapping added;
+"import.run" added to the default grant set. Gateway suite 15 passed
+(12 existing + 3 new: authorize-and-flow with receipts for
+import.upload.begin → import.upload.accepted and import.run →
+import.run.completed asserting the authenticated principal reaches the
+supervisor; deny-without-capability; defaults pin).
+
+Coverage adjudication (helpers enumerated): the new mapping branch
+(security_gateway.py lines 157-165, =return Capability.IMPORT_RUN=)
+and the new enum member (security.py line 52) are covered by the
+authorize-and-flow + deny tests (0 missing in both regions under
+--cov=zara.security_gateway --cov=zara.security with the gateway + wire
+suites); the neighboring uncovered lines (154/156 tool.approve,
+166-170 prolog/context/raise) are PRE-EXISTING branches owned by
+test_zara1_tool_approvals.py / test_cli_context_acquisition.py —
+verified green in the neighbor run, unchanged by this round.
+
+*** Authorization-round gates
+
+- Gateway/authz (journaled): t/test_daemon_security_gateway.py 15
+  passed; focused wire file t/test_protocol_import_wire.py 218 passed.
+- Neighbors (journaled): t/test_protocol.py t/test_protocol_runtime.py
+  t/test_daemon_security_transport.py t/test_android_chat_import_contract.py
+  t/test_zmq_turn_session_demux.py t/test_daemon_security_policy.py
+  t/test_zara1_tool_approvals.py t/test_voice_secure_gateway.py
+  t/test_zara1_device_actions_adversarial.py
+  t/test_cli_context_acquisition.py -> 283 passed; wire + pairing +
+  transport set (test_server_zmq_endpoint.py, test_pairing*.py,
+  test_zmq_transport.py, gateway, wire) -> 310 passed.
+- FULL battery once (below).
+
+*** Gate evidence path note (orchestrator action required)
+
+The sandboxed gate security copy
+/tmp/opencode/zara-gate-security/clients.json carries device
+=gate-wire-client= (active) with the pre-change capability set
+[runtime.status, session.basic, tool.approve, turn.cancel, turn.submit]
+— NO import.run. The orchestrator must refresh that enrollment (add
+"import.run" to the record, or re-enroll the gate client) before the
+gate's wire client can drive import.*; this slice did not touch the
+sandbox state. The same applies to every other pre-existing enrolled
+record in that file (all show the old five-capability set).
+
+- CHANGELOG (orchestrator-owned; NOT touched): intended Unreleased line
+  addition for the merge unit: "Desktop runtime: paired clients get an
+  import.run capability (granted by default on new enrollments);
+  existing enrolled devices need re-enrollment or a capability update
+  before using chat import (#539)."
+
+*** Authorization-round battery
+
+FULL battery once at the committed head 842988662 (journaled, honest
+exit-code propagation): phases 1-9 green; Phase 10 Pytest suite =
+1 failed, 5546 passed, 16 skipped, 8 subtests passed in 657.97s with
+the single failure exactly
+t/test_prolog_todo_contract.py::test_contract_structure_and_completion
+(designed red — the open chat_import_epic_532 milestone ledger; never
+touched; the +3 passed vs the previous battery are the three new
+gateway authorization tests). Battery exit 1 journaled as the expected
+designed-red evidence. This rage commit is docs-only after the battery;
+gates re-observed at the final tip below.
