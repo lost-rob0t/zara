@@ -1,0 +1,171 @@
+[
+  {
+    "conversation_id": "00000000-0000-4000-8000-000000000028",
+    "id": "00000000-0000-4000-8000-000000000028",
+    "title": "Synthetic project planning session",
+    "create_time": 1735693740.0,
+    "update_time": 1735693920.0,
+    "is_archived": false,
+    "is_read_only": false,
+    "is_do_not_remember": false,
+    "memory_scope": "global_enabled",
+    "default_model_slug": "synthetic-model",
+    "mapping": {
+      "00000000-0000-4000-8000-000000000029": {
+        "id": "00000000-0000-4000-8000-000000000029",
+        "message": null,
+        "parent": null
+      },
+      "00000000-0000-4000-8000-000000000024": {
+        "id": "00000000-0000-4000-8000-000000000024",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000024",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735693740.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic request to plan a placeholder project."
+            ]
+          },
+          "metadata": {
+            "parent_id": "00000000-0000-4000-8000-000000000029"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000029"
+      },
+      "00000000-0000-4000-8000-000000000025": {
+        "id": "00000000-0000-4000-8000-000000000025",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000025",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735693800.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic plan for the placeholder project."
+            ]
+          },
+          "metadata": {
+            "model_slug": "synthetic-model",
+            "parent_id": "00000000-0000-4000-8000-000000000024"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000024"
+      },
+      "00000000-0000-4000-8000-000000000026": {
+        "id": "00000000-0000-4000-8000-000000000026",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000026",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735693860.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic follow-up on the placeholder plan."
+            ]
+          },
+          "metadata": {
+            "parent_id": "00000000-0000-4000-8000-000000000025"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000025"
+      },
+      "00000000-0000-4000-8000-000000000027": {
+        "id": "00000000-0000-4000-8000-000000000027",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000027",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735693920.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic revision of the placeholder plan."
+            ]
+          },
+          "metadata": {
+            "model_slug": "synthetic-model",
+            "parent_id": "00000000-0000-4000-8000-000000000026"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000026"
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-000000000027"
+  },
+  {
+    "conversation_id": "00000000-0000-4000-8000-000000000032",
+    "id": "00000000-0000-4000-8000-000000000032",
+    "title": "Synthetic read-only snapshot",
+    "create_time": 1735693980.0,
+    "update_time": 1735694040.0,
+    "is_archived": false,
+    "is_read_only": true,
+    "is_do_not_remember": false,
+    "memory_scope": "global_enabled",
+    "default_model_slug": "synthetic-model",
+    "mapping": {
+      "00000000-0000-4000-8000-000000000033": {
+        "id": "00000000-0000-4000-8000-000000000033",
+        "message": null,
+        "parent": null
+      },
+      "00000000-0000-4000-8000-000000000030": {
+        "id": "00000000-0000-4000-8000-000000000030",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000030",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735693980.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic request to snapshot a placeholder state."
+            ]
+          },
+          "metadata": {
+            "parent_id": "00000000-0000-4000-8000-000000000033"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000033"
+      },
+      "00000000-0000-4000-8000-000000000031": {
+        "id": "00000000-0000-4000-8000-000000000031",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000031",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735694040.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic placeholder snapshot description."
+            ]
+          },
+          "metadata": {
+            "model_slug": "synthetic-model",
+            "parent_id": "00000000-0000-4000-8000-000000000030"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000030"
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-000000000031"
+  }
+]
