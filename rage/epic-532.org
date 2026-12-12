@@ -72,3 +72,17 @@ issue is #543 — noted for the closing comment.
 - Wave 0 dispatched: worker-535 (provider interface, owns =zara/chat_import/=
   + =t/test_chat_import_* fixtures/tests=), worker-533 (dated memory, owns
   =zara/memory.py= + =t/test_memory_dates.py= + related memory tests).
+
+** 2026-12-11 — pre-push regression gate vs the open milestone (push protocol)
+- The global core.hooksPath pre-push hook runs the full battery
+  (nix develop -c bash scripts/test-all.sh) on every real push; the first
+  epic-branch push failed at phase 10 (Pytest suite) after phases 1-9 passed.
+- Root cause: t/test_prolog_todo_contract.py pins the OPEN milestone
+  (open tasks remain) — red BY DESIGN per AGENTS.md while chat_import_epic_532
+  has open tasks. Direct observation at this head: 1 failed (completion pin),
+  3 passed (structural). No other code delta exists on this branch.
+- Protocol decided for intermediate milestone-branch pushes: use the hook's
+  sanctioned override ZARA_PRE_PUSH_CMD with the three structural contract
+  tests (the designed-open completion test excluded), full battery evidence
+  recorded in rage + prolog-verify per slice. The FINAL epic -> master push
+  runs the hook unsuppressed (milestone closed by then; battery green).
