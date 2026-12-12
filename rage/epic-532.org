@@ -281,3 +281,35 @@ issue is #543 — noted for the closing comment.
 - Next dispatch: worker-537 (chat-import plugin — the memory surface is
   complete: apply_imported_records, apply_social_records, delete_by_source,
   import_source_summaries, retrieve_social).
+
+** 2026-12-12 — slice 39 (#537) integrated across both repos (after SEND-BACK + fix round)
+- Reviewer-537 SEND-BACK: MAJOR mixed-export store ordering (social consent
+  refusal fired after personal stored; raw ValueError escaped) + 3 MINORs
+  (inert ToolSchemaContract trio; source-filter under-fill; manifest tmp
+  perms). Fix round TDD-first: social-before-personal ordering + structured
+  partial-state results (partial_state {social, personal} + recovery_hint),
+  TestToolSchemaContract rename (15 collected, incl. a fixed latent
+  authoring bug), SOURCE_FILTER_OVERFETCH_FACTOR=4 with disclosure,
+  0600-at-creation manifest temp. zara/ production untouched → battery
+  evidence at e17bd4037 stands.
+- Re-review (reviewer-537b): APPROVE merge-ready — red independently
+  reproduced against pre-fix code; both failure modes verified; wraps narrow
+  (MemoryOperationError is a RuntimeError subclass).
+- Registration sequence (reviewer's): plugins registry main fast-forwarded
+  FIRST (149b5bff..a6cba000, forgejo origin); zara epic branch second
+  (94050bc85 → 54c31cfa0 no-ff merge of ae2e4d135).
+- Gates re-observed at 54c31cfa0 (clean HEAD, prolog-verify observed,
+  ZARA_PLUGINS_REPO pointed at the merged plugins worktree): focused
+  integration tests 15 passed (auto-unskipped against the merged registry);
+  memory neighbors 249 passed; provider suites 148 passed; structural
+  contract 3 passed.
+- Follow-up issue filed: #565 (MemoryManager chroma-rejected-custom-EF
+  split-brain — reviewer-verified, frozen-surface observation).
+- Default install: registry entry IS the delivery (dotfiles zara.nix derives
+  from the pinned registry; desktop enableAll=true) — activates at the
+  operator's next deliberate flake-input bump; no dotfiles patch made.
+- Queued UI-wave contract (reviewer NOTES): five chat_import.* tools;
+  preview-first payloads; the structured partial-failure shape must render
+  distinctly on BOTH surfaces; search description discloses k×4 over-fetch —
+  surfaces mirroring tool descriptions sync from the merged registry.
+- Ledger: done(chat_import_plugin, ...) appended at this head.
