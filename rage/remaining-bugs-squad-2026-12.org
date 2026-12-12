@@ -155,3 +155,23 @@
   focus: SESSION_BASIC over-grant scrutiny, drift-guard wiring, phases.sh
   battery coverage, tracked-file verification for the gitignored KB path.
 - Merge hold pending reviewer verdict.
+
+** W2 merge (2026-12-12)
+- Review verdict: ALLOW_MERGE, zero blocking findings. Reviewer executed
+  red at base (4 failed / 2 passed with the exact AuthorizationDenied),
+  verified SESSION_BASIC correct for the redacted read-only projection,
+  the drift guard consumed by the only dispatch site (probe: unmapped
+  type fails conformance), both negative paths real (ZAP drop with zero
+  dispatch; app-level denial for missing capability), exactly 5 KB
+  identifiers quoted and tracked in the commit blob, guard wired into
+  phase_ci_planner_contract, and the prolog-gates sole failure identical
+  at base (intentional ledger red). Reviewer also found a consult-time
+  syntax error at plugin_catalog.pl:46:94 — appended to #570.
+- Merge: 9356ecfd1; conflict in zmq_transport.py resolved by keeping
+  RUNTIME_REQUEST_TYPES and adding W1 chats.list/chats.read to it
+  (semantic union, drift-guard conformance intact); cross-check
+  t/test_plugin_catalog_gateway.py + t/test_remote_chat_visibility.py
+  32 passed. Gates re-observed at the merged head via prolog-verify:
+  #530 gate 6 passed, #520 gate 4 passed.
+- done/3 appended for plugin_catalog_gateway and copilot_ui_atoms.
+  Ledger: 7/8 tasks done; OPEN = squad_close only.
