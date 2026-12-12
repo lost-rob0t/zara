@@ -154,6 +154,15 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
             return Capability.TURN_CANCEL
         if message_type in {"tool.approve", "tool.reject", "approval.policy", "approval.always", "approval.inputs", "file.access"}:
             return Capability.TOOL_APPROVE
+        if message_type in {
+            "import.upload.begin",
+            "import.upload.chunk",
+            "import.upload.commit",
+            "import.upload.cancel",
+            "import.run",
+            "import.forget",
+        }:
+            return Capability.IMPORT_RUN
         if message_type == "prolog.query":
             return Capability.DAEMON_ADMIN
         if message_type in {"context.text.acquire", "context.text.revoke"}:
