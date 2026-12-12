@@ -373,22 +373,34 @@ RED/GREEN rounds (focused command:
   final tip immediately after (results identical; the battery sequence is
   documented here so the reviewer sees every run).
 
-** Outcome
+** Push
+
+- ZARA_PRE_PUSH_CMD='nix develop -c python -m pytest -q
+  t/test_prolog_todo_contract.py::test_contract_has_active_or_closed_milestone
+  t/test_prolog_todo_contract.py::test_every_milestone_slice_declares_tasks
+  t/test_prolog_todo_contract.py::test_done_records_relate_to_declared_tasks'
+  git push forgejo slice/539-android-import-ui
+  -> new branch on git.starintel.actor/nsaspy/zara; pre-push structural
+  contract tests: 3 passed in 0.15s.
+- PUSHED TIP: cb7bf604b (prolog-verify check passed at this exact head
+  immediately before the push; the battery was re-observed there with the
+  honest exit-code wrapper: exit 1 carrying exactly the designed red).
+- This commit (push record) is docs-only; per the epic merge model the
+  integrator re-observes gates at the merge head.
+- CI: Forgejo Actions has no branch-push workflows; CI runs on the PR
+  (planner-selected light tier) — the orchestrator opens/integrates the
+  slice PR into epic/chat-import-532.
 
 ** Outcome
 
-- Implementation commit: c7a486f3b on slice/539-android-import-ui.
+- Implementation commits: c7a486f3b (flow) + 99b8b485c (surface cleanup)
+  + d475c3af4 (wiki) + b4af4cc58 / cb7bf604b (rage evidence) on
+  slice/539-android-import-ui.
 - CHANGELOG: orchestrator-owned this wave; intended Unreleased line
   recorded here for the merge unit:
   "Android: chat-history import flow — SAF streaming to the desktop
   runtime with a dual-flag consent gate, per-conversation exclusions,
   and a consent-gated forget affordance (#539)."
-- Push protocol (branch carries the open milestone ledger):
-  ZARA_PRE_PUSH_CMD='nix develop -c python -m pytest -q
-  t/test_prolog_todo_contract.py::test_contract_has_active_or_closed_milestone
-  t/test_prolog_todo_contract.py::test_every_milestone_slice_declares_tasks
-  t/test_prolog_todo_contract.py::test_done_records_relate_to_declared_tasks'
-  git push forgejo slice/539-android-import-ui
 
 ** Wire-protocol contract REPORTED to the orchestrator (not implemented
    daemon-side; zara/protocol.py + zara/protocol_runtime.py are outside
