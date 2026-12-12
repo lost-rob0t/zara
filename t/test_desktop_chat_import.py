@@ -1312,7 +1312,15 @@ def test_discovery_skips_non_hint_and_unloadable_entries(tmp_path, caplog):
 
     search_dir = tmp_path / "plugin-search"
     search_dir.mkdir()
-    (search_dir / "unrelated_plugin.py").write_text("x = 1\n", encoding="utf-8")
+    sentinel = tmp_path / "unrelated-imported.marker"
+    (search_dir / "unrelated_plugin.py").write_text(
+        "import pathlib\n"
+        f"pathlib.Path({str(sentinel)!r}).write_text('imported')\n"
+        "from types import SimpleNamespace\n"
+        "def create_plugin():\n"
+        "    return SimpleNamespace(metadata=SimpleNamespace(name='unrelated-plugin'))\n",
+        encoding="utf-8",
+    )
     (search_dir / "chat-import-no-factory.py").write_text("x = 1\n", encoding="utf-8")
     (search_dir / "chat-import-broken.py").write_text(
         "raise RuntimeError('broken entry')\n", encoding="utf-8"
@@ -1321,6 +1329,9 @@ def test_discovery_skips_non_hint_and_unloadable_entries(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         with pytest.raises(ChatImportDriverUnavailable):
             InstalledChatImportDriver.discover(config, search_paths=[search_dir])
+    assert not sentinel.exists(), (
+        "the hint gate must skip hint-less entries before importing them"
+    )
     warnings = [
         record.getMessage()
         for record in caplog.records

@@ -417,3 +417,28 @@
   t/test_desktop_settings_window.py pins the exact category list and the
   existing suites must stay green untouched; a Plugins-page entry is the
   minimal wiring.
+
+* Fix round (reviewer-540: APPROVE with 3 MINORs; finding 2 fixed only)
+
+- FINDING 2 (fixed, test-only, production diff zero):
+  test_discovery_skips_non_hint_and_unloadable_entries did not
+  discriminate the hint gate — the hint-less entry had no create_plugin,
+  so hint-filtered and loaded-but-factoryless converged on the same
+  raise. Strengthened: the hint-less entry now carries a VALID
+  create_plugin returning metadata name 'unrelated-plugin' (a fully
+  eligible non-matching plugin under mutation) plus an import sentinel
+  (the module writes a marker file at import time); the test asserts the
+  sentinel does NOT exist — hint-less entries must never be imported.
+  Mutation-verified TDD: neutralizing _plugin_entry_hint (return True)
+  → =assert not True= FAILED with the sentinel present and the broken
+  entry's load warning logged (the unrelated module was imported);
+  restoring the gate → green. Production file byte-identical after
+  restore (git status shows only the test modified).
+- FINDINGS 1 and 3: accepted per the reviewer's own options, no changes
+  — quote-only red is established precedent for new-file slices; the
+  generic-failure message embeds the plugin's verbatim error text.
+- Gates at the fix tip: =nix develop -c python -m pytest -q
+  t/test_desktop_chat_import.py= → 57 passed, 1 skipped (bare);
+  with ZARA_PLUGINS_REPO (a6cba000) → 58 passed. Test-only round: no
+  battery (production code byte-identical to 46ea0162c; battery evidence
+  at 9801f7fc4 stands).
