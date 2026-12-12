@@ -522,7 +522,14 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport):
             self.cancel_active_turn()
             return
         self.conversations.remove_steering(conversation_id, entry_id)
-        self._submit_turn_text(entry.text)
+        # Guard the direct submit like the idle flush does: the controller
+        # syncs synchronously on conversation_changed, before the submit
+        # receipt makes the turn active, and must not flush a sibling here.
+        self._steering_flushing = True
+        try:
+            self._submit_turn_text(entry.text)
+        finally:
+            self._steering_flushing = False
 
     def _refresh_steering_bar(self) -> None:
         self.steering_bar.set_entries(

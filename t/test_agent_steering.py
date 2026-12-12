@@ -408,6 +408,50 @@ def test_copilot_send_now_interrupts_active_turn_and_delivers_first(tmp_path) ->
         dispose(window)
 
 
+def test_copilot_send_now_submits_only_the_clicked_entry_under_controller_sync(tmp_path) -> None:
+    """One send-now click must not recursively flush a sibling entry.
+
+    The desktop controller connects conversation_changed straight back to
+    sync_from_shared_state (controller._on_surface_conversation_changed,
+    single-window branch). _submit_turn_text emits conversation_changed
+    before the command reaches the bridge, so with the receipt still in
+    flight the turn is not yet active and an unguarded flush would pop the
+    sibling entry and submit it too, in inverted order.
+    """
+    qt_app, bridge, service, window = make_copilot(tmp_path)
+    try:
+        window.conversation_changed.connect(lambda _update: window.sync_from_shared_state())
+        conversation_id = window.current_conversation_id
+        begin_turn(service, conversation_id, "first question", "req-1", "turn-1")
+        window.sync_from_shared_state()
+        service.enqueue_steering(conversation_id, "flushed-on-finish")
+        chosen = service.enqueue_steering(conversation_id, "clicked")
+        kept = service.enqueue_steering(conversation_id, "should-stay-queued")
+        window.sync_from_shared_state()
+
+        complete_turn(service, conversation_id, "turn-1")
+        window.sync_from_shared_state()
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == ["flushed-on-finish"]
+        assert [entry.text for entry in service.steering_entries(conversation_id)] == [
+            "clicked",
+            "should-stay-queued",
+        ]
+        assert service.get_state(conversation_id).active_turn_id is None
+
+        bridge.commands.clear()
+        window.steering_bar.send_button(chosen.id).click()
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == ["clicked"]
+        assert [entry.text for entry in service.steering_entries(conversation_id)] == [
+            "should-stay-queued"
+        ]
+    finally:
+        dispose(window)
+
+
 def test_copilot_queue_follows_conversation_binding(tmp_path) -> None:
     qt_app, bridge, service, window = make_copilot(tmp_path)
     try:
@@ -529,6 +573,50 @@ def test_full_chat_send_now_ignores_unknown_entry_id(tmp_path) -> None:
 
         assert bridge.commands == []
         assert service.steering_entries(conversation_id) == ()
+    finally:
+        dispose(window)
+
+
+def test_full_chat_send_now_submits_only_the_clicked_entry_under_controller_sync(tmp_path) -> None:
+    """One send-now click must not recursively flush a sibling entry.
+
+    The desktop controller connects conversation_changed straight back to
+    apply_conversation_update (controller._on_surface_conversation_changed,
+    split-window branch), and that sync runs the idle flush. The submit
+    receipt is still in flight after send-now removes the entry, so the
+    turn is not yet active and an unguarded flush would pop the sibling
+    entry and submit it too, in inverted order.
+    """
+    qt_app, bridge, service, window = make_full_chat(tmp_path)
+    try:
+        window.conversation_changed.connect(lambda update: window.apply_conversation_update(update))
+        conversation_id = window.current_conversation_id
+        begin_turn(service, conversation_id, "first question", "req-1", "turn-1")
+        window.apply_conversation_update(None)
+        service.enqueue_steering(conversation_id, "flushed-on-finish")
+        chosen = service.enqueue_steering(conversation_id, "clicked")
+        kept = service.enqueue_steering(conversation_id, "should-stay-queued")
+        window.apply_conversation_update(None)
+
+        complete_turn(service, conversation_id, "turn-1")
+        window.apply_conversation_update(None)
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == ["flushed-on-finish"]
+        assert [entry.text for entry in service.steering_entries(conversation_id)] == [
+            "clicked",
+            "should-stay-queued",
+        ]
+        assert service.get_state(conversation_id).active_turn_id is None
+
+        bridge.commands.clear()
+        window.steering_bar.send_button(chosen.id).click()
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == ["clicked"]
+        assert [entry.text for entry in service.steering_entries(conversation_id)] == [
+            "should-stay-queued"
+        ]
     finally:
         dispose(window)
 
