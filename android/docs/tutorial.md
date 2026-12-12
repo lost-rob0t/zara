@@ -60,7 +60,7 @@ Three left menus; no bottom navigation bar.
 - **Workspace** — `Logic | Health | Projects | Scheduled` tabs.
 - **Settings** — a grouped overview that opens focused child screens:
   Runtime & local AI · Connection · Permissions · Appearance · Plugins ·
-  Updates · Diagnostics · About.
+  Chat import · Updates · Diagnostics · About.
 
 On a window at least 600dp wide the drawer becomes a persistent left rail.
 Each menu remembers its last selected route. Back closes the drawer first,
@@ -186,6 +186,22 @@ Settings → **Updates** performs the verified APK download/install flow.
 Immutable releases require the matching `v*` tag; `android-latest` moves
 with green `master`. The updater refuses packages whose signing certificate
 does not match the repository's update-compatible key.
+
+## 11. Chat import
+
+Settings → **Plugins** → the *zara-chat-import* card → **Import chat
+history** (or Settings → **Chat import** directly) walks a consent-gated
+flow: pick a chat export (ChatGPT, Claude, Discord, opencode) through the
+Android document picker, review the daemon's preview (conversation count,
+date window, model eras, masked account email), acknowledge consent, deselect
+any conversations (do-not-remember rows start excluded), then run the import
+and read the report — including a forget affordance for partial results and
+a consent-gated purge. The archive streams straight through to the paired
+desktop runtime in bounded chunks; nothing is copied onto the phone. Every
+failure names its next action, and an interrupted import reports as failed
+with a recovery hint — never as a silent half-import. Imports run in the
+desktop Zara runtime; the phone needs a connected desktop runtime that
+supports the import transport.
 
 ## Where to go next
 

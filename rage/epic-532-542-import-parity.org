@@ -1,0 +1,227 @@
+#+TITLE: RAGE log — issue #542: chat-import desktop/android import parity contract test
+#+AUTHOR: worker-542@opencode
+#+DATE: 2026-12-12
+#+EPIC: chat_import_epic_532 (slice 41, UI wave)
+#+STARTUP: log
+
+* Issue consumption
+:PROPERTIES:
+:CREATED: [2026-12-12]
+:ID: epic-532-542-consumption
+:AUTHOR: worker-542@opencode
+:END:
+
+- CONSUMED_ISSUE: Forgejo nsaspy/zara#542 — "chat-import: desktop/android
+  import parity contract test" (slice 41, task import_parity_test,
+  milestone chat_import_epic_532). GitHub-era predecessor: none.
+- EPIC: chat_import_epic_532, slice 41 (UI wave).
+- START_COMMIT: =56d236b60= (branch slice/542-import-parity, based on
+  epic/chat-import-ui @ 56d236b60 "docs(ledger): integrate slice 41b
+  (#539)" — BOTH surfaces merged: desktop
+  zara/desktop/windows/chat_import.py and android chatimport/*).
+- AUTHOR: worker-542@opencode
+- DATE: 2026-12-12
+- WORKSPACE: /home/unseen/git/worktrees/zarathushtra-epic-532-slice542
+- File ownership: t/test_desktop_mobile_parity.py + this log. NOT touched:
+  zara/** (asserted, never edited), t/test_desktop_chat_import.py,
+  t/test_android_chat_import_contract.py, t/test_chat_import_plugin.py,
+  zara-plugins/**, CHANGELOG.md (orchestrator-owned; intended line recorded
+  here), android/docs + wiki (worker-539b owns import docs),
+  .prolog/kb/slice_contract.pl.
+
+* Research (sources read at 56d236b60)
+
+- rage/epic-532.org (merge model, parity brief banked at slice 41a), 
+  rage/epic-532-540-desktop-import-ui.org (UX-contract section: IMPORT_STAGES
+  tuple, payload keys per stage, consent/masking semantics), 
+  rage/epic-532-539-android-import-ui.org (wire contract REPORTED: six
+  command/reply pairs, dual-flag gate, stage strings, SAF streaming).
+- Desktop: zara/desktop/windows/chat_import.py — IMPORT_STAGES tuple (line
+  45), InstalledChatImportDriver (tool.invoke by name:
+  chat_import.import/status/forget), dual-flag gate (line 441
+  =if not (self._dry_run_confirmed and self._consent_confirmed):=),
+  classify_payload (partial_state presence ⇒ partial_failure),
+  _render_preview (account_email_masked — the only email key),
+  _render_partial_failure + forget_partial_button, _render_forget_preview
+  (would_purge), _render_purged (deleted), _render_store_status (sources).
+- Android: chatimport/ChatImportStages.kt (ChatImportStage.wire enum, exact
+  strings in flow order), ui/ChatImportSurface.kt (stageLabel mapping +
+  =zara.chatimport.stage.*= test tags), chatimport/ChatImportModels.kt
+  (ChatImportPayloads bounded decode — the one org.json parse site),
+  chatimport/SafArchiveStream.kt (chunk streaming transport:
+  InputStream.read → sendChunk, incremental MessageDigest, never a decode),
+  runtime/ZaraImportWire.kt (import.upload.begin/chunk/commit/cancel +
+  import.run/import.forget envelopes, exclude_conversation_ids as a JSON
+  array), AndroidAppSession.kt (dryRun/consent explicit flags,
+  contentResolver.openInputStream), t/test_android_chat_import_contract.py
+  (the existing android-only source pins I extend without touching).
+
+* Design — the pinned contract inventory
+
+1. Stage set (order pinned): desktop IMPORT_STAGES == android
+   ChatImportStage.wire declaration order == stageLabel mapping values ==
+   ("detect", "preview", "consent", "exclusions", "progress", "report",
+   "forget"). Symmetric: tuple equality on both extractions — a stage added
+   or renamed on either side fails. Rendering exhaustion pinned both sides
+   (desktop _STAGE_PAGE covers exactly the set + stage strip iteration;
+   android =zara.chatimport.stage.${stageLabel(stage)}= template tag).
+2. Masked-preview rule: the ONLY account-email payload key on either
+   surface is =account_email_masked= (desktop =payload.get(...)= once;
+   android =optString(...)= once); the surface renders it verbatim
+   (desktop =email = payload.get("account_email_masked")= → "Account:";
+   android =KeyValueRow("account", it)= via maskedEmail); "unmask"
+   (case-insensitive) absent from desktop/models/surface — no
+   reconstruction path.
+3. Tool contract, no surface-local parsing: desktop drives
+   chat_import.import/status/forget through InstalledChatImportDriver and
+   never references the dotted module path =zara.chat_import=; android
+   drives =import.run=/=import.forget= (+ upload framing begin/chunk/
+   commit/cancel) through ZaraImportWire. Forbidden archive-parsing
+   markers (java.util.zip, ZipInputStream, ZipFile, GZIPInputStream,
+   readBytes(), readAllBytes) absent from ALL nine android flow sources.
+   THE TRANSPORT DISTINCTION PINNED EXPLICITLY: SafArchiveStream streaming
+   (MessageDigest + sink.sendChunk byte chunks) and
+   AndroidAppSession.openInputStream are asserted PRESENT — streaming
+   bytes is transport, not parsing; the JSON decode of the plugin RESULT
+   payload is confined to ChatImportModels.kt (asserted present) and
+   absent from the Compose surface (no JSONObject/org.json) — parsing is
+   daemon-side, payload rendering is model-side.
+4. Consent gating parity: desktop dual checkboxes + line-441 gate + refusal
+   text ("Real import requires BOTH confirmations"); android reducer gate
+   (=stage == ChatImportStage.Exclusions && consentAcknowledged && !busy=)
+   + explicit wire flags (=\"consent\": / \"dry_run\":= in the run body) +
+   session flags (=dryRun = false,= / =consent = true,=).
+5. Partial-failure + forget parity: desktop
+   =classify_payload(partial_state dict) → partial_failure= +
+   _render_partial_failure + recovery_hint + forget_partial_button +
+   forget preview/purged renders; android Partial decode
+   (partial_state/recovery_hint) + =is ChatImportReport.Partial= distinct
+   render + =zara.chatimport.partial= / =zara.chatimport.forget= tags.
+   Payload-consumer inventories pinned EXACTLY per surface (source
+   extraction: desktop =.get("key")= over the payload region from
+   classify_payload; android =opt*(key)/optionalText(key)= over
+   ChatImportModels.kt):
+   - shared core (32): account_email_masked, consent_hint,
+     conversation_count, conversation_id, conversations, date_window,
+     deleted, do_not_remember, earliest, error, export_sha, forget_hint,
+     is_do_not_remember, latest, memory_scope, model_eras, partial_state,
+     path, personal, provider, records, recovery_hint, scopes,
+     skipped_do_not_remember, skipped_excluded, social, source, status,
+     stored, title, undated, would_purge.
+   - documented desktop-only allowance (2): error_kind (the desktop
+     driver's own structured plugin_unavailable envelope), sources (the
+     desktop's post-import chat_import.status store-status render — the
+     android wire contract carries no status passthrough).
+   - documented android-only allowance (4): conversations_truncated, dated,
+     excluded, msg_counts (android decodes full preview rows; desktop
+     renders row flags only).
+   - any one-sided addition/removal/migration breaks the exact-set
+     assertions and must consciously extend the pin (deliverable 6).
+6. TDD discrimination (mutations staged manually, each proven red, then
+   restored byte-identical via cmp-verified copies — zara/ untouched in the
+   final tree):
+   - M1 desktop stage rename ("exclusions"→"exclusions2"): red —
+     =AssertionError: desktop: ('detect', 'preview', 'consent', 'progress', 'report', 'forget')=.
+   - M2 android masked-key rename ("account_email_masked"→"account_email"):
+     red — =assert ['account_email'] == ['account_email_masked']=.
+   - M3 desktop consent gate single-flagged (drop the conjunction): red at
+     the gate line.
+   - M4 android one-sided payload key add ("android_only_extra"): red —
+     =AssertionError: ['android_only_extra']= (the exact drift named).
+   Final state: 14 passed against the merged sources (6 pre-existing + 8
+   new).
+
+* Planned gates (machine-observed at the candidate head)
+
+- Focused: =nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py=.
+- Neighbors: =nix develop -c python -m pytest -q t/test_desktop_chat_import.py
+  t/test_android_chat_import_contract.py=.
+- Full battery ONCE at the clean committed candidate head:
+  =nix develop -c bash scripts/test-all.sh= — expected sole designed red
+  =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  (open chat_import_epic_532 milestone; never touched).
+- prolog-verify init --task epic-532-slice-542; every gate observed;
+  completion extended (local verifier state, untracked, strictly-scoped):
+  the ONLY failing observation allowed is the exact battery argv whose
+  journaled stdout carries the designed-red markers; all other conjuncts
+  unchanged.
+
+* Gates — observed results at the candidate head 8baf60a8d
+
+- Focused (machine-observed, exit 0): =nix develop -c python -m pytest -q
+  t/test_desktop_mobile_parity.py= → 14 passed (6 pre-existing theme/layout
+  parity + 8 new chat-import parity tests), 1 warning (pre-existing
+  Qt deprecation in quick.py, unrelated).
+- Neighbors (machine-observed, exit 0): =nix develop -c python -m pytest -q
+  t/test_desktop_chat_import.py t/test_android_chat_import_contract.py= →
+  74 passed, 1 skipped (the designed clean skip: plugin registry absent
+  from the bare env; 58/16 in their own suites at this head).
+- Full battery ONCE at the clean committed candidate head (machine-observed
+  via prolog-verify, identity 20261212190809868296-1c1cfc4b0e0c437391c3857d22268b4e,
+  exit 1): =nix develop -c bash scripts/test-all.sh= → =1 failed, 5333
+  passed, 16 skipped, 230 warnings, 8 subtests passed in 684.57s=. The sole
+  failure is exactly =t/test_prolog_todo_contract.py::
+  test_contract_structure_and_completion= — =open tasks remain:
+  [import_parity_test,epic_gate] (slice 41)= — the designed red per
+  AGENTS.md (the open chat_import_epic_532 milestone ledger; this slice's
+  own task import_parity_test is among the open tasks the pin correctly
+  reports until the orchestrator appends done/3 at integration). No other
+  failure of any kind.
+- prolog-verify check at 8baf60a8d: =verification passed= (completion
+  extension allowed exactly the journaled battery red; markers
+  =FAILED t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  + =open tasks remain= + =1 failed,= all present in the journaled
+  stdout.txt).
+
+* Push record
+
+- Docs-only addendum commit on top of the battery head: the H2→H3 delta is
+  =rage/epic-532-542-import-parity.org= ONLY (verified with
+  =git diff --name-only 8baf60a8d..H3= before push; the verifier's
+  docs_only_tip/2 fact pins that pair after the check passes at H3 with
+  re-observed focused/neighbors gates). Battery evidence stands at the
+  code-identical head per the house protocol (slice 540 precedent).
+- Push protocol (branch carries the open ledger): ZARA_PRE_PUSH_CMD='nix
+  develop -c python -m pytest -q
+  t/test_prolog_todo_contract.py::test_contract_has_active_or_closed_milestone
+  t/test_prolog_todo_contract.py::test_every_milestone_slice_declares_tasks
+  t/test_prolog_todo_contract.py::test_done_records_relate_to_declared_tasks'
+  git push forgejo slice/542-import-parity
+- CI: Forgejo Actions has no branch-push workflows; CI runs on the
+  orchestrator-opened PR (planner-selected light tier). The orchestrator
+  opens/integrates the slice PR into epic/chat-import-532 and re-observes
+  gates at the merge head per the epic merge model.
+
+* Intended CHANGELOG line (orchestrator-owned; NOT committed here)
+
+- Unreleased / Added: "a cross-surface chat-import parity contract test now
+  pins desktop and Android to the same import stages, masked-preview rule,
+  plugin-tool boundary, dual-flag consent gate, partial-failure/forget
+  rendering, and payload contract; drift on either surface fails the suite
+  (#542)." (Developer-facing gate; propose for the epic merge unit.)
+
+* Open risks / deviations
+
+- The payload-consumer pin is intentionally exact-set: any surface adding a
+  payload key, stage, or error path fails this suite until the pin is
+  consciously extended. That is the deliverable (fail on one-sided
+  additions), not a defect; the extension protocol is documented in the
+  test constants and this log.
+- Desktop =.get("enabled")= (memory_preflight config noise) is excluded by
+  construction: the desktop key extraction starts at =def classify_payload=
+  — the config-section key is not a plugin payload key. If a future edit
+  moves a config read below that marker it would be miscounted; the
+  extraction marker is pinned by the test itself (index of classify_payload).
+- The android-side tool-contract scan covers the nine flow sources in
+  ANDROID_IMPORT_FLOW_SOURCES; a future file added to the flow must be
+  added to that tuple or it escapes the no-archive-parsing scan (the scan
+  markers are precise; watch/ and auth/ legitimately use readBytes() for
+  key/pin files and are deliberately out of scope).
+- The parity suite imports PySide6 (existing file header) — the new tests
+  are pure source assertions and do not need Qt, but the module-level
+  import stays (extend-not-rewrite rule).
+- Android gradle suite NOT re-run here (android/ untouched, byte-identical
+  to the reviewed slice-41b tip; the neighbors' t/test_android_chat_import_contract.py
+  covers the python-side source pins at this head).
+
+

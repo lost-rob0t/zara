@@ -313,3 +313,90 @@ issue is #543 — noted for the closing comment.
   distinctly on BOTH surfaces; search description discloses k×4 over-fetch —
   surfaces mirroring tool descriptions sync from the merged registry.
 - Ledger: done(chat_import_plugin, ...) appended at this head.
+
+** 2026-12-12 — slice 41a (#540) integrated into the UI branch
+- Reviewer-540: APPROVE (A-H pass; consent/masking/no-parsing verified;
+  battery byte-authentic at 9801f7fc4). MINORs: 1 accepted precedent
+  (quote-only red, new-file slice), 3 accepted (verbatim plugin error shown);
+  MINOR 2 (discovery-gate test not mutation-discriminating) fixed by
+  worker-540 in a micro round (sentinel + different-metadata-name entry;
+  mutation kills it; production byte-identical) at a9d556f75.
+- Integration: no-ff merge of slice/540-desktop-import-ui (tip a9d556f75)
+  → epic/chat-import-ui = 1cd15836b (UI integration branch, shared with
+  slice 41b android + 41c parity).
+- Gates re-observed at 1cd15836b (prolog-verify observed, fresh verifier
+  init in the UI worktree): desktop focused 58 passed (ZARA_PLUGINS_REPO at
+  the merged registry); memory+plugin neighbors 249 passed + 15 designed
+  skips; provider suites 148 passed; structural contract 3 passed.
+- Parity brief banked for #542: IMPORT_STAGES exact tuple + order from
+  zara/desktop/windows/chat_import.py:45; driver InstalledChatImportDriver;
+  payload keys per reviewer NOTES; honesty semantics (no fake stage
+  progress) must mirror on android.
+- Ledger: done(desktop_import_ui, ...) appended at this head (UI-branch
+  integration SHA; the final epic-branch merge re-observes).
+
+** 2026-12-12 — slice 41b (#539) integrated into the UI branch
+- Reviewer-539: APPROVE (A-H pass; streaming correctness verified — no full
+  buffering, window=1 stop-and-wait, resolver closed in finally on all
+  paths; lifecycle fail-clean proven; REPORTED daemon contract judged
+  implementable without guessing; the worker's refusal of its own
+  masked-exit-code battery journal verified in the machine journal).
+  MINORs 1-3 (dead chunking helper + doc drift; result-size ceiling gap;
+  test-count phrasing) fold into the daemon-half worker brief.
+- Integration: no-ff merge of slice/539-android-import-ui (tip 50f785d4b)
+  → epic/chat-import-ui = af1cd7636. android/ is byte-identical to the
+  reviewed tip (diff empty), so the reviewer's independent gradle run
+  (1183 tests + 3 skipped, 0 failures) carries as merge-head evidence.
+- Gates re-observed at af1cd7636 (prolog-verify observed): cross-surface
+  contract tests (android 17 + desktop 57) 74 passed + 1 designed skip;
+  structural contract 3 passed.
+- Ledger: done(android_import_ui, ...) appended at this head.
+- Next dispatches: worker-539b (daemon-half wire implementation, owns
+  zara/protocol*.py + runtime backend seam, per the REPORTED contract +
+  reviewer brief incl. result-size ceiling + chunk_size clamp) and
+  worker-542 (parity test, owns t/test_desktop_mobile_parity.py).
+
+** 2026-12-12 — slice 41c (#542) integrated into the UI branch (UI wave complete)
+- Reviewer-542: APPROVE (A-G pass; every new test's assertion target verified
+  against real sources; M1-M4 mutation journal mechanically consistent; the
+  transport-vs-parsing pin proven disjoint from the streaming transport;
+  issue #542 body fetched from Forgejo and fully mapped; epic-gate recall
+  tie-in correctly deferred to epic_gate).
+- Integration: no-ff merge of slice/542-import-parity (tip 552b2e1bc)
+  → epic/chat-import-ui = 83683f641.
+- Gates re-observed at 83683f641 (prolog-verify observed): parity 14 passed;
+  cross-surface neighbors 74 passed + 1 designed skip; structural contract
+  3 passed.
+- UI wave complete: desktop (41a) + android (41b) + parity (41c) all merged
+  into epic/chat-import-ui; the branch is ready to merge into
+  epic/chat-import-532 as one unit once worker-539b's daemon wire half
+  integrates (the android end-to-end path needs it for the epic gate).
+- Watch items for the close: parity accessor-vocabulary hardening (disclosed
+  by design), org.json pin is canonical-API-shaped, ANDROID_IMPORT_FLOW_SOURCES
+  hand-enumerated (derivable later); epic-gate checklist must include the
+  same-recall-answer-with-citation tie-in.
+- Ledger: done(import_parity_test, ...) appended at this head.
+
+** 2026-12-12 — slice 41b-part2 (daemon-half wire) integrated into the UI branch
+- Reviewer-539b SEND-BACK: MAJOR coverage-honesty (7 uncovered helper lines in
+  backend.py _require_import_token/_parse_plugin_result — the epic's third
+  occurrence of the module-level-helper blind spot). Fix round (tests + wiki +
+  rage only, production diff zero): 8 test additions reach every mode with
+  pinned refusal messages; final honest union coverage: backend.py 36-62
+  0 missing; wiki clamp-limitation sentence; rage arithmetic corrected.
+- Integrator verification at merge head bfb385d49: focused 202 passed;
+  protocol/security/android-contract/demux neighbors 187 passed; backend.py
+  miss list starts at 81-86 — region 36-62 fully covered (union coverage
+  re-run at this head).
+- Integration: no-ff merge of slice/539-daemon-import-wire (tip f3235b41c)
+  → epic/chat-import-ui = bfb385d49.
+- Ledger: done(android_import_ui) superseded — the superseding record
+  includes the daemon wire half (end-to-end android path now implementable:
+  client SAF streaming + daemon validators/codec/scratch/digest-gated run).
+- UI branch complete: desktop + android + daemon wire + parity all merged.
+  Next: merge epic/chat-import-ui into epic/chat-import-532 as one unit,
+  then epic_gate.
+- Epic-gate evidence notes (reviewer-539b): import.* is transport-trusted
+  (CURVE/ZAP at daemon assembly; #129 defers principal binding) with
+  client-sent consent verbatim — the plugin consent gate is the enforcement
+  point; state this in the gate documentation.

@@ -8,7 +8,7 @@ Issue [[https://github.com/lost-rob0t/zara/issues/934][#934]] reorganizes the ex
 |-----------+------------------|
 | Chat | Chat, Voice tabs |
 | Workspace | Logic, Projects, Scheduled tabs |
-| Settings | Grouped overview -> Runtime & local AI, Connection, Permissions, Appearance, Plugins, Updates, Diagnostics, About |
+| Settings | Grouped overview -> Runtime & local AI, Connection, Permissions, Appearance, Plugins, Chat import, Updates, Diagnostics, About |
 
 On a compact window, open the menu button at the upper left. The drawer has exactly three primary entries; conversation-history placeholders and local/remote status remain below them. At an available window width of at least 600dp, the same three entries appear in a persistent left rail. The menu button still opens the history drawer. There is no bottom navigation bar competing with the composer.
 

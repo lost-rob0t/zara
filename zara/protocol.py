@@ -24,6 +24,38 @@ AUDIO_OUTPUT_CONTENT_TYPE = "audio/pcm;codec=pcm_s16le"
 AUDIO_OUTPUT_CODEC = "pcm_s16le"
 MAX_CONTEXT_WIRE_TEXT_BYTES = 8192
 MAX_TOOL_RESULT_CHARS = 280
+IMPORT_UPLOAD_ID_MAX_BYTES = 64
+IMPORT_NAME_MAX_BYTES = 256
+IMPORT_SHA256_HEX_LENGTH = 64
+IMPORT_EXCLUDE_ID_MAX_BYTES = 256
+IMPORT_MAX_EXCLUDE_IDS = 500
+IMPORT_SOURCE_MAX_BYTES = 128
+IMPORT_CHANNEL_ID_MAX_BYTES = 256
+IMPORT_UPLOAD_CONTENT_TYPE = "application/octet-stream"
+IMPORT_MAX_CHUNK_BYTES = 1024 * 1024
+MAX_IMPORT_RESULT_JSON_BYTES = 56_000
+
+IMPORT_CLIENT_MESSAGE_TYPES = frozenset(
+    {
+        "import.upload.begin",
+        "import.upload.chunk",
+        "import.upload.commit",
+        "import.upload.cancel",
+        "import.run",
+        "import.forget",
+    }
+)
+
+IMPORT_SERVER_MESSAGE_TYPES = frozenset(
+    {
+        "import.upload.accepted",
+        "import.upload.chunk.accepted",
+        "import.upload.committed",
+        "import.upload.cancelled",
+        "import.run.completed",
+        "import.forget.completed",
+    }
+)
 
 CLIENT_MESSAGE_TYPES = frozenset(
     {
@@ -47,6 +79,7 @@ CLIENT_MESSAGE_TYPES = frozenset(
         "device.action.accepted",
         "device.action.result",
         "device.action.error",
+        *IMPORT_CLIENT_MESSAGE_TYPES,
     }
 )
 
@@ -98,6 +131,7 @@ SERVER_MESSAGE_TYPES = frozenset(
         "runtime.error",
         "runtime.stopped",
         "protocol.error",
+        *IMPORT_SERVER_MESSAGE_TYPES,
     }
 )
 
@@ -861,6 +895,215 @@ _PLUGIN_CATALOG_HEALTH_VALUES = ("ready", "disabled", "unavailable", "degraded",
 _MAX_PLUGIN_CATALOG_ENTRIES = 256
 _MAX_PLUGIN_CAPABILITIES = 32
 
+_IMPORT_UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
+_IMPORT_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_IMPORT_PROVIDER_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
+
+
+def _import_upload_id(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise ProtocolValidationError("upload_id must be a non-empty string")
+    try:
+        encoded = value.encode("ascii")
+    except UnicodeEncodeError as error:
+        raise ProtocolValidationError("upload_id must be printable ASCII") from error
+    if len(encoded) > IMPORT_UPLOAD_ID_MAX_BYTES:
+        raise ProtocolValidationError("upload_id exceeds byte limit")
+    if _IMPORT_UPLOAD_ID_RE.fullmatch(value) is None:
+        raise ProtocolValidationError("upload_id has invalid characters")
+    return value
+
+
+def _import_bounded_text(name: str, value: Any, *, max_bytes: int, allow_empty: bool = False) -> str:
+    if not isinstance(value, str):
+        raise ProtocolValidationError(f"{name} must be a string")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeError:
+        raise ProtocolValidationError(f"{name} must contain valid UTF-8") from None
+    if not allow_empty and not encoded:
+        raise ProtocolValidationError(f"{name} must not be empty")
+    if len(encoded) > max_bytes:
+        raise ProtocolValidationError(f"{name} exceeds byte limit")
+    return value
+
+
+def _validate_import_envelope(message: ProtocolMessage) -> None:
+    if message.type in IMPORT_CLIENT_MESSAGE_TYPES:
+        if message.session_id is None:
+            raise ProtocolValidationError(f"{message.type} requires session_id")
+        if message.reply_to is not None or message.conversation_id is not None:
+            raise ProtocolValidationError(f"{message.type} accepts only session correlation")
+        if message.turn_id is not None or message.trace_id is not None or message.flags:
+            raise ProtocolValidationError(f"{message.type} has invalid correlation fields")
+        if message.type == "import.upload.chunk":
+            if message.stream_id is None:
+                raise ProtocolValidationError("import.upload.chunk requires stream_id")
+            _import_upload_id(message.stream_id)
+            if message.seq is None:
+                raise ProtocolValidationError("import.upload.chunk requires seq")
+            if message.seq < 1:
+                raise ProtocolValidationError("import.upload.chunk seq must start at 1")
+            if message.content_type != IMPORT_UPLOAD_CONTENT_TYPE:
+                raise ProtocolValidationError(
+                    f"import.upload.chunk content_type must be {IMPORT_UPLOAD_CONTENT_TYPE!r}"
+                )
+            if message.payload_count != 1:
+                raise ProtocolValidationError(
+                    "import.upload.chunk requires exactly one payload frame"
+                )
+            if message.body is not None:
+                raise ProtocolValidationError("import.upload.chunk does not accept body")
+            return
+        if message.seq is not None or message.stream_id is not None or message.content_type is not None:
+            raise ProtocolValidationError(f"{message.type} has invalid stream fields")
+        if message.payload_count != 0:
+            raise ProtocolValidationError(f"{message.type} does not accept payload frames")
+        body = dict(message.body or {})
+        if message.type == "import.upload.begin":
+            if set(body) != {"name", "size_bytes", "upload_id"}:
+                raise ProtocolValidationError("import.upload.begin body has invalid fields")
+            _import_bounded_text(
+                "name", body["name"], max_bytes=IMPORT_NAME_MAX_BYTES
+            )
+            if type(body["size_bytes"]) is not int or body["size_bytes"] < 0:
+                raise ProtocolValidationError("import.upload.begin size_bytes must be a non-negative integer")
+            _import_upload_id(body["upload_id"])
+            return
+        if message.type == "import.upload.commit":
+            if set(body) != {"sha256", "upload_id"}:
+                raise ProtocolValidationError("import.upload.commit body has invalid fields")
+            sha256 = body["sha256"]
+            if not isinstance(sha256, str) or _IMPORT_SHA256_RE.fullmatch(sha256) is None:
+                raise ProtocolValidationError("import.upload.commit sha256 must be 64 lowercase hex characters")
+            _import_upload_id(body["upload_id"])
+            return
+        if message.type == "import.upload.cancel":
+            if set(body) != {"upload_id"}:
+                raise ProtocolValidationError("import.upload.cancel body has invalid fields")
+            _import_upload_id(body["upload_id"])
+            return
+        if message.type == "import.run":
+            if set(body) != {
+                "consent",
+                "dry_run",
+                "exclude_conversation_ids",
+                "provider",
+                "upload_id",
+            }:
+                raise ProtocolValidationError("import.run body has invalid fields")
+            if type(body["consent"]) is not bool or type(body["dry_run"]) is not bool:
+                raise ProtocolValidationError("import.run consent and dry_run must be booleans")
+            exclusions = body["exclude_conversation_ids"]
+            if not isinstance(exclusions, list):
+                raise ProtocolValidationError(
+                    "import.run exclude_conversation_ids must be a proper list"
+                )
+            if len(exclusions) > IMPORT_MAX_EXCLUDE_IDS:
+                raise ProtocolValidationError("import.run exclusion list exceeds limit")
+            for exclusion in exclusions:
+                _import_bounded_text(
+                    "exclude_conversation_ids entry",
+                    exclusion,
+                    max_bytes=IMPORT_EXCLUDE_ID_MAX_BYTES,
+                )
+            provider = body["provider"]
+            if not isinstance(provider, str) or not provider:
+                raise ProtocolValidationError("import.run provider must be a non-empty string")
+            if provider != "auto":
+                _import_bounded_text("provider", provider, max_bytes=128)
+                if _IMPORT_PROVIDER_RE.fullmatch(provider) is None:
+                    raise ProtocolValidationError("import.run provider must be auto or a provider id")
+            _import_upload_id(body["upload_id"])
+            return
+        if message.type == "import.forget":
+            if set(body) not in ({"consent", "source"}, {"consent", "source", "channel_id"}):
+                raise ProtocolValidationError("import.forget body has invalid fields")
+            if type(body["consent"]) is not bool:
+                raise ProtocolValidationError("import.forget consent must be a boolean")
+            _import_bounded_text(
+                "source", body["source"], max_bytes=IMPORT_SOURCE_MAX_BYTES
+            )
+            if "channel_id" in body:
+                _import_bounded_text(
+                    "channel_id",
+                    body["channel_id"],
+                    max_bytes=IMPORT_CHANNEL_ID_MAX_BYTES,
+                )
+            return
+
+    if message.type in IMPORT_SERVER_MESSAGE_TYPES:
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError(
+                f"{message.type} requires reply and session correlation"
+            )
+        if message.conversation_id is not None or message.turn_id is not None:
+            raise ProtocolValidationError(f"{message.type} has invalid correlation fields")
+        if message.stream_id is not None or message.seq is not None:
+            raise ProtocolValidationError(f"{message.type} has invalid stream fields")
+        if message.trace_id is not None or message.content_type is not None or message.flags:
+            raise ProtocolValidationError(f"{message.type} has invalid correlation fields")
+        if message.payload_count != 0:
+            raise ProtocolValidationError(f"{message.type} does not accept payload frames")
+        body = dict(message.body or {})
+        if message.type == "import.upload.accepted":
+            if set(body) != {"chunk_size", "upload_id"}:
+                raise ProtocolValidationError("import.upload.accepted body has invalid fields")
+            chunk_size = body["chunk_size"]
+            if type(chunk_size) is not int or chunk_size <= 0:
+                raise ProtocolValidationError("import.upload.accepted chunk_size must be a positive integer")
+            _import_upload_id(body["upload_id"])
+            return
+        if message.type == "import.upload.chunk.accepted":
+            if set(body) != {"received_bytes", "seq", "upload_id"}:
+                raise ProtocolValidationError(
+                    "import.upload.chunk.accepted body has invalid fields"
+                )
+            if type(body["seq"]) is not int or body["seq"] < 1:
+                raise ProtocolValidationError(
+                    "import.upload.chunk.accepted seq must start at 1"
+                )
+            if type(body["received_bytes"]) is not int or body["received_bytes"] < 0:
+                raise ProtocolValidationError(
+                    "import.upload.chunk.accepted received_bytes must be a non-negative integer"
+                )
+            _import_upload_id(body["upload_id"])
+            return
+        if message.type == "import.upload.committed":
+            if set(body) != {"received_bytes", "sha256_verified", "upload_id"}:
+                raise ProtocolValidationError(
+                    "import.upload.committed body has invalid fields"
+                )
+            if type(body["received_bytes"]) is not int or body["received_bytes"] < 0:
+                raise ProtocolValidationError(
+                    "import.upload.committed received_bytes must be a non-negative integer"
+                )
+            if type(body["sha256_verified"]) is not bool:
+                raise ProtocolValidationError(
+                    "import.upload.committed sha256_verified must be a boolean"
+                )
+            _import_upload_id(body["upload_id"])
+            return
+        if message.type == "import.upload.cancelled":
+            if set(body) != {"upload_id"}:
+                raise ProtocolValidationError("import.upload.cancelled body has invalid fields")
+            _import_upload_id(body["upload_id"])
+            return
+        if set(body) != {"result"} or body["result"] is None:
+            raise ProtocolValidationError(f"{message.type} body requires a result value")
+
+
+def _validate_import_payloads(
+    message: ProtocolMessage,
+    payloads: Sequence[bytes],
+) -> None:
+    if message.type != "import.upload.chunk":
+        return
+    if len(payloads) != 1 or not 1 <= len(payloads[0]) <= IMPORT_MAX_CHUNK_BYTES:
+        raise ProtocolValidationError(
+            f"import.upload.chunk payload must contain 1..{IMPORT_MAX_CHUNK_BYTES} bytes"
+        )
+
 
 def _validate_plugin_catalog_envelope(message: ProtocolMessage) -> None:
     if message.type == "plugin.catalog":
@@ -1122,6 +1365,7 @@ def _message_from_mapping(data: Mapping[str, Any], limits: ProtocolLimits) -> Pr
     _validate_plugin_catalog_envelope(message)
     _validate_context_envelope(message)
     _validate_device_envelope(message)
+    _validate_import_envelope(message)
     return message
 
 
@@ -1204,6 +1448,7 @@ def decode_message(
     )
     _validate_audio_input_payloads(message, payloads)
     _validate_audio_output_payloads(message, payloads)
+    _validate_import_payloads(message, payloads)
     return DecodedMessage(message=message, payloads=payloads)
 
 
@@ -1224,6 +1469,7 @@ def encode_message(
     data = _message_to_mapping(message, limits)
     _validate_audio_input_payloads(message, normalized_payloads)
     _validate_audio_output_payloads(message, normalized_payloads)
+    _validate_import_payloads(message, normalized_payloads)
     try:
         envelope = json.dumps(
             data,
@@ -1250,7 +1496,19 @@ __all__ = [
     "AUDIO_OUTPUT_CONTENT_TYPE",
     "CLIENT_MESSAGE_TYPES",
     "DecodedMessage",
+    "IMPORT_CHANNEL_ID_MAX_BYTES",
+    "IMPORT_CLIENT_MESSAGE_TYPES",
+    "IMPORT_EXCLUDE_ID_MAX_BYTES",
+    "IMPORT_MAX_CHUNK_BYTES",
+    "IMPORT_MAX_EXCLUDE_IDS",
+    "IMPORT_NAME_MAX_BYTES",
+    "IMPORT_SERVER_MESSAGE_TYPES",
+    "IMPORT_SHA256_HEX_LENGTH",
+    "IMPORT_SOURCE_MAX_BYTES",
+    "IMPORT_UPLOAD_CONTENT_TYPE",
+    "IMPORT_UPLOAD_ID_MAX_BYTES",
     "KNOWN_MESSAGE_TYPES",
+    "MAX_IMPORT_RESULT_JSON_BYTES",
     "MAX_TOOL_RESULT_CHARS",
     "PROTOCOL_MARKER",
     "ProtocolLimits",

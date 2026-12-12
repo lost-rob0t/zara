@@ -1,0 +1,531 @@
+#+TITLE: RAGE log — #539 follow-up (slice 539b): daemon half of the android chat-import wire contract
+#+AUTHOR: worker-539b@opencode
+#+DATE: 2026-12-12
+#+EPIC: chat_import_epic_532 (slice 41 follow-up, UI wave completion)
+#+STARTUP: log
+
+* Issue consumption
+:PROPERTIES:
+:CREATED: [2026-12-12]
+:END:
+
+- CONSUMED_ISSUE: follow-up to Forgejo nsaspy/zara#539 (android import UI,
+  merged slice 41b) — the daemon half of the REPORTED wire contract, per the
+  orchestrator brief to worker-539b.
+- EPIC: chat_import_epic_532 (slice 41 follow-up; ledger task
+  android_import_ui carried the REPORTED contract as its daemon-half debt).
+- START_COMMIT: 56d236b60 (branch slice/539-daemon-import-wire, based on
+  epic/chat-import-ui @ 56d236b60; contains the android client half, the
+  desktop UI, and the merged chat-import plugin contract).
+- AUTHOR: worker-539b@opencode
+- DATE: 2026-12-12
+- WORKSPACE: /home/unseen/git/worktrees/zarathushtra-epic-532-slice539b
+- SPEC: rage/epic-532-539-android-import-ui.org section "Wire-protocol
+  contract REPORTED" + design D3 daemon duties + reviewer-539 MINOR brief
+  (result-size ceiling, chunk_size clamp point, doc drift).
+- BINDING REFERENCE: android/app/src/main/java/ai/zara/app/runtime/ZaraImportWire.kt
+  (encode* = exactly what the daemon must parse; decodeReply = exact reply
+  bodies/bounds) + ZaraImportWireTest.kt (15 codec tests = byte-for-byte
+  vectors to port zara-side).
+
+File ownership (brief): zara/protocol.py, zara/protocol_runtime.py,
+zara/runtime/backend.py, new test file(s), wiki import/streaming docs, this
+rage log. NOT touched: android/** (frozen client half = SPEC), zara/desktop/**,
+t/test_desktop_mobile_parity.py (worker-542), t/test_chat_import_plugin.py,
+zara/memory.py, zara/chat_import/**, zara-plugins/**, CHANGELOG.md
+(orchestrator-owned), .prolog/kb/slice_contract.pl.
+
+* Iteration 1
+:PROPERTIES:
+:CREATED: [2026-12-12]
+:END:
+
+** Research
+
+Sources read (exact):
+
+- =android/.../runtime/ZaraImportWire.kt= @ 56d236b60 — the binding codec:
+  limits (maxEnvelopeBytes 64 KiB, maxUploadIdBytes 64, token regex
+  =[A-Za-z0-9_.:-]+=, maxArchiveNameBytes 256, maxSourceBytes 128,
+  maxResultJsonBytes 56_000, maxExcludeIds 500 × ≤256 bytes, sha256
+  =[0-9a-f]{64}=, MAX_CHUNK_BYTES 1 MiB, chunk payload_count=1,
+  content_type application/octet-stream); command bodies (begin
+  {name,size_bytes,upload_id}, chunk envelope-only stream_id/seq, commit
+  {sha256,upload_id}, cancel {upload_id}, run {consent,dry_run,
+  exclude_conversation_ids,provider,upload_id}, forget {consent,source,
+  channel_id?}); reply bodies (accepted {chunk_size,upload_id}, chunk.accepted
+  {received_bytes,seq,upload_id}, committed {received_bytes,sha256_verified,
+  upload_id}, cancelled {upload_id}, run.completed {result},
+  forget.completed {result}); reply envelope keys closed to
+  {type,id,reply_to,session_id,seq,timestamp_ns,content_type,payload_count,
+  body} — replies must NOT carry conversation_id/turn_id/stream_id/flags;
+  result:null is refused by the client (elvis throw) so the daemon always
+  sends a real JSON value.
+- =android/.../runtime/ZaraImportWireTest.kt= — 15 tests; exact wire vectors
+  ported verbatim into the zara-side codec tests (same ids, sizes, byte
+  strings, JSON key sets).
+- =android/.../runtime/ZaraTextClientActor.kt= — IMPORT_RUN_BUDGET_MILLIS =
+  1_800_000 (30 min dedicated budget, documented), IMPORT_FORGET_BUDGET_MILLIS
+  = 300_000 (5 min); chunk size = min(512 KiB client preference,
+  accepted.chunkSize) — the SERVER's accepted.chunk_size is authoritative.
+- =zara/protocol.py= — closed-schema envelope validation (strict JSON,
+  duplicate-key rejection, non-finite rejection, KNOWN_MESSAGE_TYPES
+  fail-closed, payload_count/frame limits, per-type validators
+  _validate_*_envelope + _validate_*_payloads hooked from decode_message /
+  encode_message; canonical round-trip check in _message_to_mapping).
+- =zara/protocol_runtime.py= — command_from_message (allowlisted mapping to
+  RuntimeCommand dataclasses), runtime_event_to_message, plugin_catalog_body
+  (receipt → bounded wire body pattern to mirror), protocol_error_from_exception.
+- =zara/runtime/commands.py= — RuntimeCommand/CommandReceipt dataclass
+  conventions (frozen, kw_only commands; request_id correlation).
+- =zara/runtime/host.py= — _dispatch isinstance chain; host.submit =
+  run_coroutine_threadsafe onto the host's single asyncio loop ⇒ blocking
+  work must go through asyncio.to_thread (house precedent:
+  bind_memory_provider, _persist_turn) or a 30-minute ingest would stall
+  every chat turn.
+- =zara/runtime/backend.py= — file_access_* seam shape to mirror (base
+  raises UnsupportedRuntimeCommand; LangGraphRuntimeBackend implements via
+  manager.tool_registry / policy objects); _prolog_rlm_approval_policy uses
+  config.config_dir for daemon-private persistence (the scratch-dir
+  precedent).
+- =zara/zmq_transport.py= — _receive decode → route table (six client types
+  currently dispatched via the _dispatch_runtime set; audio reserved types
+  handled separately); _dispatch_runtime: command_from_message →
+  supervisor.submit → completed callback builds the reply from
+  response_types + receipt bodies; _response_for_route injects session_id
+  per route (android replies REQUIRE session_id — satisfied); unknown
+  message types at _receive fall to not_implemented protocol.error; codec
+  failure path yields invalid_message protocol.error (the android
+  actionable "desktop runtime update needed" path stays covered).
+- =zara/agent/__init__.py= + =zara/agent/tools/registry.py= — plugin tools
+  load from config.get_module_search_paths() into
+  manager.tool_registry; get_tool(name) retrieves them ⇒ the daemon
+  invokes chat_import.import / chat_import.forget through the same
+  registry the agent uses.
+- Merged plugin (zara-plugins @ a6cba000, slice 39): result shapes —
+  preview rows key =conversations= capped at 200 by the plugin with
+  =conversations_truncated= flag; imported result carries
+  =personal.record_ids= / =social.record_ids= (asdict of
+  ImportApplicationResult — UNBOUNDED, one id per stored record ⇒ the real
+  ceiling risk); partial-failure shape {status:error, error, source, path,
+  partial_state:{social,personal}, recovery_hint}.
+- =t/test_desktop_chat_import.py= — exact plugin payload shapes (preview /
+  imported / partial / status) reused as codec vectors.
+- Tests: t/test_protocol.py, t/test_protocol_runtime.py (house codec-test
+  style), t/test_runtime_host.py ImmediateBackend + t/test_host_api_service.py
+  (host dispatch test harness), t/test_daemon_security_transport.py
+  (neighbor scope: Curve/ZAP only).
+
+** Architecture / Design
+
+*** D1. Message types + validators (zara/protocol.py)
+
+- CLIENT_MESSAGE_TYPES += import.upload.begin/.chunk/.commit/.cancel,
+  import.run, import.forget; SERVER_MESSAGE_TYPES += import.upload.accepted/
+  .chunk.accepted/.committed/.cancelled, import.run.completed,
+  import.forget.completed.
+- Contract constants exported: IMPORT_UPLOAD_ID_MAX_BYTES=64,
+  IMPORT_NAME_MAX_BYTES=256, IMPORT_SHA256_HEX_LENGTH=64,
+  IMPORT_MAX_EXCLUDE_IDS=500, IMPORT_EXCLUDE_ID_MAX_BYTES=256,
+  IMPORT_SOURCE_MAX_BYTES=128, IMPORT_CHANNEL_ID_MAX_BYTES=256,
+  IMPORT_UPLOAD_CONTENT_TYPE="application/octet-stream",
+  IMPORT_MAX_CHUNK_BYTES=1 MiB (== ProtocolLimits.max_payload_frame_bytes),
+  MAX_IMPORT_RESULT_JSON_BYTES=56_000 (the android decodeReply ceiling).
+- _validate_import_envelope: per-type closed body-key sets; upload_id token
+  regex + 64-byte bound everywhere; name 1..256 bytes (UTF-8 byte length,
+  matching the android encoder); size_bytes ≥0; sha256 exactly 64 lowercase
+  hex; exclude_conversation_ids must be a proper list (bare string
+  rejected) ≤500 ids, each 1..256 bytes; provider = "auto" or token ≤128;
+  source 1..128 bytes; channel_id 1..256 bytes when present; chunk requires
+  stream_id (upload token), seq ≥1, exact content_type, payload_count=1,
+  no body; all other pairs payload_count=0 and no stream/seq/content_type;
+  session correlation required on commands; replies require reply_to +
+  session correlation and seq/stream/content_type absent (body carries seq).
+- _validate_import_payloads: import.upload.chunk payload must be 1..1 MiB
+  bytes (android rejects empty chunks; the frame limit bound is enforced by
+  _validate_payloads against max_payload_frame_bytes).
+
+*** D2. Runtime commands + codec (zara/runtime/commands.py, zara/protocol_runtime.py)
+
+- Commands: ImportUploadBegin{upload_id,name,size_bytes},
+  ImportUploadChunk{upload_id,seq,payload}, ImportUploadCommit{upload_id,
+  sha256}, ImportUploadCancel{upload_id}, ImportRun{upload_id,provider,
+  dry_run,consent,exclude_conversation_ids}, ImportForget{source,
+  channel_id,consent} — all frozen kw_only with __post_init__ guards,
+  mirroring the file_access command shapes.
+- Receipts: ImportUploadAcceptedReceipt{upload_id,chunk_size},
+  ImportUploadChunkAcceptedReceipt{upload_id,seq,received_bytes},
+  ImportUploadCommittedReceipt{upload_id,received_bytes,sha256_verified},
+  ImportUploadCancelledReceipt{upload_id}, ImportResultReceipt{result} (run
+  and forget).
+- command_from_message gains payloads=() (default empty keeps every
+  existing call site and test green) and maps the six types; chunk requires
+  exactly one payload frame.
+- import_receipt_body(receipt) mirrors plugin_catalog_body: exact
+  decodeReply body key sets; result bodies go through the projection.
+- project_import_result(result): deterministic bounded wire projection —
+  bounds =conversations= to the first 100 rows (sets
+  =conversations_truncated=true= when trimmed), bounds record_ids lists
+  (personal/social, including under partial_state) to the first 128 ids
+  with a =record_ids_truncated=true= marker, keeps counts/flags verbatim;
+  then guarantees json.dumps ≤ MAX_IMPORT_RESULT_JSON_BYTES by halving the
+  caps while over; fails closed (RuntimeCodecError) if even the emptied
+  shape cannot fit — honest protocol.error instead of an oversize body the
+  client would refuse anyway. THE plugin module is frozen; this projection
+  lives in the daemon layer as the brief allows.
+
+*** D3. Backend seam (zara/runtime/backend.py) — mirrors file_access_*
+
+- Base RuntimeBackend: import_upload_begin/import_upload_chunk/
+  import_upload_commit/import_upload_cancel/run_import/run_forget raise
+  UnsupportedRuntimeCommand (degraded backends keep the fail-closed
+  behavior; the android sees protocol.error).
+- ImportUploadRegistry: daemon-private scratch registry under
+  <config_dir>/import_uploads — dir mode 0700, scratch files
+  <upload_id>.part mode 0600 (chmod after create to defeat umask); keyed by
+  upload_id; append enforces seq continuity and folds bytes into a running
+  sha256; commit verifies the digest (verified flag; mismatch replies
+  committed with sha256_verified=false rather than erroring — the android
+  renders the actionable digest error); cancel deletes the scratch file;
+  TTL reaper (default 6 h from last activity) runs lazily on begin and a
+  disk-level orphan sweep at construction (process-death coverage);
+  begin on an existing id resets the upload (documented).
+- LangGraphRuntimeBackend implements the seam: scratch dir from
+  manager.config.config_dir; chunk clamp = min(cap, server payload-frame
+  limit = ProtocolLimits.max_payload_frame_bytes); run_import gates on
+  registry membership AND verified digest before anything runs (unknown
+  upload_id and unverified digest both refuse); invokes
+  tool_registry.get_tool("chat_import.import") with
+  {path_or_uri: scratch path, provider, dry_run, consent,
+  exclude_conversation_ids} — the android's dual-flag UI gate is the client
+  trust boundary; the daemon boundary is the paired/authorized transport,
+  so the client-sent flags pass through verbatim — via asyncio.to_thread
+  (the host loop must stay responsive during a 30-minute ingest; chunk
+  acks stay prompt); parses the tool's JSON result and returns it through
+  project_import_result; unknown tool → UnsupportedRuntimeCommand ⇒ the
+  existing transport path surfaces protocol.error (test pinned for
+  import.*). run_forget mirrors with chat_import.forget {source, channel_id,
+  consent}.
+
+*** D4. Host + transport wiring (zara/runtime/host.py, zara/zmq_transport.py)
+
+- host._dispatch: six isinstance branches → backend seam → typed receipts.
+- zmq_transport: the six client types join the _dispatch_runtime routing
+  set (import.upload.chunk passes decoded.payloads); response_types gains
+  the six reply mappings; the completed callback builds reply bodies from
+  the import receipts (exact decodeReply key sets) and pins receipt types.
+  Replies carry reply_to + route session_id, no extra correlation fields —
+  inside the android decoder's closed envelope-key set.
+
+*** D5. Contract points fixed by this slice (reviewer-539 findings)
+
+1. chunk_size clamp: the SERVER clamps — accepted.chunk_size = min(server
+   payload-frame limit, any server-side cap); the client applies its own
+   512 KiB preference by taking the min client-side (android already does
+   this). NO hello.ok negotiation exists or is invented; accepted.chunk_size
+   is the authoritative negotiated value. Doc-drift note (the android rage
+   D1 mentions "hello.ok maxPayloadFrameBytes" in the clamp formula) is
+   corrected here and in the wiki.
+2. Result-size ceiling: 56,000 bytes serialized result JSON, enforced by
+   project_import_result + import_receipt_body; tested with an oversized
+   plugin-shaped result projecting under the cap.
+3. Long-run budget: daemon-side dispatch runs the plugin tool through
+   asyncio.to_thread with no artificial timeout — the android's dedicated
+   30-minute run / 5-minute forget budgets are the client-side contract;
+   the daemon keeps the loop free so chunk acks and chat turns stay live.
+
+** Planned tests (t/test_protocol_import_wire.py; new file per house naming)1. Codec round-trips vs the android vectors: all six command frames
+   byte-ported from ZaraImportWireTest.kt decode+re-encode cleanly; all six
+   reply bodies decode via decode_message and re-encode to key-exact
+   envelopes the android decodeReply accepts.
+2. Validator bounds: upload_id (length 65, bad char, empty), name (empty,
+   257 bytes), size_bytes negative, sha256 (short, uppercase, non-hex),
+   exclusions (bare string, 501 entries, 257-byte id, empty id, non-string
+   entry), seq 0, empty chunk, >1 MiB chunk, wrong content_type,
+   payload_count mismatch, unknown body keys per pair, extra correlation
+   fields, missing session_id, reply with unknown body key, reply result
+   missing.
+3. Codec mapping: six command mappings to typed commands; invalid bodies →
+   RuntimeCodecError; chunk without payload frame refused.
+4. Projection + ceiling: conversations rows trimmed at the cap with the
+   flag flipped; record_ids trimmed with the marker; partial_state paths
+   bounded; counts preserved; oversized result projects under 56,000;
+   non-list exclusions and un-serializable shapes fail closed.
+5. Receipt bodies: exact key sets per reply pair (byte-level via json
+   key comparison against the android decoder's allowed sets).
+6. Registry lifecycle: begin returns the clamp; append continuity
+   (wrong seq refused; running digest correct); commit verified true/false;
+   cancel removes the file; run gate refusals (unknown id, unverified
+   digest); TTL reaper (stale entry reaped on begin; orphaned file swept at
+   construction); perms (0700 dir, 0600 file); begin resets.
+7. Backend + host: base-backend UnsupportedRuntimeCommand for all six;
+   host dispatch produces the typed receipts; run invokes the registry tool
+   (fake tool) and passes flags/scratch path verbatim; unknown tool →
+   UnsupportedRuntimeCommand.
+8. Transport mapping: import client types routed to the runtime dispatcher;
+   response_types map the six pairs; receipt-type pinning; unknown-tool
+   import.run ends as protocol.error.
+
+** TDD evidence — iteration 1
+
+Focused command per round:
+=nix develop -c python -m pytest -q t/test_protocol_import_wire.py=
+(each red/green journaled through prolog-verify observe unless noted).
+
+1. RED (collection error, expected reason): =ImportError: cannot import
+   name 'IMPORT_CHANNEL_ID_MAX_BYTES' from 'zara.protocol'= — contract
+   symbols absent. GREEN: protocol.py validators + type-set membership +
+   payload bounds; 80 passed. Four test-harness bugs fixed in-round
+   (partial-override helpers cannot express MISSING body keys — switched
+   to whole-body builders) and one CONTRACT decision: =".."= matches the
+   shared android token regex =[A-Za-z0-9_.:-]+= so the daemon accepts it
+   (binding reference); the =<upload_id>.part= scratch naming neutralizes
+   path traversal (asserted by test).
+2. RED (import error, expected reason): =cannot import name
+   'import_receipt_body' from 'zara.protocol_runtime'=. Journaled.
+   GREEN: six typed commands + five receipts (zara/runtime/commands.py),
+   payload-aware command_from_message mappings, import_receipt_body with
+   exact decodeReply key sets, project_import_result with the 56,000-byte
+   guarantee; 101 passed.
+3. RED (expected reason): =ImportError: cannot import name
+   'ImportUploadRegistry' from 'zara.runtime.backend'= (8 failed + 10
+   errors). Journaled. GREEN: ImportUploadRegistry (0700/0600 perms, seq
+   continuity, streaming digest, cancel, TTL reaper, leftover sweep) +
+   LangGraphRuntimeBackend seam + base-class refusals; 119 passed.
+   In-round production bug caught by tests: the =_import_registry=
+   attribute shadowed the =_import_registry()= method (NoneType not
+   callable) — renamed to =_require_import_registry()=.
+4. RED (expected reason): =TypeError: unsupported runtime command type:
+   ImportUploadBegin= (host.py dispatch fall-through) + gateway
+   not_implemented. Journaled. GREEN: host dispatch branches + transport
+   routing/response mapping; 124 passed, then 125 with the facade
+   delegation pin. Wire-level discoveries recorded as tests: (a) the
+   gateway round trip must send sequential chunk seq (the android vector
+   carries seq=7 — kept byte-exact at the codec layer; the registry
+   correctly refuses out-of-order seq); (b) the android vector's
+   ="a"*64= digest cannot match a real payload — the daemon honestly
+   replies committed sha256_verified=false (pinned) and the run gate then
+   refuses until a matching digest commit (pinned).
+5. Coverage closure round (test-only + one guard alignment): byte-level
+   branch audit of the four new/changed modules against the union run of
+   t/test_protocol_import_wire.py + t/test_protocol.py +
+   t/test_protocol_runtime.py drove: surrogate-encoding guards (protocol
+   provider/name/token paths + command constructors), reply/codec
+   value-mapping branches, unstarted-backend and missing-state-dir
+   refusals, sweep-survival, registry reuse, ImportRun provider 128-byte
+   bound aligned with the protocol validator. Two production deltas in
+   this round: (a) ImportRun provider bound (commands.py), (b) the
+   protocol provider check now routes UTF-8 failures through the bounded
+   text validator (a lone surrogate previously escaped as raw
+   UnicodeEncodeError instead of ProtocolValidationError). Dead code
+   removed: unreachable trailing =return= in the import client-validator
+   branch. Final union coverage: ZERO missing lines in the new-code
+   regions (protocol.py import validators, protocol_runtime.py import
+   codec + projection, commands.py import commands, backend.py registry +
+   seam); 194 passed focused.
+
+Neighbor suites re-run green after every round that touched shared files;
+t/test_zmq_turn_session_demux.py's dispatch-probe wrapper was adapted to
+the payloads-aware signature (=(self, socket, route, state, message,
+*args)= — behavior-identical wrapper, its suite green).
+
+** Implementation notes
+
+- zara/protocol.py: IMPORT_CLIENT_MESSAGE_TYPES / IMPORT_SERVER_MESSAGE_TYPES
+  joined into the closed type sets; contract constants exported (upload_id
+  64 token =A-Za-z0-9_.:-+=, name 1..256 UTF-8 bytes, sha256 64 lowercase
+  hex, exclusions proper list ≤500 × 1..256 bytes, source 128,
+  channel_id 256, chunk 1 MiB = payload-frame limit,
+  MAX_IMPORT_RESULT_JSON_BYTES = 56_000); _validate_import_envelope (both
+  directions, closed bodies, session correlation, replies need reply_to and
+  forbid seq/stream/content_type at envelope level — the chunk ack's seq
+  lives in the body) hooked into _message_from_mapping;
+  _validate_import_payloads (1..1 MiB) hooked into decode_message +
+  encode_message.
+- zara/protocol_runtime.py: command_from_message(message, payloads=())
+  (default keeps every existing call/test green); import_receipt_body
+  mirrors plugin_catalog_body; project_import_result bounds preview rows
+  (100) and record_ids (128, incl. partial_state.{personal,social}) with
+  explicit truncation markers, keeps counts verbatim, halves caps until the
+  serialized result fits 56,000 bytes, fails closed otherwise; accepts the
+  plugin's JSON-string payload form and dict form.
+- zara/runtime/backend.py: ImportUploadRegistry — daemon-private
+  <config_dir>/import_uploads (0700 dir, 0600 .part files, chmod after
+  create to defeat umask); seq-continuous appends folding into a running
+  sha256; commit verifies via hmac.compare_digest and keeps the scratch on
+  mismatch; cancel unlinks; verified_path gates run; TTL reaper (6 h from
+  last activity) runs lazily on begin + explicit reap(now) seam; leftover
+  sweep at construction covers process death (post-restart leftovers are
+  unreachable because their registry entries died with the process).
+  Base RuntimeBackend raises UnsupportedRuntimeCommand for the whole seam;
+  LangGraphRuntimeBackend derives the state dir from
+  manager.config.config_dir, resolves chat_import.* tools through
+  manager.tool_registry (the same registry the agent uses), and runs the
+  blocking tool calls via asyncio.to_thread (host loop stays responsive —
+  the daemon-side half of the android 30-min run / 5-min forget budgets);
+  AgentRuntimeBackend facade forwards the seam.
+- zara/runtime/host.py: six dispatch branches returning typed receipts.
+- zara/zmq_transport.py: the six client types join the runtime routing set
+  (chunk payloads threaded to the codec); response_types maps the six
+  pairs; the completed callback pins import receipt types and builds reply
+  bodies through import_receipt_body. Replies carry reply_to + the route
+  session_id and no extra correlation fields — inside the android
+  decoder's closed envelope-key set. Unknown plugin tool =
+  UnsupportedRuntimeCommand from the backend = existing transport
+  exception path = protocol.error (pinned end-to-end).
+- Wiki: wiki/android.org gained the "Chat import wire contract (issue
+  #539)" section (six pairs, server clamp, stop-and-wait, digest gate,
+  56,000-byte ceiling, budgets, scratch privacy, unknown-tool behavior) —
+  including the doc-drift correction: chunk size is negotiated ONLY by the
+  server clamp in accepted; no hello.ok import negotiation exists.
+- CHANGELOG (orchestrator-owned; NOT touched): intended Unreleased line for
+  the merge unit: "Desktop runtime: android chat-import transport —
+  chunked ZARA/1 upload with digest-gated plugin import, consent-gated
+  forget passthrough, a 56 KB bounded result projection, and a
+  TTL-reaped private scratch store (#539)."
+
+** Evaluate — gates at the candidate head (code-identical tree, HEAD d136e9248)
+
+- Battery run 1 (background, 600 s shell timeout): SIGTERM at exit 143 —
+  INVALID, no phases recorded; re-run required (the previous slice's
+  battery takes ~11 minutes).
+- Focused (machine-observed, multiple rounds + final):
+  =nix develop -c python -m pytest -q t/test_protocol_import_wire.py= ->
+  194 passed.
+- Neighbors (machine-observed): =nix develop -c python -m pytest -q
+  t/test_protocol.py t/test_protocol_runtime.py
+  t/test_daemon_security_transport.py t/test_android_chat_import_contract.py
+  t/test_zmq_transport.py t/test_zmq_turn_session_demux.py
+  t/test_runtime_host.py t/test_host_api_service.py
+  t/test_pure_symbolic_runtime_backend.py t/test_qt_runtime_bridge.py ->
+  244 passed. Wider zmq/voice/server-endpoint spot checks green
+  (test_zmq_transport* family 65+ passed; [CORRECTED in the reviewer-539b
+  fix round — the number 72 belonged to a FOUR-file run:
+  test_server_zmq_endpoint.py + test_voice_zmq_transport.py +
+  test_desktop_chat_import.py + test_chat_import_plugin.py = 72 passed,
+  16 environmental ZARA_PLUGINS_REPO skips; the named PAIR alone is
+  57 passed + 16 skipped, and 67 passed + 16 skipped with
+  test_chat_import_fixtures.py added]).
+- Changed-code coverage: [CORRECTED in the reviewer-539b fix round — the
+  original "zero missing lines" claim was scoped wrong and falsified for
+  backend.py; see the fix-round addendum below for the honest final
+  numbers] zero missing lines across the round-5 audited regions
+  (protocol import validators, protocol_runtime import codec + projection,
+  commands import commands, backend registry + seam) under the union run;
+  coverage-baseline floors untouched.
+
+** Final battery at the tip code state (journaled)
+
+- nix develop -c bash scripts/test-all.sh (prolog-verify observed, honest
+  exit-code propagation — no pipe masking): phases 1-9 green; Phase 10
+  Pytest suite = 1 failed, 5519 passed, 16 skipped, 8 subtests passed in
+  668.02s with the single failure exactly
+  t/test_prolog_todo_contract.py::test_contract_structure_and_completion
+  (designed red — the open chat_import_epic_532 milestone ledger; never
+  touched). Fail-fast aborts phases 11+ there — the same designed-red
+  shape every slice battery reports. Battery exit 1 journaled as the
+  expected designed-red evidence.
+- This rage/wiki docs commit moves the tip after the battery; the code
+  bytes are identical to the battery head (docs-only delta). Focused and
+  neighbor gates are re-observed at the final tip immediately after this
+  commit.
+
+** Push
+
+- ZARA_PRE_PUSH_CMD='nix develop -c python -m pytest -q
+  t/test_prolog_todo_contract.py::test_contract_has_active_or_closed_milestone
+  t/test_prolog_todo_contract.py::test_every_milestone_slice_declares_tasks
+  t/test_prolog_todo_contract.py::test_done_records_relate_to_declared_tasks'
+  git push forgejo slice/539-daemon-import-wire -> new branch on
+  git.starintel.actor/nsaspy/zara; pre-push structural contract tests:
+  3 passed in 0.16s (journaled at the same state).
+- PUSHED TIP: 6e2b482f3 (prolog-verify check passed at this exact head
+  immediately before the push: "verification passed"; the battery was
+  journaled at the code-identical tree per the designed-red convention
+  above).
+- This commit (push record) is docs-only; per the epic merge model the
+  integrator re-observes gates at the merge head.
+- CI: Forgejo Actions has no branch-push workflows; CI runs on the PR
+  (planner-selected light tier) — the orchestrator opens/integrates the
+  slice PR into epic/chat-import-ui → epic/chat-import-532.
+
+** Reviewer-539b fix round (SEND-BACK: 1 MAJOR + 2 MINORs; production diff zero)
+:PROPERTIES:
+:CREATED: [2026-12-12]
+:END:
+
+Production files untouched this round — tests (t/test_protocol_import_wire.py),
+wiki/android.org, and this log only; the battery evidence at d136e9248 /
+the code-identical tree stands.
+
+*** Finding 1 (MAJOR — coverage honesty): round-5 claim falsified and corrected
+
+The reviewer is right: my round-5 "ZERO missing lines in the new-code
+regions (… backend.py registry + seam)" claim audited the
+ImportUploadRegistry class body and the LangGraphRuntimeBackend seam
+methods but silently excluded the module-level helpers
+=_require_import_token= (backend.py lines 36-47) and
+=_parse_plugin_result= (backend.py lines 50-60), which are equally new
+code. Re-verification before fixing confirmed every flagged line
+uncovered: 38, 41-42, 44, 46 (token rejections: empty/non-str,
+surrogate, >64 bytes, bad token) and 52, 56-57, 59 (payload parsing:
+bytes decode, non-JSON tool payload, non-object payload). Eight
+test-only additions now reach each mode and assert its exact refusal
+message:
+
+- test_registry_begin_refuses_invalid_upload_ids (invalid chars /
+  >64 bytes / empty / lone surrogate — via =registry.begin=, the
+  =ValueError= text pinned per case) + the non-string id case;
+- test_backend_run_import_decodes_bytes_tool_payloads (bytes tool
+  payload decodes — the happy decode branch);
+- test_backend_run_import_refuses_non_json_tool_payloads
+  ("import tool returned a non-JSON payload");
+- test_backend_run_import_refuses_non_object_tool_payloads
+  ("import tool returned a non-object payload").
+
+Final union coverage (t/test_protocol_import_wire.py +
+t/test_protocol.py + t/test_protocol_runtime.py, honest): zero missing
+lines in EVERY new-code region, now explicitly including the
+module-level helper block — backend.py lines 36-62 (0 missing; module
+total 772 stmts, 407 miss, 47% — the module-level remainder is
+pre-existing LangGraph turn machinery covered by other suites),
+protocol.py lines 900-1105 import validators (0 missing; module 947
+stmts, 411 miss, 57%), protocol_runtime.py lines 141-235 import codec +
+545-620 projection (0 missing; module 373 stmts, 70 miss, 81%),
+commands.py lines 310-440 import commands (0 missing; module 329 stmts,
+23 miss, 93%). Coverage-baseline floors untouched.
+
+Recurring lesson, recorded for the epic: module-level validation and
+parsing helpers are this epic's recurring uncovered-line shape (the
+slice-36 contract fixes, the slice-42a veto conjunction, and now this
+helper block were all found there). Next adjudication must enumerate
+EVERY new top-level helper as its own region before claiming closure —
+region bounds derived from class/method bodies are not sufficient.
+
+*** Finding 2 (MINOR): wiki clamp sentence added
+
+wiki/android.org import contract now states the clamp reads the default
+transport limit (=ProtocolLimits().max_payload_frame_bytes=) and that a
+configured lower =max_payload_frame_bytes= is not yet threaded into the
+import seam. No production change (reviewer's integration-time option).
+
+*** Finding 3 (MINOR): neighbor numbers corrected
+
+The "72 passed" figure belonged to the four-file run
+(test_server_zmq_endpoint.py + test_voice_zmq_transport.py +
+test_desktop_chat_import.py + test_chat_import_plugin.py = 72 passed +
+16 skips); the named pair alone is 57 passed + 16 skipped, and 67 + 16
+with test_chat_import_fixtures.py added. Corrected in place above.
+
+*** Fix-round gates
+
+- Focused: =nix develop -c python -m pytest -q
+  t/test_protocol_import_wire.py= -> 202 passed (194 + 8 new).
+- Union coverage run: the flagged line groups covered; final numbers
+  above.
+- Neighbors: =nix develop -c python -m pytest -q t/test_protocol.py
+  t/test_protocol_runtime.py t/test_daemon_security_transport.py
+  t/test_android_chat_import_contract.py= -> green (366 passed with the
+  focused file in the same run).
+- No battery re-run: production diff zero (verified by
+  =git diff d136e9248..HEAD -- zara/= being empty before push).

@@ -13,6 +13,20 @@ import ai.zara.app.auth.EnrollmentRepository
 import ai.zara.app.auth.EnrollmentState
 import ai.zara.app.auth.JeroMqCurveKeyCodec
 import ai.zara.app.conversations.TurnActivityBlock
+import ai.zara.app.chatimport.ChatImportArchiveRef
+import ai.zara.app.chatimport.ChatImportArchiveSource
+import ai.zara.app.chatimport.ChatImportChunking
+import ai.zara.app.chatimport.ChatImportError
+import ai.zara.app.chatimport.ChatImportFlowState
+import ai.zara.app.chatimport.ChatImportIntent
+import ai.zara.app.chatimport.ChatImportPayloads
+import ai.zara.app.chatimport.ChatImportReport
+import ai.zara.app.chatimport.ChatImportRunJournal
+import ai.zara.app.chatimport.ChatImportStage
+import ai.zara.app.chatimport.ChatImportTransport
+import ai.zara.app.chatimport.ChatImportUploader
+import ai.zara.app.chatimport.reduceChatImport
+import ai.zara.app.runtime.ImportReply
 import ai.zara.app.device.AndroidAppLauncher
 import ai.zara.app.device.AndroidUriLauncher
 import ai.zara.app.device.DeviceCapabilityRegistry
@@ -106,6 +120,7 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
 class AndroidAppSession(context: Context) : AutoCloseable {
+    private val appContext: Context = context.applicationContext
     private val enrollment: EnrollmentRepository = AndroidEnrollmentRepository.create(context)
     private val stateStore = ClientStateStore(File(context.noBackupFilesDir, "zara/client-state.bin"))
     private val actor: ZaraTextClientActor
@@ -1432,7 +1447,297 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         localServer.close()
         localAi.close()
         cloudAi.close()
+        disconnectChatImport()
+        chatImportExecutor.shutdownNow()
         if (routeFailure != null) throw routeFailure
+    }
+
+    // --- Chat-history import (issue #539) ----------------------------------
+
+    private val chatImportExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "zara-chat-import").apply { isDaemon = true }
+    }
+    private val chatImportJournal = ChatImportRunJournal(
+        File(context.noBackupFilesDir, "zara/chat-import-run.bin"),
+    )
+    private val chatImportLock = Any()
+    private var chatImportActor: ZaraTextClientActor? = null
+    private var chatImportConnection: ConnectedTextSession? = null
+    @Volatile private var chatImportUploadId: String? = null
+    @Volatile private var chatImportCancelled = false
+    @Volatile private var chatImportState: ChatImportFlowState =
+        chatImportJournal.runInFlight()?.let {
+            ChatImportFlowState.interrupted(it.source.ifEmpty { "unknown" })
+        } ?: ChatImportFlowState.idle()
+    @Volatile private var chatImportObserver: ((ChatImportFlowState) -> Unit)? = null
+
+    fun chatImportState(): ChatImportFlowState = chatImportState
+
+    fun setChatImportObserver(observer: ((ChatImportFlowState) -> Unit)?) {
+        chatImportObserver = observer
+        observer?.invoke(chatImportState)
+    }
+
+    /**
+     * Reducer intents are pure and applied synchronously; the intents that
+     * touch the wire dispatch driver work onto the dedicated executor.
+     */
+    fun onChatImportIntent(intent: ChatImportIntent) {
+        when (intent) {
+            is ChatImportIntent.ForgetRequested -> {
+                val accepted = reduceChatImport(chatImportState, intent)
+                if (accepted !== chatImportState) {
+                    publishChatImport { reduceChatImport(it, intent) }
+                    driveChatImportForget(consent = false)
+                }
+            }
+            ChatImportIntent.ForgetConfirmed -> {
+                val accepted = reduceChatImport(chatImportState, intent)
+                if (accepted !== chatImportState) {
+                    publishChatImport { reduceChatImport(it, intent) }
+                    driveChatImportForget(consent = true)
+                }
+            }
+            ChatImportIntent.CancelRequested -> {
+                chatImportCancelled = true
+                publishChatImport { reduceChatImport(it, intent) }
+            }
+            ChatImportIntent.Dismissed -> {
+                chatImportCancelled = true
+                chatImportUploadId = null
+                chatImportJournal.recordRunFinished()
+                publishChatImport { reduceChatImport(it, intent) }
+                disconnectChatImport()
+            }
+            else -> publishChatImport { reduceChatImport(it, intent) }
+        }
+    }
+
+    /** SAF pick landed (the activity persists the read permission); start the streaming transfer. */
+    fun pickChatImportArchive(uri: String, displayName: String, sizeBytes: Long?) {
+        chatImportCancelled = false
+        publishChatImport {
+            reduceChatImport(
+                it,
+                ChatImportIntent.ArchivePicked(ChatImportArchiveRef(uri, displayName, sizeBytes)),
+            )
+        }
+        chatImportExecutor.execute { driveChatImportUpload() }
+    }
+
+    /** The dual-flag gate passed: journal the real ingest, then drive it consented. */
+    fun startChatImport() {
+        val state = chatImportState
+        val uploadId = chatImportUploadId
+        if (!state.canStartImport || uploadId == null) return
+        chatImportJournal.recordRunStarted(uploadId, state.preview?.provider ?: "unknown")
+        publishChatImport { reduceChatImport(it, ChatImportIntent.ImportStarted) }
+        val started = chatImportState
+        if (!started.busy) return
+        chatImportExecutor.execute {
+            try {
+                val connection = ensureChatImportConnection()
+                val actor = chatImportActor ?: error("import connection unavailable")
+                val resultJson = actor.importRun(
+                    generation = connection.generation,
+                    sessionId = connection.sessionId,
+                    uploadId = uploadId,
+                    provider = started.preview?.provider ?: "auto",
+                    dryRun = false,
+                    consent = true,
+                    excludeConversationIds = started.excludedIds.toList(),
+                ).get()
+                chatImportJournal.recordRunFinished()
+                publishChatImport {
+                    reduceChatImport(it, ChatImportIntent.RunArrived(ChatImportPayloads.parseReport(resultJson)))
+                }
+            } catch (error: Throwable) {
+                // A real ingest that never reported is UNKNOWN daemon-side:
+                // report it failed with a recovery_hint forget affordance and
+                // keep the journal until the user resolves the flow.
+                publishChatImport { current ->
+                    current.copy(
+                        stage = ChatImportStage.Report,
+                        busy = false,
+                        report = ChatImportReport.Failure(
+                            source = started.preview?.provider,
+                            message = "The import was interrupted before completion and may be partially stored " +
+                                "(${error.message ?: error.javaClass.simpleName}).",
+                            recoveryHint = "Forget this source to remove any partially stored records, " +
+                                "then re-run the import.",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun confirmChatImportForget() {
+        onChatImportIntent(ChatImportIntent.ForgetConfirmed)
+    }
+
+    private fun driveChatImportUpload() {
+        try {
+            val connection = ensureChatImportConnection()
+            val actor = chatImportActor ?: error("import connection unavailable")
+            val archive = chatImportState.archive ?: return
+            val uploadId = "u" + java.util.UUID.randomUUID().toString().replace("-", "")
+            chatImportUploadId = uploadId
+            val transport = ChatImportWireTransport(actor, connection)
+            val source = ChatImportArchiveSource {
+                appContext.contentResolver.openInputStream(android.net.Uri.parse(archive.uri))
+                    ?: throw java.io.FileNotFoundException("the selected archive could not be opened")
+            }
+            val outcome = ChatImportUploader(transport).upload(
+                uploadId = uploadId,
+                archiveName = archive.displayName,
+                totalBytes = archive.sizeBytes,
+                chunkSize = ChatImportChunking.PREFERRED_CHUNK_SIZE,
+                source = source,
+                onProgress = { sent ->
+                    publishChatImport {
+                        reduceChatImport(it, ChatImportIntent.UploadProgressed(sent, archive.sizeBytes))
+                    }
+                },
+                cancelled = { chatImportCancelled },
+            )
+            if (outcome.transfer.cancelled) return
+            if (outcome.committed?.sha256Verified != true) {
+                throw java.io.IOException(
+                    "the transferred archive failed the desktop digest check; pick the archive again",
+                )
+            }
+            val resultJson = actor.importRun(
+                generation = connection.generation,
+                sessionId = connection.sessionId,
+                uploadId = uploadId,
+                provider = "auto",
+                dryRun = true,
+                consent = false,
+                excludeConversationIds = chatImportState.excludedIds.toList(),
+            ).get()
+            val preview = runCatching { ChatImportPayloads.parsePreview(resultJson) }.getOrNull()
+            if (preview == null) {
+                // The plugin refused the archive (wrong file type, corrupt
+                // shard): render its verbatim message in the report stage.
+                publishChatImport {
+                    reduceChatImport(it, ChatImportIntent.PreviewRefused(ChatImportPayloads.parseReport(resultJson)))
+                }
+            } else {
+                publishChatImport {
+                    reduceChatImport(it, ChatImportIntent.PreviewArrived(preview))
+                }
+            }
+        } catch (error: Throwable) {
+            publishChatImport { reduceChatImport(it, ChatImportIntent.Failed(chatImportError(error))) }
+        }
+    }
+
+    private fun driveChatImportForget(consent: Boolean) {
+        chatImportExecutor.execute {
+            try {
+                val source = chatImportState.report?.source
+                    ?: throw IllegalStateException("no imported source to forget")
+                val connection = ensureChatImportConnection()
+                val actor = chatImportActor ?: error("import connection unavailable")
+                val resultJson = actor.importForget(
+                    generation = connection.generation,
+                    sessionId = connection.sessionId,
+                    source = source,
+                    channelId = null,
+                    consent = consent,
+                ).get()
+                chatImportJournal.recordRunFinished()
+                publishChatImport {
+                    reduceChatImport(it, ChatImportIntent.ForgetArrived(ChatImportPayloads.parseForget(resultJson)))
+                }
+            } catch (error: Throwable) {
+                publishChatImport { reduceChatImport(it, ChatImportIntent.Failed(chatImportError(error))) }
+            }
+        }
+    }
+
+    private fun publishChatImport(reduce: (ChatImportFlowState) -> ChatImportFlowState) {
+        val next = reduce(chatImportState)
+        chatImportState = next
+        chatImportObserver?.invoke(next)
+    }
+
+    private fun ensureChatImportConnection(): ConnectedTextSession {
+        synchronized(chatImportLock) {
+            chatImportConnection?.let { connection ->
+                if (chatImportActor != null) return connection
+            }
+            val profile = state().configuredProfile
+                ?: throw IllegalStateException("no paired desktop runtime is configured")
+            val actor = ZaraTextClientActor(dealerFactory = JeroMqTextDealerFactory(enrollment))
+            val connection = actor.connect(profile, 1L).get(30, java.util.concurrent.TimeUnit.SECONDS)
+            chatImportActor = actor
+            chatImportConnection = connection
+            return connection
+        }
+    }
+
+    private fun disconnectChatImport() {
+        synchronized(chatImportLock) {
+            chatImportActor?.close()
+            chatImportActor = null
+            chatImportConnection = null
+        }
+    }
+
+    /** Every failure names what happened and the next action (same errors actionable as desktop). */
+    private fun chatImportError(error: Throwable): ChatImportError = when {
+        error is ZaraWireException && error.serverCode != null -> ChatImportError(
+            title = "Desktop runtime refused the import command",
+            message = "The desktop runtime does not support chat-history import yet, or the chat-import plugin " +
+                "is missing on the daemon. Update the desktop Zara runtime with the chat-import plugin enabled, then try again.",
+            retryable = true,
+        )
+        error is IllegalStateException ||
+            error is java.util.concurrent.TimeoutException ||
+            error is ai.zara.app.runtime.TextRequestTimeoutException -> ChatImportError(
+            title = "Desktop runtime unavailable",
+            message = "Connect to the paired desktop runtime before importing chat history.",
+            retryable = true,
+        )
+        error is java.io.FileNotFoundException || error is SecurityException -> ChatImportError(
+            title = "Archive access revoked",
+            message = "Android revoked access to the selected archive (it may have moved or been deleted). " +
+                "Pick the archive again.",
+            retryable = true,
+        )
+        error is ZaraWireException -> ChatImportError(
+            title = "Import transport failure",
+            message = "The desktop runtime reported a protocol problem: ${error.message}. Nothing was indexed; " +
+                "retry after reconnecting.",
+            retryable = true,
+        )
+        else -> ChatImportError(
+            title = "Import failed",
+            message = "${error.message ?: error.javaClass.simpleName}. Nothing was indexed; fix the cause and " +
+                "pick the archive again.",
+            retryable = true,
+        )
+    }
+
+    /** Blocking adapter over the dedicated import connection for one upload. */
+    private class ChatImportWireTransport(
+        private val actor: ZaraTextClientActor,
+        private val connection: ConnectedTextSession,
+    ) : ChatImportTransport {
+        override fun begin(uploadId: String, archiveName: String, sizeBytes: Long): ImportReply.UploadAccepted =
+            actor.importUploadBegin(connection.generation, connection.sessionId, uploadId, archiveName, sizeBytes).get()
+
+        override fun sendChunk(uploadId: String, seq: Long, chunk: ByteArray): ImportReply.ChunkAccepted =
+            actor.importUploadChunk(connection.generation, connection.sessionId, uploadId, seq, chunk).get()
+
+        override fun commit(uploadId: String, sha256: String): ImportReply.UploadCommitted =
+            actor.importUploadCommit(connection.generation, connection.sessionId, uploadId, sha256).get()
+
+        override fun cancelUpload(uploadId: String) {
+            actor.importUploadCancel(connection.generation, connection.sessionId, uploadId).get()
+        }
     }
 }
 
