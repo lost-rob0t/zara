@@ -316,6 +316,73 @@
     suite alone 88%+ with the new lifecycle/state-dir tests; zara-repo
     suite alone covers the real-provider/real-bridge surface).
 
+* Fix round (reviewer-537 SEND-BACK: 1 MAJOR + 3 MINOR)
+
+** Finding 1 (MAJOR — mixed-export store ordering + raw exception)
+- RED (tests first, plugins suite): MixedExportFailureTest in
+  =test_service.py= + injectable =personal_error=/=social_error= and a
+  shared =calls= order log on the fake bridge. Observed red, four failures
+  exactly as designed:
+  1. =ImportError: ... SOURCE_FILTER_OVERFETCH_FACTOR= (Finding 3 constant
+     missing);
+  2. raw =ValueError: refusing to store social conversation 'guild-chan':
+     author '333' is not opted in= escaping =import_export= (the manager's
+     real refusal wording) — with =apply_personal= having ALREADY run
+     (partial store);
+  3. raw =RuntimeError: Imported memory could not be stored: disk full=
+     escaping;
+  4. store order =['personal', 'social']= != =['social', 'personal']=.
+- GREEN (production fix, service.py only): apply SOCIAL before PERSONAL
+  (the config-dependent consent gate is the likely failure and now fires
+  before any store) and wrap both apply calls in
+  =except (ValueError, RuntimeError)= (MemoryOperationError subclasses
+  RuntimeError) returning a structured result:
+  ={status: "error", error: "... (<what stored>)", source, path,
+  partial_state: {social, personal}, recovery_hint: forget_chat_import
+  removes the stored part}= — never a raw exception; manifest/archives
+  stay untouched on the error path. The module docstring's structured-
+  error promise is now true. Three new tests pin: refusal → personal
+  upserts == [] + structured shape; personal failure after social →
+  partial_state carries the stored social count + recovery hint;
+  success path order =["social", "personal"].
+** Finding 2 (MINOR — inert pytest class)
+- =ToolSchemaContract= renamed =TestToolSchemaContract=; 15 collected
+  (was 12 + 3 inert). The newly-executed
+  =test_search_fetch_status_forget_schemas= carried a latent authoring bug
+  (KeyError-ing =schema[...]["args"]= probe for the no-arg status tool);
+  fixed to =assert schema["chat_import.status"] == {}= (test-only fix).
+** Finding 3 (MINOR — source-filter under-fill)
+- RED: new =test_bridge.py= (stdlib-only: stubbed zara.memory module with
+  class-scoped install/teardown, ScriptedManager recording requested k).
+  RED reason: =ImportError= on the missing factor constant.
+- GREEN (bridge.py): =SOURCE_FILTER_OVERFETCH_FACTOR = 4=;
+  =_filter_window(k, source)= = k when unfiltered, k*4 when a source
+  filter is present (k ≤ 20 upstream so the window stays bounded ≤ 80);
+  both =search= and =search_social= fetch the window, filter, and
+  trim to k (early break at limit). Tests pin: filtered search returns
+  exactly k hits when matches exist beyond the naive window and the
+  manager was asked for exactly k*4; unfiltered requests stay exactly k;
+  social path symmetric. Factor documented in the search tool description
+  and the README.
+** Finding 4 (MINOR — manifest tmp perms at first existence)
+- Code-level fix (core.py =_persist=): the temp file is created with
+  =os.open(..., O_WRONLY|O_CREAT|O_TRUNC, 0o600)= so it is 0600 at first
+  existence; os.replace preserves the inode so the final manifest is 0600
+  without post-hoc chmod. Per the reviewer, no new test (first-existence
+  perms are not cheaply observable); existing atomicity + permission
+  tests stay green.
+
+** Fix-round gates
+- Plugins suite: =Ran 73 tests ... OK (skipped=2)= (observed).
+- Registry validator: valid, 39 plugins (observed).
+- Focused zara-repo: =15 passed= (observed).
+- Neighbors: =180 passed= (observed).
+- nix flake check at the fix tip: result recorded below.
+- zara/ PRODUCTION CODE UNTOUCHED this round (diff is
+  t/test_chat_import_plugin.py only on the zara side) → the full-battery
+  evidence at e17bd4037 (1 designed red, 5251 passed, 12 skipped) STANDS;
+  no battery re-run required.
+
 * Final battery at the candidate head
 
 - Strict re-run at the final head f510954471 (=nix develop -c bash

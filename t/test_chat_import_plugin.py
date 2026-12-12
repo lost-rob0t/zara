@@ -138,7 +138,7 @@ def service(tmp_path, monkeypatch):
     return ZaraChatImportPlugin(service=core), archive
 
 
-class ToolSchemaContract:
+class TestToolSchemaContract:
     def test_five_tools_with_unique_registry_names(self, plugin_module):
         plugin = plugin_module.ZaraChatImportPlugin()
         tools = plugin.tools()
@@ -191,9 +191,7 @@ class ToolSchemaContract:
         assert search_schema["time_start"]["default"] == ""
         fetch_schema = schema["chat_import.fetch"]
         assert sorted(fetch_schema) == ["conversation_id", "source"]
-        assert schema["chat_import.status"]["args"] == {} or sorted(
-            schema["chat_import.status"]
-        ) == []
+        assert schema["chat_import.status"] == {}
         forget_schema = schema["chat_import.forget"]
         assert sorted(forget_schema) == ["channel_id", "consent", "source"]
         assert forget_schema["channel_id"]["default"] == ""
