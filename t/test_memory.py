@@ -501,6 +501,47 @@ def test_forget_tool_falls_back_to_count_for_closed_signature_providers():
     assert tool.invoke({"query": "outdated fact"}) == "Permanently deleted 2 memories."
 
 
+def test_forget_tool_surfaces_provider_typeerror_without_retry():
+    class ExplodingReceiptsProvider:
+        current_session_id = None
+        calls = 0
+
+        def remember_fact(self, text, tags=None, session_id=None, source="agent"):
+            return "fact-1"
+
+        def retrieve(self, query, k=5):
+            return []
+
+        def list_memories(self, limit=50, include_kinds=None):
+            return []
+
+        def forget(
+            self,
+            memory_id=None,
+            query=None,
+            session_id=None,
+            all_memories=False,
+            return_records=False,
+        ):
+            self.calls += 1
+            raise TypeError("boom")
+
+        def start_session(self):
+            return "session-1"
+
+        def add_message(self, session, role, text):
+            return None
+
+        def summarise_session(self, session):
+            return None
+
+    provider = ExplodingReceiptsProvider()
+    tool = build_forget_tool(provider)
+
+    assert tool.invoke({"query": "anything"}) == "Memory deletion failed: boom"
+    assert provider.calls == 1
+
+
 @pytest.mark.asyncio
 async def test_memory_context_is_transient_across_turns(monkeypatch):
     class FakeConfig:

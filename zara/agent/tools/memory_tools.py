@@ -4,6 +4,7 @@ Builders return ``None`` when no memory manager is bound, so the composition
 root omits the tools instead of registering dead surfaces.
 """
 
+import inspect
 from typing import List, Literal, Optional
 
 from langchain_core.tools import StructuredTool, tool
@@ -58,6 +59,21 @@ class ForgetArgs(BaseModel):
 class MemoryListArgs(BaseModel):
     limit: int = Field(20, ge=1, le=50)
     kind: Optional[Literal["fact", "summary", "transcript"]] = None
+
+
+def _forget_accepts_return_records(memory_manager) -> Optional[bool]:
+    try:
+        signature = inspect.signature(getattr(memory_manager, "forget"))
+    except (TypeError, ValueError):
+        return None
+    if any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in signature.parameters.values()
+    ):
+        return True
+    if "return_records" in signature.parameters:
+        return True
+    return False
 
 
 def build_remember_tool(memory_manager) -> Optional[StructuredTool]:
@@ -168,7 +184,15 @@ def build_forget_tool(memory_manager) -> Optional[StructuredTool]:
                 return "There is no current memory session to forget."
 
         try:
-            try:
+            accepts_receipts = _forget_accepts_return_records(memory_manager)
+            if accepts_receipts is False:
+                result = memory_manager.forget(
+                    memory_id=memory_id,
+                    query=query,
+                    session_id=session_id,
+                    all_memories=all_memories,
+                )
+            else:
                 result = memory_manager.forget(
                     memory_id=memory_id,
                     query=query,
@@ -176,13 +200,18 @@ def build_forget_tool(memory_manager) -> Optional[StructuredTool]:
                     all_memories=all_memories,
                     return_records=True,
                 )
-            except TypeError:
+        except TypeError as error:
+            if accepts_receipts is True or "return_records" not in str(error):
+                return f"Memory deletion failed: {error}"
+            try:
                 result = memory_manager.forget(
                     memory_id=memory_id,
                     query=query,
                     session_id=session_id,
                     all_memories=all_memories,
                 )
+            except Exception as retry_error:
+                return f"Memory deletion failed: {retry_error}"
         except Exception as error:
             return f"Memory deletion failed: {error}"
         if isinstance(result, list):
