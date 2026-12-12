@@ -168,13 +168,21 @@ def build_forget_tool(memory_manager) -> Optional[StructuredTool]:
                 return "There is no current memory session to forget."
 
         try:
-            result = memory_manager.forget(
-                memory_id=memory_id,
-                query=query,
-                session_id=session_id,
-                all_memories=all_memories,
-                return_records=True,
-            )
+            try:
+                result = memory_manager.forget(
+                    memory_id=memory_id,
+                    query=query,
+                    session_id=session_id,
+                    all_memories=all_memories,
+                    return_records=True,
+                )
+            except TypeError:
+                result = memory_manager.forget(
+                    memory_id=memory_id,
+                    query=query,
+                    session_id=session_id,
+                    all_memories=all_memories,
+                )
         except Exception as error:
             return f"Memory deletion failed: {error}"
         if isinstance(result, list):

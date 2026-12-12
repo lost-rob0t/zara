@@ -8,6 +8,7 @@ import zara.agent as agent_module
 import zara.memory as memory_module
 from zara.agent import AgentManager
 from zara.agent.conversation import ConversationManager
+from zara.agent.tools.registry import ToolRegistry
 from zara.memory import MemoryManager
 from zara.agent.tools.builtin_tools import (
     build_forget_tool,
@@ -450,6 +451,54 @@ def test_only_forget_declares_approval_requirement(monkeypatch):
         assert not (getattr(tool, "metadata", None) or {}).get(
             "zara_requires_approval", False
         )
+
+
+def test_registry_gates_forget_but_not_memory_reads(monkeypatch):
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager()
+    registry = ToolRegistry()
+    registry.register_tools(
+        [
+            build_remember_tool(manager),
+            build_recall_tool(manager),
+            build_memory_list_tool(manager),
+            build_forget_tool(manager),
+        ]
+    )
+
+    assert registry.requires_approval("forget", "chat-1") is True
+    for name in ("remember", "recall", "memory_list"):
+        assert registry.requires_approval(name, "chat-1") is False, name
+
+
+def test_forget_tool_falls_back_to_count_for_closed_signature_providers():
+    class ClosedProvider:
+        current_session_id = None
+
+        def remember_fact(self, text, tags=None, session_id=None, source="agent"):
+            return "fact-1"
+
+        def retrieve(self, query, k=5):
+            return []
+
+        def list_memories(self, limit=50, include_kinds=None):
+            return []
+
+        def forget(self, memory_id=None, query=None, session_id=None, all_memories=False):
+            return 2
+
+        def start_session(self):
+            return "session-1"
+
+        def add_message(self, session, role, text):
+            return None
+
+        def summarise_session(self, session):
+            return None
+
+    tool = build_forget_tool(ClosedProvider())
+
+    assert tool.invoke({"query": "outdated fact"}) == "Permanently deleted 2 memories."
 
 
 @pytest.mark.asyncio
