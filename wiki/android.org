@@ -111,8 +111,8 @@ android/code-editor/build/outputs/apk/debug/code-editor-debug.apk
 The Android gate verifies the APK signature and manifest/package identity, and
 CI installs and launches =ai.zara.code.editor= on an emulator. The rolling
 =android-latest= publication path additionally verifies that Zara Code carries
-the repository's update-compatible signing certificate before publishing
-=zara-code-editor-latest.apk=.
+the repository's update-compatible debug signing certificate before publishing
+the suffixed =zara-code-editor-latest.apk=.
 
 If Android asks to update an older Zara Code development build and then reports
 that the package appears invalid, the installed development build may have been
@@ -138,13 +138,15 @@ from that file. A =master= push validates the context but does not mint an
 immutable versioned release. The separately gated =android-latest= channel
 remains mutable and points at the latest fully green master artifact.
 
-An immutable alpha is published only from an explicit =v*= tag whose name
+An immutable release is published only from an explicit =v*= tag whose name
 matches the current product version *and* only after the current version/code
-have been promoted to the active target (=release_ready=true=). The release
-workflow loads the update-compatible debug signing key from
-=ZARA_ANDROID_DEBUG_KEYSTORE_B64=, verifies the APK signing certificate, and
-attaches the APK, checksum, and provenance manifest. The release APK remains a
-sideloaded debug build; hardware and Assistant-role acceptance remain separate.
+have been promoted to the active target (=release_ready=true=). CI mints the
+release; the hydra =zara-release= jobset builds the fleet and the mirror
+publisher attaches the APKs, checksums, provenance manifests, and detached
+signatures. The stable fleet is the =release= build type signed with the
+dedicated long-lived release key (canonical application ids); the rolling
+master channel stays a debug-signed, =.debug=-suffixed side-by-side build
+(rage/566). Hardware and Assistant-role acceptance remain separate.
 
 A successful =assembleDebug= is necessary, but it is not acceptance for the whole Android assistant.
 

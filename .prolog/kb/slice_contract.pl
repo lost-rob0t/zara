@@ -1809,7 +1809,7 @@ milestone_done(agent_self_audit_2026_12).
 % retains older versions via the infra publisher's archive; the updater
 % and watch installer realign onto Forgejo + the hub. Companion infra work
 % lands in starintel-labs/starintel-infra. Release cert
-% 154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a5ac8; debug
+% 154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a05ac8; debug
 % cert 4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9.
 milestone(fleet_signing_split_2026_12, [
     slice(1), slice(2), slice(3), slice(4), slice(5)

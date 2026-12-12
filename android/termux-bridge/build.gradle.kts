@@ -34,7 +34,7 @@ val debugSigningKeystore = providers.environmentVariable("ZARA_ANDROID_DEBUG_KEY
 val releaseSigningKeystore = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE").orNull
 val releaseSigningPassword = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD").orNull
 val fleetIdSuffix = (providers.gradleProperty("zaraFleetIdSuffix").orNull
-    ?: providers.environmentVariable("ZARA_FLEET_ID_SUFFIX").orNull).orEmpty
+    ?: providers.environmentVariable("ZARA_FLEET_ID_SUFFIX").orNull) ?: ""
 require(fleetIdSuffix.isEmpty() || fleetIdSuffix.matches(Regex("""\.[a-z][a-z0-9_]*"""))) {
     "Zara fleet id suffix must be empty or a single lowercase DNS label like .debug"
 }

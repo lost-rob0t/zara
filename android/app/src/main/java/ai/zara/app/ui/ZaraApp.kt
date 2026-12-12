@@ -2713,7 +2713,7 @@ private fun SettingsSurface(
                     )
                     Text("UPDATE CHANNEL", color = tokens.accentCyan,
                         style = MaterialTheme.typography.labelSmall)
-                    UpdateChannel.entries.forEach { channel ->
+                    updateState.channels.forEach { channel ->
                         SecondaryAction(
                             label = if (channel == updateState.channel) "✓ ${channel.label}" else channel.label,
                             enabled = !updateBusy,
@@ -2758,8 +2758,10 @@ private fun SettingsSurface(
                         else -> Unit
                     }
                     MutedNotice(
-                        "Master (fastest green) tracks the newest fully green master APK through the mutable android-latest channel. " +
-                            "Versioned entries are immutable releases. Zara verifies the exact source SHA and SHA-256 before Android installation."
+                        "The rolling Master channel tracks the newest fully green master build and installs " +
+                            "side-by-side as Zara Debug; versioned entries are release-signed immutable releases " +
+                            "for the mainlined app. Each build is offered only the channel it can install, and " +
+                            "Zara verifies the exact source SHA and SHA-256 before Android installation."
                     )
                 }
             }

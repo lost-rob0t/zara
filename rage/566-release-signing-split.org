@@ -53,7 +53,7 @@ debug-signed canonical-id fleet. Consequences observed live:
 
 | identity | keystore | cert digest | used by |
 |----------+----------+-------------+---------|
-| release | =/var/lib/zara-android/zara-android-release.keystore= (PKCS12, RSA-4096, 30y, alias =zara-release=, password via =zara-android-release.env=) | =154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a5ac8= | stable channel, F-Droid, Forgejo v* release pages: =release= build type, canonical ids, label "Zara" |
+| release | =/var/lib/zara-android/zara-android-release.keystore= (PKCS12, RSA-4096, 30y, alias =zara-release=, password via =zara-android-release.env=) | =154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a05ac8= | stable channel, F-Droid, Forgejo v* release pages: =release= build type, canonical ids, label "Zara" |
 | debug | existing update-compatible keystore (minted 2026-12-01) | =4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9= | rolling android-latest channel, nightly/PR evidence: =debug= build type |
 | adversary | ephemeral per-gate fixture | (unpinned by design) | llm-serve adversary probe only |
 

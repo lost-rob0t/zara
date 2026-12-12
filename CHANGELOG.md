@@ -4,6 +4,14 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Changed
+
+- Android distribution is split into two signing identities (#566). Stable releases, the Forgejo release pages, and the F-Droid repository now ship the `release` build type signed with a dedicated long-lived release key under the canonical application ids (label "Zara"); the rolling android-latest master channel ships the debug build signed with the update-compatible debug key under `.debug` application ids (label "Zara Debug"), so master builds install side-by-side with the mainlined app instead of replacing it. Devices carrying an older debug-signed install reinstall once when moving to the release-key stable line (Android cannot upgrade across signing keys); data is not migrated by that reinstall. The in-app updater now reads versioned releases from the Forgejo instance and the rolling manifest from `zara.starintel.actor` (GitHub stopped carrying update assets at the hydra handover), and each build is offered only the channel it can actually install. The watch installer likewise pulls the watch APK from the channel matching the running build. F-Droid gains version retention on the mirror (older versions move to the archive repo instead of being deleted), restoring 0.5.0 alongside 0.5.1 and later. Mirror-side retention is implemented in `starintel-labs/starintel-infra`.
+
+### Fixed
+
+- Release builds of the Android app now pass Android's vital lint gate: the app declares an explicit `androidx.fragment:fragment-ktx` 1.6.2 dependency instead of resolving the ancient fragment 1.1.0 transitively, which made `lintVitalRelease` reject the `registerForActivityResult` usages on the first release-variant build ever assembled (#566).
+
 ## 0.5.1 - 2026-12-11
 
 ### Added

@@ -32,11 +32,20 @@ object UpdateCatalog {
         )).getOrThrow()
     }
 
-    fun master(text: String, manifestUrl: String): UpdateRelease {
+    fun master(text: String, manifestUrl: String, sha256Reader: (String) -> String): UpdateRelease {
         val fields = parseManifest(text)
         require(fields["channel"] == "android-latest") { "Rolling master channel is invalid" }
         require(fields["mutable"] == "true") { "Rolling master manifest must declare mutability" }
-        require(fields["phone_apk"] == "zara-latest.apk") { "Rolling master APK name is unexpected" }
+        val assets = fields.getValue("assets").split(' ')
+        require("zara-latest.apk" in assets) { "Rolling master manifest omits the phone APK" }
+        val base = manifestUrl.substringBeforeLast('/')
+        // The aggregate manifest carries the asset names but not per-APK
+        // checksums; the phone checksum lives in the adjacent sidecar.
+        val sha256 = sha256Reader("$base/zara-latest.apk.sha256")
+            .trim()
+            .split(Regex("\\s+"))
+            .firstOrNull()
+            .orEmpty()
         val productVersion = fields.getValue("version_name")
         require(productVersion.matches(Regex("\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?"))) {
             "Rolling master product version is invalid"
@@ -44,8 +53,8 @@ object UpdateCatalog {
         return UpdateSecurity.validate(UpdateRelease(
             version = "master",
             sourceSha = fields.getValue("source_sha"),
-            apkUrl = manifestUrl.substringBeforeLast('/') + "/zara-latest.apk",
-            sha256 = fields.getValue("phone_sha256"),
+            apkUrl = "$base/zara-latest.apk",
+            sha256 = sha256,
             channel = UpdateChannel.Master,
             versionCode = versionCode(fields),
             productVersion = productVersion,

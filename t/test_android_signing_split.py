@@ -22,7 +22,7 @@ import re
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ANDROID = ROOT / "android"
 
-RELEASE_CERT = "154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a5ac8"
+RELEASE_CERT = "154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a05ac8"
 DEBUG_CERT = "4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9"
 
 APP_MODULES = {
