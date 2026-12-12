@@ -355,3 +355,24 @@ issue is #543 — noted for the closing comment.
   zara/protocol*.py + runtime backend seam, per the REPORTED contract +
   reviewer brief incl. result-size ceiling + chunk_size clamp) and
   worker-542 (parity test, owns t/test_desktop_mobile_parity.py).
+
+** 2026-12-12 — slice 41c (#542) integrated into the UI branch (UI wave complete)
+- Reviewer-542: APPROVE (A-G pass; every new test's assertion target verified
+  against real sources; M1-M4 mutation journal mechanically consistent; the
+  transport-vs-parsing pin proven disjoint from the streaming transport;
+  issue #542 body fetched from Forgejo and fully mapped; epic-gate recall
+  tie-in correctly deferred to epic_gate).
+- Integration: no-ff merge of slice/542-import-parity (tip 552b2e1bc)
+  → epic/chat-import-ui = 83683f641.
+- Gates re-observed at 83683f641 (prolog-verify observed): parity 14 passed;
+  cross-surface neighbors 74 passed + 1 designed skip; structural contract
+  3 passed.
+- UI wave complete: desktop (41a) + android (41b) + parity (41c) all merged
+  into epic/chat-import-ui; the branch is ready to merge into
+  epic/chat-import-532 as one unit once worker-539b's daemon wire half
+  integrates (the android end-to-end path needs it for the epic gate).
+- Watch items for the close: parity accessor-vocabulary hardening (disclosed
+  by design), org.json pin is canonical-API-shaped, ANDROID_IMPORT_FLOW_SOURCES
+  hand-enumerated (derivable later); epic-gate checklist must include the
+  same-recall-answer-with-citation tie-in.
+- Ledger: done(import_parity_test, ...) appended at this head.
