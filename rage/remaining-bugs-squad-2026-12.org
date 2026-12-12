@@ -194,3 +194,32 @@
   SIGTERM observation in .prolog verify state; prolog-verify init --force
   with a fresh task window runs before the closing battery of this
   milestone.
+
+** W4 round 1 outcome (2026-12-12)
+- TASK A population DONE at 48414411d (gate 46 passed; red 11 failed/35
+  passed) — reviewer PASS on the fake-population hunt: write-through on
+  all three mutation paths with corrupt-row probe executed (turn path
+  unblocked), bounds under live writes test-executed (501-row case),
+  multi-process reconciliation genuine (second store instance), owner-
+  filtered SQL everywhere so cross-principal promotion is structurally
+  impossible, both production wiring sites live, loud refusal on wiring
+  failure, truncated exact by count.
+- TASK B Android mirror DONE at 70e601ac8 (gate 44 passed; red 3 failed/
+  8 passed) — schema drift-free field-for-field (Kotlin stricter in two
+  safe directions), pluginCatalog connection-guard pattern, real Settings
+  route, parity tripwires red-proven — BUT the mirror does not compile:
+  reviewer executed nix develop ./android -c gradle --no-daemon
+  :app:compileDebugKotlin locally (34s) and caught three errors
+  (ZaraTextClientActor.kt:714/:1062 exhaustive when over TextServerMessage
+  missing the new ChatsListCompleted/ChatsReadCompleted arms; :1098
+  missing-return knock-on). VERDICT: BLOCK.
+- KEY PROCESS DISCOVERY: local Kotlin compilation is available and cheap
+  via the android flake dev shell + gradle compileDebugKotlin — CI-deferred
+  Kotlin verification is no longer an acceptable review standard; every
+  future Kotlin diff compiles locally pre-review.
+- Coordinator error surfaced and repaired by W4: the W2 merge (9356ecfd1)
+  carried unresolved CHANGELOG conflict markers (coordinator force-added an
+  unresolved file); W4 unioned both sides clean; reviewer verified the
+  repair PASS (no markers, all entries present).
+- Fix round dispatched to W4: exhaustive when arms + local compile green +
+  the missing loud-refusal test. Merge hold until re-review.
