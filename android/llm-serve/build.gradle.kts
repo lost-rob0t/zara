@@ -23,6 +23,8 @@ val zaraAndroidVersionCode =
         ?: error("version.properties android.versionCode must be an integer")
 
 val debugSigningKeystore = providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE").orNull
+val releaseSigningKeystore = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE").orNull
+val releaseSigningPassword = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD").orNull
 val adversarySigningKeystore =
     providers.environmentVariable("ZARA_ANDROID_ADVERSARY_KEYSTORE").orNull
 
@@ -55,6 +57,17 @@ android {
                 keyPassword = "android"
             }
         }
+        create("release") {
+            if (releaseSigningKeystore != null) {
+                val keyFile = file(releaseSigningKeystore)
+                require(keyFile.isFile) { "Zara Android release signing keystore is missing" }
+                require(releaseSigningPassword != null) { "Zara Android release keystore password is missing" }
+                storeFile = keyFile
+                storePassword = releaseSigningPassword
+                keyAlias = "zara-release"
+                keyPassword = releaseSigningPassword
+            }
+        }
         create("adversary") {
             if (adversarySigningKeystore != null) {
                 val keyFile = file(adversarySigningKeystore)
@@ -77,6 +90,12 @@ android {
         }
         release {
             isMinifyEnabled = false
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

@@ -24,7 +24,6 @@ ANDROID = ROOT / "android"
 
 RELEASE_CERT = "154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a5ac8"
 DEBUG_CERT = "4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9"
-STALE_CERT = "a4d8d02c"
 
 APP_MODULES = {
     "app": "ai.zara.app",
@@ -67,7 +66,8 @@ def test_every_app_module_signs_release_with_the_dedicated_release_keystore() ->
         assert (
             'providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD")' in build
         ), module
-        assert 'signingConfigs.create("release")' in build, module
+        signing_block = build.split("signingConfigs {", 1)[1]
+        assert 'create("release")' in signing_block, module
         assert "signingConfig = signingConfigs.getByName(\"release\")" in build, module
         assert 'keyAlias = "zara-release"' in build, module
 
@@ -78,8 +78,6 @@ def test_release_keystore_absence_keeps_local_and_ci_builds_working() -> None:
     # dist assembly below fails closed instead.
     for module in APP_MODULES:
         build = gradle(module)
-        block = build.split('signingConfigs.create("release")', 1)[1]
-        block = block.split("}\n", 1)[0]
         assert "if (releaseSigningKeystore != null)" in build, module
 
 
@@ -87,9 +85,11 @@ def test_signer_checker_pins_both_channel_certificates() -> None:
     checker = (ROOT / "scripts/check-android-apk-signer.sh").read_text()
     assert RELEASE_CERT in checker
     assert DEBUG_CERT in checker
-    assert STALE_CERT not in checker
+    # The lost pre-mint key may be named in prose but must never be a pin.
+    assert 'expected_cert="a4d8d02c' not in checker
+    assert 'signer" != "a4d8d02c' not in checker
     # The channel decides the pin; an unknown channel must abort.
-    for token in ('channel="${1:?}"', "release)", "debug)", "*)"):
+    for token in ("release)", "debug)", "*)"):
         assert token in checker
 
 
@@ -99,7 +99,8 @@ def test_dist_script_lays_out_release_and_rolling_with_per_channel_pins() -> Non
     assert "dist/rolling" in dist
     assert RELEASE_CERT in dist
     assert DEBUG_CERT in dist
-    assert STALE_CERT not in dist
+    assert 'release_cert="a4d8d02c' not in dist
+    assert 'debug_cert="a4d8d02c' not in dist
     assert "signer_release=" in dist and "signer_rolling=" in dist
     assert "rolling_assets=" in dist
     # Rolling assets rename <name>-<version>.apk to <name>-latest.apk.

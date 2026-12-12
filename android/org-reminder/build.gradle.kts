@@ -32,6 +32,8 @@ require(zaraAndroidVersionCode in 1..2100000000) {
 }
 
 val debugSigningKeystore = providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE").orNull
+val releaseSigningKeystore = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE").orNull
+val releaseSigningPassword = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD").orNull
 
 android {
     namespace = "ai.zara.org.reminder"
@@ -57,6 +59,23 @@ android {
                 keyAlias = "androiddebugkey"
                 keyPassword = "android"
             }
+        }
+        create("release") {
+            if (releaseSigningKeystore != null) {
+                val keyFile = file(releaseSigningKeystore)
+                require(keyFile.isFile) { "Zara Android release signing keystore is missing" }
+                require(releaseSigningPassword != null) { "Zara Android release keystore password is missing" }
+                storeFile = keyFile
+                storePassword = releaseSigningPassword
+                keyAlias = "zara-release"
+                keyPassword = releaseSigningPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

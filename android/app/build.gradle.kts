@@ -121,6 +121,8 @@ val androidNdkVersion = providers.environmentVariable("ZARA_ANDROID_NDK_VERSION"
 val treallaSourceDir = providers.environmentVariable("ZARA_TREALLA_SOURCE_DIR").orNull ?: ""
 val treallaLibraryRoot = providers.environmentVariable("ZARA_TREALLA_LIBRARY_ROOT").orNull ?: ""
 val debugSigningKeystore = providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE").orNull
+val releaseSigningKeystore = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE").orNull
+val releaseSigningPassword = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD").orNull
 val sourceSha = providers.environmentVariable("ZARA_SOURCE_SHA").orNull
     ?: githubPullRequestHeadSha()
     ?: providers.exec {
@@ -178,11 +180,23 @@ android {
                 keyPassword = "android"
             }
         }
+        create("release") {
+            if (releaseSigningKeystore != null) {
+                val keyFile = file(releaseSigningKeystore)
+                require(keyFile.isFile) { "Zara Android release signing keystore is missing" }
+                require(releaseSigningPassword != null) { "Zara Android release keystore password is missing" }
+                storeFile = keyFile
+                storePassword = releaseSigningPassword
+                keyAlias = "zara-release"
+                keyPassword = releaseSigningPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

@@ -76,7 +76,7 @@ GATE = REPO_ROOT / "scripts" / "test-android.sh"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "android-latest.yml"
 
 _PHASE = re.compile(
-    r'export GRADLE_OPTS="(?P<opts>[^"]+)"\nif ! gradle --no-daemon \\\n(?P<body>.*?)\nfi\n',
+    r'export GRADLE_OPTS="(?P<opts>[^"]+)"\n(?: {2})?if ! gradle --no-daemon \\\n(?P<body>.*?)\n(?: {2})?fi\n',
     re.S,
 )
 
@@ -90,8 +90,9 @@ def _phases(script: str) -> list[dict[str, str]]:
 
 def test_android_gate_runs_eleven_budget_sized_gradle_phases() -> None:
     phases = _phases(GATE.read_text(encoding="utf-8"))
-    assert len(phases) == 11, f"expected eleven gradle phases, found {len(phases)}"
-
+    # The canonical debug gate is the first eleven phases; the channel
+    # fleets (rage/566) follow, pinned by the dedicated channel test.
+    assert len(phases) == 23, f"expected twenty-three gradle phases, found {len(phases)}"
     (
         compile_only,
         app_assemble,
@@ -104,7 +105,7 @@ def test_android_gate_runs_eleven_budget_sized_gradle_phases() -> None:
         tests,
         stock,
         recovery,
-    ) = phases
+    ) = phases[:11]
 
     # Phase A0: compile only, no fixtures, the shipped 1g SerialGC
     # daemon, one worker; Kotlin compiles in-process via
@@ -242,7 +243,10 @@ def test_android_gate_sizes_daemon_native_footprint_for_the_two_gib_cgroup() -> 
     # (xargs -n1 + eval in the pinned gradlew), so a multi-flag daemon
     # jvmargs value must travel single-quoted.
     phases = _phases(GATE.read_text(encoding="utf-8"))
-    assert len(phases) == 11
+    # Eleven canonical debug-gate phases plus the hydra-only channel
+    # fleets (rage/566): six release-fleet phases and six suffixed
+    # rolling-fleet phases, all sharing the per-fleet daemon doctrine.
+    assert len(phases) == 23
     for phase in phases:
         daemon_args = re.search(
             r"-Dorg.gradle.jvmargs='(?P<args>[^']+)'", phase["opts"]
@@ -255,6 +259,73 @@ def test_android_gate_sizes_daemon_native_footprint_for_the_two_gib_cgroup() -> 
         assert "-XX:+UseSerialGC" in daemon_args.group("args")
         assert "-Dorg.gradle.workers.max=1" in phase["opts"]
         assert "-Dorg.gradle.workers.max=2" not in phase["opts"]
+
+
+def test_channel_fleet_phases_are_guarded_and_sized_like_the_debug_gate() -> None:
+    """The release and rolling fleets are hydra-only: CI never carries a
+    keystore or the fleet suffix, so both phase groups must be guarded and
+    their skip notices present. Release phases assemble only assembleRelease
+    tasks; rolling phases (the .debug-suffixed debug build type) only
+    assembleDebug tasks, in the same per-fleet daemon order as the debug
+    gate."""
+    script = GATE.read_text(encoding="utf-8")
+    phases = _phases(script)
+    canonical, channel_phases = phases[:11], phases[11:]
+    release = channel_phases[:6]
+    rolling = channel_phases[6:]
+
+    release_guard = script.split("ZARA_ANDROID_RELEASE_KEYSTORE", 1)[1]
+    assert 'if [[ -n "${ZARA_ANDROID_RELEASE_KEYSTORE:-}" ]]; then' in script
+    assert 'ZARA_ANDROID_RELEASE_KEYSTORE is unset' in script
+    assert 'if [[ -n "${ZARA_FLEET_ID_SUFFIX:-}" ]]; then' in script
+    assert 'ZARA_FLEET_ID_SUFFIX is unset' in script
+
+    expected_release = (
+        [":app:assembleRelease"],
+        [":code-editor:assembleRelease", ":termux-bridge:assembleRelease"],
+        [":org-app:assembleRelease", ":org-editor:assembleRelease",
+         ":org-todo:assembleRelease", ":org-reminder:assembleRelease"],
+        [":org-timer:assembleRelease", ":org-roam:assembleRelease",
+         ":org-graph:assembleRelease", ":org-home:assembleRelease"],
+        [":wear-app:assembleRelease", ":wear-voice:assembleRelease"],
+        [":llm-serve:assembleRelease"],
+    )
+    expected_rolling = (
+        [":app:assembleDebug"],
+        [":code-editor:assembleDebug", ":termux-bridge:assembleDebug"],
+        [":org-app:assembleDebug", ":org-editor:assembleDebug",
+         ":org-todo:assembleDebug", ":org-reminder:assembleDebug"],
+        [":org-timer:assembleDebug", ":org-roam:assembleDebug",
+         ":org-graph:assembleDebug", ":org-home:assembleDebug"],
+        [":wear-app:assembleDebug", ":wear-voice:assembleDebug"],
+        [":llm-serve:assembleDebug"],
+    )
+    for group, expected in (("release", expected_release), ("rolling", expected_rolling)):
+        actual = [
+            sorted(re.findall(r":[a-z-]+:[A-Za-z]+", phase["body"]))
+            for phase in (release if group == "release" else rolling)
+        ]
+        assert actual == [sorted(tasks) for tasks in expected], group
+        for phase in (release if group == "release" else rolling):
+            assert (
+                "-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC "
+                "-XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30'" in phase["opts"]
+            ) or (
+                "-Dorg.gradle.jvmargs='-Xmx768m -XX:+UseSerialGC "
+                "-XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30'" in phase["opts"]
+            ), (group, phase["opts"])
+
+    # The release fleet is verified against the release pin and the rolling
+    # fleet against the debug pin, by channel, after assembly.
+    assert 'check-android-apk-signer.sh" release' in script
+    assert 'check-android-apk-signer.sh" debug' in script
+    assert '${rolling_base_id}${ZARA_FLEET_ID_SUFFIX}' in script
+
+    # The rolling fleet assembles after the release fleet and after the
+    # canonical debug evidence phases; nothing rebuilds the debug APKs the
+    # evidence checks consumed.
+    assert release[0]["body"] in script.split("release fleet gate ok", 1)[0]
+    script.index("rolling fleet gate ok", script.index("release fleet gate ok"))
 
 
 def test_android_gate_scopes_fixture_lifetime_around_the_interop_phases() -> None:
@@ -280,7 +351,11 @@ def test_android_gate_scopes_fixture_lifetime_around_the_interop_phases() -> Non
         tests_at,
         stock_at,
         recovery_at,
-    ) = positions
+    ) = positions[:11]
+    # The hydra-only channel fleet phases (rage/566) come after every
+    # canonical phase and never rebuild while a fixture is alive.
+    assert len(positions) == 23
+    assert min(positions[11:]) > recovery_at
 
     stock_start = script.index("stock_zara_server_fixture.py")
     recovery_start = script.index("remote_recovery_fixture.py")
@@ -380,7 +455,7 @@ def test_android_gate_exports_each_phase_gradle_opts_into_the_environment() -> N
     # gradle client (the mechanism run 444 proved via the workflow env).
     script = GATE.read_text(encoding="utf-8")
     phases = _phases(script)
-    assert len(phases) == 11
+    assert len(phases) == 23
     # Every assignment is exported (the _PHASE regex only matches
     # exported ones; this also forbids any bare re-assignment).
     assert script.count('GRADLE_OPTS="') == len(phases)
