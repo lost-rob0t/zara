@@ -146,9 +146,11 @@ def test_persistent_collections_are_principal_namespaced_and_owner_tagged(monkey
     alice.remember_fact("alice fact")
     bob.remember_fact("bob fact")
 
-    assert len(set(client.requested_names)) == 4
+    assert len(set(client.requested_names)) == 6
     assert all(
-        name.startswith("zara_memory_") or name.startswith("zara_ai_history_")
+        name.startswith("zara_memory_")
+        or name.startswith("zara_ai_history_")
+        or name.startswith("zara_social_")
         for name in client.requested_names
     )
     alice_live = client.collections[f"zara_memory_{hashlib.blake2s(b'user:alice', digest_size=10).hexdigest()}"]
@@ -232,6 +234,7 @@ def test_imported_history_collection_is_principal_namespaced_and_owner_tagged(mo
     assert client.requested_names == [
         f"zara_memory_{digest}",
         f"zara_ai_history_{digest}",
+        f"zara_social_{digest}",
     ]
     history = client.collections[f"zara_ai_history_{digest}"]
     assert history.upserts[0]["metadatas"][0]["principal_id"] == "user:alice"
@@ -288,14 +291,18 @@ def test_imported_records_cannot_cross_principals_even_when_the_index_ignores_pr
 
 
 def test_delete_by_source_cannot_cross_principals_even_when_the_index_ignores_principal_scope(monkeypatch):
+    import hashlib
+
     class SharedIndexClient:
+        """One shared store across principals; collections stay per-name."""
+
         def __init__(self) -> None:
-            self.collection = FakeCollection()
+            self.collections = {}
             self.requested_names = []
 
         def get_or_create_collection(self, *, name, **_kwargs):
             self.requested_names.append(name)
-            return self.collection
+            return self.collections.setdefault(name, FakeCollection())
 
     client = SharedIndexClient()
     install_chroma(monkeypatch, client)
@@ -319,9 +326,43 @@ def test_delete_by_source_cannot_cross_principals_even_when_the_index_ignores_pr
     result = alice.delete_by_source("chatgpt")
 
     assert result.deleted == 1
-    assert client.collection.deleted_ids == [alice_id]
-    stored_texts = {item["documents"][0] for item in client.collection.upserts}
+    history = client.collections[f"zara_ai_history_{hashlib.blake2s(b'user:alice', digest_size=10).hexdigest()}"]
+    assert history.deleted_ids == [alice_id]
+    stored_texts = {
+        item["documents"][0]
+        for collection in client.collections.values()
+        for item in collection.upserts
+    }
     assert {"Bob's own imported gist", "Bob's live fact"} <= stored_texts
+
+
+def test_duplicate_fact_scan_skips_foreign_and_non_fact_records(monkeypatch):
+    import hashlib
+
+    digest = hashlib.blake2s(b"user:bob", digest_size=10).hexdigest()
+    client = RecordingClient()
+    install_chroma(monkeypatch, client)
+    bob = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("bob"),
+    )
+    store = client.collections[f"zara_memory_{digest}"]
+    store.upsert(
+        ids=["f-1"],
+        documents=["alice fact"],
+        metadatas=[{"kind": "fact", "principal_id": "user:alice"}],
+    )
+    store.upsert(
+        ids=["s-1"],
+        documents=["bob summary"],
+        metadatas=[{"kind": "summary", "principal_id": "user:bob"}],
+    )
+
+    memory_id = bob.remember_fact("alice fact")
+
+    assert memory_id
+    stored_ids = {item["ids"][0] for item in store.upserts}
+    assert {"f-1", "s-1", memory_id} <= stored_ids
 
 
 def test_clear_principal_state_destroys_imported_records(monkeypatch):
