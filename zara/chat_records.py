@@ -226,7 +226,16 @@ class ChatRecordStore:
                         error,
                     )
                     continue
-                if principal_id is None and not self._known_principal(record.principal_id, directory):
+                if principal_id is not None:
+                    if record.principal_id != principal_id:
+                        logger.warning(
+                            "[ChatRecordStore] skipping foreign chat record %s "
+                            "in principal %s listing",
+                            path.name,
+                            principal_id,
+                        )
+                        continue
+                elif not self._known_principal(record.principal_id, directory):
                     continue
                 if device_id is not None and record.device_id != device_id:
                     continue

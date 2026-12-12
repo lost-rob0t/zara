@@ -524,6 +524,189 @@ def test_client_lists_and_reads_peer_chats_through_the_gateway(tmp_path: Path):
         context.term()
 
 
+def test_scoped_listing_enforces_per_record_ownership(tmp_path: Path):
+    store = ChatRecordStore(tmp_path)
+    store.save(record(conversation_id="conv-alice"))
+    alice_dir = next(child for child in tmp_path.iterdir() if child.is_dir())
+    planted = {
+        "conversation_id": "conv-planted",
+        "title": "Planted foreign chat",
+        "principal_id": "user:bob",
+        "device_id": "phone",
+        "started_at": "2026-12-12T09:00:00+00:00",
+        "updated_at": "2026-12-12T11:00:00+00:00",
+        "messages": [
+            {"role": "user", "text": "foreign", "timestamp": "2026-12-12T11:00:00+00:00"}
+        ],
+    }
+    (alice_dir / "conv-planted.json").write_text(json.dumps(planted), encoding="utf-8")
+
+    listed = store.list_chats("user:alice")
+
+    assert [item.conversation_id for item in listed] == ["conv-alice"]
+    with pytest.raises(ChatRecordError):
+        store.read("conv-planted", principal_id="user:alice")
+
+    unscoped = store.list_chats()
+
+    assert [item.conversation_id for item in unscoped] == ["conv-alice"]
+
+
+def test_security_gateway_denies_chats_without_memory_read_capability(tmp_path: Path):
+    import socket as net_socket
+    import time
+
+    import zmq
+
+    from zara.security import SecurityLimits, SecurityRegistry
+    from zara.security_gateway import SecureZaraZmqGateway
+    from zara.security_transport import (
+        CurveClientConfig,
+        CurveServerConfig,
+        configure_curve_client_socket,
+    )
+    from zara.server import PrincipalContext
+    from zara.zmq_transport import TransportConfig, apply_socket_options
+
+    def keypair() -> tuple[str, str]:
+        public, secret = zmq.curve_keypair()
+        return public.decode("ascii"), secret.decode("ascii")
+
+    def tcp_endpoint() -> str:
+        with net_socket.socket(net_socket.AF_INET, net_socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            return f"tcp://127.0.0.1:{probe.getsockname()[1]}"
+
+    def receive(socket: zmq.Socket) -> ProtocolMessage:
+        poller = zmq.Poller()
+        poller.register(socket, zmq.POLLIN)
+        assert dict(poller.poll(1500)).get(socket) == zmq.POLLIN
+        from zara.protocol import decode_message
+
+        return decode_message(socket.recv_multipart()).message
+
+    config = TransportConfig(
+        sndhwm=8,
+        rcvhwm=8,
+        max_message_bytes=1024 * 1024,
+        heartbeat_interval_ms=100,
+        heartbeat_timeout_ms=500,
+        linger_ms=0,
+        request_timeout=1.0,
+    )
+    store = ChatRecordStore(tmp_path)
+    store.save(record())
+    supervisor = ChatSupervisor(store)
+    context = zmq.Context()
+    try:
+        for granted, expect_dispatch in (
+            (frozenset({Capability.SESSION_BASIC}), False),
+            (frozenset({Capability.SESSION_BASIC, Capability.MEMORY_READ}), True),
+        ):
+            server_public, server_secret = keypair()
+            client_public, client_secret = keypair()
+            principal = PrincipalContext("user:alice", kind="authenticated")
+            registry = SecurityRegistry()
+            registry.enroll(
+                client_public,
+                principal=principal,
+                device_id="alice-phone",
+                capabilities=granted,
+            )
+            endpoint = tcp_endpoint()
+            gateway = SecureZaraZmqGateway(
+                endpoint,
+                supervisor=supervisor,
+                context=context,
+                config=config,
+                security_registry=registry,
+                curve_server=CurveServerConfig(
+                    public_key=server_public,
+                    secret_key=server_secret,
+                    zap_domain="zara",
+                ),
+                security_limits=SecurityLimits(),
+            )
+            gateway.start().result(timeout=1.0)
+            dealer = context.socket(zmq.DEALER)
+            apply_socket_options(dealer, config, router=False)
+            configure_curve_client_socket(
+                dealer,
+                CurveClientConfig(
+                    public_key=client_public,
+                    secret_key=client_secret,
+                    server_public_key=server_public,
+                ),
+            )
+            dealer.connect(endpoint)
+            try:
+                dealer.send_multipart(
+                    encode_message(
+                        ProtocolMessage(
+                            type="hello",
+                            id="hello-chats",
+                            timestamp_ns=1,
+                            payload_count=0,
+                            body={"versions": [1]},
+                        )
+                    )
+                )
+                hello = receive(dealer)
+                assert hello.type == "hello.ok"
+
+                dealer.send_multipart(
+                    encode_message(
+                        ProtocolMessage(
+                            type="chats.list",
+                            id="chats-list-request",
+                            session_id=hello.session_id,
+                            timestamp_ns=2,
+                            payload_count=0,
+                            body={},
+                        )
+                    )
+                )
+                response = receive(dealer)
+                if expect_dispatch:
+                    assert response.type == "chats.list.completed"
+                    chats_commands = [
+                        command
+                        for _, command in supervisor.commands
+                        if isinstance(command, ListPeerChats)
+                    ]
+                    assert len(chats_commands) == 1
+                else:
+                    assert response.type == "protocol.error"
+                    assert response.body == {
+                        "code": "authorization_denied",
+                        "message": "request is not authorized",
+                        "retryable": False,
+                    }
+                    assert supervisor.commands == []
+
+                    dealer.send_multipart(
+                        encode_message(
+                            ProtocolMessage(
+                                type="chats.read",
+                                id="chats-read-request",
+                                session_id=hello.session_id,
+                                timestamp_ns=3,
+                                payload_count=0,
+                                body={"conversation_id": "conv-1"},
+                            )
+                        )
+                    )
+                    read_response = receive(dealer)
+                    assert read_response.type == "protocol.error"
+                    assert read_response.body["code"] == "authorization_denied"
+                    assert supervisor.commands == []
+            finally:
+                dealer.close(0)
+                gateway.close(timeout=1.0)
+    finally:
+        context.term()
+
+
 # --- desktop browsing surface ------------------------------------------------
 
 
