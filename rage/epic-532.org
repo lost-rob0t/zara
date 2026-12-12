@@ -96,3 +96,12 @@ issue is #543 — noted for the closing comment.
 - Gates re-observed at 49882a0c6 (prolog-verify observed, epic worktree):
   focused 34 passed; neighbors 64 passed; structural contract tests 3 passed.
 - Ledger: done(provider_interface, '49882a0c6', ...) appended.
+
+** 2026-12-11 — Wave A opened (partial)
+- worker-538 dispatched on #538 (slice/538-chatgpt-provider @ f13656da4,
+  owns zara/chat_import/providers/** + t/test_chat_import_chatgpt.py + new
+  fixtures + CHANGELOG Unreleased entry; frozen #535 seam; real-archive
+  evidence step: counts/shapes only, output to /tmp).
+- Sequencing decision: #534 (multi-source) HELD — it edits zara/memory.py,
+  which worker-533 owns mid-flight; the memory track serializes (#534 starts
+  after slice 35 integrates). In-flight: #533, #538 (2 of 3 slots).
