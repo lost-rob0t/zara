@@ -396,6 +396,41 @@ def test_parse_projects_json_context_records(tmp_path):
     assert blank_project.provenance["record_kind"] == "project_context"
 
 
+def test_detect_single_marker_word_in_user_text_is_not_vetoed(tmp_path):
+    provider = ClaudeProvider()
+    conversation = {
+        "uuid": "00000000-0000-4000-8000-00000000f001",
+        "name": "Synthetic marker word conversation",
+        "created_at": "2025-09-01T00:00:00Z",
+        "chat_messages": [
+            {
+                "uuid": "00000000-0000-4000-8000-00000000f002",
+                "sender": "human",
+                "text": "current_node",
+                "content": [{"type": "text", "text": "current_node"}],
+            },
+            {
+                "uuid": "00000000-0000-4000-8000-00000000f003",
+                "sender": "assistant",
+                "text": "Synthetic marker word answer placeholder.",
+                "content": [
+                    {"type": "text", "text": "Synthetic marker word answer placeholder."}
+                ],
+            },
+        ],
+    }
+    archive = build_zip(
+        tmp_path / "marker-word.zip", {"conversations.json": [conversation]}
+    )
+
+    assert provider.detect(str(archive)) == pytest.approx(0.9)
+    records = records_of(provider, str(archive))
+    assert [record.conversation_id for record in records] == [
+        "00000000-0000-4000-8000-00000000f001"
+    ]
+    assert "user: current_node" in records[0].gist
+
+
 def test_parse_rezipped_layout_yields_same_records(tmp_path):
     provider = ClaudeProvider()
     raw = build_claude_zip(tmp_path / "raw.zip")
