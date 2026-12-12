@@ -117,11 +117,101 @@ fabricated as conversation time.
 import plugin and backfill call it; no chromadb access below MemoryManager).
 Imported records are not exact-duplicate-suppressed: the same gist recurs
 across conversations and each occurrence is evidence tied to its
-=conversation_id=. Rebuild = wipe =rebuild_imported_source(source)=
-deletes one source's records (in the history collection only) and the caller
+=conversation_id=. Rebuild = wipe =rebuild_imported_source(source)= deletes
+one source's records (in the history collection only) and the caller
 re-derives them with a new =export_sha=. =clear_principal_state= destroys
-imported records as well; =forget()= stays scoped to live memories (the
-separate purge slice owns =delete_by_source=).
+imported records as well; =forget()= stays scoped to live memories. The
+revocation surface for imports is =delete_by_source= below.
+
+* Forget / purge (import revocation surface)
+
+The import analogue of the #526 revocation principle — stored state the user
+can revoke — is =MemoryManager.delete_by_source(source)=. =source= matches
+the import source axis exactly: the chat-import provider ids ("chatgpt",
+"claude"; "discord" records live in the social corpus, "opencode" when that
+provider lands). It deletes every imported record of that source across
+kinds (gists and imported-memory records alike) from this principal's
+imported-history store and returns a =SourcePurgeResult=:
+
+#+begin_example
+SourcePurgeResult(source, deleted, by_kind, by_collection)
+#+end_example
+
+=by_kind= counts the deleted records per kind; =by_collection= maps the
+purged store ("zara_ai_history[_<principal-digest>]", or ="memory"= for the
+in-memory mirror when persistence is unavailable) to its deleted count. The
+shape extends unchanged when the social corpus (slice 40) adds its own
+collection. Atomic semantics: records are selected by a read-only
+owned+source-filtered pass, then removed with ONE id-scoped delete, so the
+purge is all-or-nothing — a read or delete failure raises
+=MemoryOperationError= and leaves the store unchanged; the source is either
+fully gone or fully intact, never half-purged. Live memories, live sessions
+and other sources' records are structurally out of the blast radius (the
+live collection is never addressed; foreign-principal records in a shared
+store fail the ownership filter). Unknown sources purge nothing (a zero
+result, not an error); a disabled manager purges nothing.
+=rebuild_imported_source= is the same purge path returning just the count.
+
+* Import application (per-record exclusion)
+
+=MemoryManager.apply_imported_records(records, *, source,
+exclude_conversation_ids=None)= is the application layer between a parsed
+provider stream and the import store. Records are ChatRecord objects (or
+any object with the same fields). The plugin/UI passes user intent as
+=exclude_conversation_ids= — the inverse-exclusion list of conversations to
+skip (an iterable of ids; a bare string is rejected with ValueError, it
+would silently iterate per character). Per record the layer honors, in order:
+
+1. the user exclusion list first (strongest intent — also excluded before
+   validation, so excluded records can never fail an import);
+2. the parser's =is_do_not_remember= flag (slice 37): flagged conversations
+   are excluded at application time and never reach the store — not stored
+   then forgotten (flagged records lacking a string =conversation_id= are
+   skipped unlisted; contract-valid ChatRecords always carry non-empty
+   ids);
+3. validation of the remaining pending batch BEFORE anything is stored:
+   non-empty =conversation_id=, =record.source == source= (no provenance
+   relabeling), =memory_scope == "personal"= (anything else — e.g. Discord's
+   ="social"= — is refused with ValueError: social corpora never merge into
+   personal memory), non-blank gist, None-or-datetime timestamps, validated
+   confidence, mapping provenance with a string =export_sha=, string title.
+
+After validation the store pass cannot raise, so application is
+all-or-nothing: an invalid record raises ValueError and NOTHING is stored.
+=exclude_conversation_ids= entries must be non-empty trimmed strings
+(ValueError otherwise) — a padded or empty id would silently exclude
+nothing. The result reports both exclusion paths truthfully for previews:
+
+#+begin_example
+ImportApplicationResult(source, stored, record_ids,
+                        skipped_excluded, skipped_do_not_remember)
+#+end_example
+
+=record_kind= mapping: =provenance["record_kind"] == "project_context"=
+stores kind =imported-memory=; everything else (missing, ="conversation"=,
+future additive values) stores =imported-chat-gist=. Timestamps pass through
+as real conversation times; undated records stay undated (ingest time is
+never fabricated as conversation time).
+
+* Import manifest (store-side query)
+
+=MemoryManager.import_source_summaries()= answers "what did I import" from
+the store so the chat-import plugin can render status next to its own
+XDG-private manifest state. One summary per imported source in this
+principal's history store, sorted by source name:
+
+#+begin_example
+{"source", "records", "kinds", "conversations",
+ "earliest", "latest", "undated", "export_shas"}
+#+end_example
+
+=earliest=/=latest= are UTC-normalized ISO stamps computed from parsed
+=effective_time= only — ingest time never widens a window — and records
+without one are counted as =undated=. =conversations= counts distinct
+non-empty =conversation_id=; =export_shas= is sorted and distinct. Empty
+list when nothing is imported or memory is disabled. The query survives
+restarts (it reads the re-attached persisted history collection) and is
+ownership-filtered like every other history read.
 
 * Source weighting
 
