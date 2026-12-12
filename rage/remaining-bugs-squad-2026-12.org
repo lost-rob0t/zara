@@ -135,3 +135,23 @@
 - done/3 appended for chat_viewport_clip and resolver_aux_questions.
   Ledger: 5/8 tasks done; OPEN = plugin_catalog_gateway, copilot_ui_atoms
   (W2), squad_close.
+
+** W2 round 1 (2026-12-12)
+- Coordinator time-check after ~3.5h without commits; W2 then landed its
+  full queue: #530 DONE at 777e87861 (plugin.catalog ->
+  Capability.SESSION_BASIC in _capability_for + RUNTIME_REQUEST_TYPES
+  drift guard; pinned gate 6 passed, red = AuthorizationDenied at
+  security_gateway.py:161; neighbors 95 + 79 + 28 passed), #520 DONE at
+  7f4e9ee55 (five capitalized identifiers in kb/desktop_copilot_ui.pl
+  quoted as atoms + singleton-variable scan guard wired into
+  scripts/phases.sh phase_ci_planner_contract; pinned gate 4 passed;
+  prolog-gates 33 passed + the intentional ledger red).
+- W2 follow-up discovery verified and filed as #570: three same-class
+  unquoted capitalized identifiers in .prolog/kb/plugin_catalog.pl
+  (lines 31/32/35) — plugin_catalog_wire_receipt/2,
+  plugin_catalog_wire_validator/2, plugin_catalog_wire_android_decoder/2
+  match anything. Not in this squad's scope; tracked on Forgejo.
+- Review spawned in worktree zarathushtra-review-w2-gateway; security
+  focus: SESSION_BASIC over-grant scrutiny, drift-guard wiring, phases.sh
+  battery coverage, tracked-file verification for the gitignored KB path.
+- Merge hold pending reviewer verdict.
