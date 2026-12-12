@@ -446,3 +446,18 @@ effect_gating_2026_12; no active milestone.
 - Branch tip at close: =3b3026ee3=; ahead of master by W1+W2+fixer+close
   commits; the five hardcoded default sites remain byte-identical to
   =36419c4b8= (re-verified by reviewer round 1).
+* Merge prep (2026-12-11)
+
+- Origin/master moved past the base while the slice ran (36419c4b8 →
+  d8b6d9c7b: steering send-now #531/PR #549, commit-budget degradation
+  #556/PR #558, and the mirror refresh). Merged =forgejo/master= into the
+  branch as merge commit =b828685e4= — a merge (not a rebase) keeps every
+  ledger =done/3= commit reference valid. Single conflict: CHANGELOG.md
+  Unreleased =### Added= anchor; resolved to one subsection carrying both
+  bullets (model catalog + steering send-now #531).
+- Sanity at the merged head before the battery: =t/test_models_kb.py= +
+  =t/test_prolog_todo_contract.py= → 48 passed.
+- Closing battery re-run at the merged head =b828685e4=, machine-observed
+  via prolog-verify: =nix develop -c bash scripts/test-all.sh= — *ALL 13
+  PHASES PASSED*, exit 0; =prolog-verify check --task 432-model-catalog= →
+  verification passed. PR: nsaspy/zara #559.
