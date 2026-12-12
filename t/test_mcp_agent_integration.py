@@ -99,9 +99,10 @@ async def test_natural_language_turn_selects_discovered_mcp_tool(tmp_path):
 
 
 class FailingToolLLM:
-    """Deterministic LLM double that calls the fixture's is_error tool."""
+    """Deterministic LLM double that calls one fixture tool and records the reply."""
 
-    def __init__(self):
+    def __init__(self, tool_prefix: str = "mcp__fixture__fail"):
+        self.tool_prefix = tool_prefix
         self.bound_tools = []
         self.saw_status = None
         self.saw_content = None
@@ -117,7 +118,7 @@ class FailingToolLLM:
             self.saw_content = str(last.content)
             return AIMessage(content="the tool failure reached me as an error")
 
-        tool = next(tool for tool in self.bound_tools if tool.name.startswith("mcp__fixture__fail"))
+        tool = next(tool for tool in self.bound_tools if tool.name.startswith(self.tool_prefix))
         return AIMessage(
             content="",
             tool_calls=[
@@ -161,5 +162,107 @@ async def test_mcp_is_error_payload_surfaces_as_tool_failure(tmp_path):
             and event.tool_name.startswith("mcp__fixture__fail")
         ]
         assert completed == []
+    finally:
+        await registry.shutdown_async()
+
+
+@pytest.mark.asyncio
+async def test_mcp_error_reason_is_secret_free_and_bounded(tmp_path):
+    registry = ToolRegistry(config=FakeConfig(tmp_path))
+    llm = FailingToolLLM(tool_prefix="mcp__fixture__leak")
+    published = []
+    state = {
+        "messages": [HumanMessage(content="Zara ask the leaky fixture tool")],
+        "step_count": 0,
+        "max_steps": 4,
+        "tool_results": [],
+    }
+
+    try:
+        await run_conversation_loop(llm, registry, state, publisher=published.append)
+        failure = next(
+            event
+            for event in published
+            if isinstance(event, events.ToolFailed)
+            and event.tool_name.startswith("mcp__fixture__leak")
+        )
+        assert "sk-fixture-secret-000" not in failure.reason
+        assert len(failure.reason) <= 400
+    finally:
+        await registry.shutdown_async()
+
+
+class BatchLLM:
+    """One assistant batch: a succeeding MCP tool beside an is_error one."""
+
+    def __init__(self):
+        self.leg_inputs = []
+
+    def bind_tools(self, tools):
+        self.bound_tools = list(tools)
+        return self
+
+    async def ainvoke(self, messages):
+        self.leg_inputs.append(list(messages))
+        if any(isinstance(message, ToolMessage) for message in messages):
+            return AIMessage(content="batch observed")
+        echo = next(tool for tool in self.bound_tools if tool.name.startswith("mcp__fixture__echo"))
+        fail = next(tool for tool in self.bound_tools if tool.name.startswith("mcp__fixture__fail"))
+        return AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "name": echo.name,
+                    "args": {"text": "paired evidence"},
+                    "id": "call-batch-1",
+                    "type": "tool_call",
+                },
+                {
+                    "name": fail.name,
+                    "args": {},
+                    "id": "call-batch-2",
+                    "type": "tool_call",
+                },
+            ],
+        )
+
+
+@pytest.mark.asyncio
+async def test_mcp_error_in_batch_continues_the_turn(tmp_path):
+    registry = ToolRegistry(config=FakeConfig(tmp_path))
+    llm = BatchLLM()
+    published = []
+    state = {
+        "messages": [HumanMessage(content="Zara run both fixture tools")],
+        "step_count": 0,
+        "max_steps": 4,
+        "tool_results": [],
+    }
+
+    try:
+        result = await run_conversation_loop(llm, registry, state, publisher=published.append)
+        assert len(llm.leg_inputs) == 2
+        results = [
+            message
+            for message in llm.leg_inputs[1]
+            if isinstance(message, ToolMessage)
+        ]
+        assert [message.tool_call_id for message in results] == ["call-batch-1", "call-batch-2"]
+        assert results[0].status != "error"
+        assert "paired evidence" in str(results[0].content)
+        assert results[1].status == "error"
+        completed = [
+            event
+            for event in published
+            if isinstance(event, events.ToolCompleted)
+        ]
+        failed = [
+            event
+            for event in published
+            if isinstance(event, events.ToolFailed)
+        ]
+        assert len(completed) == 1
+        assert len(failed) == 1
+        assert result["response"] == "batch observed"
     finally:
         await registry.shutdown_async()
