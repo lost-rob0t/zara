@@ -92,6 +92,23 @@ def _ollama_embed(texts: List[str], base_url: str, model: str) -> List[List[floa
     return vectors
 
 
+def format_memory_stamp(metadata: Optional[Dict[str, Any]]) -> str:
+    """Render a bounded stored/updated stamp for memory presentation surfaces."""
+    if not isinstance(metadata, dict):
+        return ""
+    created_at = str(metadata.get("created_at") or "")
+    updated_at = str(metadata.get("updated_at") or "")
+    if updated_at and updated_at != created_at:
+        return f"(updated {_display_instant(updated_at)} UTC)"
+    if created_at:
+        return f"(stored {_display_instant(created_at)} UTC)"
+    return ""
+
+
+def _display_instant(instant: str) -> str:
+    return instant[:16].replace("T", " ")
+
+
 class MemoryManager:
     """Manage conversational memory sealed to one principal."""
 
@@ -117,7 +134,9 @@ class MemoryManager:
         self.summary_max_chars = int(self.settings.get("summary_max_chars", 4000))
         self._memories: List[Dict[str, Any]] = []
         self._collection = None
+        self._client = None
         self._embedding_function = None
+        self._local_fallback = False
         self.current_session_id: Optional[str] = None
         self.health_status = "disabled" if not self.enabled else "local_fallback"
         self.health_error: Optional[str] = None
@@ -167,15 +186,20 @@ class MemoryManager:
         return f"{self.collection_name}_{digest}"
 
     def _setup_chroma(self, embedding_function: Optional[EmbeddingFunction]) -> None:
+        if self._local_fallback:
+            raise MemoryOperationError(
+                "Persistent memory fell back to the local store; "
+                "refusing to re-create chroma collections"
+            )
         self._embedding_function = embedding_function or self._build_embedding_function()
-        client = self._build_client()
+        self._client = self._build_client()
         if self._embedding_function is not None:
-            self._collection = client.get_or_create_collection(
+            self._collection = self._client.get_or_create_collection(
                 name=self._effective_collection_name,
                 embedding_function=self._embedding_function,
             )
         else:
-            self._collection = client.get_or_create_collection(
+            self._collection = self._client.get_or_create_collection(
                 name=self._effective_collection_name
             )
 
@@ -213,7 +237,9 @@ class MemoryManager:
 
     def _use_local_fallback(self, error: Exception) -> None:
         self._collection = None
+        self._client = None
         self._embedding_function = None
+        self._local_fallback = True
         self.health_status = "local_fallback"
         self.health_error = f"{type(error).__name__}: {error}"
         logger.warning(
@@ -575,12 +601,14 @@ class MemoryManager:
         memory_id = str(uuid.uuid4())
         tag_list = self._normalize_tags(tags)
         tag_string = ",".join(tag_list)
+        created_at = datetime.now(timezone.utc).isoformat()
         metadata = {
             "kind": kind,
             "tags": tag_string,
             "session_id": session_id or "",
             "source": source,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": created_at,
+            "updated_at": created_at,
             "principal_id": self.principal_id,
         }
 

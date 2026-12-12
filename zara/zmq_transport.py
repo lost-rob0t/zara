@@ -45,6 +45,10 @@ from zara.protocol_runtime import (
     command_from_message,
     plugin_catalog_body,
     plugin_catalog_entries_from_wire,
+    chat_list_body,
+    chat_list_from_wire,
+    chat_record_body,
+    chat_record_from_wire,
     runtime_event_to_message,
 )
 from zara.runtime import bridge, events
@@ -58,12 +62,16 @@ from zara.runtime.commands import (
     CommandReceipt,
     ContextAcquiredReceipt,
     ContextRevokedReceipt,
+    ChatListReceipt,
+    ChatRecordReceipt,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
     FetchFileAccess,
     FileAccessReceipt,
+    ListPeerChats,
     PluginCatalogReceipt,
     PrologQueryReceipt,
+    ReadPeerChat,
     RejectTool,
     RequestPluginCatalog,
     RevokeTextContext,
@@ -922,6 +930,8 @@ class ZaraZmqGateway:
             "file.access",
             "prolog.query",
             "plugin.catalog",
+            "chats.list",
+            "chats.read",
             "context.text.acquire",
             "context.text.revoke",
         }:
@@ -1455,6 +1465,8 @@ class ZaraZmqGateway:
                     "file.access": "file.access.accepted",
                     "prolog.query": "prolog.query.completed",
                     "plugin.catalog": "plugin.catalog.completed",
+                    "chats.list": "chats.list.completed",
+                    "chats.read": "chats.read.completed",
                     "context.text.acquire": "context.text.acquired",
                     "context.text.revoke": "context.text.revoked",
                 }
@@ -1488,6 +1500,10 @@ class ZaraZmqGateway:
                     response_body = {"solutions": list(receipt.solutions)}
                 if isinstance(receipt, PluginCatalogReceipt):
                     response_body = plugin_catalog_body(receipt)
+                if isinstance(receipt, ChatListReceipt):
+                    response_body = chat_list_body(receipt)
+                if isinstance(receipt, ChatRecordReceipt):
+                    response_body = chat_record_body(receipt)
                 response = ProtocolMessage(
                     type=response_types[message.type],
                     id=_message_id(),
@@ -2307,6 +2323,8 @@ class ZmqZaraClient(ZaraClient):
                 "file.access.accepted",
                 "prolog.query.completed",
                 "plugin.catalog.completed",
+                "chats.list.completed",
+                "chats.read.completed",
                 "context.text.acquired",
                 "context.text.revoked",
             }:
@@ -2408,6 +2426,35 @@ class ZmqZaraClient(ZaraClient):
                                 request_id=message.reply_to or "",
                                 entries=entries,
                                 truncated=bool((message.body or {}).get("truncated", False)),
+                            )
+                        )
+                elif message.type == "chats.list.completed":
+                    try:
+                        chats = chat_list_from_wire(message.body or {})
+                    except (RuntimeCodecError, KeyError, TypeError, ValueError) as error:
+                        pending.future.set_exception(
+                            ProtocolValidationError(f"invalid chat list response: {error}")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ChatListReceipt(
+                                request_id=message.reply_to or "",
+                                chats=chats,
+                                truncated=bool((message.body or {}).get("truncated", False)),
+                            )
+                        )
+                elif message.type == "chats.read.completed":
+                    try:
+                        record = chat_record_from_wire(message.body or {})
+                    except (RuntimeCodecError, KeyError, TypeError, ValueError) as error:
+                        pending.future.set_exception(
+                            ProtocolValidationError(f"invalid chat record response: {error}")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ChatRecordReceipt(
+                                request_id=message.reply_to or "",
+                                record=record,
                             )
                         )
                 else:
@@ -2849,6 +2896,27 @@ class ZmqZaraClient(ZaraClient):
                 timestamp_ns=_now_ns(),
                 payload_count=0,
                 body=body,
+            )
+        elif isinstance(command, ListPeerChats):
+            body = {}
+            if command.device_id is not None:
+                body["device_id"] = command.device_id
+            message = ProtocolMessage(
+                type="chats.list",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body=body,
+            )
+        elif isinstance(command, ReadPeerChat):
+            message = ProtocolMessage(
+                type="chats.read",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={"conversation_id": command.conversation_id},
             )
         else:
             raise TypeError(
