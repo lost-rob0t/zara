@@ -1,0 +1,148 @@
+[
+  {
+    "title": "Synthetic legacy tool conversation",
+    "create_time": 1735732800.0,
+    "update_time": 1735732860.0,
+    "conversation_id": "00000000-0000-4000-8000-0000000000f0",
+    "is_read_only": false,
+    "mapping": {
+      "00000000-0000-4000-8000-0000000000f1": {
+        "id": "00000000-0000-4000-8000-0000000000f1",
+        "message": null,
+        "parent": null,
+        "children": [
+          "00000000-0000-4000-8000-0000000000f2"
+        ]
+      },
+      "00000000-0000-4000-8000-0000000000f2": {
+        "id": "00000000-0000-4000-8000-0000000000f2",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000f2",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735732800.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic legacy question about a placeholder plugin."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-0000000000f1",
+        "children": [
+          "00000000-0000-4000-8000-0000000000f3"
+        ]
+      },
+      "00000000-0000-4000-8000-0000000000f3": {
+        "id": "00000000-0000-4000-8000-0000000000f3",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000f3",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735732830.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic legacy answer invoking the placeholder plugin."
+            ]
+          },
+          "metadata": {
+            "model_slug": "synthetic-model"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-0000000000f2",
+        "children": [
+          "00000000-0000-4000-8000-0000000000f4"
+        ]
+      },
+      "00000000-0000-4000-8000-0000000000f4": {
+        "id": "00000000-0000-4000-8000-0000000000f4",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000f4",
+          "author": {
+            "role": "tool",
+            "name": null
+          },
+          "create_time": 1735732860.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic legacy tool result placeholder."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-0000000000f3",
+        "children": []
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-0000000000f4"
+  },
+  {
+    "title": "Synthetic legacy dangling current conversation",
+    "create_time": 1735736400.0,
+    "update_time": 1735736400.0,
+    "conversation_id": "00000000-0000-4000-8000-0000000000f6",
+    "is_read_only": false,
+    "mapping": {
+      "00000000-0000-4000-8000-0000000000f7": {
+        "id": "00000000-0000-4000-8000-0000000000f7",
+        "message": null,
+        "parent": null,
+        "children": [
+          "00000000-0000-4000-8000-0000000000f8"
+        ]
+      },
+      "00000000-0000-4000-8000-0000000000f8": {
+        "id": "00000000-0000-4000-8000-0000000000f8",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000f8",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735736400.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic legacy dangling question placeholder."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-0000000000f7",
+        "children": [
+          "00000000-0000-4000-8000-0000000000f9"
+        ]
+      },
+      "00000000-0000-4000-8000-0000000000f9": {
+        "id": "00000000-0000-4000-8000-0000000000f9",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000f9",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735736400.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic legacy dangling answer placeholder."
+            ]
+          },
+          "metadata": {
+            "model_slug": "synthetic-model"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-0000000000f8",
+        "children": []
+      }
+    },
+    "current_node": "ffffffff-0000-4000-8000-0000000000fe"
+  }
+]
