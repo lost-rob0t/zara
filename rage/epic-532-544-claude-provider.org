@@ -179,4 +179,56 @@ Gates at the implementation head:
 - Memory suites =t/test_memory.py t/test_memory_provider_bridge.py
   t/test_principal_memory_isolation.py= → =64 passed=.
 
+** Full battery (once, at the code-identical head 468c70bc1)
+
+Command: =nix develop -c bash scripts/test-all.sh= (prolog-verify
+observed at 468c70bc1, clean tree).
+
+#+BEGIN_EXAMPLE
+FAILED t/test_prolog_todo_contract.py::test_contract_structure_and_completion
+1 failed, 5046 passed, 230 warnings, 8 subtests passed in 695.74s (0:11:35)
+FAIL: Pytest suite
+*** Regression gate FAILED at phase 10 (Pytest suite) ***
+#+END_EXAMPLE
+
+The single failure is the DESIGNED red:
+=test_contract_structure_and_completion= → =open tasks remain:
+[multi_source, forget_purge, chat_import_plugin, social_corpus,
+desktop_import_ui, android_import_ui, import_parity_test, claude_provider,
+discord_provider, opencode_provider, epic_gate]= — the open-milestone pin
+per AGENTS.md (this worker's =claude_provider= task is among the open
+tasks until the orchestrator appends done/3 at integration). Expected
+shape; nothing to fix; the contract test is never touched. The swipl
+discontiguous warnings are pre-existing ledger-file notice noise, present
+on the base commit too.
+
+The battery observation carries exit 1 in the prolog-verify journal by
+design; it is deliberately NOT a requirement in .prolog/verify.pl
+(requirement/2 semantics pin exit 0, and the designed red must not be
+papered over). The four exit-0 gates (focused, neighbors, memory,
+structural-contract trio) are registered requirements.
+
+** Verification protocol state
+
+- prolog-verify init --task epic-532-slice-544 at f69efe336 (red commit);
+  requirements registered for focused_claude, neighbors_chat_import,
+  memory_suites, structural_contract.
+- Observations at 468c70bc1 (battery head, code identical to the final
+  docs tip): focused 26 passed (exit 0); neighbors 65 passed (exit 0);
+  memory 64 passed (exit 0); structural contract 3 passed (exit 0);
+  battery exit 1 (designed red, journaled).
+- Prolog project memory: task state lives in the orchestrator-owned
+  ledger (.prolog/kb/slice_contract.pl — not edited by this worker);
+  local verifier state kept under .prolog/ (untracked).
+
+** Intended CHANGELOG Unreleased line (CHANGELOG.md is orchestrator-owned
+this wave; do NOT commit there from this slice)
+
+- Chat import: claude.ai "Export data" archives are now detected and
+  parsed (raw and re-zipped zip layouts, conversations.json /
+  chat_conversations.json), preserving ISO timestamps and timezone
+  offsets, with project knowledge and instructions imported as
+  distinguishable context records.
+
+
 
