@@ -268,8 +268,24 @@ def test_parse_2024_flags_are_marked_not_dropped(tmp_path):
     flagged = [record for record in records if record.is_do_not_remember]
     assert len(flagged) == 1
     assert flagged[0].conversation_id == "00000000-0000-4000-8000-000000000022"
-    assert flagged[0].memory_scope == "global_enabled"
+    assert flagged[0].memory_scope == "personal"
     assert flagged[0].provenance["export_generation"] == "2024"
+
+
+def test_chatgpt_memory_scope_normalizes_to_personal_with_raw_in_provenance(tmp_path):
+    provider = ChatGPTProvider()
+    archive = build_zip(tmp_path / "scope-2024.zip", {"conversations.json": conversations_2024()})
+
+    records = records_of(provider, str(archive))
+
+    flagged = by_id(records, "00000000-0000-4000-8000-000000000022")
+    assert flagged.memory_scope == "personal"
+    assert flagged.provenance["chatgpt_memory_scope"] == "global_enabled"
+    assert flagged.is_do_not_remember is True
+
+    unscoped = by_id(records, "00000000-0000-4000-8000-000000000005")
+    assert unscoped.memory_scope == "personal"
+    assert "chatgpt_memory_scope" not in unscoped.provenance
 
 
 def test_parse_2026_zip_shard_order_and_undated_damping(tmp_path):
@@ -296,7 +312,8 @@ def test_parse_2026_zip_shard_order_and_undated_damping(tmp_path):
     for record in conversation_records:
         assert record.provenance["export_generation"] == "2026"
         assert record.provenance["export_sha"] == digest
-        assert record.memory_scope == "global_enabled"
+        assert record.memory_scope == "personal"
+        assert record.provenance["chatgpt_memory_scope"] == "global_enabled"
 
     assert conversation_records[0].created == utc(1735693740.0)
     assert conversation_records[0].updated == utc(1735693920.0)
@@ -307,7 +324,7 @@ def test_parse_2026_zip_shard_order_and_undated_damping(tmp_path):
 
     flagged = conversation_records[2]
     assert flagged.is_do_not_remember is True
-    assert flagged.memory_scope == "global_enabled"
+    assert flagged.memory_scope == "personal"
 
     undated = conversation_records[3]
     assert undated.created is None

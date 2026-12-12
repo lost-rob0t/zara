@@ -15,10 +15,16 @@ Contracts honored here:
 - Streaming: 5+ GB archives are never extracted. Only the needed JSON
   entries are opened; media-heavy directories (pages/, sites/, spaces/)
   are skipped by name without a single byte read.
-- Flags: conversations flagged ``is_do_not_remember`` (and their
-  ``memory_scope``) are EMITTED marked on the ChatRecord — never silently
-  dropped, never silently imported. Downstream consumers (consent and
-  exclusion handling) are the enforcement point.
+- Flags: conversations flagged ``is_do_not_remember`` are EMITTED marked
+  on the ChatRecord — never silently dropped, never silently imported.
+  Downstream consumers (consent and exclusion handling) are the
+  enforcement point.
+- Memory scope: the export's per-conversation ``memory_scope`` field is
+  ChatGPT's ACCOUNT-level memory setting (e.g. "global_enabled"), not a
+  Zara memory class. ChatGPT conversations are personal-class by
+  definition — the user's own AI history — so ChatRecord.memory_scope is
+  always "personal"; the raw export value survives as
+  ``provenance["chatgpt_memory_scope"]`` when present.
 - Counts: ``msg_counts`` is a role census of the ACTIVE turn path (the
   parent chain from ``current_node``, or mapping order when that chain is
   unusable). Regenerated side branches not on the active path are not
@@ -455,13 +461,13 @@ class ChatGPTProvider:
         if summary is not None and gist.strip() == " ".join(title.split()):
             gist = summary.text[:DEFAULT_GIST_MAX_CHARS]
             confidence = summary.confidence
-        memory_scope = conversation.get("memory_scope")
-        if not isinstance(memory_scope, str) or not memory_scope:
-            memory_scope = DEFAULT_MEMORY_SCOPE
+        raw_memory_scope = conversation.get("memory_scope")
         provenance = {
             "export_sha": digest,
             "export_generation": generation,
         }
+        if isinstance(raw_memory_scope, str) and raw_memory_scope:
+            provenance["chatgpt_memory_scope"] = raw_memory_scope
         return ChatRecord(
             conversation_id=conversation_id,
             source=PROVIDER_ID,
@@ -472,7 +478,7 @@ class ChatGPTProvider:
             gist=gist,
             model_era=_model_era(conversation, messages),
             msg_counts=_role_census(messages),
-            memory_scope=memory_scope,
+            memory_scope=DEFAULT_MEMORY_SCOPE,
             is_do_not_remember=conversation.get("is_do_not_remember") is True,
             confidence=confidence,
             provenance=provenance,
