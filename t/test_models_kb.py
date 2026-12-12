@@ -176,6 +176,16 @@ def test_register_without_tags_defaults_to_preset(catalog: PrologEngine) -> None
     assert set(str(tag) for tag in row["T"]) == {"preset"}
 
 
+def test_register_accepts_empty_tag_list(catalog: PrologEngine) -> None:
+    assert catalog.query_once("kb_models:model_register(openai, 'probe-no-tags', [])") is not None
+    row = catalog.query_once("kb_models:model_entry(openai, 'probe-no-tags', T)")
+    assert row is not None
+    assert [str(tag) for tag in row["T"]] == []
+    assert catalog.query_once("kb_models:model_provider('probe-no-tags', openai)") is not None
+    assert catalog.query_once("kb_models:model_unregister(openai, 'probe-no-tags')") is not None
+    assert catalog.query_once("kb_models:model_entry(openai, 'probe-no-tags', _)") is None
+
+
 def test_registration_is_idempotent_same_tags(catalog: PrologEngine) -> None:
     goal = register_goal("openai", "gpt-4o", ["preset"])
     assert catalog.query_once(goal) is not None
@@ -192,6 +202,15 @@ def test_registration_updates_tags_in_place(catalog: PrologEngine) -> None:
     assert len(entries) == 1
     assert set(str(tag) for tag in entries[0]["T"]) == {"bench"}
     assert flat_rows(catalog) == flat_before
+
+
+def test_register_canonicalizes_duplicate_tags(catalog: PrologEngine) -> None:
+    tags = ["preset", "preset", "fallback", "fallback"]
+    assert catalog.query_once(register_goal("openai", "dedupe-probe", tags)) is not None
+    entries = catalog.query_all("kb_models:model_entry(openai, 'dedupe-probe', T)")
+    assert len(entries) == 1
+    assert [str(tag) for tag in entries[0]["T"]] == ["fallback", "preset"]
+    assert catalog.query_once("kb_models:model_unregister(openai, 'dedupe-probe')") is not None
 
 
 def test_registration_idempotent_across_atom_and_string(catalog: PrologEngine) -> None:
@@ -238,6 +257,11 @@ REJECTIONS = [
     ("string_tag", 'kb_models:model_register(openai, \'probe-junk\', ["preset"])'),
     ("non_list_tags", "kb_models:model_register(openai, 'probe-junk', preset)"),
     ("var_tags", "kb_models:model_register(openai, 'probe-junk', Tags)"),
+    ("free_var_tag", "kb_models:model_register(openai, 'probe-junk', [Var])"),
+    (
+        "mixed_free_var_tag",
+        "kb_models:model_register(openai, 'probe-junk', [preset, Var])",
+    ),
 ]
 
 

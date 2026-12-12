@@ -18,6 +18,10 @@
 %     consistent with model_entry/3 by registration and unregistration.
 %     A model id may exist under several provider kinds.
 %
+% Registering a model again with the same tags is a no-op; different
+% tags replace the single canonical row in place. Empty tag lists are
+% valid (a fetched model may carry no origin tags yet).
+%
 % Provider kinds are seeded and extensible at runtime through the
 % validated provider_kind_register/1; known_provider_kind/1 is the read
 % surface. Kind terms are atoms; model ids accept an atom or a string
@@ -162,7 +166,9 @@ require_model_id(ModelId) :-
 require_tags(Tags) :-
     (   is_list(Tags)
     ->  (   member(Tag, Tags),
-            \+ known_model_tag(Tag)
+            (   \+ atom(Tag)
+            ;   \+ known_model_tag(Tag)
+            )
         ->  throw(error(domain_error(kb_models_tag, Tag), _))
         ;   true
         )
