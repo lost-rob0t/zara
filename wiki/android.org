@@ -316,6 +316,13 @@ Invariants:
   =zara-chat-import= plugin answer =protocol.error=, which the android
   flow renders as the actionable "desktop runtime update needed" /
   plugin-missing error.
+- *Python clients*: the desktop =ZmqZaraClient= drives the same six
+  commands through =submit()= with the typed runtime commands
+  (=ImportUploadBegin= … =ImportForget= from =zara/runtime/commands.py=,
+  submit(ImportUploadBegin(...)) just works) and receives the typed
+  receipts (=ImportUploadAcceptedReceipt= with =chunk_size=, …,
+  =ImportResultReceipt= carrying the projected plugin result) — the
+  same wire shapes the android codec pins.
 
 * Diagnostics
 
