@@ -390,3 +390,43 @@
   t/test_memory.py t/test_context_model_budget.py
   t/test_agent_leg_context_recovery.py t/test_context_management.py
   t/test_mcp_agent_integration.py t/test_prompt_contract.py: 81 passed.
+
+** Rebase round 3 onto master e84696237 (2026-12-12)
+- Old head cbf8752f9 -> new head after rebase + kiban sync (see git log).
+  Master moved by the merge of PR #562: 7f84d4820 "kiban: sync board for
+  #432 close — card retired, triage renumbered, mirror 285 issues".
+- Upstream surface read in full before resolving: master's sync retired
+  the closed #432 multi-provider card set (retractall + triage
+  renumber), retired #513 (closed upstream; tail renumbered, finished
+  move), reopened #495 (authored triage card at rank 31 + finished->triage
+  replay move), and — the decisive finding — INDEPENDENTLY CARDED the
+  same 24 issues our branch carded (#526, #530, #532-#547, #550-#555)
+  at triage ranks 32-55 in ascending issue order, with card texts
+  verbatim identical to ours. Their sync emits no truncation metadata
+  overlap and touches nothing outside the three kiban files.
+- Resolution:
+  - board.pl: kept master's side verbatim (the #432 retire block, the
+    #513 retire/renumber, the #495 reopen, and the 24 cards at ranks
+    32-55) and dropped our 217 superseded lines (the provenance
+    comment, our bug-first 24-card batch at 32-55, and our #513
+    compaction block). Re-appending ours would have duplicated all 24
+    cards (test_cards_unique red); the parent's re-author principle
+    assumed master had NOT carded them — master had, so the
+    one-card-per-issue invariant decides: their sync is canonical, our
+    rank ordering (bugs-first) is superseded by their ascending-issue
+    order with severity triage left to the operator. No earlier
+    session's facts touched.
+  - issues.pl: not hand-merged — regenerated from the tracker
+    (import_issues.py --source forgejo): 285 issues (157 open, 128
+    closed), stamp 2026-12-12T04:40:05Z; the regen diff vs master's
+    mirror is only the stamp line.
+  - BOARD.md: re-rendered with host swipl (banner-free), byte-matching
+    the committed view.
+- Gate results at the rebased head (prolog-verify observed unless
+  noted): t/test_kiban_board.py 24 passed — triage coverage complete
+  against the fresh mirror, NO new uncarded open issues surfaced (the
+  stop rule did not trigger); t/test_prolog_todo_contract.py 4 passed;
+  combined focused batch (memory/context/mcp/prompt files) 81 passed.
+- The pre-push hook battery at the pushed head is the final-merge
+  evidence; ledger done/3 facts still cite pre-rebase SHAs as
+  historical observed evidence (append-only, SHA note unchanged).
