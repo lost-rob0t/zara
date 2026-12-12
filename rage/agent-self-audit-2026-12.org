@@ -81,7 +81,22 @@
   until the milestone closes.
 
 ** Iteration status
-- Slice 34 (memory observability + approval gating): pending.
+- Slice 34 (memory observability + approval gating, #551 + #552): DONE
+  at b6e2f3b8d. Red proof: t/test_memory.py 10 failed / 19 passed
+  (3x TypeError return_records kwarg, 7x assertion on missing stored
+  id / receipts / metadata). Green at the commit head
+  (prolog-verify observed): t/test_memory.py 29 passed;
+  t/test_memory_provider_bridge.py + t/test_principal_memory_isolation.py
+  46 passed; t/test_runtime_tool_approval.py + t/test_tool_approval_policy.py
+  79 passed; t/test_todo_tool_gating.py + t/test_chat_tools.py 28 passed.
+  remember returns "Stored memory (id: <uuid>)."; forget echoes
+  "- (id: X) [kind] bounded-text" receipts (first 10 + overflow count)
+  on both storage paths via forget(return_records=True) with the
+  default count return unchanged; forget carries
+  zara_requires_approval metadata while the three read/append tools
+  stay ungated. Changelog entries under Unreleased/Fixed. Ledger:
+  done(memory_outcomes, 'b6e2f3b8d', ...) and
+  done(memory_approval_gate, 'b6e2f3b8d', ...) recorded at c0a0fabe0.
 - Slice 35 (MCP is_error mapping): pending.
 - Slice 36 (trim seam): pending.
 - Slice 37 (grounding + loop discipline policy): pending.
