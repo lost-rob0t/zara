@@ -1728,4 +1728,4 @@ class MainActivity : ComponentActivity() {
             PackageManager.PERMISSION_GRANTED
 }
 
-private const val LOCAL_COMPANION_PACKAGE = "ai.zara.llmserve"
+private val LOCAL_COMPANION_PACKAGE = ai.zara.fleet.FleetIdentity.COMPANION_APPLICATION_ID

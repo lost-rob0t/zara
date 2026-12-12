@@ -206,7 +206,7 @@ def test_code_editor_release_uses_update_compatible_signing_key():
     build = (ROOT / "android/llm-serve/build.gradle.kts").read_text()
 
     assert 'providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE")' in build
-    assert 'applicationId = "ai.zara.llmserve"' in build
+    assert 'applicationId = "ai.zara.llmserve" + fleetIdSuffix' in build
     assert 'signingConfigs' in build
 
 

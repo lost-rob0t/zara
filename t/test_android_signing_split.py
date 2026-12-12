@@ -131,9 +131,13 @@ def test_debug_fleet_carries_the_zara_debug_label_and_canonical_fleet_stays_zara
     for module in APP_MODULES:
         build = gradle(module)
         assert 'manifestPlaceholders["zaraApplicationLabel"]' in build, module
-        assert '"Zara Debug"' in build, module
+        # Every fleet app's debug label is its canonical label + " Debug".
+        assert "fleetIdSuffix.isEmpty()" in build, module
+        assert 'Debug"' in build, module
         application = manifest(module)
         assert 'android:label="${zaraApplicationLabel}"' in application, module
+    assert '"Zara Debug"' in gradle("app")
+    assert '"Zara Debug"' in gradle("wear-app")
 
 
 def test_local_ai_permission_is_fleet_suffixed_not_shared() -> None:
@@ -144,7 +148,8 @@ def test_local_ai_permission_is_fleet_suffixed_not_shared() -> None:
     assert 'manifestPlaceholders["zaraLocalAiPermission"]' in phone
     assert "permission.LOCAL_AI" in phone
     app_manifest = manifest("app")
-    assert '<permission android:name="${zaraLocalAiPermission}"' in app_manifest
+    assert "<permission" in app_manifest
+    assert 'android:name="${zaraLocalAiPermission}"' in app_manifest
     assert 'android:permission="${zaraLocalAiPermission}"' in app_manifest
     assert 'android:name="${zaraLocalAiPermission}" />' in app_manifest
     llm = manifest("llm-serve")

@@ -1,4 +1,8 @@
 import java.util.Properties
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     alias(libs.plugins.android.application)
@@ -25,19 +29,64 @@ val zaraAndroidVersionCode =
 val debugSigningKeystore = providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE").orNull
 val releaseSigningKeystore = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE").orNull
 val releaseSigningPassword = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD").orNull
+val fleetIdSuffix = (providers.gradleProperty("zaraFleetIdSuffix").orNull
+    ?: providers.environmentVariable("ZARA_FLEET_ID_SUFFIX").orNull).orEmpty
+require(fleetIdSuffix.isEmpty() || fleetIdSuffix.matches(Regex("""\.[a-z][a-z0-9_]*"""))) {
+    "Zara fleet id suffix must be empty or a single lowercase DNS label like .debug"
+}
+val zaraApplicationLabel = if (fleetIdSuffix.isEmpty()) "Zara LLM Serve" else "Zara LLM Serve Debug"
+
 val adversarySigningKeystore =
     providers.environmentVariable("ZARA_ANDROID_ADVERSARY_KEYSTORE").orNull
+
+abstract class GenerateFleetIdentity : DefaultTask() {
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val output = outputDirectory.get().asFile
+        output.deleteRecursively()
+        val dir = output.resolve("ai/zara/fleet")
+        dir.mkdirs()
+        val phoneApplicationId = "ai.zara.app" + fleetIdSuffix
+        val localAiPermission = phoneApplicationId + ".permission.LOCAL_AI"
+        val companionApplicationId = "ai.zara.llmserve" + fleetIdSuffix
+        val orgHomeAuthority = "ai.zara.org.sync.home" + fleetIdSuffix
+        val orgHomePermission = "ai.zara.org.permission.ORG_HOME" + fleetIdSuffix
+        dir.resolve("FleetIdentity.kt").writeText(
+            """
+            |package ai.zara.fleet
+            |
+            |/** Generated fleet identity (rage/566): canonical ids when the fleet
+            | * suffix is empty, suffixed ids for the side-by-side debug fleet. */
+            |object FleetIdentity {
+            |    val PHONE_APPLICATION_ID: String = "$phoneApplicationId"
+            |    val LOCAL_AI_PERMISSION: String = "$localAiPermission"
+            |    val COMPANION_APPLICATION_ID: String = "$companionApplicationId"
+            |    val ORG_HOME_AUTHORITY: String = "$orgHomeAuthority"
+            |    val ORG_HOME_PERMISSION: String = "$orgHomePermission"
+            |    val IS_DEBUG_FLEET: Boolean = ${fleetIdSuffix.isNotEmpty()}
+            |}
+            """.trimIndent()
+        )
+    }
+}
+
 
 android {
     namespace = "ai.zara.llmserve"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "ai.zara.llmserve"
+        applicationId = "ai.zara.llmserve" + fleetIdSuffix
         minSdk = 29
         targetSdk = 36
         versionCode = zaraAndroidVersionCode
         versionName = zaraVersionName
+        manifestPlaceholders["zaraApplicationLabel"] = zaraApplicationLabel
+        manifestPlaceholders["zaraLocalAiPermission"] =
+            "ai.zara.app" + fleetIdSuffix + ".permission.LOCAL_AI"
     }
 
     sourceSets {
@@ -109,4 +158,19 @@ dependencies {
     implementation(libs.litert.lm.android)
     testImplementation(libs.junit)
     testImplementation(libs.org.json)
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        val fleetTaskName = "generate${variant.name.replaceFirstChar(Char::uppercaseChar)}FleetIdentity"
+        val generateFleet = tasks.register<GenerateFleetIdentity>(fleetTaskName) {
+            outputDirectory.convention(
+                layout.buildDirectory.dir("generated/fleetIdentity/${variant.name}")
+            )
+        }
+        variant.sources.kotlin?.addGeneratedSourceDirectory(
+            generateFleet,
+            GenerateFleetIdentity::outputDirectory
+        )
+    }
 }
