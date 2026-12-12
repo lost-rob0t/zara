@@ -2,10 +2,10 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-12T05:12:47Z — 285 issues (151 open, 134 closed)
+synced: forgejo nsaspy/zara 2026-12-12T16:31:46Z — 289 issues (155 open, 134 closed)
 
-Next (bug-first): #518 — Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) [triage, rank 28, bug]
-> Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it)
+Next (bug-first): #568 — bug: memory timestamps are invisible — records carry metadata.created_at internally but users never see created/updated time in replies, memory listings, or the desktop UI (design: #533) [p1, rank 46, bug]
+> bug: memory timestamps invisible — created_at stored internally but never surfaced in replies, listings, or the desktop UI (design #533)
 
 ## Triage (`triage`)
 
@@ -132,6 +132,8 @@ Next (bug-first): #518 — Desktop chat: message row clips out of viewport in na
 | 42 | #194 | EPIC — Samsung Galaxy system-assistant, native application integrations, and SmartThings | - | EPIC container: Samsung system-assistant + SmartThings |
 | 43 | #321 | [EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes | - | EPIC container: Android UI/UX overhaul (children #316-#320 carded above) |
 | 44 | #399 | [EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement | - | EPIC container: daemon/ZMQ/multi-user/voice (older twin #127) |
+| 45 | #565 | memory: chroma-rejected custom embedding leaves MemoryManager split-brained — _client survives _use_local_fallback, lazy re-create writes ephemeral while reads stay local | - | bug: MemoryManager split-brain — chroma-rejected custom embedding leaves _client alive past _use_local_fallback; lazy re-create writes ephemeral while reads stay local |
+| 46 | #568 | bug: memory timestamps are invisible — records carry metadata.created_at internally but users never see created/updated time in replies, memory listings, or the desktop UI (design: #533) | bug | bug: memory timestamps invisible — created_at stored internally but never surfaced in replies, listings, or the desktop UI (design #533) |
 
 ## P2 backlog (`p2`)
 
@@ -181,6 +183,8 @@ Next (bug-first): #518 — Desktop chat: message row clips out of viewport in na
 | 42 | #452 | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) | - | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) |
 | 43 | #458 | Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist | - | enhancement: Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist |
 | 44 | #499 | Redesign the zara.starintel.actor hub site | - | Redesign the zara.starintel.actor hub site (infra/web work; no release gate) |
+| 45 | #569 | bug: no remote chat visibility — when connected to a phone/remote daemon the desktop cannot see the remote's chats (and vice versa) | bug | bug: no remote chat visibility — desktop cannot see the chats of a connected phone/remote daemon (and vice versa); builds on the #486 record seam |
+| 46 | #566 | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention | - | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention — owned by fleet_signing_split_2026_12 (#567), closes with that PR |
 
 ## Working on now (`working`)
 
@@ -205,8 +209,8 @@ Next (bug-first): #518 — Desktop chat: message row clips out of viewport in na
 | triage | 49 |
 | update | 5 |
 | p0 | 8 |
-| p1 | 44 |
-| p2 | 44 |
+| p1 | 46 |
+| p2 | 46 |
 | working | 0 |
 | validate | 1 |
 | finished | 0 |

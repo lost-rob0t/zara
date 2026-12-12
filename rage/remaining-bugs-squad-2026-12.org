@@ -1,0 +1,42 @@
+* Remaining-bugs squad 2026-12-12 (kiban bug-first, 3 fixer workers)
+
+- Operator directive: add #568 (visible memory timestamps) and #569 (remote
+  chat visibility) to the bug list, start 3 fixer workers on the remaining
+  open bugs, final gate = the bugs are solved.
+- Start commit (master): 4ac2e1b17 (local master d8b6d9c7b was 54 commits
+  behind origin; squad branch rebased onto origin/master before any work)
+- Squad branch: =squad/remaining-bugs-2026-12=; ledger milestone
+  =remaining_bugs_squad_2026_12= (slices 39-43; 34-38 consumed upstream by
+  =agent_self_audit_2026_12=).
+- Consumed issues and worker queues:
+  - W1 memory (branch =squad/w1-memory=): #565 MemoryManager split-brain ->
+    #568 visible memory timestamps -> #569 remote chat visibility
+  - W2 gateway/KB (branch =squad/w2-gateway=): #530 plugin.catalog gateway
+    denial -> #520 desktop_copilot_ui.pl capitalized identifiers
+  - W3 UI/resolver (branch =squad/w3-ui-resolver=): #518 chat viewport
+    clipping -> #495 resolver auxiliary-question misrouting
+- Excluded: #566/#567 fleet signing split — owned by the parallel
+  =fleet_signing_split_2026_12= milestone (rage/566-release-signing-split.org);
+  conflict surface on =.prolog/kb/slice_contract.pl= noted for integration
+  (both milestones append; rebase must keep both append blocks).
+- Flow: kiban picks verified through the prolog MCP
+  (=kiban_select_next/1=, =kiban_current_card/4=, stale-card query against
+  the fresh mirror) -> 3 fixer subagents in worktrees -> adversarial
+  reviewer subagent per finished worker branch -> merge only on reviewer
+  ALLOW_MERGE -> =done/3= appended per task with the observed gate command
+  and commit -> close slice: kiban advances, Forgejo closes with evidence,
+  changelog reconcile, prolog-verify observed full battery, milestone_done,
+  PR to master.
+- Board state at open (mirror 289 issues, forgejo nsaspy/zara): squad bugs
+  #565/#568 carded p1 45/46, #569 carded p2 45; #530 (triage 33), #495
+  (triage 31), #520 (triage 29), #518 (triage 28) already carded upstream.
+  No stale cards remain (the #432/#513 retirements landed upstream in
+  7f84d4820 / 97718e32a). The committed working column stays empty per the
+  move-replay gate; live spawn state lives in the Log section below and
+  cards advance to finished only at reviewer-gated close-out.
+
+** Log
+- 2026-12-12T16:30:17Z: squad opened on the coordinator worktree
+  zarathushtra-squad-remaining-bugs-2026-12; mirror regenerated (289
+  issues) picking up #567/#568/#569; board cards + ledger milestone
+  appended; kiban gate runs before the open commit.

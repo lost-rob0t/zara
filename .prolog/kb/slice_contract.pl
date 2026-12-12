@@ -1800,3 +1800,46 @@ done(grounding_loop_policy, 'a9db20ac1',
 done(self_audit_close, '477f4912e',
     'Close deliverables: changelog reconciled (four accurate newest-first Unreleased entries covering #550-#555 across the slice commits) and wiki landed at 477f4912e (memory-providers.org: receipts + approval gate + signature-based receipt detection; tool-approvals.org: forget gated; mcp.org: is_error surfaced as failed tool call with redacted+bounded reason; context-management.org: leg trim floors + zara_truncated on both surfaces); scripts/test-coverage.sh and coverage-baseline.json do not exist on this branch — the coverage harness is open work tracked as kiban card #414 (p1) — so no coverage delta is computable for the close; the full battery nix develop -c bash scripts/test-all.sh runs green at the ledger head, machine-observed via prolog-verify with the per-phase summary recorded in rage/agent-self-audit-2026-12.org; the kiban triage->finished advance citing the merge SHA and the Forgejo closes for #550-#555 with evidence comments are POST-MERGE administration tracked in rage/agent-self-audit-2026-12.org — they execute after the PR merges, including the reviewer-note follow-ups (#553 agent-mode hook-surface scope note, #550 build-time _clip_tool_overflow small-floor note), the mirror regen and BOARD render on master').
 milestone_done(agent_self_audit_2026_12).
+
+% ---- remaining bugs squad 2026-12 (kiban bug-first; 3 fixer workers) ---------
+% Operator directive 2026-12-12: add #568 (visible memory timestamps) and
+% #569 (remote chat visibility) to the bug list, run 3 fixer workers over the
+% remaining open bugs, final gate = the bugs solved. Consumed queues:
+% W1 #565 -> #568 -> #569, W2 #530 -> #520, W3 #518 -> #495.
+% Squad branch: squad/remaining-bugs-2026-12; rage log:
+% rage/remaining-bugs-squad-2026-12.org.
+
+milestone(remaining_bugs_squad_2026_12, [
+    slice(39), slice(40), slice(41), slice(42), slice(43)
+]).
+
+slice(39, "Memory integrity + visible timestamps: heal the MemoryManager split-brain after a chroma-rejected custom embedding (#565) so the fallback store and any re-created client agree on one canonical store, and surface created/updated timestamps wherever memories are presented (#568, the visible half of #533)").
+slice(40, "Desktop gateway + KB atoms: authorize plugin.catalog for daemon-backed desktop principals without weakening ownership or receipt checks so the Plugins page works (#530), and quote the capitalized identifiers in kb/desktop_copilot_ui.pl with a load-time guard so they load as atoms (#520)").
+slice(41, "Desktop viewport + resolver aux questions: keep the chat message row inside the viewport in narrow windows (#518) and stop past-tense and auxiliary capability questions from misrouting to prolog_execute (#495, reopened follow-up of #473)").
+slice(42, "Remote chat visibility (#569): chat records addressed per principal/device on a file-backed record seam, client-protocol listing and reading of chats held by a connected peer, a desktop browsing surface, and the android parity contract").
+slice(43, "Close: kiban triage-to-finished advances + mirror resync for every fixed issue, changelog reconciled across worker merges, prolog-verify observed full battery green at the final head, milestone_done").
+
+task(mem_split_brain, 39,
+    '#565 healed: a chroma-rejected custom embedding cannot leave _client alive past _use_local_fallback; the fallback store and any lazily re-created client agree on one canonical store so writes and reads cannot diverge; the regression test proves the split-brain red before the fix',
+    'nix develop -c python -m pytest -q t/test_memory.py t/test_memory_provider_bridge.py').
+task(memory_timestamps, 39,
+    '#568 surfaced: memory records present created/updated timestamps in retrieval results, chat citations, and the desktop memory listing (the visible half of #533); the parity contract is updated if the surface is shared',
+    'nix develop -c python -m pytest -q t/test_memory_timestamp_surfaces.py').
+task(plugin_catalog_gateway, 40,
+    '#530 fixed: the security gateway authorizes plugin.catalog for daemon-backed desktop principals with ownership checked against the requesting principal and gateway receipts intact; the desktop Plugins page loads on daemon-backed desktops',
+    'nix develop -c python -m pytest -q t/test_plugin_catalog_gateway.py').
+task(copilot_ui_atoms, 40,
+    '#520 fixed: capitalized identifiers in kb/desktop_copilot_ui.pl are quoted atoms and a load-time check fails on unquoted capitalized identifiers; the regression test proves the variables-vs-atoms failure red before the fix',
+    'nix develop -c python -m pytest -q t/test_desktop_copilot_kb_atoms.py').
+task(chat_viewport_clip, 41,
+    '#518 fixed: the chat message row stays inside the viewport in narrow windows and the fork placement inherits the fix; a layout contract test covers the narrow-window case; android parity is mirrored if the surface is shared',
+    'nix develop -c python -m pytest -q t/test_copilot_layout.py t/test_desktop_mobile_parity.py').
+task(resolver_aux_questions, 41,
+    '#495 fixed: past-tense and auxiliary capability questions no longer misroute to prolog_execute; the resolver strips auxiliary framing before intent classification; corpus and routing tests cover the reopened cases',
+    'nix develop -c python -m pytest -q t/test_semantic_corpus.py t/test_daemon_intent_router.py').
+task(remote_chat_visibility, 42,
+    '#569 delivered: connected peers can list and read each other chats — chat records addressed per principal/device on the file-backed record seam, the client protocol gains list and read of the remote peer chats, the desktop gains a browsing surface, and the android parity contract is updated',
+    'nix develop -c python -m pytest -q t/test_remote_chat_visibility.py').
+task(squad_close, 43,
+    'kiban triage-to-finished advances with the merge SHAs, Forgejo closes for #565 #568 #569 #530 #520 #518 #495 with evidence, changelog reconciled, full battery green at the final head with prolog-verify observation, then milestone_done(remaining_bugs_squad_2026_12)',
+    'nix develop -c bash scripts/test-all.sh').
