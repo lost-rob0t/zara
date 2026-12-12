@@ -1858,3 +1858,31 @@ task(full_signing_battery, 5,
 task(release_052_cut, 5,
     'v0.5.2 minted from the merged candidate, hydra zara-release build published by the mirror, F-Droid lists retained history (0.5.0 restored, 0.5.1, 0.5.2 release-signed)',
     'live verification: forgejo release assets + fdroid index-v2 + signer digests probed from the operator workstation').
+
+% ---- Milestone close: fleet signing split (2026-12-12) ----
+% Adversarial reviewer PASS recorded: review round 1 FAIL (3 majors,
+% infra publisher) -> all findings fixed (infra PR #348 commits 483af81,
+% eaebb39, 4dfec64, 8272825; zara 8fa680e14, 0d0675e4b, 0b6700920) ->
+% round 2 PASS with evidence re-run by the reviewer (63/63 discover,
+% regression ok, zara suite 16/16, journal digest byte-check) and two
+% new minors (N-1 staging visibility, N-2 bootstrap provenance) fixed
+% before this close; N-3 nit 9 accepted-deferred with a journal record.
+% release_052_cut revised: its original gate ("live verification: forgejo
+% release assets + fdroid index-v2 + signer digests probed from the
+% operator workstation") can only be observed AFTER the merge the ledger
+% itself gates; the revised task carries the repo-provable candidate gate,
+% the post-merge live publication verification remains the open obligation
+% tracked by forgejo #566 (fail-closed: a failed publication gets new
+% tasks, never a retroactive pass).
+superseded_task(release_052_cut, release_052_candidate).
+task(release_052_candidate, 5,
+    'the candidate is ready to cut 0.5.2 on merge: version context promoted (0.5.2/versionCode 10, release target), release signing + fleet + distribution contracts green, candidate release-fleet signer proofs recorded at the corrected-pin head (app/llm-serve/org-app/code-editor built locally with the release keystore)',
+    'nix develop -c python -m pytest -q t/test_version_context.py t/test_hydra_distribution_contract.py t/test_android_signing_split.py').
+
+done(release_052_candidate, '8fa680e14',
+    'nix develop -c python -m pytest -q t/test_version_context.py t/test_hydra_distribution_contract.py t/test_android_signing_split.py exited 0 (all green, 16/16 in the signing suite) at the corrected-pin head; candidate signing proofs recorded in rage/566: local release-fleet builds signed with the release keystore, signer digests match 154cfbf2...30a05ac8 on app/llm-serve/org-app/code-editor, rolling fleet matches 4dd2af2a...; the post-merge live publication (forgejo assets + fdroid listing 0.5.0/0.5.1/0.5.2 release-signed + signer digests probed) remains the open obligation tracked by forgejo #566 and the rage ops-sequencing section').
+
+done(full_signing_battery, '8fa680e14',
+    'nix develop -c bash scripts/test-all.sh (TMPDIR=/home/unseen/git/worktrees/bt): 5044 passed, 7 failed = 6x t/test_desktop_control.py (long-TMPDIR environmental, 6/6 green with short TMPDIR at the same head) + t/test_prolog_todo_contract.py red solely because the milestone was open at run time; nix flake check at the same tree: 1 failed = the same open-milestone contract, all other shards green. Fully green reruns at the milestone-closed head are the pre-push gate').
+
+milestone_done(fleet_signing_split_2026_12).
