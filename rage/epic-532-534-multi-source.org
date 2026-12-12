@@ -400,3 +400,86 @@ literal string prefix.
 - Deviations: none from the directive. Coverage +10pp ambition gap on the
   whole file documented in the coverage section (all NEW lines covered;
   +3pp achieved on 198 added statements).
+
+* Fix round — reviewer-534 SEND-BACK (worker-534, 2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-534@opencode
+:ID: epic-532-slice-534-fix
+:END:
+
+- Verdict received: SEND-BACK with one MAJOR (merge blocker) + two MINOR.
+  Scope: fix exactly these; nothing else.
+
+** Finding 1 (MAJOR) — persisted history never re-attached after restart
+- Red first (test =t/test_memory_sources.py::
+  =test_persisted_history_survives_restart_for_retrieval_and_rebuild=,
+  shared =PersistentNamedClient= across two manager constructions): fresh
+  manager over the same persistent client retrieved =[]=
+  (=assert [] == ['chatgpt', 'claude']=) and =rebuild_imported_source=
+  returned 0 — exactly the reviewer's probe. Machine-observed.
+- Fix: eager idempotent =get_or_create_collection= of the
+  =zara_ai_history[_<digest>]= collection inside =_setup_chroma= (the
+  reviewer's first-listed option): wherever the client exists, the history
+  collection is attached at construction, so restarts re-attach persisted
+  history for retrieval AND rebuild. =_ensure_history_collection= stays
+  (idempotent no-op fast path for the store path). Green: probe asserts
+  both records retrieved, =rebuild_imported_source("chatgpt")= deletes
+  exactly 1, =claude= survives, live collection =deleted_ids == []=
+  (isolation invariants preserved).
+- Fakes updated to mirror real chroma per-name collections (a fake that
+  returns one shared collection for every name would conflate live and
+  history): =ScriptedClient= (t/test_memory_dates.py) and =FakeClient=
+  (t/test_memory.py) now hand out fresh per-name collections; the
+  =FakeCollection= hardcoded query fixture became an overridable
+  =query_result= (default unchanged — caught by the suite when fresh
+  history collections echoed the fixture and duplicated entries).
+- Isolation suite: =test_persistent_collections_are_principal_namespaced_
+  and_owner_tagged= updated for eager attach (4 distinct names across both
+  families, per-principal ownership asserted on live AND empty history
+  collections — strictly stronger than the request-order indexing it
+  replaces). All other isolation tests pass unchanged; my exact
+  =requested_names= list assertions still hold because eager attach
+  requests exactly live-then-history at init.
+
+** Finding 2 (MINOR) — double-damping composition pinned by tests
+- Added =test_undated_import_penalty_composes_with_rank_weight_chroma= and
+  =…_local=: an undated imported record with =imported_rank_weight=1.2=
+  still ranks below an equally-similar dated live record (weight boost
+  cannot beat the composed undated damping), and flips only once the import
+  is dated. Both green BEFORE any production change in this round — they
+  characterize the designed composition (red impossible; the behavior
+  exists), per reviewer's request to make the prose contract testable.
+- First draft of the local variant had a stage-2 query that matched both
+  imports; restructured to two managers (undated stage / dated stage),
+  symmetric with the chroma variant.
+
+** Finding 3 (MINOR) — inline comment removed
+- t/test_principal_memory_isolation.py: the 3-line "Simulate an index…"
+  comment removed; the explanation folded into the test name
+  (=test_imported_records_cannot_cross_principals_even_when_the_index_
+  ignores_principal_scope=).
+
+** Fix-round gates
+- Fix-round commit: =b7741829c= (production + tests; docs commit follows).
+- Focused at tip: =t/test_memory_sources.py t/test_memory_dates.py= → 82
+  passed (observed 79+3 pre-merge, re-observed at tip).
+- Focused+neighbors: sources/dates/memory/provider_bridge/principal_
+  isolation/chat_import_provider/chat_import_fixtures → =183 passed=.
+- Consumers: agent_context_integration + context_summary_work +
+  runtime_context_attachments → =33 passed=.
+- Coverage: =zara/memory.py= 685 stmts, =87%= (restart-path branches
+  covered); memory_tools =82%=.
+- Full battery at code-identical head =b7741829c=, three observed runs:
+  - Run A: =2 failed, 5039 passed= — second failure
+    =t/test_security_chaos.py::test_live_security_admin_survives_concurrent_
+    enroll_revoke_interleavings= (=assert 6 == 0= swipl/spawn timing).
+    Investigated before touching anything: zero overlap with this slice's
+    diff (no memory imports in that surface); passes in isolation (1
+    passed; whole file 5 passed); the file's own history is a series of
+    timing-budget-widening commits for this spawn-heavy test class.
+  - Run B (re-run, same head, quiet): =1 failed, 5040 passed= — sole
+    failure the designed contract-completion red; =5040 = 5037 + 3= new
+    fix-round tests. Flake did not recur → recorded as a load-timing flake
+    (evidence preserved above), not a regression.
+- CHANGELOG: still intentionally not updated (fix round on internal memory
+  layering; unchanged decision).
