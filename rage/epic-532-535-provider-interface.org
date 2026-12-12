@@ -201,3 +201,40 @@ Green (exact command):
 | every fixture parses + shapes faithful        | test_chat_import_fixtures.py::test_*                        |
 | edge cases present and exercisable            | ...::test_chatgpt_2024_* / test_chatgpt_2026_*              |
 | privacy self-check                            | ...::test_fixtures_contain_no_personal_data                 |
+
+** Gate evidence (focused + neighbors + coverage, tree content of 8e4a60b92)
+
+- Focused via prolog-verify observe:
+  =nix develop -c python -m pytest -q t/test_chat_import_provider.py t/test_chat_import_fixtures.py=
+  → =34 passed in 0.19s=.
+- Neighbors via prolog-verify observe:
+  =nix develop -c python -m pytest -q t/test_memory.py t/test_memory_provider_bridge.py t/test_principal_memory_isolation.py=
+  → =64 passed in 4.40s=.
+- Coverage (focused, branch coverage):
+  =nix develop -c python -m pytest -q t/test_chat_import_provider.py t/test_chat_import_fixtures.py --cov=zara.chat_import --cov-branch --cov-report=term-missing=
+
+| module                        | stmts | miss | branch | brpart | cover |
+|-------------------------------+-------+------+--------+--------+-------|
+| zara/chat_import/__init__.py  |     4 |    0 |      0 |      0 |  100% |
+| zara/chat_import/digest.py    |    39 |    0 |     10 |      0 |  100% |
+| zara/chat_import/provider.py  |     9 |    0 |      0 |      0 |  100% |
+| zara/chat_import/record.py    |    73 |    0 |     36 |      0 |  100% |
+| TOTAL                         |   125 |    0 |     46 |      0 |  100% |
+
+The +10pp implementation-slice target is satisfied at the ceiling: every
+reachable line and branch of the changed package is exercised, including
+all validation failure paths, damping, chunked hashing, truncation, and
+empty-input edges. Coverage completion added four failure-path assertions
+(gist non-string, provenance non-mapping, provenance empty key,
+confidence non-numeric) — behavior already implemented in cycle 1, so
+these pass immediately by design (not backfilled unimplemented code).
+No coverage-baseline.json / scripts/test-coverage.sh exist on this
+branch, so no committed floor could be compared against.
+
+** CHANGELOG decision
+
+SKIPPED per slice directive: this slice lands an internal seam (provider
+protocol, record schema, fixtures). Nothing user-visible ships; the epic
+merge model accumulates consolidated Unreleased entries on the epic
+branch at user-visible slices.
+
