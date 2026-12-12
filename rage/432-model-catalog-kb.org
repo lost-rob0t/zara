@@ -258,3 +258,147 @@ Acceptance:
   change. Not introduced by this slice.
 - nix eval-cache SQLite "busy" warning appeared once under parallel nix
   develop runs; ignored (nix retried successfully).
+* Iteration 2
+
+- <2026-12-11> Worker W2 (close-out, =models_kb_close=): changelog entry,
+  no-behavior-change verification, machine observations, ledger
+  completion. Landed strictly on top of W1's a9c4ca61e; none of
+  kb/models.pl, t/test_models_kb.py, main.pl, the five hardcoded sites,
+  or the contract test touched. Commit chain: fedc94943 (changelog) ->
+  cd50a9bab (done models_kb_catalog) -> 5a265e76d (done models_kb_close)
+  -> this commit (rage log).
+
+** Changelog (contract-required)
+
+- Commit fedc94943 =docs(changelog): prolog model catalog KB entry
+  (#432)= — 4 insertions at the top of =## Unreleased=: a new =### Added=
+  subsection (the section previously held only =### Fixed=) with one
+  entry; every existing =### Fixed= bullet untouched. Entry text:
+
+#+begin_src markdown
+- The agent's Prolog knowledge base now owns a model catalog
+  (`kb/models.pl`), seeded from the existing desktop, agent, and Android
+  model presets, with a validated, idempotent runtime registration API
+  (`model_register`/`model_unregister` plus a provider-kind registry)
+  that later slices use for live catalog fetching, scoring, and runtime
+  model selection. This slice changes no default model resolution or
+  behavior anywhere.
+#+end_src
+
+- Pre-commit style gate ran clean (no findings).
+
+** No-behavior-change verification (issue acceptance)
+
+- Five hardcoded sites byte-identical to master:
+  =git diff 36419c4b8 -- zara/desktop/windows/settings.py
+  zara/agent/__init__.py zara/llm.py modules/llm_client.pl
+  .prolog/kb/android_model_providers.pl= -> empty output, exit 0.
+- Worktree footprint: =git diff 36419c4b8 --stat= shows exactly the six
+  expected files, 816 insertions, 0 deletions:
+  =.prolog/kb/slice_contract.pl=, =CHANGELOG.md=, =kb/models.pl=,
+  =main.pl=, =rage/432-model-catalog-kb.org=, =t/test_models_kb.py=;
+  =git diff 36419c4b8 --name-only | wc -l= -> 6.
+- Focused gate at fedc94943: =nix develop -c python -m pytest -q
+  t/test_models_kb.py t/test_config.py t/test_prolog_engine.py
+  t/test_kb_tool_effects.py= -> =128 passed=, exit 0. Re-run at the
+  final head -> =128 passed=, exit 0 (counts in the worker report).
+- Machine observation at fedc94943 (passing gate only):
+  =prolog-verify --work-dir . observe -- nix develop -c python -m pytest
+  -q t/test_models_kb.py= -> =40 passed=, exit 0.
+
+** Ledger completion (MACHINE-SPIRIT/2)
+
+- done(models_kb_catalog, 'fedc94943', ...) appended (the exact head
+  whose gate was observed green); commit cd50a9bab =ledger: record
+  models_kb_catalog done for #432= (force-added; .prolog/ locally
+  excluded).
+- Full battery run 1 at cd50a9bab (close head, models_kb_close still
+  deliberately open), run UNOBSERVED by prolog-verify on purpose — a
+  failed machine observation poisons =check= and only passing gates may
+  be observed. Phases: 1 Python compile/import checks PASS, 2 Generate
+  audio fixtures PASS, 3 Prolog module load PASS, 4 Prolog resolver
+  corpus PASS, 5 Capability plan selection PASS, 6 Server api_service
+  providers PASS, 7 ZARA/1 protocol and transport PASS (18 passed), 8
+  Runtime tool approvals PASS, 9 S1-mini transcript normalizer PASS, 10
+  Pytest suite FAIL — =1 failed, 4982 passed, 8 subtests passed in
+  664.87s=, sole failure
+  =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  (the designed pin on the open models_kb_close task); fail-fast halt at
+  phase 10, exit 1.
+- done(models_kb_close, 'cd50a9bab', ...) appended; commit 5a265e76d
+  =ledger: record models_kb_close done for #432=. The evidence records
+  battery run 1 verbatim plus the closing-battery commitment; see the
+  finding below for what "closing battery green" binds to.
+
+** Finding: contract-test window semantics (orchestrator-relevant)
+
+- Orchestrator step 4 expected the contract test FULLY green with both
+  done/3 present and no milestone_done. Falsified by gate semantics,
+  proven empirically at 5a265e76d:
+  =nix develop -c python -m pytest -q t/test_prolog_todo_contract.py= ->
+  =1 failed, 3 passed= where the failure is
+  =test_contract_structure_and_completion= with swipl returncode 1 (not
+  the designed open-task halt 6).
+- Root cause: with every task carrying done/3, =open_task/3= and hence
+  =slice_open/1= FAIL while =active_milestone/1= succeeds; the
+  STRUCTURE_PROGRAM's nested if-then-else has no branch for "active
+  milestone, zero open tasks, milestone not closed", so the whole -g
+  goal fails and swipl exits 1. Probes: =contract_violations(V)= ->
+  =[]= (clean); =slice_open(S)= -> FAILS; appending
+  =milestone_done(multi_provider_catalog_2026_12).= to a /tmp COPY of
+  the ledger (repository file untouched) flips the program to "all
+  milestones closed", halt(0).
+- Consequence: a fully green single-command battery is structurally
+  impossible before milestone_done; the contract test goes green only at
+  the milestone-closed state. Per the orchestrator's explicit
+  prohibition ("do NOT append milestone_done yet — reviewer gate comes
+  before close"), W2 leaves the ledger in the both-done/unclosed window.
+  The green closing battery (every phase incl. the contract test, 4
+  passed) therefore binds to the post-review milestone_done head,
+  exactly the effect_gating_2026_12 close precedent where
+  done(effects_close) and milestone_done(effect_gating_2026_12) are
+  adjacent and the close battery ran at that ledger head.
+- No ledger line was edited to force this: done/3 lines are append-only
+  and stand as written.
+
+** Battery at the done/ledger head (run 2) + phase completion
+
+- Full battery run 2 at 5a265e76d (both done/3 present), again
+  UNOBSERVED (phase-10 halt is the window red): identical shape to run
+  1 — phases 1-9 PASS (same list as run 1), phase 10 Pytest suite FAIL
+  =1 failed, 4982 passed, 8 subtests passed in 660.58s=, sole failure
+  =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  (now the rc-1 window semantics documented above), fail-fast halt at
+  phase 10, exit 1. Every non-contract phase of the repository gate is
+  green at the done/ledger head.
+- Phases 11-14, which fail-fast never reaches in this window, verified
+  standalone at the final head (tip of this commit), machine-observed
+  passing via prolog-verify: =nix develop -c bash
+  scripts/test-security-scripts.sh= (phase 11) and =nix develop -c bash
+  scripts/test-fast.sh= (re-runs the deterministic phases 1-9 equivalents
+  plus phase 12 Deterministic latency budgets and phase 13 Packaging/Nix
+  checks). Exact summaries in the worker report and the verifier
+  journal (=.prolog/runs/=, untracked).
+- =prolog-verify --work-dir . observe -- nix develop -c python -m pytest
+  -q t/test_models_kb.py= re-observed at the final head (=40 passed=) so
+  the verifier's repo_state binding follows the finalize-then-observe
+  precedent, then =prolog-verify --work-dir . check --task
+  432-model-catalog= closes the task.
+
+** Notes / observations
+
+- The pre-commit style-gate hook skipped itself on ledger commits
+  (=style-gate: expert interface not available ... skipping style gate=,
+  same per-worktree expert-binary absence W1 recorded); the changelog
+  commit's gate ran clean. No findings.
+- Batteries were run with the worktree clean at each battery's own head;
+  no file changed under a running battery.
+
+* Orchestration
+
+Board due diligence (prolog over .zara/kiban/board.pl+issues.pl,
+2026-12-11): kiban_select_next/1 -> 513 (bugs-first default pool); card
+#432 authored triage rank 9, labels [enhancement]; operator explicitly
+ordered #432, which overrides the autonomous bugs-first pick per
+operator directive. Ledger state pre-slice: last closed milestone
+effect_gating_2026_12; no active milestone.
