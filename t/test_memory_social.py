@@ -394,6 +394,29 @@ def test_social_store_refuses_unconsented_third_party_authors(monkeypatch):
     assert social.upserts == []
 
 
+def test_social_store_requires_consent_configuration(monkeypatch):
+    social = RecordingCollection()
+    manager = scripted_manager(monkeypatch, ScriptedCollection(), None, social)
+    with pytest.raises(ValueError, match="without opt-in"):
+        store_social(manager)
+    with pytest.raises(ValueError, match="without opt-in"):
+        store_social(manager, author_id="444", channel_id="chan-other")
+    assert social.upserts == []
+    assert manager._social_memories == []
+
+
+def test_social_store_returns_none_for_blank_text(monkeypatch):
+    social = RecordingCollection()
+    manager = scripted_manager(
+        monkeypatch, ScriptedCollection(), None, social, **consent_config()
+    )
+    assert store_social(manager, "   ") is None
+    assert store_social(manager, "") is None
+    assert store_social(manager, None) is None
+    assert social.upserts == []
+    assert manager._social_memories == []
+
+
 @pytest.mark.parametrize(
     "settings",
     [
@@ -837,6 +860,50 @@ def test_delete_by_source_social_delete_failure_keeps_mirrors(monkeypatch):
         manager.delete_by_source("discord")
     assert manager._social_memories == []
     assert manager._history_memories == []
+
+
+def test_cross_collection_purge_completes_on_a_second_run(monkeypatch):
+    class OneShotExplodingDelete(RecordingCollection):
+        def __init__(self) -> None:
+            super().__init__()
+            self.exploded = False
+
+        def delete(self, ids):
+            if not self.exploded:
+                self.exploded = True
+                raise RuntimeError("boom")
+            super().delete(ids)
+
+    history = RecordingCollection()
+    social = OneShotExplodingDelete()
+    manager = scripted_manager(
+        monkeypatch, ScriptedCollection(), history, social, **consent_config()
+    )
+    social_id = store_social(manager)
+    history.upsert(
+        ids=["h-1"],
+        documents=["stray"],
+        metadatas=[
+            {
+                "kind": "imported-chat-gist",
+                "source": "discord",
+                "principal_id": manager.principal_id,
+            }
+        ],
+    )
+
+    with pytest.raises(MemoryOperationError, match="Imported source purge failed"):
+        manager.delete_by_source("discord")
+    assert history.deleted_ids == ["h-1"]
+    assert manager._social_memories == []
+    assert manager._history_memories == []
+
+    result = manager.delete_by_source("discord")
+
+    assert result.deleted == 1
+    assert result.by_collection == {"zara_social": 1}
+    assert social.deleted_ids == [social_id]
+    assert manager.retrieve_social("hello") == []
 
 
 def test_delete_by_source_validates_the_channel_selector(monkeypatch):

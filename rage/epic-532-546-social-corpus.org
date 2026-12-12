@@ -112,14 +112,25 @@
   injection block) does not exist yet; 60 tests written, none collectible.
   Red evidence machine-observed (exit 2 — a pytest collection error;
   journal hashed at head 6e68ffff5).
-- 11 further test-authoring defects were caught and fixed during the green
-  phase with production code untouched or honest: two =make_record=
-  positional-arg calls, two config-validation cases that passed constructor
-  kwargs instead of the settings dict (TypeError vs ValueError), one local
-  fallback query that matched no live memory, one missing =source="other"=
-  override that collapsed a ranking discriminator, one misplaced
-  =provenance=None= case (it is an ACCEPT case with the {} default,
-  personal-path parity — moved to its own accept test).
+- 6 further test-authoring defects were caught and fixed during the green
+  phase with production code untouched or honest:
+  1. =test_apply_social_records_exclusions_and_flags_never_reach_the_store=
+     and 2. =test_apply_social_records_is_all_or_nothing= called
+     =make_record()= with a positional conversation id the helper did not
+     accept;
+  3./4. two =test_invalid_social_config_is_rejected[kwargs8/kwargs9]= cases
+     passed =social_rank_weight= as a constructor kwarg instead of through
+     the settings dict (TypeError, not the ValueError contract);
+  5. =test_retrieve_local_fallback_never_scans_the_social_mirror= expected
+     a live memory that did not match the query (empty result);
+  6. =test_social_local_ranking_applies_weight_per_path= missed the
+     =source="other"= override, collapsing the ranking discriminator.
+  One more was caught in the coverage round (7 total — this sentence
+  originally said "11", a miscount, corrected in the fix round):
+  7. =test_apply_social_records_rejects_invalid_records_without_storing[
+     overrides10]= misplaced =provenance=None= in the reject parametrize —
+     it is an ACCEPT case ({} default, personal-path parity) and moved to
+     its own accept test.
 
 * Iteration 1 — TDD green
 :PROPERTIES:
@@ -192,6 +203,99 @@
   =clear_principal_state= live/history teardown raises, weight-None
   defensive guard, import-scope validation raises, disabled/blank guards
   on pre-existing surfaces). Assertion strength never weakened.
+
+** [CORRECTED IN FIX ROUND] The text-based adjudication above was flawed
+
+- Reviewer-546 finding 1 (MAJOR): =zara/memory.py:782= — the blank-text
+  =return None= guard inside =store_social_memory= — was UNCOVERED while
+  the section above claimed every reachable new branch covered. Root
+  cause of the false claim: the residual-miss adjudication compared miss
+  lists BY LINE TEXT, and generic lines like =return None= collide
+  across functions — line 782 falsely "matched" base-missed =return None=
+  guards in other methods, and my function attribution for 681/782 was
+  wrong in the same stroke (681 is =store_imported_memory='s blank guard,
+  not =summarise_session=). Methodology going forward: adjudicate BY LINE
+  NUMBER with enclosing-function attribution, then compare within shared
+  functions.
+- Fix: one discriminating test =test_social_store_returns_none_for_blank_
+  text= (consent-configured manager; blank/empty/None text → None, zero
+  upserts, empty mirror) — green on arrival, it pins the existing guard's
+  contract; production diff stays zero.
+- Final honest adjudication, BY NUMBER, at the fix-round tip: =zara/
+  memory.py= 1166 stmts, 76 miss (=93%=). The enclosing-function map of
+  ALL 76 missed lines: <module> import guards [22, 29], ollama paths
+  [174-183, 187-205], validation raises [307, 336, 344, 382, 389],
+  =_ensure_history_collection= lazy body [479-487], =_build_client=
+  persistent path [505-507], embedding-backend returns [523, 528],
+  session/summary guards [572, 607, 642], =store_imported_memory= guards
+  [681, 716-718], =retrieve=/=list_memories=/=forget= guards [1411,
+  1582, 1624-1635], =clear_principal_state= live/history teardown raises
+  [1679-1695], =_all_records= guards [1722, 1737-1743],
+  =_retrieve_local= continues [1848, 1857], =_weighted_similarity_key=
+  guard [1984], =_store_memory= guards [2004, 2007], =_find_duplicate_
+  fact= except path [2086, 2087], =_text_matches_query= branch [2121],
+  =_matches_filters= tag parsing [2145-2152]. NO new-code function
+  appears in the list.
+- Second correction the by-number method exposed: the text-diff had ALSO
+  hidden a within-function regression — base's degenerate SharedIndexClient
+  shared one collection across names, accidentally covering
+  =_find_duplicate_fact='s ownership/kind skip branches; the fix-round's
+  name-aware fixture (correct per the slice-36 principle) lost that
+  accidental coverage (mine missed 4 lines there vs base 2). Restored
+  honestly with =test_duplicate_fact_scan_skips_foreign_and_non_fact_
+  records= in t/test_principal_memory_isolation.py (dedup skips a
+  foreign-principal record and a non-fact record, then stores) — green on
+  arrival, no production change. After that test the function misses
+  EXACTLY base's shape ([2086, 2087] vs base [1448, 1449]).
+
+* Fix round — reviewer-546 SEND-BACK (worker-546, 2026-12-12)
+:PROPERTIES:
+:AUTHOR: worker-546@opencode
+:ID: epic-532-slice-546-fix
+:END:
+
+- Verdict: one MAJOR (coverage honesty, finding 1 above) + three MINORs.
+  Production diff MUST stay zero (tests + rage only) so the battery
+  evidence at 9264d28ae stands.
+
+** Finding 1 (MAJOR) — see the corrected coverage section above
+- =test_social_store_returns_none_for_blank_text= added; =zara/memory.py:
+  782= covered; residual-miss adjudication redone BY LINE NUMBER; final
+  miss list stated in full (76 lines, all pre-existing surfaces).
+
+** Finding 2 (MINOR) — the purge-recovery claim was untested
+- =test_cross_collection_purge_completes_on_a_second_run= added: a source
+  with records in BOTH stores; first =delete_by_source= raises at the
+  social delete with the history delete ALREADY applied (partial state
+  persists — =history.deleted_ids=["h-1"]=, mirrors untouched); second
+  call completes with =by_collection={"zara_social": 1}= only (history
+  label absent — nothing left there). Pins the documented idempotent
+  completion semantics. Green on arrival.
+
+** Finding 4 (MINOR) — the fail-closed default was untested
+- =test_social_store_requires_consent_configuration= added: a manager
+  with NO consent config refuses ANY =store_social_memory= call
+  ("without opt-in") for own-looking and third-party ids alike and stores
+  nothing — the emit-nothing default mirrored on the storage side. Green
+  on arrival.
+
+** Finding 3 (MINOR) — defect-count prose
+- The TDD-green section said "11 further test-authoring defects" but
+  enumerated 7; corrected in place above (marked), each enumerated by
+  test name.
+
+** Fix-round gates (all machine-observed at the fix-round tip)
+- Focused: =t/test_memory_social.py= → =74 passed= (71 + 3 new).
+- Neighbors: the six memory files → =175 passed= (174 + 1 isolation
+  dedup test); restart-path + isolation + forget tests stay green.
+- Coverage: =zara/memory.py= 1166 stmts / 76 miss (=93%=);
+  =memory_tools.py= untouched (=82%=); zero regressions vs base by
+  function-level comparison (every shared surface misses the identical
+  branch shape; =_resolve_source_rank_weights= and the embedding closure
+  cover MORE than base).
+- NO battery re-run: production diff is zero (executable lines byte-identical
+  to 9264d28ae), so the battery evidence at 9264d28ae stands for this tip.
+- CHANGELOG: still intentionally not updated (unchanged decision).
 
 * Iteration 1 — full battery (gate)
 :PROPERTIES:
