@@ -276,3 +276,22 @@ from then on stable upgrades chain normally under the release key.
   evaluation produces the first two-tree dist; the 0.5.2 promotion (merge of
   the zara PR) then publishes the first release-signed stable and the F-Droid
   index regains 0.5.0/0.5.1/0.5.2 with retained history.
+
+* Ops, continued (2026-12-12): CDN download throughput
+- Operator report: F-Droid APK downloads ~500 KB/s. Measured from the
+  workstation: warm edge body ~20 MiB/s (REVALIDATED, cached at the POP),
+  cold origin pulls 1.5-4.5 MiB/s — the home-tunnel uplink ceiling; every
+  cold POP pulled the origin directly.
+- Fix applied to the zone (operator token, verified live): Tiered Cache
+  =argo/tiered_caching= =on= and Smart Topology
+  =cache/tiered_cache_smart_topology_enable= =on= for =starintel.actor=.
+  Cold POPs now resolve through the smart upper tier (one uplink fill per
+  object) instead of pulling home individually; repeat downloads of a
+  retained version are CDN speed everywhere.
+- Persisting slowness on repeat downloads would be client-side (e.g.
+  cellular); the first download of each NEW version stays uplink-bound once
+  (upper-tier fill) — the structural escape is distribution from a fat pipe
+  (R2 or the edge host), left for the hub redesign (#499).
+- Optional follow-up (not applied): a Cache Rule giving the immutable stable
+  =.apk= paths a long edge TTL — safe only after #566's append-only stable
+  artifacts land; the mutable index/jars/latest keep =no-cache= (#514).
