@@ -121,6 +121,47 @@
   only consumers are test pins, no production parser). Changelog entry
   under Unreleased/Fixed. Ledger:
   done(mcp_iserror_mapping, '037870503', ...) recorded at f9715f056.
-- Slice 36 (trim seam): pending.
+** Round 3 (2026-12-12): slice 34 review hardening + slice 36 trim seam
+- Reviewer verdict on slices 34/35: ALLOW; findings F1-F3 MINOR on slice
+  34, all addressed in f6d5cbce6 (no ledger changes — review-fix work).
+  - F1: count-only provider degradation pinned — bridge stub returning 3
+    renders "Permanently deleted 3 memories." (t/test_memory_provider_bridge.py::
+    test_count_only_provider_forget_renders_the_count_message, green pin).
+  - F2: registry-level gating pinned — real built memory tools registered
+    through ToolRegistry; requires_approval("forget", chat) is True while
+    remember/recall/memory_list are False
+    (t/test_memory.py::test_registry_gates_forget_but_not_memory_reads).
+  - F3: closed-signature provider tolerance — the forget tool probes with
+    return_records=True and retries the plain call on TypeError
+    (red proof: "Memory deletion failed: ... unexpected keyword argument
+    'return_records'" from a closed-signature stub; green at the commit head).
+    zara/agent/__init__.py:171-190 carries no provider-signature docstring,
+    so no doc update existed to make.
+  - Hardening gate: t/test_memory.py + t/test_memory_provider_bridge.py +
+    t/test_principal_memory_isolation.py 78 passed at f6d5cbce6
+    (prolog-verify observed).
+- Slice 36 (trim seam, #550): DONE at 3d9591204. Red proof: 4 failed /
+  20 passed — t/test_context_model_budget.py::test_trim_fails_loudly_when_the_fresh_floor_cannot_fit
+  literally showed the shred (12000-char fresh tool result returned as a
+  ~79-char z-fragment + [truncated] instead of None),
+  test_trim_keeps_fresh_results_at_or_above_the_fresh_floor and
+  t/test_agent_leg_context_recovery.py::test_trimmed_leg_tool_results_carry_truncation_metadata
+  failed on missing zara_truncated metadata, and the updated
+  test_recovery_drops_transient_context_before_giving_up pin failed on the
+  452-char shred. Green at the commit head (prolog-verify observed):
+  t/test_context_model_budget.py + t/test_agent_leg_context_recovery.py +
+  t/test_context_management.py 37 passed; t/test_agent_context_integration.py
+  1 passed; t/test_context_agent_limits.py + t/test_context_recovery.py
+  17 passed. Two-tier floor: trailing in-flight group keeps
+  _LEG_TOOL_FRESH_FLOOR=4000, older results keep tool_floor=40; unfittable
+  fresh overflow returns None (loud failure, existing contract); clipped
+  results carry zara_truncated {shown, total} (slice 35's key, reused)
+  merged non-destructively beside the [truncated] suffix; the trailing
+  group survives whole (pairing invariant) and check_provider_context is
+  untouched. Three pre-existing shred pins updated to the new contract as
+  behavior-change upgrades (leg-guard budget, mid-turn recovery seeded
+  older group, transient-drop budget). Changelog entry under
+  Unreleased/Fixed. Ledger: done(trim_seam, '3d9591204', ...) recorded at
+  6bd249745.
 - Slice 37 (grounding + loop discipline policy): pending.
 - Slice 38 (close): pending.
