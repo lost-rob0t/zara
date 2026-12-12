@@ -213,10 +213,14 @@ Acceptance:
   #432= — .prolog/kb/slice_contract.pl milestone append (force-added;
   .prolog/ is locally excluded).
 
-** Machine observation (prolog-verify, at final head 1c2d495a4)
+** Machine observation (prolog-verify)
 
-- Observed green at the exact final head via =prolog-verify observe
-  --work-dir .=:
+- Observation pass 1 at head 1c2d495a4 (then the iteration tip) and
+  observation pass 2 at 43c940015 (the commit appending this log
+  section; a post-observation commit always moves the verifier's
+  head/digest binding, so gates were re-observed green at the new tip
+  per the ledger's finalize-then-observe precedent). Both passes
+  observed via =prolog-verify observe --work-dir .=:
   - =nix develop -c python -m pytest -q t/test_models_kb.py= → =40
     passed=, exit 0.
   - =nix develop -c python -m pytest -q t/test_kb_tool_effects.py
@@ -237,7 +241,9 @@ Acceptance:
   of the machine stream.
 - Final: =prolog-verify --work-dir . check --task 432-model-catalog= →
   =verification passed=, =workspace_verification:complete= plunit test
-  passed, exit 0.
+  passed, exit 0 (run green at 1c2d495a4 and re-run green at
+  43c940015). The close-out worker repeats the full-battery observation
+  at its own final head.
 
 ** Notes / observations (no drive-by fixes)
 
