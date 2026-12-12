@@ -12,6 +12,7 @@ import json
 import time
 
 import pytest
+import zmq
 
 from zara.protocol import (
     CLIENT_MESSAGE_TYPES,
@@ -50,6 +51,7 @@ from zara.runtime.commands import (
     ImportUploadCommit,
     ImportUploadCommittedReceipt,
 )
+from zara.server import ServerState
 
 MARKER = b"ZARA/1"
 
@@ -61,6 +63,11 @@ ANDROID_BEGIN = (
 ANDROID_CHUNK_ENVELOPE = (
     '{"content_type":"application/octet-stream","id":"req-2","payload_count":1,'
     '"seq":7,"session_id":"session-1","stream_id":"upload-1","timestamp_ns":2,'
+    '"type":"import.upload.chunk"}'
+)
+ANDROID_CHUNK_FIRST_ENVELOPE = (
+    '{"content_type":"application/octet-stream","id":"req-2","payload_count":1,'
+    '"seq":1,"session_id":"session-1","stream_id":"upload-1","timestamp_ns":2,'
     '"type":"import.upload.chunk"}'
 )
 ANDROID_COMMIT = (
@@ -1066,6 +1073,9 @@ class FakeAgentManager:
         self.config = FakeAgentConfig(config_dir)
         self.tool_registry = FakeToolRegistry(list(tools))
 
+    def exit_conversation(self) -> None:
+        pass
+
 
 def _started_backend(tmp_path, tools=()):
     from zara.runtime.backend import LangGraphRuntimeBackend
@@ -1309,6 +1319,401 @@ def test_backend_run_forget_invokes_the_plugin_forget_tool(tmp_path):
     assert tool.calls == [
         {"source": "chatgpt", "channel_id": "chan-9", "consent": True}
     ]
+
+
+def test_host_dispatch_produces_typed_import_receipts(tmp_path):
+    from zara.runtime.backend import LangGraphRuntimeBackend
+    from zara.runtime.commands import (
+        ImportUploadBegin,
+        ImportUploadCancel,
+        ImportUploadChunk,
+        ImportUploadCommit,
+    )
+    from zara.runtime.host import RuntimeHost
+
+    tool = FakeImportTool("chat_import.import", {"status": "preview", "provider": "chatgpt"})
+    manager = FakeAgentManager(tmp_path / "config", [tool])
+    backend = LangGraphRuntimeBackend(lambda: manager)
+    host = RuntimeHost(lambda: backend)
+    host.start().result(timeout=5)
+    try:
+        accepted = host.submit(
+            ImportUploadBegin(upload_id="upload-1", name="threads.zip", size_bytes=10)
+        ).result(timeout=5)
+        assert accepted == ImportUploadAcceptedReceipt(
+            request_id=accepted.request_id, upload_id="upload-1",
+            chunk_size=IMPORT_MAX_CHUNK_BYTES,
+        )
+
+        chunk = host.submit(
+            ImportUploadChunk(upload_id="upload-1", seq=1, payload=b"hello")
+        ).result(timeout=5)
+        assert chunk == ImportUploadChunkAcceptedReceipt(
+            request_id=chunk.request_id, upload_id="upload-1", seq=1, received_bytes=5,
+        )
+
+        committed = host.submit(
+            ImportUploadCommit(upload_id="upload-1", sha256=_digest_of(b"hello"))
+        ).result(timeout=5)
+        assert committed == ImportUploadCommittedReceipt(
+            request_id=committed.request_id, upload_id="upload-1",
+            received_bytes=5, sha256_verified=True,
+        )
+
+        run = host.submit(
+            ImportRun(
+                upload_id="upload-1",
+                provider="auto",
+                dry_run=False,
+                consent=True,
+                exclude_conversation_ids=("id-1",),
+            )
+        ).result(timeout=5)
+        assert isinstance(run, ImportResultReceipt)
+        assert run.result == {"status": "preview", "provider": "chatgpt"}
+
+        cancelled = host.submit(
+            ImportUploadCancel(upload_id="upload-1")
+        ).result(timeout=5)
+        assert cancelled == ImportUploadCancelledReceipt(
+            request_id=cancelled.request_id, upload_id="upload-1"
+        )
+        assert tool.calls
+    finally:
+        host.shutdown().result(timeout=5)
+
+
+def test_host_dispatch_import_run_refuses_unknown_upload(tmp_path):
+    from zara.runtime.backend import LangGraphRuntimeBackend
+    from zara.runtime.commands import ImportRun
+    from zara.runtime.host import RuntimeHost
+
+    backend = LangGraphRuntimeBackend(lambda: FakeAgentManager(tmp_path / "config"))
+    host = RuntimeHost(lambda: backend)
+    host.start().result(timeout=5)
+    try:
+        future = host.submit(
+            ImportRun(upload_id="missing", provider="auto", dry_run=True, consent=False)
+        )
+        with pytest.raises(Exception):
+            future.result(timeout=5)
+    finally:
+        host.shutdown().result(timeout=5)
+
+
+class ImportWireSupervisor:
+    state = ServerState.READY
+
+    def __init__(self, state_dir, tools=()) -> None:
+        import concurrent.futures
+
+        from zara.runtime.backend import ImportUploadRegistry
+        from zara.runtime import bridge
+
+        self.commands: list = []
+        self.bus = bridge.RuntimeEventBus()
+        self._futures_module = concurrent.futures
+        self._registry = ImportUploadRegistry(state_dir)
+        self._tools = {tool.name: tool for tool in tools}
+
+    def subscribe(self, principal, *, maxsize=0):
+        return self.bus.subscribe(maxsize=maxsize)
+
+    def submit(self, principal, command):
+        import concurrent.futures
+
+        self.commands.append(command)
+        future = concurrent.futures.Future()
+        try:
+            if isinstance(command, ImportUploadBegin):
+                chunk_size = self._registry.begin(
+                    command.upload_id, command.name, command.size_bytes
+                )
+                future.set_result(
+                    ImportUploadAcceptedReceipt(
+                        request_id=command.request_id,
+                        upload_id=command.upload_id,
+                        chunk_size=chunk_size,
+                    )
+                )
+            elif isinstance(command, ImportUploadChunk):
+                received = self._registry.append(
+                    command.upload_id, command.seq, command.payload
+                )
+                future.set_result(
+                    ImportUploadChunkAcceptedReceipt(
+                        request_id=command.request_id,
+                        upload_id=command.upload_id,
+                        seq=command.seq,
+                        received_bytes=received,
+                    )
+                )
+            elif isinstance(command, ImportUploadCommit):
+                received, verified = self._registry.commit(
+                    command.upload_id, command.sha256
+                )
+                future.set_result(
+                    ImportUploadCommittedReceipt(
+                        request_id=command.request_id,
+                        upload_id=command.upload_id,
+                        received_bytes=received,
+                        sha256_verified=verified,
+                    )
+                )
+            elif isinstance(command, ImportUploadCancel):
+                self._registry.cancel(command.upload_id)
+                future.set_result(
+                    ImportUploadCancelledReceipt(
+                        request_id=command.request_id, upload_id=command.upload_id
+                    )
+                )
+            elif isinstance(command, ImportRun):
+                tool = self._tools.get("chat_import.import")
+                if tool is None:
+                    raise UnsupportedRuntimeCommand(
+                        "chat_import.import is not available in this runtime backend"
+                    )
+                result = json.loads(
+                    tool.invoke(
+                        {
+                            "path_or_uri": str(
+                                self._registry.verified_path(command.upload_id)
+                            ),
+                            "provider": command.provider,
+                            "dry_run": command.dry_run,
+                            "consent": command.consent,
+                            "exclude_conversation_ids": list(
+                                command.exclude_conversation_ids
+                            ),
+                        }
+                    )
+                )
+                future.set_result(
+                    ImportResultReceipt(
+                        request_id=command.request_id, detail="imported", result=result
+                    )
+                )
+            elif isinstance(command, ImportForget):
+                tool = self._tools.get("chat_import.forget")
+                if tool is None:
+                    raise UnsupportedRuntimeCommand(
+                        "chat_import.forget is not available in this runtime backend"
+                    )
+                result = json.loads(
+                    tool.invoke(
+                        {
+                            "source": command.source,
+                            "channel_id": command.channel_id,
+                            "consent": command.consent,
+                        }
+                    )
+                )
+                future.set_result(
+                    ImportResultReceipt(
+                        request_id=command.request_id, detail="forgotten", result=result
+                    )
+                )
+            else:
+                future.set_exception(AssertionError(f"unexpected command: {command!r}"))
+        except Exception as error:
+            future.set_exception(error)
+        return future
+
+
+@pytest.fixture
+def gateway_context():
+    import zmq
+
+    context = zmq.Context()
+    try:
+        yield context
+    finally:
+        context.term()
+
+
+@pytest.fixture
+def gateway_config():
+    from zara.zmq_transport import TransportConfig
+
+    return TransportConfig(
+        sndhwm=8,
+        rcvhwm=8,
+        max_message_bytes=4 * 1024 * 1024,
+        heartbeat_interval_ms=100,
+        heartbeat_timeout_ms=500,
+    )
+
+
+def _gateway_message(socket, *, timeout_ms: int = 1000) -> ProtocolMessage:
+    import zmq
+
+    poller = zmq.Poller()
+    poller.register(socket, zmq.POLLIN)
+    assert dict(poller.poll(timeout_ms)).get(socket) == zmq.POLLIN
+    return decode_message(socket.recv_multipart()).message
+
+
+def _connect_gateway(gateway_context, gateway_config, supervisor, endpoint):
+    from zara.server import PrincipalContext
+    from zara.zmq_transport import ZaraZmqGateway, apply_socket_options
+
+    gateway = ZaraZmqGateway(
+        endpoint,
+        supervisor=supervisor,
+        principal=PrincipalContext("local-owner"),
+        context=gateway_context,
+        config=gateway_config,
+    )
+    gateway.start().result(timeout=1.0)
+    dealer = gateway_context.socket(zmq.DEALER)
+    apply_socket_options(dealer, gateway_config, router=False)
+    dealer.connect(endpoint)
+    dealer.send_multipart(
+        encode_message(
+            ProtocolMessage(
+                type="hello",
+                id="hello-1",
+                session_id="android-import-session",
+                timestamp_ns=1,
+                payload_count=0,
+            )
+        )
+    )
+    assert _gateway_message(dealer).type == "hello.ok"
+    return gateway, dealer
+
+
+def test_gateway_import_wire_round_trip(tmp_path, gateway_context, gateway_config):
+    import time as time_module
+
+    from zara.zmq_transport import ZaraZmqGateway
+
+    endpoint = f"inproc://import-wire-{time_module.time_ns()}"
+    supervisor = ImportWireSupervisor(
+        tmp_path / "state",
+        tools=[
+            FakeImportTool(
+                "chat_import.import",
+                {"status": "preview", "provider": "chatgpt", "conversations": []},
+            ),
+            FakeImportTool(
+                "chat_import.forget", {"status": "purged", "deleted": 13}
+            ),
+        ],
+    )
+    gateway, dealer = _connect_gateway(gateway_context, gateway_config, supervisor, endpoint)
+    try:
+        dealer.send_multipart(encode_message(decode_message(frames(ANDROID_BEGIN)).message))
+        accepted = _gateway_message(dealer)
+        assert accepted.type == "import.upload.accepted"
+        assert accepted.reply_to == "req-1"
+        assert accepted.body == {
+            "chunk_size": IMPORT_MAX_CHUNK_BYTES,
+            "upload_id": "upload-1",
+        }
+
+        chunk_message = decode_message(
+            frames(ANDROID_CHUNK_FIRST_ENVELOPE, payloads=(b"hello-payload",))
+        )
+        dealer.send_multipart(encode_message(chunk_message.message, payloads=chunk_message.payloads))
+        chunk_accepted = _gateway_message(dealer)
+        assert chunk_accepted.type == "import.upload.chunk.accepted"
+        assert chunk_accepted.reply_to == "req-2"
+        assert chunk_accepted.body == {
+            "received_bytes": 13,
+            "seq": 1,
+            "upload_id": "upload-1",
+        }
+
+        dealer.send_multipart(
+            encode_message(
+                decode_message(frames(ANDROID_COMMIT)).message
+            )
+        )
+        committed = _gateway_message(dealer)
+        assert committed.type == "import.upload.committed"
+        assert committed.body == {
+            "received_bytes": 13,
+            "sha256_verified": False,
+            "upload_id": "upload-1",
+        }
+
+        matching_commit = (
+            '{"body":{"sha256":"' + _digest_of(b"hello-payload") + '","upload_id":"upload-1"},'
+            '"id":"req-3b","payload_count":0,"session_id":"session-1","timestamp_ns":4,'
+            '"type":"import.upload.commit"}'
+        )
+        dealer.send_multipart(encode_message(decode_message(frames(matching_commit)).message))
+        committed = _gateway_message(dealer)
+        assert committed.type == "import.upload.committed"
+        assert committed.body["sha256_verified"] is True
+
+        dealer.send_multipart(encode_message(decode_message(frames(ANDROID_RUN)).message))
+        run_completed = _gateway_message(dealer)
+        assert run_completed.type == "import.run.completed"
+        assert run_completed.body == {
+            "result": {
+                "status": "preview",
+                "provider": "chatgpt",
+                "conversations": [],
+            }
+        }
+
+        dealer.send_multipart(encode_message(decode_message(frames(ANDROID_FORGET)).message))
+        forget_completed = _gateway_message(dealer)
+        assert forget_completed.type == "import.forget.completed"
+        assert forget_completed.body == {"result": {"status": "purged", "deleted": 13}}
+    finally:
+        dealer.close(0)
+        gateway.close(timeout=1.0)
+
+
+def test_gateway_import_cancel_round_trip(tmp_path, gateway_context, gateway_config):
+    import time as time_module
+
+    endpoint = f"inproc://import-cancel-{time_module.time_ns()}"
+    supervisor = ImportWireSupervisor(tmp_path / "state")
+    gateway, dealer = _connect_gateway(gateway_context, gateway_config, supervisor, endpoint)
+    try:
+        dealer.send_multipart(encode_message(decode_message(frames(ANDROID_BEGIN)).message))
+        assert _gateway_message(dealer).type == "import.upload.accepted"
+        dealer.send_multipart(encode_message(decode_message(frames(ANDROID_CANCEL)).message))
+        cancelled = _gateway_message(dealer)
+        assert cancelled.type == "import.upload.cancelled"
+        assert cancelled.body == {"upload_id": "upload-1"}
+        assert list((tmp_path / "state").glob("*.part")) == []
+    finally:
+        dealer.close(0)
+        gateway.close(timeout=1.0)
+
+
+def test_gateway_import_unknown_tool_yields_protocol_error(
+    tmp_path, gateway_context, gateway_config
+):
+    import time as time_module
+
+    endpoint = f"inproc://import-unknown-tool-{time_module.time_ns()}"
+    supervisor = ImportWireSupervisor(tmp_path / "state", tools=[])
+    gateway, dealer = _connect_gateway(gateway_context, gateway_config, supervisor, endpoint)
+    try:
+        dealer.send_multipart(encode_message(decode_message(frames(ANDROID_BEGIN)).message))
+        assert _gateway_message(dealer).type == "import.upload.accepted"
+        chunk_message = decode_message(
+            frames(ANDROID_CHUNK_FIRST_ENVELOPE, payloads=(b"x",))
+        )
+        dealer.send_multipart(encode_message(chunk_message.message, payloads=chunk_message.payloads))
+        assert _gateway_message(dealer).type == "import.upload.chunk.accepted"
+        dealer.send_multipart(
+            encode_message(decode_message(frames(ANDROID_COMMIT)).message)
+        )
+        assert _gateway_message(dealer).type == "import.upload.committed"
+        dealer.send_multipart(encode_message(decode_message(frames(ANDROID_RUN)).message))
+        error = _gateway_message(dealer)
+        assert error.type == "protocol.error"
+        assert error.reply_to == "req-5"
+    finally:
+        dealer.close(0)
+        gateway.close(timeout=1.0)
 
 
 def test_base_backend_refuses_the_import_seam():

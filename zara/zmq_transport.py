@@ -43,6 +43,7 @@ from zara.protocol import (
 from zara.protocol_runtime import (
     RuntimeCodecError,
     command_from_message,
+    import_receipt_body,
     plugin_catalog_body,
     plugin_catalog_entries_from_wire,
     runtime_event_to_message,
@@ -62,6 +63,17 @@ from zara.runtime.commands import (
     FetchChatApprovalPolicy,
     FetchFileAccess,
     FileAccessReceipt,
+    ImportForget,
+    ImportResultReceipt,
+    ImportRun,
+    ImportUploadAcceptedReceipt,
+    ImportUploadBegin,
+    ImportUploadCancelledReceipt,
+    ImportUploadCancel,
+    ImportUploadChunkAcceptedReceipt,
+    ImportUploadChunk,
+    ImportUploadCommit,
+    ImportUploadCommittedReceipt,
     PluginCatalogReceipt,
     PrologQueryReceipt,
     RejectTool,
@@ -924,8 +936,14 @@ class ZaraZmqGateway:
             "plugin.catalog",
             "context.text.acquire",
             "context.text.revoke",
+            "import.upload.begin",
+            "import.upload.chunk",
+            "import.upload.commit",
+            "import.upload.cancel",
+            "import.run",
+            "import.forget",
         }:
-            self._dispatch_runtime(socket, route, state, message)
+            self._dispatch_runtime(socket, route, state, message, decoded.payloads)
             return
         self._send(
             socket,
@@ -1270,6 +1288,7 @@ class ZaraZmqGateway:
         route: bytes,
         state: _RouteState,
         message: ProtocolMessage,
+        payloads: tuple[bytes, ...] = (),
     ) -> None:
         if message.type == "turn.submit" and message.conversation_id is None:
             message = ProtocolMessage(
@@ -1289,7 +1308,7 @@ class ZaraZmqGateway:
                 body=message.body,
             )
         try:
-            command = command_from_message(message)
+            command = command_from_message(message, payloads)
         except (RuntimeCodecError, KeyError, RuntimeError):
             self._send(
                 socket,
@@ -1434,14 +1453,20 @@ class ZaraZmqGateway:
                 receipt = done.result()
                 if not isinstance(receipt, CommandReceipt):
                     raise TypeError("runtime returned invalid receipt")
-                approval_receipt_types = {
+                receipt_types = {
                     SetChatApprovalPolicy: ApprovalPolicyReceipt,
                     FetchChatApprovalPolicy: ApprovalPolicyReceipt,
                     FetchApprovalInputs: ApprovalInputsReceipt,
                     FetchFileAccess: FileAccessReceipt,
                     SetFileAccess: FileAccessReceipt,
+                    ImportUploadBegin: ImportUploadAcceptedReceipt,
+                    ImportUploadChunk: ImportUploadChunkAcceptedReceipt,
+                    ImportUploadCommit: ImportUploadCommittedReceipt,
+                    ImportUploadCancel: ImportUploadCancelledReceipt,
+                    ImportRun: ImportResultReceipt,
+                    ImportForget: ImportResultReceipt,
                 }
-                expected_receipt = approval_receipt_types.get(type(command))
+                expected_receipt = receipt_types.get(type(command))
                 if expected_receipt is not None and not isinstance(receipt, expected_receipt):
                     raise TypeError("runtime returned invalid receipt")
                 response_types = {
@@ -1457,6 +1482,12 @@ class ZaraZmqGateway:
                     "plugin.catalog": "plugin.catalog.completed",
                     "context.text.acquire": "context.text.acquired",
                     "context.text.revoke": "context.text.revoked",
+                    "import.upload.begin": "import.upload.accepted",
+                    "import.upload.chunk": "import.upload.chunk.accepted",
+                    "import.upload.commit": "import.upload.committed",
+                    "import.upload.cancel": "import.upload.cancelled",
+                    "import.run": "import.run.completed",
+                    "import.forget": "import.forget.completed",
                 }
                 response_body = None
                 if isinstance(command, AcquireTextContext):
@@ -1488,6 +1519,17 @@ class ZaraZmqGateway:
                     response_body = {"solutions": list(receipt.solutions)}
                 if isinstance(receipt, PluginCatalogReceipt):
                     response_body = plugin_catalog_body(receipt)
+                if isinstance(
+                    receipt,
+                    (
+                        ImportUploadAcceptedReceipt,
+                        ImportUploadChunkAcceptedReceipt,
+                        ImportUploadCommittedReceipt,
+                        ImportUploadCancelledReceipt,
+                        ImportResultReceipt,
+                    ),
+                ):
+                    response_body = import_receipt_body(receipt)
                 response = ProtocolMessage(
                     type=response_types[message.type],
                     id=_message_id(),
