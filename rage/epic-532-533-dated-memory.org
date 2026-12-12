@@ -282,3 +282,19 @@
 - PR/merge: per the epic merge model the orchestrator merges slice branches
   into =epic/chat-import-532= and files the single milestone merge PR;
   Forgejo offered the compare URL master...slice/533-dated-memory.
+
+* Integrator addendum (orchestrator-532, 2026-12-11)
+- Reviewer-533 verdict: APPROVE (A-G pass; independent battery at HEAD 4b7b4813f
+  reproduced 1 failed, 4955 passed — sole designed contract-completion red).
+- Finding 2 CORRECTION: the rage wording at lines 100-101 ("chroma distance
+  halved") is inverted — the code DOUBLES undated chroma distances
+  (raw / _UNDATED_RANK_DAMPING with constant 0.5); the local negative-overlap
+  path is halved. Code was correct and tested; only the prose was wrong.
+- Finding 1 resolved by integrator re-observation at merge head e6d17790f
+  (fresh machine observations: dates 34 passed, memory neighbors 64 passed,
+  chat_import focused 34 passed, structural contract 3 passed).
+- Finding 3 (memory_entry_date_suffix renders unvalidated corrupt stamps)
+  carried as a REQUIRED TDD item into slice 36 (#534), whose worker owns
+  zara/memory.py next.
+- Slice merged into epic/chat-import-532 as e6d17790f (no-ff);
+  done(dated_memory) appended with the observed evidence.

@@ -105,3 +105,18 @@ issue is #543 — noted for the closing comment.
 - Sequencing decision: #534 (multi-source) HELD — it edits zara/memory.py,
   which worker-533 owns mid-flight; the memory track serializes (#534 starts
   after slice 35 integrates). In-flight: #533, #538 (2 of 3 slots).
+
+** 2026-12-11 — slice 35 (#533) integrated
+- Reviewer-533: APPROVE (A-G pass; own battery at HEAD reproduced the
+  journaled 1 failed, 4955 passed with the sole designed red; coverage
+  re-measured 85% memory.py / 81% memory_tools.py — worker claim conservative).
+- Integration: no-ff merge of slice/533-dated-memory (tip 4b7b4813f)
+  → epic/chat-import-532 = e6d17790f.
+- Gates re-observed at e6d17790f (prolog-verify observed): t/test_memory_dates.py
+  34 passed; memory neighbors 64 passed; chat_import focused 34 passed;
+  structural contract tests 3 passed.
+- Reviewer MINOR findings: (1) stale verifier at tip — resolved by merge-head
+  re-observation; (2) inverted chroma-distance wording in slice rage log —
+  corrected via integrator addendum; (3) memory_entry_date_suffix renders
+  unvalidated corrupt stamps — REQUIRED carry-over into slice 36 scope.
+- Ledger: done(dated_memory, 'e6d17790f', ...) appended.
