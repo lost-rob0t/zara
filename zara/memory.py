@@ -703,9 +703,12 @@ class MemoryManager:
         Records are ChatRecord objects (or any object with the same fields)
         from a chat_import provider. ``source`` is the provider source axis
         value and every record must agree with it. Conversations listed in
-        ``exclude_conversation_ids`` (the plugin/UI inverse-exclusion list)
-        and records the parser flagged ``is_do_not_remember`` never reach the
-        store; the exclusion list is honored first when both apply. The whole
+        ``exclude_conversation_ids`` (the plugin/UI inverse-exclusion list,
+        an iterable of ids — a bare string is rejected) and records the
+        parser flagged ``is_do_not_remember`` never reach the store; the
+        exclusion list is honored first when both apply. Flagged records
+        without a string conversation_id are skipped unlisted (contract-valid
+        ChatRecords always carry non-empty ids). The whole
         pending batch is validated before anything is stored, so an invalid
         record raises ValueError without storing anything. A
         ``memory_scope`` other than "personal" is refused: social corpora
@@ -724,7 +727,8 @@ class MemoryManager:
                 skipped_excluded.append(conversation_id)
                 continue
             if getattr(record, "is_do_not_remember", False):
-                skipped_do_not_remember.append(conversation_id)
+                if isinstance(conversation_id, str):
+                    skipped_do_not_remember.append(conversation_id)
                 continue
             pending.append(record)
         for record in pending:
@@ -757,6 +761,11 @@ class MemoryManager:
     def _validated_exclusion_set(
         exclude_conversation_ids: Optional[Iterable[str]],
     ) -> set:
+        if isinstance(exclude_conversation_ids, str):
+            raise ValueError(
+                "exclude_conversation_ids must be an iterable of conversation "
+                "ids, not a single string"
+            )
         excluded: set = set()
         for conversation_id in exclude_conversation_ids or ():
             if (

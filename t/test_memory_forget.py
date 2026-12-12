@@ -509,6 +509,51 @@ def test_apply_imported_records_rejects_invalid_records_without_storing_anything
         )
     assert history.upserts == []
 
+    with pytest.raises(ValueError, match="title"):
+        manager.apply_imported_records(
+            [duck_record(title=5)],
+            source="chatgpt",
+        )
+    assert history.upserts == []
+
+    with pytest.raises(ValueError, match="provenance must be a mapping"):
+        manager.apply_imported_records(
+            [duck_record(provenance="junk")],
+            source="chatgpt",
+        )
+    assert history.upserts == []
+
+    with pytest.raises(ValueError, match="export_sha"):
+        manager.apply_imported_records(
+            [duck_record(provenance={"export_sha": 5})],
+            source="chatgpt",
+        )
+    assert history.upserts == []
+
+    with pytest.raises(ValueError, match="must be a datetime or None"):
+        manager.apply_imported_records(
+            [duck_record(created="2025-03-01T12:00:00+00:00")],
+            source="chatgpt",
+        )
+    assert history.upserts == []
+
+
+def test_apply_imported_records_accepts_duck_records_without_provenance(monkeypatch):
+    live = RecordingCollection()
+    history = RecordingCollection()
+    manager = chroma_manager(monkeypatch, live, history)
+
+    result = manager.apply_imported_records(
+        [duck_record(provenance=None)],
+        source="chatgpt",
+    )
+
+    assert result.stored == 1
+    assert len(history.upserts) == 1
+    metadata = history.upserts[0]["metadatas"][0]
+    assert metadata["export_sha"] == ""
+    assert metadata["conversation_id"] == "duck-1"
+
 
 def test_apply_imported_records_validates_the_exclusion_list_itself(monkeypatch):
     live = RecordingCollection()
@@ -527,7 +572,34 @@ def test_apply_imported_records_validates_the_exclusion_list_itself(monkeypatch)
             source="chatgpt",
             exclude_conversation_ids=[" conv-1 "],
         )
+    with pytest.raises(ValueError, match="exclude_conversation_ids"):
+        manager.apply_imported_records(
+            [chat_record()],
+            source="chatgpt",
+            exclude_conversation_ids="conv-1",
+        )
     assert history.upserts == []
+
+
+def test_apply_imported_records_skips_flagged_records_without_string_ids(monkeypatch):
+    live = RecordingCollection()
+    history = RecordingCollection()
+    manager = chroma_manager(monkeypatch, live, history)
+
+    result = manager.apply_imported_records(
+        [
+            duck_record(is_do_not_remember=True),
+            duck_record(conversation_id=7, is_do_not_remember=True),
+            chat_record(conversation_id="conv-keep"),
+        ],
+        source="chatgpt",
+    )
+
+    assert result.stored == 1
+    assert result.skipped_do_not_remember == ("duck-1",)
+    assert result.skipped_excluded == ()
+    assert len(history.upserts) == 1
+    assert history.upserts[0]["metadatas"][0]["conversation_id"] == "conv-keep"
 
 
 def test_apply_imported_records_empty_batch_and_disabled_manager(monkeypatch):
@@ -689,6 +761,43 @@ def test_import_source_summaries_empty_and_undated_only(monkeypatch):
 
     disabled = MemoryManager(enabled=False)
     assert disabled.import_source_summaries() == []
+
+
+def test_import_source_summaries_skip_foreign_and_sourceless_records(monkeypatch):
+    live = RecordingCollection()
+    history = RecordingCollection()
+    manager = chroma_manager(monkeypatch, live, history)
+    store_gist(manager, "owned gist", conversation_id="c1")
+    history.upsert(
+        ids=["foreign-1"],
+        documents=["foreign gist"],
+        metadatas=[
+            {
+                "kind": "imported-chat-gist",
+                "tags": "",
+                "source": "chatgpt",
+                "principal_id": "uid:999",
+            }
+        ],
+    )
+    history.upsert(
+        ids=["sourceless-1"],
+        documents=["orphan record"],
+        metadatas=[
+            {
+                "kind": "imported-chat-gist",
+                "tags": "",
+                "principal_id": manager.principal_id,
+            }
+        ],
+    )
+
+    summaries = manager.import_source_summaries()
+
+    assert len(summaries) == 1
+    assert summaries[0]["source"] == "chatgpt"
+    assert summaries[0]["records"] == 1
+    assert summaries[0]["conversations"] == 1
 
 
 def test_import_source_summaries_windows_use_conversation_time_not_ingest_time(
