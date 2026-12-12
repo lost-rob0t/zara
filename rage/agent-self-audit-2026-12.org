@@ -97,7 +97,30 @@
   stay ungated. Changelog entries under Unreleased/Fixed. Ledger:
   done(memory_outcomes, 'b6e2f3b8d', ...) and
   done(memory_approval_gate, 'b6e2f3b8d', ...) recorded at c0a0fabe0.
-- Slice 35 (MCP is_error mapping): pending.
+- Slice 35 (MCP is_error mapping, #555): DONE at 037870503. Red proof:
+  t/test_mcp_session.py + t/test_mcp_agent_integration.py 2 failed /
+  9 passed (binding returned the is_error dict instead of raising
+  ToolException; integration run saw ToolMessage status=success +
+  ToolCompleted instead of error + ToolFailed); truncation red:
+  t/test_tool_error_isolation.py KeyError 'zara_truncated'. Green at
+  the commit head (prolog-verify observed): ledger gate
+  t/test_mcp_agent_integration.py + t/test_mcp_session.py 11 passed;
+  t/test_tool_error_isolation.py 12 passed; t/test_zmq_tool_result_payload.py
+  14 passed; graph neighbors (mcp_e2e, toolcall_metadata_degradation,
+  host_effect_callback, runtime_events, agent_leg_context_recovery,
+  context_management, context_model_budget) 75 passed. Mechanism
+  correction found during research: this langgraph's default tool-error
+  handler re-raises every exception except ToolInvocationError, so a
+  raised ToolException would have hit the generic fail_tool path
+  (400-char redacted summary) and shredded the payload — the graph
+  instead gains a dedicated ToolException branch that preserves the
+  payload as the error ToolMessage content and publishes ToolFailed
+  through the shared clip/status tail; call_tool keeps its
+  error-is-data contract. Truncation metadata: clipped results carry
+  additional_kwargs zara_truncated {shown, total}; suffix kept (its
+  only consumers are test pins, no production parser). Changelog entry
+  under Unreleased/Fixed. Ledger:
+  done(mcp_iserror_mapping, '037870503', ...) recorded at f9715f056.
 - Slice 36 (trim seam): pending.
 - Slice 37 (grounding + loop discipline policy): pending.
 - Slice 38 (close): pending.
