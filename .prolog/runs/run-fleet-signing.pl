@@ -16,7 +16,7 @@ todo(open, release_052_cut, slice_5).
 % ---- observations -------------------------------------------------------------
 
 observation('2026-12-12T13:15Z', key_provisioning,
-    'release keystore minted: PKCS12 RSA-4096, 30y, alias zara-release, cert sha256 154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a5ac8; deployed to source-build /var/lib/zara-android/{zara-android-release.keystore,zara-android-release.env} 0440 group nixbld beside the debug keystore').
+    'release keystore minted: PKCS12 RSA-4096, 30y, alias zara-release, cert sha256 154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a05ac8; deployed to source-build /var/lib/zara-android/{zara-android-release.keystore,zara-android-release.env} 0440 group nixbld beside the debug keystore').
 
 observation('2026-12-12T13:20Z', live_fdroid_state,
     'fdroid index-v2: 13 fleet apps at 0.5.1/versionCode 9 only, preferredSigner 4dd2af2a...; apk/stable carries only 0.5.1 (0.5.0 wiped by promotion); publisher fdroid_channel unlinks all repo/*.apk each cycle; assemble wipes older stable versions').
@@ -47,3 +47,9 @@ observation('2026-12-12T14:20Z', web_host_ops,
 
 observation('2026-12-12T14:45Z', cdn_throughput_ops,
     'operator reported ~500 KB/s fdroid downloads; measured warm edge ~20 MiB/s vs cold origin pulls 1.5-4.5 MiB/s (home uplink); enabled zone Tiered Cache (argo/tiered_caching=on) + Smart Topology (tiered_cache_smart_topology_enable=on) via the operator CF token, both verified live; cold POPs now resolve via the upper tier')
+
+observation('2026-12-12T14:55Z', fdroid_hash_mismatch_incident,
+    'operator phone: fdroid downloads fail "IOException Hash not matching"; root cause verified on web: 06:00 master publish re-ran the fdroid channel with MASTER dist bytes (phone APK differs via SOURCE_SHA, same size -> fdroid size+mtime cache kept stale index hash ca67be0c vs served c7de6e41); repair: release.state -> release.state.repair-bak + service restart -> channel rebuilt from release dist 9cb4a323, CDN probe of all 14 repo APKs 14/14 OK; structural fix in infra PR #348 commit 483af81 (fdroid_fleet_source stable-channel-only + verify_fdroid_index gate + 12 units + 4 pins, all suites green)')
+
+observation('2026-12-12T16:05Z', adversarial_review_fail_then_fixes,
+    'reviewer FAIL on 3 majors (infra publisher): (1) provenance gap - index-vs-repo gate passes master bytes seeded pre-incident, fixed with verify_fdroid_provenance vs channel .sha256 sidecars; (2) bootstrap gated on mutable channel state - now gated on releases never having existed, lost channel fails closed; (3) wiped metadata + --delete-unknown deletes retained APKs - metadata now unions all version dirs + provenance gate catches deletion; also fixed slash-prefixed index-v2 names (pathlib escape, found vs live data), v1-jar cross-check, atomic channel merge, publish_latest no-op state marking, pointer shape check, vacuous test assert, 63-char digest in this journal; infra commit 4dfec64, retention suite 38/38')

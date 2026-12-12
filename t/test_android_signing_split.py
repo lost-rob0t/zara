@@ -232,7 +232,7 @@ def test_update_catalog_parses_the_publisher_aggregate_rolling_manifest() -> Non
     # The hub aggregate manifest carries assets= and no phone_sha256; the
     # rolling candidate resolves the phone APK from assets and its checksum
     # from the adjacent .sha256 sidecar.
-    assert "rolling_assets" not in catalog or "assets" in catalog
+    assert 'getValue("assets")' in catalog
     assert "phone_sha256" not in catalog
     assert "sha256Reader" in catalog
     assert "zara-latest.apk.sha256" in catalog
