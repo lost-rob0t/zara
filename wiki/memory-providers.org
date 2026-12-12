@@ -159,13 +159,16 @@ exclude_conversation_ids=None)= is the application layer between a parsed
 provider stream and the import store. Records are ChatRecord objects (or
 any object with the same fields). The plugin/UI passes user intent as
 =exclude_conversation_ids= — the inverse-exclusion list of conversations to
-skip. Per record the layer honors, in order:
+skip (an iterable of ids; a bare string is rejected with ValueError, it
+would silently iterate per character). Per record the layer honors, in order:
 
 1. the user exclusion list first (strongest intent — also excluded before
    validation, so excluded records can never fail an import);
 2. the parser's =is_do_not_remember= flag (slice 37): flagged conversations
    are excluded at application time and never reach the store — not stored
-   then forgotten;
+   then forgotten (flagged records lacking a string =conversation_id= are
+   skipped unlisted; contract-valid ChatRecords always carry non-empty
+   ids);
 3. validation of the remaining pending batch BEFORE anything is stored:
    non-empty =conversation_id=, =record.source == source= (no provenance
    relabeling), =memory_scope == "personal"= (anything else — e.g. Discord's

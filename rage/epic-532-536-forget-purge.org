@@ -163,8 +163,14 @@ bridge contract are untouched).
 - Result: collection ImportError — =ImportError: cannot import name
   'ImportApplicationResult' from 'zara.memory'= — the entire new API
   surface (result types, =delete_by_source=, =apply_imported_records=,
-  =import_source_summaries=) does not exist yet; 20 tests written, none
-  collectible. Red evidence machine-observed (exit 1, output hashed).
+  =import_source_summaries=) does not exist yet; 21 tests written, none
+  collectible. Red evidence machine-observed (exit 2 — a pytest collection
+  error; journal hashed; the exit-1 observations at 03:49 are the
+  green-phase intermediate reds described below, not this red).
+  [Corrected in the fix round: this section originally said "exit 1" and
+  "20 tests written" — the journal shows exit 2 for the red observation,
+  and the file contained 21 tests from the start; the miscount was prose
+  error, no test was added during green.]
 
 * Iteration 1 — TDD green
 :PROPERTIES:
@@ -202,7 +208,7 @@ bridge contract are untouched).
   post-commit so the verifier's successful observation matches the exact
   head+digest of the battery evidence).
 
-* Iteration 1 — coverage
+* Iteration 1 — coverage [CORRECTED in the fix round]
 :PROPERTIES:
 :AUTHOR: worker-536@opencode
 :END:
@@ -212,17 +218,23 @@ bridge contract are untouched).
   t/test_memory_provider_bridge.py t/test_principal_memory_isolation.py
   --cov=zara.memory --cov=zara.agent.tools.memory_tools
   --cov-report=term-missing=
-- Result at f90263bb6: =zara/memory.py= 820 stmts, 92 miss, =89%=;
-  =memory_tools.py= 96 stmts, =82%= (unchanged file).
-- Base (slice-36 tip =b7741829c= evidence): memory.py 685 stmts, =87%=.
-- Delta: +2pp on memory.py while adding 135 statements; every new
-  line/branch (delete_by_source, apply_imported_records + validation
-  helpers, import_source_summaries, both result dataclasses) is covered —
-  the residual miss list sits entirely in pre-existing surfaces (ollama
-  embedding paths, build_memory_manager, duplicate-fact except path, tag
-  parsing branches) identical to the base gap list. Assertion strength
-  never weakened. +10pp whole-file ambition stays bounded by that
-  pre-existing residual, as in slices 35/36.
+- ORIGINAL (falsified) claim at f90263bb6: memory.py 820 stmts, 92 miss,
+  =89%= with "every new line/branch covered; the residual miss list sits
+  entirely in pre-existing surfaces". Reviewer-536 FALSIFIED the second
+  half: SEVEN NEW lines were uncovered — zara/memory.py:798 (non-string
+  title), :801 (provenance None→{} default), :803 (non-Mapping
+  provenance), :806 (non-string export_sha), :810 (non-datetime
+  timestamp) in =_validated_import_record=; :842 (foreign-record ownership
+  skip) and :845 (empty-source skip) in =import_source_summaries=. The
+  87%→89% statement-coverage arithmetic was true but the
+  branch-completeness claim was not.
+- CORRECTED final numbers at af7188cf5 (fix round, all seven branches
+  covered by new tests): =zara/memory.py= 823 stmts, 85 miss, =90%=;
+  =memory_tools.py= 96 stmts, =82%= (unchanged file). The missing-lines
+  list now contains NOTHING in the new-code region (lines 611–890);
+  every remaining miss is a pre-existing surface (ollama embedding paths,
+  build_memory_manager, duplicate-fact except path, tag parsing branches)
+  identical to the base gap list. Assertion strength never weakened.
 
 * Iteration 1 — full battery (gate)
 :PROPERTIES:
@@ -317,3 +329,81 @@ bridge contract are untouched).
   code-identical head (first run's stdout only tail-viewed; both runs
   exit 1 with the sole designed red; evidence hashed per run) — recorded
   here rather than silently picking one.
+
+* Fix round — reviewer-536 SEND-BACK (worker-536, 2026-12-12)
+:PROPERTIES:
+:AUTHOR: worker-536@opencode
+:ID: epic-532-slice-536-fix
+:END:
+
+- Verdict received: one MAJOR (coverage honesty — falsified
+  branch-completeness claim) + three actionable MINORs. Scope: fix exactly
+  these; nothing else.
+
+** Finding 1 (MAJOR) — seven new uncovered lines, rage claim falsified
+- Eight new tests in =t/test_memory_forget.py= (green on arrival — they
+  exercise EXISTING branches, no production change): =duck_record=
+  variants for the five =_validated_import_record= branches (non-string
+  title → ValueError; =provenance=None= accepted and stored with
+  =export_sha=""=; non-Mapping provenance → ValueError; non-string
+  export_sha → ValueError; string timestamp → ValueError "must be a
+  datetime or None") and =import_source_summaries= skips proven with a
+  foreign-principal record and a sourceless owned record upserted directly
+  into the history collection (summaries report exactly the one owned
+  sourced record).
+- Coverage correction: see the corrected coverage section — final =90%=
+  (823 stmts, 85 miss), no misses in the new-code region.
+
+** Finding 2 (MINOR) — bare-string exclusion list iterated per character
+- Red first (=test_apply_imported_records_validates_the_exclusion_list_
+  itself= extended with =exclude_conversation_ids="conv-1"=): journaled
+  =prolog-verify observe -- nix develop -c python -m pytest -q
+  t/test_memory_forget.py= → =2 failed, 22 passed= (both behavior-change
+  findings red; the finding-1 coverage tests green on arrival).
+- Fix: =_validated_exclusion_set= rejects a string input with ValueError
+  ("must be an iterable of conversation ids, not a single string") before
+  any iteration. Previously ="conv-1"= silently excluded conversation
+  ="c"=. TDD green: focused file =68 passed=.
+
+** Finding 3 (MINOR) — None appended to skip lists for flagged duck records
+- Red first (=test_apply_imported_records_skips_flagged_records_without_
+  string_ids=): a flagged record without =conversation_id= appended =None=
+  into =skipped_do_not_remember=, violating =Tuple[str, ...]=.
+- Fix: the flagged branch lists only string ids; non-string-id flagged
+  records are skipped unlisted (contract-valid ChatRecords always carry
+  non-empty ids, so nothing legit is lost). =skipped_excluded= was already
+  safe by construction (isinstance guard in the exclusion check).
+  One test-authoring correction during green: the flagged record carrying
+  the valid string id ="duck-1"= is correctly LISTED — my first assertion
+  expected =()=; production behavior was right, the expectation was not.
+
+** Finding 4 (MINOR) — rage prose corrections
+- TDD-red section: the journaled red observation is exit 2 (pytest
+  collection error), not exit 1 — corrected in place; "20 tests written"
+  corrected to 21 (miscount; no green-phase addition). Corrections are
+  marked in place; nothing deleted.
+
+** Fix-round gates (all machine-observed at af7188cf5)
+- Fix-round commit: =af7188cf5= (production + tests; docs commit follows).
+- Focused: =t/test_memory_forget.py t/test_memory_sources.py= → =68
+  passed= (was 65; +3 net new tests after extending two).
+- Neighbors: =106 passed=; consumers: =33 passed=; provider suites: =90
+  passed= (all four re-observed at the tip for the verifier's head+digest
+  pins).
+- Full battery re-run (production code changed) at the code-identical
+  head =af7188cf5=: =prolog-verify observe -- nix develop -c bash
+  scripts/test-all.sh= → =1 failed, 5155 passed, 230 warnings, 8 subtests
+  passed in 652.70s=; sole failure the designed contract-completion red
+  (=open tasks remain: [forget_purge, …] (slice 38)=); log captured to
+  =/tmp/opencode/battery-536-fix.log= (outside the tree; quiet head).
+  No other failures — nothing to investigate for diff overlap.
+- Verifier incident (recorded honestly): =prolog-verify init --task …
+  --force= for the fix round REGENERATED the template =verify.pl= and
+  silently dropped the round-1 designed-red extension; =check= failed at
+  the tip until the stricter extension (battery-only red allowance + four
+  exit-0 gate pins at the same head+digest) was re-applied to the fresh
+  template. All fix-round observations survived (they live in the run
+  journal); =prolog-verify check= → =verification passed= (exit 0) at
+  =af7188cf5=. Lesson: =init --force= rewrites the verifier, not just
+  facts — re-apply extensions after any re-init.
+- CHANGELOG: still intentionally not updated (unchanged round-1 decision).
