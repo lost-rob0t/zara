@@ -139,9 +139,13 @@ class TurnIntegrityParityTest {
     }
 
     @Test fun `cancelling clears busy through failTurn`() {
-        val cancelPath = mainActivity
+        val cancelHandler = mainActivity
             .substringAfter("onCancelTextReply = {")
             .substringBefore("onSteerText =")
+        assertTrue(cancelHandler.contains("cancelActiveTextReply()"))
+        val cancelPath = mainActivity
+            .substringAfter("fun cancelActiveTextReply() {")
+            .substringBefore("\n            }")
         assertTrue(cancelPath.contains("conversationStore.failTurn(id, \"Reply stopped.\")"))
         assertTrue(cancelPath.contains("operationBusy = false"))
     }
