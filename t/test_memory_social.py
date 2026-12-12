@@ -546,6 +546,8 @@ def test_apply_social_records_is_all_or_nothing(monkeypatch):
         {"created": "2024-11-15"},
         {"msg_counts": {"You": -1}},
         {"msg_counts": "nope"},
+        {"msg_counts": {"": 1}},
+        {"conversation_id": "   "},
     ],
 )
 def test_apply_social_records_rejects_invalid_records_without_storing(monkeypatch, overrides):
@@ -573,6 +575,10 @@ def test_apply_social_records_validates_the_identity_mapping_itself(monkeypatch)
     with pytest.raises(ValueError):
         manager.apply_social_records(
             [], source="discord", author_ids_by_conversation={"chan-1": [" 111"]}
+        )
+    with pytest.raises(ValueError):
+        manager.apply_social_records(
+            [], source="discord", author_ids_by_conversation={"chan-1": []}
         )
 
 
@@ -971,3 +977,151 @@ def test_build_memory_manager_plumbs_social_config():
     )
     assert manager.social_collection_name == "zara_social_custom"
     assert manager._social_own_author_ids == frozenset({"111"})
+
+
+def test_social_collection_attaches_eagerly_without_an_embedding_function(monkeypatch):
+    client = NamedClient(
+        {
+            "zara_memory": ScriptedCollection(),
+            "zara_ai_history": ScriptedCollection(),
+            "zara_social": RecordingCollection(),
+        }
+    )
+    install_chroma(monkeypatch, client)
+    manager = MemoryManager(settings={"embedding_backend": "unknown"}, **consent_config())
+    assert client.requested_names == [
+        "zara_memory",
+        "zara_ai_history",
+        "zara_social",
+    ]
+    manager._social_collection = None
+    store_social(manager)
+    assert len(client.collections["zara_social"].upserts) == 1
+
+
+def test_social_collection_lazily_reattaches_when_reset(monkeypatch):
+    social = RecordingCollection()
+    manager = scripted_manager(
+        monkeypatch, ScriptedCollection(), None, social, **consent_config()
+    )
+    manager._social_collection = None
+
+    memory_id = store_social(manager)
+
+    assert manager._social_collection is social
+    assert social.upserts[0]["ids"][0] == memory_id
+
+
+def test_social_store_ensure_failure_falls_back_to_mirror(monkeypatch):
+    manager = scripted_manager(
+        monkeypatch, ScriptedCollection(), None, RecordingCollection(), **consent_config()
+    )
+
+    class ExplodingClient:
+        def get_or_create_collection(self, **_kwargs):
+            raise RuntimeError("boom")
+
+    manager._social_collection = None
+    manager._client = ExplodingClient()
+    memory_id = store_social(manager)
+    assert memory_id
+    assert manager.health_status == "local_fallback"
+    assert len(manager._social_memories) == 1
+
+
+def test_retrieve_social_query_failure_falls_back_to_the_mirror(monkeypatch):
+    class ExplodingQuery(RecordingCollection):
+        def query(self, **kwargs):
+            raise RuntimeError("boom")
+
+    social = ExplodingQuery()
+    manager = scripted_manager(
+        monkeypatch, ScriptedCollection(), None, social, **consent_config()
+    )
+    manager._social_memories.append(
+        {
+            "id": "m-1",
+            "text": "You: hello",
+            "metadata": {"kind": SOCIAL_GIST_KIND, "source": "discord", "own": True},
+        }
+    )
+
+    entries = manager.retrieve_social("hello")
+
+    assert [entry["text"] for entry in entries] == ["You: hello"]
+    assert manager.health_status == "local_fallback"
+
+
+def test_social_local_retrieval_uses_term_overlap_and_skips_non_matches(monkeypatch):
+    manager = local_manager(monkeypatch, **consent_config())
+    store_social(manager, "raid night plan", channel_id="c1")
+    store_social(manager, "whisper of the void", channel_id="c2")
+    manager._social_memories.append({"id": "m-0", "text": "", "metadata": {}})
+
+    entries = manager.retrieve_social("plan night")
+
+    assert [entry["channel_id"] for entry in entries] == ["c1"]
+    assert manager.retrieve_social("completely unrelated words") == []
+
+
+def test_social_entries_tolerate_corrupt_msg_counts(monkeypatch):
+    social = ScriptedCollection()
+    manager = scripted_manager(
+        monkeypatch, ScriptedCollection(), None, social, **consent_config()
+    )
+    social.script(
+        [
+            social_gist(
+                "a", "m-1", metadata={"source": "discord", "msg_counts": "not-json"}
+            ),
+            social_gist("b", "m-2", metadata={"source": "discord", "msg_counts": "5"}),
+        ]
+    )
+
+    entries = manager.retrieve_social("a")
+
+    assert all(entry["msg_counts"] is None for entry in entries)
+
+
+def test_apply_social_records_accepts_duck_records_without_provenance(monkeypatch):
+    social = RecordingCollection()
+    manager = social_batch_manager(monkeypatch, social)
+    result = manager.apply_social_records(
+        [duck_record(provenance=None)],
+        source="discord",
+        author_ids_by_conversation={"chan-1": ["111"]},
+    )
+    assert result.stored == 1
+    metadata = social.upserts[0]["metadatas"][0]
+    assert metadata["export_sha"] == ""
+    assert metadata["channel_id"] == "chan-1"
+
+
+def test_apply_social_records_primary_author_prefers_the_own_id(monkeypatch):
+    social = RecordingCollection()
+    manager = social_batch_manager(monkeypatch, social)
+
+    manager.apply_social_records(
+        [make_record(msg_counts={"alice": 3})],
+        source="discord",
+        author_ids_by_conversation={"chan-1": ["222"]},
+    )
+
+    metadata = social.upserts[0]["metadatas"][0]
+    assert metadata["author_id"] == "222"
+    assert metadata["own"] is False
+
+
+def test_clear_principal_state_social_teardown_failure_raises(monkeypatch):
+    class ExplodingDelete(RecordingCollection):
+        def delete(self, ids):
+            raise RuntimeError("boom")
+
+    social = ExplodingDelete()
+    manager = scripted_manager(
+        monkeypatch, ScriptedCollection(), None, social, **consent_config()
+    )
+    store_social(manager)
+
+    with pytest.raises(MemoryOperationError, match="Principal memory teardown failed"):
+        manager.clear_principal_state()
