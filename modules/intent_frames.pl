@@ -52,8 +52,7 @@ resolve_fresh(RawTokens, _State, Frames) :-
     strip_fillers(Tail, Core),
     frame_for_core(Core, correction, Frames).
 resolve_fresh(RawTokens, _State, [Frame]) :-
-    strip_fillers(RawTokens, Core),
-    aux_question_tokens(Core, QueryTokens),
+    aux_question_tokens(RawTokens, QueryTokens),
     !,
     frame_from_args(ask, QueryTokens, follow_up, Frame).
 resolve_fresh(RawTokens, _State, Frames) :-
@@ -69,14 +68,17 @@ resolve_fresh(RawTokens, _State, Frames) :-
 %% and project the imperative frame (a complete app.open frame
 %% re-executes the past action on the dispatch path), so it projects
 %% a conversation.ask recall frame instead, before the generic
-%% frame_for_core fall-through. What-led questions need no clause
+%% frame_for_core fall-through. The probe watches the raw tokens:
+%% "could"/"would" are normalizer fillers and would otherwise vanish
+%% before classification. What-led questions need no clause
 %% here: the KB maps "what" to ask(rest), so the verb head is
 %% already ask.
 %% ============================================================
 
-aux_question_tokens([Aux|Rest], Rest) :-
+aux_question_tokens([Aux|Rest], QueryTokens) :-
     kb_intents:aux_question_word(Aux),
-    Rest = [_|_].
+    strip_fillers(Rest, QueryTokens),
+    QueryTokens = [_|_].
 
 %% ============================================================
 %% Cancellation (contract section 4; host closes the open frame)

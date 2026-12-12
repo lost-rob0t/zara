@@ -133,15 +133,22 @@ verb_intent(explain, ask, rest).
 %
 % aux_question_word(Word)
 %
-% A turn whose core tokens open with one of these words is a question
-% about prior actions ("did you open youtube?", "have you listed my
-% todos?"). The resolvers must route it to ask instead of letting the
-% verb-head scan strip the auxiliary and re-execute the past action.
-% Past auxiliaries only: present/modal forms ("can you open youtube?")
-% keep their imperative request reading.
+% A turn that opens with one of these words is a question about prior
+% actions or capabilities ("did you open youtube?", "have you listed
+% my todos?", "could you open youtube?"). The resolvers must route it
+% to ask instead of letting the verb-head scan strip the auxiliary and
+% re-execute the past action. "could"/"would" are normalizer fillers,
+% so the resolvers must probe the pre-filler tokens for them; every
+% word here is non-imperative (no verb_intent fact reuses it).
 aux_question_word(did).
 aux_question_word(have).
 aux_question_word(has).
+aux_question_word(was).
+aux_question_word(were).
+aux_question_word(do).
+aux_question_word(does).
+aux_question_word(could).
+aux_question_word(would).
 
 % Fun
 verb_intent(say, speak, rest).

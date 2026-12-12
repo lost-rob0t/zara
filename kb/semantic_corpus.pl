@@ -268,6 +268,51 @@ corpus_case(aux_recall_unrelated, "did you see the news?", passive, [],
         complete)],
     [builtin, conversation, recall]).
 
+% --- capability recall reopen (#495) ----------------------------------------
+%
+% The closed round stripped did/have/has; the reopened past-tense and
+% modal question family still loses the capability intent. "could"/
+% "would" are normalizer fillers, so the imperative survives filler
+% stripping and the verb-head scan re-projects the action frame
+% (app.open re-executes); was/were/do/does open questions resolved to
+% no frame at all or to the captured-action intent.
+
+corpus_case(aux_recall_could_open, "could you open youtube?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, modal]).
+
+corpus_case(aux_recall_would_open, "would you open youtube?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, modal]).
+
+corpus_case(aux_recall_were_able, "were you able to open it?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('able open it')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, past]).
+
+corpus_case(aux_recall_do_have_todos, "do you have my todos?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('have my todos')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall]).
+
+corpus_case(aux_recall_was_there, "was there an error?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('there error')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, past]).
+
+corpus_case(aux_recall_does_work, "does it still work?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('it still work')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall]).
+
 % --- empty / unknown --------------------------------------------------------
 
 corpus_case(empty_input, "", passive, [], [], [boundary, empty]).

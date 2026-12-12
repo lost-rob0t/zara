@@ -6,6 +6,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- Past-tense and modal capability questions ("could you open youtube?", "would you open youtube?", "were you able to open it?", "do you have my todos?", "was there an error?") no longer resolve to the captured action's intent — "could"/"would" vanished as normalizer fillers so the imperative survived and re-projected the action frame, and was/were/do/does questions fell out of the ask path entirely. The auxiliary-question probe now watches the words before filler stripping, so the whole reopened family recalls through the conversational agent instead of re-executing, on the desktop resolver and the Android-portable frame resolver alike; imperative forms ("open youtube", "list todos", timers) resolve exactly as before (#495).
 - Desktop chat: message rows no longer clip out of the viewport in narrow windows — bubble and actions-row widths were pinned while the widget was still parentless at Qt's default 640px and acted as hard minimums, so the conversation stayed ~658px wide and the trailing fork icon fell off-screen; widths now act as ceilings and the conversation tracks the window on resize. The fork affordance now also appears on every user message on Android (it previously hid while a turn was in flight) and both surfaces share the same "Fork conversation" label (#518).
 
 ## 0.5.1 - 2026-12-11

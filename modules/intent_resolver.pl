@@ -23,7 +23,7 @@ resolve(Raw, State, Intent, Args) :-
     strip_fillers(Toks0, Core0),
     ( state_control(State, Core0, Intent)
     -> Args = []
-    ; aux_question_tokens(Core0, Args)
+    ; aux_question_tokens(Toks0, Core0, Args)
     -> Intent = ask
     ; memberchk(timer, Core0)
     -> parse_timer_command(Core0, Args),
@@ -62,15 +62,19 @@ state_control(passive, [end|_], end_conversation).
 %% question. The verb-head scan would otherwise skip the auxiliary
 %% and resolve the utterance exactly like the imperative, re-executing
 %% the past action. It resolves to ask instead, which every consumer
-%% routes to the conversational agent. The branch sits before the
+%% routes to the conversational agent. The probe watches the raw
+%% normalized tokens, not just the core: "could"/"would" are normalizer
+%% fillers and would otherwise vanish before classification
+%% ("could you open youtube?" resolving exactly like "open youtube").
+%% The branch sits before the
 %% timer branch so "did you set a timer for 5 minutes?" can never
 %% re-set one. What-led questions need no clause here: the KB maps
 %% "what" to ask(rest), so the verb head is already ask.
 %% ============================================================
 
-aux_question_tokens([Aux|Rest], [Aux|Rest]) :-
+aux_question_tokens([Aux|_], Core, Core) :-
     kb_intents:aux_question_word(Aux),
-    Rest = [_|_].
+    Core = [_|_].
 
 todo_search([Word|Rest], Rest) :-
     memberchk(Word, [search, find]),
