@@ -321,6 +321,95 @@ RED/GREEN rounds (focused command:
   children "Chat import" entry + truthful "## 11. Chat import" section
   (no automation actions, no fenced prolog blocks).
 
+** Evaluate — gates at the candidate head (commit c7a486f3b)
+
+- Focused (machine-observed via prolog-verify): cd android && nix develop .
+  -c gradle --no-daemon :app:testDebugUnitTest --tests "*ChatImport*"
+  --tests "*ZaraImportWire*" --tests "*ZaraTextClientActorChatImportTest*"
+  --tests "*AppNavigationTest*" --tests "*ChatImportSurfaceContractTest*"
+  -> BUILD SUCCESSFUL.
+- Neighbors (machine-observed): full android unit suite --rerun ->
+  BUILD SUCCESSFUL; 1186 tests, 0 failures + 0 errors across 243 classes
+  (includes the extended AppNavigationContract inventory, the
+  ChatImportSurfaceContractTest source pins, and DocsConformanceTest with
+  the updated tutorial).
+- Second layer (machine-observed): nix develop -c python -m pytest -q
+  t/test_android_chat_import_contract.py -> 17 passed.
+- Android-side gate suite sanity: t/test_kiban_board.py 24 passed.
+- Full battery: nix develop -c bash scripts/test-all.sh (this head;
+  EXPECTED green except exactly
+  t/test_prolog_todo_contract.py::test_contract_structure_and_completion
+  "open tasks remain", designed red — appended below when observed).
+  NOTE: scripts/test-all.sh does NOT include an android gradle phase —
+  the android gate above is a separate, separately-run gate.
+
+** Outcome
+
+- Implementation commit: c7a486f3b on slice/539-android-import-ui.
+- CHANGELOG: orchestrator-owned this wave; intended Unreleased line
+  recorded here for the merge unit:
+  "Android: chat-history import flow — SAF streaming to the desktop
+  runtime with a dual-flag consent gate, per-conversation exclusions,
+  and a consent-gated forget affordance (#539)."
+- Push protocol (branch carries the open milestone ledger):
+  ZARA_PRE_PUSH_CMD='nix develop -c python -m pytest -q
+  t/test_prolog_todo_contract.py::test_contract_has_active_or_closed_milestone
+  t/test_prolog_todo_contract.py::test_every_milestone_slice_declares_tasks
+  t/test_prolog_todo_contract.py::test_done_records_relate_to_declared_tasks'
+  git push forgejo slice/539-android-import-ui
+
+** Wire-protocol contract REPORTED to the orchestrator (not implemented
+   daemon-side; zara/protocol.py + zara/protocol_runtime.py are outside
+   this slice's file ownership)
+
+Client types needed on the ZARA/1 wire (session-correlated like
+plugin.catalog), with the reply bodies the android codec already
+decodes (android/app/src/main/java/ai/zara/app/runtime/ZaraImportWire.kt
+is the reference implementation of both halves):
+
+1. import.upload.begin {upload_id<=64 token, name<=256, size_bytes>=0}
+   -> import.upload.accepted {upload_id, chunk_size>0} (server clamps to
+   its payload-frame limit).
+2. import.upload.chunk stream_id=upload_id seq>=1
+   content_type=application/octet-stream payload_count=1 no body
+   -> import.upload.chunk.accepted {upload_id, seq, received_bytes}.
+   Flow control: stop-and-wait (ack each chunk before the next).
+3. import.upload.commit {upload_id, sha256 64-hex}
+   -> import.upload.committed {upload_id, received_bytes, sha256_verified}.
+4. import.upload.cancel {upload_id} -> import.upload.cancelled {upload_id}.
+5. import.run {upload_id, provider, dry_run, consent,
+   exclude_conversation_ids: [str]} -> import.run.completed {result}
+   where result is the chat_import.import plugin JSON passed through.
+6. import.forget {source, channel_id?, consent}
+   -> import.forget.completed {result} (chat_import.forget passthrough).
+
+Daemon duties: validators in zara/protocol.py (add both type sets),
+codec in zara/protocol_runtime.py, backend methods on the runtime backend
+(zara/runtime/backend.py seam, mirroring file_access_*), a daemon-private
+scratch registry keyed by upload_id with a TTL reaper for orphaned
+uploads (client disconnect/process death), digest verification gating
+import.run, and unknown-tool handling mapping to protocol.error so the
+android actionable-error path covers plugin-missing. Until this lands,
+every import command on a stock daemon returns protocol.error
+(invalid_message) and the UI shows the actionable "desktop runtime does
+not support chat-history import yet" error (tested).
+
+** Open risks / deviations
+
+1. The daemon half of the wire contract is NOT implemented (file-ownership
+   boundary). The android flow is fully unit-tested against the contract
+   but cannot transfer a real archive until the orchestrator-coordinated
+   zara/ work lands. No zara/ file was touched by this slice.
+2. Exclusions beyond the preview window (plugin caps rows at 200) cannot
+   be toggled individually; the surface says so. The excluded ids still
+   pass through as a proper list.
+3. Mid-ingest cancel is intentionally not offered; the plugin result
+   (or the interrupted-report journal path) is the terminal state.
+4. Screenshot gate: CI emulator acceptance pass covers visual evidence;
+   no worker-local emulator run was made (no emulator in this
+   environment). Surface styling follows the shared tokens/sibling
+   patterns and Compose contract tests pin the structure.
+
 ** Planned tests (mapped to acceptance criteria)
 
 1. Stage machine: every transition (pick->detect->preview->consent->exclusions->

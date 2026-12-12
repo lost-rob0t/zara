@@ -6,7 +6,6 @@ import ai.zara.app.chatimport.ChatImportPreviewRow
 import ai.zara.app.chatimport.ChatImportReport
 import ai.zara.app.chatimport.ChatImportStage
 import ai.zara.app.chatimport.ChatImportFlowState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -57,11 +56,11 @@ internal fun ChatImportSurface(
             }
             flow.error != null -> SectionCard("IMPORT PROBLEM") {
                 Text(
-                    flow.error!!.title,
+                    flow.error.title,
                     color = LocalZaraTokens.current.error,
                     style = MaterialTheme.typography.titleSmall,
                 )
-                MutedNotice(flow.error!!.message)
+                MutedNotice(flow.error.message)
                 TextButton(
                     modifier = Modifier.testTag("zara.chatimport.dismiss"),
                     enabled = !flow.busy,
@@ -69,7 +68,7 @@ internal fun ChatImportSurface(
                 ) { Text("Back to archive pick") }
             }
             else -> StageBody(
-                stage = flow.stage!!,
+                stage = flow.stage,
                 state = flow,
                 onPickArchive = onPickArchive,
                 onAction = onAction,
@@ -208,29 +207,30 @@ private fun StageBody(
                 }
             }
             ChatImportStage.Forget -> SectionCard("FORGET") {
-                when (state.forget?.kind) {
-                    ChatImportForget.Kind.PREVIEW -> {
-                        state.forget?.wouldPurgeRecords?.let { KeyValueRow("would purge", "$it records") }
-                        state.forget?.consentHint?.let { MutedNotice(it) }
-                        androidx.compose.material3.Button(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp)
-                                .testTag("zara.chatimport.forget.confirm"),
-                            enabled = !state.busy,
-                            onClick = onConfirmForget,
-                        ) { Text("Confirm forget (removes imported data)") }
-                        TextButton(onClick = { onAction(ChatImportIntent.BackRequested) }) { Text("‹ Report") }
-                    }
-                    ChatImportForget.Kind.PURGED -> {
-                        KeyValueRow("deleted", state.forget?.deleted?.toString() ?: "0")
-                        MutedNotice("The import was purged from the imported stores and the plugin manifest.")
-                        TextButton(enabled = !state.busy, onClick = { onAction(ChatImportIntent.Dismissed) }) {
-                            Text("Done")
+                state.forget?.let { forget ->
+                    when (forget.kind) {
+                        ChatImportForget.Kind.PREVIEW -> {
+                            forget.wouldPurgeRecords?.let { KeyValueRow("would purge", "$it records") }
+                            forget.consentHint?.let { MutedNotice(it) }
+                            androidx.compose.material3.Button(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                                    .testTag("zara.chatimport.forget.confirm"),
+                                enabled = !state.busy,
+                                onClick = onConfirmForget,
+                            ) { Text("Confirm forget (removes imported data)") }
+                            TextButton(onClick = { onAction(ChatImportIntent.BackRequested) }) { Text("‹ Report") }
+                        }
+                        ChatImportForget.Kind.PURGED -> {
+                            KeyValueRow("deleted", forget.deleted?.toString() ?: "0")
+                            MutedNotice("The import was purged from the imported stores and the plugin manifest.")
+                            TextButton(enabled = !state.busy, onClick = { onAction(ChatImportIntent.Dismissed) }) {
+                                Text("Done")
+                            }
                         }
                     }
-                    null -> MutedNotice("Preparing the forget preview…")
-                }
+                } ?: MutedNotice("Preparing the forget preview…")
             }
         }
     }
