@@ -50,6 +50,7 @@ from zara.runtime.commands import (
     ImportUploadChunk,
     ImportUploadCommit,
     ImportUploadCommittedReceipt,
+    SubmitTurn,
 )
 from zara.server import ServerState
 
@@ -2148,6 +2149,248 @@ def test_gateway_import_unknown_tool_yields_protocol_error(
     finally:
         dealer.close(0)
         gateway.close(timeout=1.0)
+
+
+def test_client_import_encoder_matches_the_android_command_vectors():
+    from zara.zmq_transport import _client_import_message
+
+    begin = ImportUploadBegin(
+        request_id="req-1", upload_id="upload-1", name="threads.zip", size_bytes=5497558138
+    )
+    message, payloads = _client_import_message(begin, "session-1", timestamp_ns=1)
+    assert payloads == ()
+    assert encode_message(message, payloads=payloads) == frames(ANDROID_BEGIN)
+
+    chunk = ImportUploadChunk(
+        request_id="req-2", upload_id="upload-1", seq=7, payload=bytes(range(64))
+    )
+    message, payloads = _client_import_message(chunk, "session-1", timestamp_ns=2)
+    assert payloads == (bytes(range(64)),)
+    assert encode_message(message, payloads=payloads) == frames(
+        ANDROID_CHUNK_ENVELOPE, payloads=(bytes(range(64)),)
+    )
+
+    commit = ImportUploadCommit(request_id="req-3", upload_id="upload-1", sha256="a" * 64)
+    message, payloads = _client_import_message(commit, "session-1", timestamp_ns=3)
+    assert encode_message(message, payloads=payloads) == frames(ANDROID_COMMIT)
+
+    cancel = ImportUploadCancel(request_id="req-4", upload_id="upload-1")
+    message, payloads = _client_import_message(cancel, "session-1", timestamp_ns=4)
+    assert encode_message(message, payloads=payloads) == frames(ANDROID_CANCEL)
+
+    run = ImportRun(
+        request_id="req-5",
+        upload_id="upload-1",
+        provider="auto",
+        dry_run=False,
+        consent=True,
+        exclude_conversation_ids=("id-1", "id-3"),
+    )
+    message, payloads = _client_import_message(run, "session-1", timestamp_ns=5)
+    assert encode_message(message, payloads=payloads) == frames(ANDROID_RUN)
+
+    forget = ImportForget(request_id="req-6", source="chatgpt", channel_id="", consent=False)
+    message, payloads = _client_import_message(forget, "session-1", timestamp_ns=6)
+    assert encode_message(message, payloads=payloads) == frames(ANDROID_FORGET)
+
+
+def test_client_import_encoder_scoped_forget_carries_the_channel():
+    import json as json_module
+
+    from zara.zmq_transport import _client_import_message
+
+    forget = ImportForget(request_id="req-7", source="discord", channel_id="chan-9", consent=True)
+    message, payloads = _client_import_message(forget, "session-1", timestamp_ns=7)
+    encoded = json_module.loads(encode_message(message, payloads=payloads)[1].decode("utf-8"))
+    assert encoded["body"] == {"channel_id": "chan-9", "consent": True, "source": "discord"}
+
+
+def _loopback_client(tmp_path, gateway_context, gateway_config, supervisor, endpoint):
+    from zara.server import PrincipalContext
+    from zara.zmq_transport import ZaraZmqGateway, ZmqZaraClient
+
+    gateway = ZaraZmqGateway(
+        endpoint,
+        supervisor=supervisor,
+        principal=PrincipalContext("local-owner"),
+        context=gateway_context,
+        config=gateway_config,
+    )
+    gateway.start().result(timeout=1.0)
+    client = ZmqZaraClient(endpoint, context=gateway_context, config=gateway_config)
+    client.start().result(timeout=1.0)
+    return gateway, client
+
+
+def test_client_submit_import_round_trip(
+    tmp_path, gateway_context, gateway_config
+):
+    import time as time_module
+
+    from zara.zmq_transport import ZmqZaraClient
+
+    endpoint = f"inproc://import-client-{time_module.time_ns()}"
+    preview = {"status": "preview", "provider": "chatgpt", "conversations": []}
+    supervisor = ImportWireSupervisor(
+        tmp_path / "state",
+        tools=[
+            FakeImportTool("chat_import.import", preview),
+            FakeImportTool("chat_import.forget", {"status": "purged", "deleted": 13}),
+        ],
+    )
+    gateway, client = _loopback_client(tmp_path, gateway_context, gateway_config, supervisor, endpoint)
+    try:
+        accepted = client.submit(
+            ImportUploadBegin(upload_id="upload-1", name="threads.zip", size_bytes=5497558138)
+        ).result(timeout=1.0)
+        assert isinstance(accepted, ImportUploadAcceptedReceipt)
+        assert accepted.upload_id == "upload-1"
+        assert accepted.chunk_size == IMPORT_MAX_CHUNK_BYTES
+        sent = supervisor.commands[0]
+        assert sent == ImportUploadBegin(
+            request_id=sent.request_id, upload_id="upload-1", name="threads.zip",
+            size_bytes=5497558138,
+        )
+
+        chunk = client.submit(
+            ImportUploadChunk(upload_id="upload-1", seq=1, payload=b"hello-payload")
+        ).result(timeout=1.0)
+        assert isinstance(chunk, ImportUploadChunkAcceptedReceipt)
+        assert (chunk.upload_id, chunk.seq, chunk.received_bytes) == ("upload-1", 1, 13)
+
+        committed = client.submit(
+            ImportUploadCommit(upload_id="upload-1", sha256=_digest_of(b"hello-payload"))
+        ).result(timeout=1.0)
+        assert isinstance(committed, ImportUploadCommittedReceipt)
+        assert committed.received_bytes == 13
+        assert committed.sha256_verified is True
+
+        run = client.submit(
+            ImportRun(
+                upload_id="upload-1",
+                provider="auto",
+                dry_run=False,
+                consent=True,
+                exclude_conversation_ids=("id-1",),
+            )
+        ).result(timeout=1.0)
+        assert isinstance(run, ImportResultReceipt)
+        assert run.result == preview
+
+        forget = client.submit(
+            ImportForget(source="chatgpt", channel_id="", consent=True)
+        ).result(timeout=1.0)
+        assert isinstance(forget, ImportResultReceipt)
+        assert forget.result == {"status": "purged", "deleted": 13}
+
+        cancelled = client.submit(
+            ImportUploadCancel(upload_id="upload-1")
+        ).result(timeout=1.0)
+        assert isinstance(cancelled, ImportUploadCancelledReceipt)
+        assert cancelled.upload_id == "upload-1"
+        assert list((tmp_path / "state").glob("*.part")) == []
+    finally:
+        client.close(timeout=1.0)
+        gateway.close(timeout=1.0)
+
+
+def _resolved_receipt(message: ProtocolMessage):
+    import concurrent.futures
+
+    from zara.zmq_transport import _Pending, _PendingKind, ZmqZaraClient
+
+    client = ZmqZaraClient.__new__(ZmqZaraClient)
+    future = concurrent.futures.Future()
+    client._resolve_pending(_Pending(_PendingKind.COMMAND, future), message)
+    return future
+
+
+def _import_reply(message_type: str, body) -> ProtocolMessage:
+    return ProtocolMessage(
+        type=message_type,
+        id="ack-1",
+        reply_to="req-1",
+        session_id="session-1",
+        timestamp_ns=2,
+        payload_count=0,
+        body=body,
+    )
+
+
+def test_client_decode_maps_import_replies_to_typed_receipts():
+    cases = {
+        "import.upload.accepted": (
+            {"chunk_size": 524288, "upload_id": "upload-1"},
+            ImportUploadAcceptedReceipt(request_id="req-1", upload_id="upload-1", chunk_size=524288),
+        ),
+        "import.upload.chunk.accepted": (
+            {"received_bytes": 1048576, "seq": 2, "upload_id": "upload-1"},
+            ImportUploadChunkAcceptedReceipt(
+                request_id="req-1", upload_id="upload-1", seq=2, received_bytes=1048576
+            ),
+        ),
+        "import.upload.committed": (
+            {"received_bytes": 13, "sha256_verified": True, "upload_id": "upload-1"},
+            ImportUploadCommittedReceipt(
+                request_id="req-1", upload_id="upload-1", received_bytes=13, sha256_verified=True
+            ),
+        ),
+        "import.upload.cancelled": (
+            {"upload_id": "upload-1"},
+            ImportUploadCancelledReceipt(request_id="req-1", upload_id="upload-1"),
+        ),
+        "import.run.completed": (
+            {"result": {"status": "preview"}},
+            ImportResultReceipt(request_id="req-1", result={"status": "preview"}),
+        ),
+        "import.forget.completed": (
+            {"result": {"status": "purged", "deleted": 13}},
+            ImportResultReceipt(request_id="req-1", result={"status": "purged", "deleted": 13}),
+        ),
+    }
+    for message_type, (body, expected) in cases.items():
+        future = _resolved_receipt(_import_reply(message_type, body))
+        assert future.result(timeout=1.0) == expected
+
+
+@pytest.mark.parametrize(
+    ("message_type", "body"),
+    [
+        ("import.upload.accepted", {"chunk_size": 0, "upload_id": "upload-1"}),
+        ("import.upload.accepted", {"chunk_size": "big", "upload_id": "upload-1"}),
+        ("import.upload.chunk.accepted", {"received_bytes": -1, "seq": 1, "upload_id": "u"}),
+        ("import.upload.chunk.accepted", {"received_bytes": 1, "seq": 0, "upload_id": "u"}),
+        ("import.upload.committed", {"received_bytes": 1, "sha256_verified": 1, "upload_id": "u"}),
+        ("import.upload.committed", {"received_bytes": "x", "sha256_verified": True, "upload_id": "u"}),
+        ("import.upload.cancelled", {"upload_id": ""}),
+        ("import.run.completed", {"result": None}),
+        ("import.run.completed", {}),
+        ("import.forget.completed", {"result": None}),
+    ],
+)
+def test_client_decode_refuses_malformed_import_replies(message_type: str, body):
+    import concurrent.futures
+
+    from zara.zmq_transport import _Pending, _PendingKind, ZmqZaraClient
+
+    client = ZmqZaraClient.__new__(ZmqZaraClient)
+    future = concurrent.futures.Future()
+    client._resolve_pending(_Pending(_PendingKind.COMMAND, future), _import_reply(message_type, body))
+    with pytest.raises(ProtocolValidationError):
+        future.result(timeout=1.0)
+
+
+def test_client_import_encoder_refuses_non_import_commands():
+    from zara.zmq_transport import _client_import_message
+
+    with pytest.raises(TypeError, match="does not support this runtime command"):
+        _client_import_message(SubmitTurn(request_id="x", text="hi"), "session-1")
+
+
+def test_client_command_decode_rejects_unrelated_reply_types():
+    future = _resolved_receipt(_import_reply("pong", None))
+    with pytest.raises(ProtocolValidationError, match="invalid command response"):
+        future.result(timeout=1.0)
 
 
 def test_base_backend_refuses_the_import_seam():

@@ -33,6 +33,7 @@ from zara.protocol import (
     AUDIO_INPUT_FRAME_SAMPLES,
     AUDIO_INPUT_SAMPLE_RATE,
     AUDIO_OUTPUT_CODEC,
+    IMPORT_UPLOAD_CONTENT_TYPE,
     ProtocolLimits,
     ProtocolMessage,
     ProtocolValidationError,
@@ -2011,6 +2012,99 @@ class _ClientOutbound:
     payloads: tuple[bytes, ...] = ()
 
 
+def _client_import_message(
+    command: RuntimeCommand,
+    session_id: str,
+    *,
+    timestamp_ns: Optional[int] = None,
+) -> tuple[ProtocolMessage, tuple[bytes, ...]]:
+    """Encode one import runtime command into the wire shape ZaraImportWire.kt pins.
+
+    Field-for-field mirror of the android encoder: begin carries
+    {upload_id, name, size_bytes}; chunks are single application/octet-stream
+    payload frames with stream_id=upload_id and seq from 1; commit carries the
+    streaming digest; run/forget carry the consent flags verbatim (forget
+    omits channel_id when empty, matching the optional Kotlin field).
+    """
+    moment = _now_ns() if timestamp_ns is None else int(timestamp_ns)
+    if isinstance(command, ImportUploadBegin):
+        message = ProtocolMessage(
+            type="import.upload.begin",
+            id=command.request_id,
+            session_id=session_id,
+            timestamp_ns=moment,
+            payload_count=0,
+            body={
+                "name": command.name,
+                "size_bytes": command.size_bytes,
+                "upload_id": command.upload_id,
+            },
+        )
+        return message, ()
+    if isinstance(command, ImportUploadChunk):
+        message = ProtocolMessage(
+            type="import.upload.chunk",
+            id=command.request_id,
+            session_id=session_id,
+            timestamp_ns=moment,
+            payload_count=1,
+            stream_id=command.upload_id,
+            seq=command.seq,
+            content_type=IMPORT_UPLOAD_CONTENT_TYPE,
+        )
+        return message, (command.payload,)
+    if isinstance(command, ImportUploadCommit):
+        message = ProtocolMessage(
+            type="import.upload.commit",
+            id=command.request_id,
+            session_id=session_id,
+            timestamp_ns=moment,
+            payload_count=0,
+            body={"sha256": command.sha256, "upload_id": command.upload_id},
+        )
+        return message, ()
+    if isinstance(command, ImportUploadCancel):
+        message = ProtocolMessage(
+            type="import.upload.cancel",
+            id=command.request_id,
+            session_id=session_id,
+            timestamp_ns=moment,
+            payload_count=0,
+            body={"upload_id": command.upload_id},
+        )
+        return message, ()
+    if isinstance(command, ImportRun):
+        message = ProtocolMessage(
+            type="import.run",
+            id=command.request_id,
+            session_id=session_id,
+            timestamp_ns=moment,
+            payload_count=0,
+            body={
+                "consent": command.consent,
+                "dry_run": command.dry_run,
+                "exclude_conversation_ids": list(command.exclude_conversation_ids),
+                "provider": command.provider,
+                "upload_id": command.upload_id,
+            },
+        )
+        return message, ()
+    if isinstance(command, ImportForget):
+        body = {"consent": command.consent, "source": command.source}
+        if command.channel_id:
+            body["channel_id"] = command.channel_id
+        message = ProtocolMessage(
+            type="import.forget",
+            id=command.request_id,
+            session_id=session_id,
+            timestamp_ns=moment,
+            payload_count=0,
+            body=body,
+        )
+        return message, ()
+    raise TypeError("ZmqZaraClient does not support this runtime command in ZARA/1 v1")
+
+
 class ZmqZaraClient(ZaraClient):
     """Thread-owned DEALER client implementing the existing ZaraClient seam."""
 
@@ -2351,9 +2445,119 @@ class ZmqZaraClient(ZaraClient):
                 "plugin.catalog.completed",
                 "context.text.acquired",
                 "context.text.revoked",
+                "import.upload.accepted",
+                "import.upload.chunk.accepted",
+                "import.upload.committed",
+                "import.upload.cancelled",
+                "import.run.completed",
+                "import.forget.completed",
             }:
                 pending.future.set_exception(ProtocolValidationError("invalid command response"))
             else:
+                if message.type == "import.upload.accepted":
+                    body = message.body or {}
+                    chunk_size = body.get("chunk_size")
+                    upload_id = body.get("upload_id")
+                    if (
+                        isinstance(chunk_size, bool)
+                        or not isinstance(chunk_size, int)
+                        or chunk_size <= 0
+                        or not isinstance(upload_id, str)
+                        or not upload_id
+                    ):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid import upload response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ImportUploadAcceptedReceipt(
+                                request_id=message.reply_to or "",
+                                upload_id=upload_id,
+                                chunk_size=chunk_size,
+                            )
+                        )
+                    return
+                if message.type == "import.upload.chunk.accepted":
+                    body = message.body or {}
+                    seq = body.get("seq")
+                    received_bytes = body.get("received_bytes")
+                    upload_id = body.get("upload_id")
+                    if (
+                        isinstance(seq, bool)
+                        or not isinstance(seq, int)
+                        or seq < 1
+                        or isinstance(received_bytes, bool)
+                        or not isinstance(received_bytes, int)
+                        or received_bytes < 0
+                        or not isinstance(upload_id, str)
+                        or not upload_id
+                    ):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid import chunk response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ImportUploadChunkAcceptedReceipt(
+                                request_id=message.reply_to or "",
+                                upload_id=upload_id,
+                                seq=seq,
+                                received_bytes=received_bytes,
+                            )
+                        )
+                    return
+                if message.type == "import.upload.committed":
+                    body = message.body or {}
+                    received_bytes = body.get("received_bytes")
+                    sha256_verified = body.get("sha256_verified")
+                    upload_id = body.get("upload_id")
+                    if (
+                        isinstance(received_bytes, bool)
+                        or not isinstance(received_bytes, int)
+                        or received_bytes < 0
+                        or type(sha256_verified) is not bool
+                        or not isinstance(upload_id, str)
+                        or not upload_id
+                    ):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid import commit response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ImportUploadCommittedReceipt(
+                                request_id=message.reply_to or "",
+                                upload_id=upload_id,
+                                received_bytes=received_bytes,
+                                sha256_verified=sha256_verified,
+                            )
+                        )
+                    return
+                if message.type == "import.upload.cancelled":
+                    body = message.body or {}
+                    upload_id = body.get("upload_id")
+                    if not isinstance(upload_id, str) or not upload_id:
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid import cancel response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ImportUploadCancelledReceipt(
+                                request_id=message.reply_to or "", upload_id=upload_id
+                            )
+                        )
+                    return
+                if message.type in {"import.run.completed", "import.forget.completed"}:
+                    body = message.body or {}
+                    if "result" not in body or body["result"] is None:
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid import result response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ImportResultReceipt(
+                                request_id=message.reply_to or "", result=body["result"]
+                            )
+                        )
+                    return
                 if message.type == "context.text.acquired":
                     pending.future.set_result(ContextAcquiredReceipt(
                         request_id=message.reply_to or "", context_id=message.body["context_id"],
@@ -2754,6 +2958,19 @@ class ZmqZaraClient(ZaraClient):
             return self._enqueue_handshake_command(command)
         if state is not ZaraClientState.READY:
             raise ClientNotReady("client handshake is not ready")
+        if isinstance(
+            command,
+            (
+                ImportUploadBegin,
+                ImportUploadChunk,
+                ImportUploadCommit,
+                ImportUploadCancel,
+                ImportRun,
+                ImportForget,
+            ),
+        ):
+            message, payloads = _client_import_message(command, self._session_id)
+            return self._request(message, _PendingKind.COMMAND, payloads=payloads)
         if isinstance(command, SubmitTurn):
             body = {"text": command.text, "context_ids": list(command.context_ids)}
             if command.regenerate_of_turn is not None:
