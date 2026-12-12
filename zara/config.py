@@ -280,7 +280,9 @@ default_duration_minutes = 30
 [context]
 # Active inference context. Complete turns are truncated or compressed.
 strategy = "truncate"
-max_tokens = 32000
+# The budget defaults to the running model's context window. Set max_tokens
+# explicitly to pin the budget regardless of the model in use.
+# max_tokens = 32000
 preserve_recent_turns = 8
 summary_max_tokens = 2000
 skill_max_tokens = 6000

@@ -164,6 +164,104 @@ async def test_truncate_raises_if_protected_context_cannot_fit():
         )
 
 
+def _char_counter(messages):
+    return sum(len(str(message.content)) for message in messages)
+
+
+def _tool_group(tag, size):
+    call_id = f"call-{tag}"
+    return [
+        HumanMessage(content=f"question {tag}", id=f"user:{tag}"),
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "t", "args": {}, "id": call_id, "type": "tool_call"}],
+        ),
+        ToolMessage(content="e" * size, tool_call_id=call_id),
+        AIMessage(content=f"answer {tag}"),
+    ]
+
+
+def _overflow_manager(max_tokens=200, system_prompt="base"):
+    return ContextManager(
+        system_prompt=system_prompt,
+        config=ContextConfig(
+            strategy="truncate",
+            max_tokens=max_tokens,
+            preserve_recent_turns=8,
+            summary_max_tokens=10,
+            skill_max_tokens=20,
+        ),
+        token_counter=_char_counter,
+    )
+
+
+@pytest.mark.asyncio
+async def test_turn_start_clips_protected_tool_output_instead_of_raising():
+    manager = _overflow_manager()
+    manager.replace_history(
+        [message for tag in range(2) for message in _tool_group(str(tag), 400)]
+    )
+    lease = manager.begin_turn("overflow")
+
+    build = await manager.build_messages(lease, "tiny input")
+
+    clipped = [message for message in build.messages if isinstance(message, ToolMessage)]
+    assert clipped
+    assert all(message.content.endswith("[truncated]") for message in clipped)
+    assert _char_counter(build.messages) <= 200
+    assert manager.audit.removed_groups == ()
+    assert all(
+        len(message.content) == 400
+        for message in manager.history
+        if isinstance(message, ToolMessage)
+    )
+    manager.commit_result(lease, [*build.messages, AIMessage(content="done")])
+
+
+@pytest.mark.asyncio
+async def test_turn_start_still_raises_when_clipping_cannot_fit():
+    manager = _overflow_manager(max_tokens=100, system_prompt="B" * 300)
+    lease = manager.begin_turn("impossible")
+
+    with pytest.raises(ContextBudgetError):
+        await manager.build_messages(lease, "tiny input")
+
+
+@pytest.mark.asyncio
+async def test_turn_start_never_clips_user_input():
+    manager = _overflow_manager(max_tokens=200)
+    manager.replace_history(_tool_group("0", 400))
+    lease = manager.begin_turn("fat-input")
+
+    with pytest.raises(ContextBudgetError):
+        await manager.build_messages(lease, "u" * 500)
+
+
+@pytest.mark.asyncio
+async def test_turn_start_clipping_fits_the_default_byte_counter():
+    manager = ContextManager(
+        system_prompt="base",
+        config=ContextConfig(
+            strategy="truncate",
+            max_tokens=2400,
+            preserve_recent_turns=8,
+            summary_max_tokens=10,
+            skill_max_tokens=20,
+        ),
+    )
+    manager.replace_history(_tool_group("0", 800) + _tool_group("1", 800))
+    lease = manager.begin_turn("overflow")
+
+    build = await manager.build_messages(lease, "tiny input")
+
+    assert build.token_count <= 2400
+    assert build.token_count > 0
+    assert sum(
+        isinstance(message, ToolMessage) and message.content.endswith("[truncated]")
+        for message in build.messages
+    ) >= 1
+
+
 @pytest.mark.asyncio
 async def test_compression_is_atomic_when_summarizer_fails():
     async def fail_summary(messages, max_tokens):

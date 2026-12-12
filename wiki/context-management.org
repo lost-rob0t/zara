@@ -24,7 +24,10 @@ another memory engine. Backend memory persistence remains the existing owner.
 #+begin_src toml
 [context]
 strategy = "truncate" # or "compress"
-max_tokens = 32000
+# max_tokens is optional: the budget defaults to the running model's context
+# window (its profile max_input_tokens). Set it explicitly to pin the budget
+# regardless of the model.
+# max_tokens = 32000
 preserve_recent_turns = 8
 summary_max_tokens = 2000
 skill_max_tokens = 6000
@@ -35,8 +38,17 @@ search_paths = []
 #+end_src
 
 Values are validated without coercing strings or booleans into numeric limits.
-Protected context that cannot fit reports unavailable instead of silently
-discarding a recent turn or calling a provider with an oversized request.
+When =max_tokens= is not configured, the budget derives from the already-built
+chat model's profile (=max_input_tokens=); models without a usable profile keep
+the static 32000 default. Every budget check (turn assembly, compact, commit
+bound, provider leg guard) uses that same effective budget.
+
+Protected context that cannot fit degrades the way the mid-turn leg path
+already does: oversized tool outputs in the assembled turn view are clipped to
+a bounded floor with a =[truncated]= marker before the request, while the
+persisted history keeps the full evidence. The turn still fails with an
+explicit budget error when even clipping cannot fit (for example a base prompt
+larger than the whole budget), or when the user input itself is the overflow.
 
 The default counter is a conservative, local serialized UTF-8 payload estimate
 including tool arguments and message overhead. It is not a measured provider

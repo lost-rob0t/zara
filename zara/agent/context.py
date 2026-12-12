@@ -42,7 +42,7 @@ def check_provider_context(messages):
         manager, lease = active
         manager._require_active(lease)
         manager.note_provider_activity(lease, messages)
-        if manager._count(messages) > manager.config.max_tokens:
+        if manager._count(messages) > manager.effective_max_tokens:
             raise ContextBudgetError("provider context exceeds configured budget")
         if (not messages or not isinstance(messages[0], SystemMessage)
                 or messages[0].id != _CONTEXT_BASE_ID
@@ -82,7 +82,7 @@ def trim_provider_context(messages, *, tool_floor: int = _LEG_TOOL_FLOOR):
     if active is None or not messages:
         return None
     manager, _lease = active
-    budget = int(manager.config.max_tokens)
+    budget = int(manager.effective_max_tokens)
     if manager._count(messages) <= budget:
         return None
 
@@ -325,6 +325,7 @@ class ContextManager:
         summarizer: Callable[[Sequence[BaseMessage], int], Any] | None = None,
         summary_timeout: float = 60.0,
         summary_work: SummaryWork | None = None,
+        model_limit: Callable[[], int | None] | None = None,
     ):
         if (isinstance(summary_timeout, bool) or not isinstance(summary_timeout, (int, float))
                 or not math.isfinite(summary_timeout) or not 0 < summary_timeout <= 300):
@@ -335,6 +336,7 @@ class ContextManager:
         self._summarizer = summarizer
         self._summary_timeout = summary_timeout
         self._summary_work = summary_work if summary_work is not None else SummaryWork()
+        self._model_limit = model_limit
         self._history: list[BaseMessage] = []
         self._generation = 0
         self._active_lease: ContextLease | None = None
@@ -348,6 +350,13 @@ class ContextManager:
     @property
     def history(self) -> tuple[BaseMessage, ...]:
         return tuple(copy.deepcopy(self._history))
+
+    @property
+    def effective_max_tokens(self) -> int:
+        limit = self._model_limit() if self._model_limit is not None else None
+        if _usable_limit(limit):
+            return limit
+        return self.config.max_tokens
 
     @property
     def audit(self) -> ContextAudit:
@@ -429,7 +438,7 @@ class ContextManager:
             replacement = await staged._summarize_prefix(lease, source)
             tail = [message for group in groups[count:] for message in group]
             staged._history = [replacement, *tail]
-            if staged._count(staged._history) > self.config.max_tokens:
+            if staged._count(staged._history) > self.effective_max_tokens:
                 raise ContextBudgetError("compacted history exceeds context budget")
         self._require_revision(lease, revision)
         after = staged._count(staged._history)
@@ -512,12 +521,13 @@ class ContextManager:
             )
 
         self._require_active(lease)
-        messages = self._assemble(lease, user_input, transient_items, skill_context)
+        budget = self.effective_max_tokens
+        messages = self._clip_tool_overflow(
+            self._assemble(lease, user_input, transient_items, skill_context), budget,
+        )
         token_count = self._count(messages)
-        if token_count > self.config.max_tokens:
-            raise ContextBudgetError(
-                f"context uses {token_count} tokens above max {self.config.max_tokens}"
-            )
+        if token_count > budget:
+            raise ContextBudgetError(f"context uses {token_count} tokens above max {budget}")
         audit = ContextAudit(
             token_count=token_count,
             removed_groups=tuple(removed),
@@ -537,7 +547,7 @@ class ContextManager:
     ) -> None:
         self._require_active(lease)
         history = self._clean_history(result_messages)
-        if self._count(history) > 2 * self.config.max_tokens:
+        if self._count(history) > 2 * self.effective_max_tokens:
             raise ContextBudgetError("completed turn exceeds active history limit")
         old_summary, _ = _split_summary(self._history)
         new_summary, _ = _split_summary(history)
@@ -647,16 +657,47 @@ class ContextManager:
         skill_context: str | None,
         removed: list[tuple[str, ...]],
     ) -> None:
-        while self._count(self._assemble(lease, user_input, transients, skill_context)) > self.config.max_tokens:
+        budget = self.effective_max_tokens
+        while self._count(self._assemble(lease, user_input, transients, skill_context)) > budget:
             summary, persistent = _split_summary(self._history)
             groups = _turn_groups(persistent)
             removable_count = max(0, len(groups) - self.config.preserve_recent_turns)
             if removable_count == 0:
-                raise ContextBudgetError("protected context cannot fit configured token budget")
+                break
             group = groups[0]
             removed.append(_group_identity(group))
             remaining = [message for current in groups[1:] for message in current]
             self._history = ([summary] if summary is not None else []) + remaining
+
+    def _clip_tool_overflow(self, messages: list[BaseMessage], budget: int) -> list[BaseMessage]:
+        from langchain_core.messages import ToolMessage
+
+        overflow = self._count(messages) - budget
+        if overflow <= 0:
+            return messages
+        clipped = list(messages)
+        suffix_length = len(_LEG_TOOL_TRUNCATION_SUFFIX)
+        while overflow > 0:
+            reduced = False
+            for index, message in enumerate(clipped):
+                if overflow <= 0:
+                    break
+                if not isinstance(message, ToolMessage) or not isinstance(message.content, str):
+                    continue
+                if len(message.content) <= _LEG_TOOL_FLOOR + suffix_length:
+                    continue
+                keep = max(_LEG_TOOL_FLOOR, len(message.content) - overflow - suffix_length)
+                replacement = message.model_copy(
+                    update={"content": message.content[:keep] + _LEG_TOOL_TRUNCATION_SUFFIX}
+                )
+                reduction = self._count([message]) - self._count([replacement])
+                if reduction > 0:
+                    overflow -= reduction
+                    clipped[index] = replacement
+                    reduced = True
+            if not reduced:
+                break
+        return clipped
 
     async def _compress_to_budget(
         self,
@@ -667,11 +708,11 @@ class ContextManager:
         compressed: list[tuple[str, ...]],
     ) -> None:
         if self._summarizer is None:
-            if self._count(self._assemble(lease, user_input, transients, skill_context)) > self.config.max_tokens:
+            if self._count(self._assemble(lease, user_input, transients, skill_context)) > self.effective_max_tokens:
                 raise ContextBudgetError("compress strategy requires a summarizer when context exceeds budget")
             return
 
-        while self._count(self._assemble(lease, user_input, transients, skill_context)) > self.config.max_tokens:
+        while self._count(self._assemble(lease, user_input, transients, skill_context)) > self.effective_max_tokens:
             summary, persistent = _split_summary(self._history)
             groups = _turn_groups(persistent)
             removable_count = max(0, len(groups) - self.config.preserve_recent_turns)
@@ -708,6 +749,10 @@ class ContextManager:
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ContextError("token counter must return a non-negative integer")
         return value
+
+
+def _usable_limit(value) -> bool:
+    return not isinstance(value, bool) and isinstance(value, int) and value >= 1
 
 
 def _split_summary(
