@@ -727,3 +727,16 @@ record in that file (all show the old five-capability set).
   import.run capability (granted by default on new enrollments);
   existing enrolled devices need re-enrollment or a capability update
   before using chat import (#539)."
+
+*** Authorization-round battery
+
+FULL battery once at the committed head 842988662 (journaled, honest
+exit-code propagation): phases 1-9 green; Phase 10 Pytest suite =
+1 failed, 5546 passed, 16 skipped, 8 subtests passed in 657.97s with
+the single failure exactly
+t/test_prolog_todo_contract.py::test_contract_structure_and_completion
+(designed red — the open chat_import_epic_532 milestone ledger; never
+touched; the +3 passed vs the previous battery are the three new
+gateway authorization tests). Battery exit 1 journaled as the expected
+designed-red evidence. This rage commit is docs-only after the battery;
+gates re-observed at the final tip below.
