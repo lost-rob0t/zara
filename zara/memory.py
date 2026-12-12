@@ -59,20 +59,29 @@ def _parse_iso_timestamp(value: str, field: str) -> datetime:
 
 
 def memory_entry_date_suffix(entry: Any) -> str:
-    """Render a "(YYYY-MM-DD)" suffix for a retrieval entry that carries dates."""
+    """Render a "(YYYY-MM-DD)" suffix for a retrieval entry that carries dates.
+
+    Candidates are parse-validated with the same parser the dated flag uses;
+    unparseable stamps render no suffix instead of truncated garbage.
+    """
     if not isinstance(entry, dict):
         return ""
     metadata = entry.get("metadata")
     if not isinstance(metadata, dict):
         metadata = {}
-    stamp = (
-        entry.get("effective_time")
-        or entry.get("created")
-        or metadata.get("effective_time")
-    )
-    if not stamp:
-        return ""
-    return f" ({str(stamp)[:10]})"
+    for candidate in (
+        entry.get("effective_time"),
+        entry.get("created"),
+        metadata.get("effective_time"),
+    ):
+        if not candidate:
+            continue
+        try:
+            parsed = _parse_iso_timestamp(candidate, "effective_time")
+        except ValueError:
+            continue
+        return f" ({parsed.date().isoformat()})"
+    return ""
 
 
 def memory_provider_plugin(settings: Dict[str, Any]) -> Optional[str]:
