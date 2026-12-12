@@ -538,9 +538,15 @@ task(android_2gib_full_gate, 3,
     'nix develop -c bash scripts/test-all.sh').
 
 % Slice 1+2 gates: 71 gate-contract tests green at 27c066ce.
-done(gate_2gib_phase_sizing, 27c066ce,
+% Ledger integrity repair (2026-12-12, worktree fix/android-second-turn-terminal):
+% nine done/3 facts below named bare hex atoms starting with a digit
+% (27c066ce, 697a7a5a, 58b4b7fa), which SWI parses as a number followed by an
+% atom — a syntax error that silently dropped those facts on every load.
+% The commits are quoted so the recorded provenance actually loads. No
+% commit, gate, or evidence value changed.
+done(gate_2gib_phase_sizing, '27c066ce',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
-done(fixture_lifetime_scoping, 27c066ce,
+done(fixture_lifetime_scoping, '27c066ce',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py').
 
 % Slice 3 stage-1 full gate at 27c066ce: 4069 passed, sole failure the
@@ -548,7 +554,7 @@ done(fixture_lifetime_scoping, 27c066ce,
 % attempt segfaulted in Qt desktop tests under local load; the rerun
 % completed the whole suite. Stage-2 exact-head gate: PR CI plus the
 % live android-latest run on master.
-done(android_2gib_full_gate, 27c066ce,
+done(android_2gib_full_gate, '27c066ce',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_2gib_budget_2026_12).
 
@@ -702,16 +708,16 @@ task(android_isolation_full_gate, 3,
     'nix develop -c bash scripts/test-all.sh').
 
 % Slice 1+2 gates: 71 gate-contract tests green at 697a7a5a.
-done(gate_compile_isolation, 697a7a5a,
+done(gate_compile_isolation, '697a7a5a',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
-done(android_failure_ceilings, 697a7a5a,
+done(android_failure_ceilings, '697a7a5a',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
 
 % Slice 3 stage-1 full gate at 697a7a5a: 4069 passed, sole failure the
 % then-deliberately-open contract itself (phases 1-9 PASS). A first
 % attempt segfaulted in Qt desktop tests under local load; the rerun
 % completed the whole suite. Stage-2 exact-head gate: PR CI.
-done(android_isolation_full_gate, 697a7a5a,
+done(android_isolation_full_gate, '697a7a5a',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
 
@@ -743,10 +749,54 @@ task(full_gate_chat_fix, 1,
 % 58b4b7fa); a mid-suite Qt segfault (copilot.py eventFilter, known local
 % load flake per android_latest_compile_isolation_2026_12) was rerun; the
 % final run at 58b4b7fa passed all 13 phases.
-done(actor_catalog_failure_report, 58b4b7fa,
+done(actor_catalog_failure_report, '58b4b7fa',
     'nix develop <worktree>/android -c bash -c "cd android && ZARA_RECOVERY_FIXTURE=<fixture.env> gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorFailureReportTest --tests ai.zara.app.runtime.RemoteRecoveryInteropTest"').
-done(snapshot_server_code, 58b4b7fa,
+done(snapshot_server_code, '58b4b7fa',
     'nix develop <worktree>/android -c bash -c "cd android && gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.diagnostics.ChatErrorDetailsTest --tests ai.zara.app.diagnostics.ChatErrorWiringTest --tests ai.zara.app.conversations.ConversationErrorDetailsTest"').
-done(full_gate_chat_fix, 58b4b7fa,
+done(full_gate_chat_fix, '58b4b7fa',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(chat_unexpected_message_2026_12).
+
+% ---- Milestone: android second-turn terminal (2026-12-12) ---------------------
+% Provenance: ZARA-CHAT-ERROR/1 on Android 0.5.1 — the SECOND chat message on
+% one connection always fails protocol.unexpected_message ("expected
+% turn.accepted", ZaraTextClientActor.submitTextInternal) and the app
+% force-reconnects. Root cause: the daemon publishes assistant.response then
+% turn.completed per successful turn, but the client returned the turn at
+% assistant.response, stranding turn.completed in the dealer queue where it
+% became the next submit's first frame. KB facts in kb/android_remote_transport.pl.
+% Slice numbers 5-8: open_task/3 associates tasks with the active milestone by
+% slice-number overlap only, and slices 1-4 carry other milestones' history.
+milestone(android_second_turn_terminal_2026_12, [
+    slice(5), slice(6), slice(7), slice(8)
+]).
+
+slice(5, "ZaraTextClientActor consumes turns through turn.completed: assistant.response records a completion, turn.completed stays the terminal").
+slice(6, "Steering queue drain resubmits the queued message as the next turn over the same session").
+slice(7, "Recovery fixture mirrors the daemon terminal order; acceptance and interop layers exercise a second turn on the same session").
+slice(8, "Repository gates green at the fix head: focused suites, full Android gate, full battery").
+
+task(actor_response_mid_turn, 5,
+    'submitTextInternal keeps the loop open at assistant.response (record/update completion), returns only at turn.completed with terminal-time activity, and a second turn on the same dealer no longer reads a stranded terminal',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorTest').
+task(actor_threads_activity, 5,
+    'multi-tool turns keep activity in order through the terminal and interleaved conversations stay correlated on one session',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorTest').
+task(steering_drain_resubmit, 6,
+    'AgentSteeringContractTest pins the MainActivity drain resubmitting the queued entry through submitChatText after the busy turn completes',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.SteeringQueueTest --tests ai.zara.app.ui.AgentSteeringContractTest').
+task(recovery_fixture_daemon_order, 7,
+    'remote_recovery_fixture happy path sends assistant.response between assistant.completed and turn.completed so the fixture mirrors the real daemon',
+    'nix develop -c python -m pytest -q t/test_remote_recovery_fixture.py').
+task(recovery_interop_second_turn, 7,
+    'RemoteRecoveryInteropTest submits a second text turn on the SAME session after the first and it succeeds',
+    'ZARA_RECOVERY_FIXTURE=<fixture.env> gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.RemoteRecoveryInteropTest (fixture started as scripts/test-android.sh phase B3 does)').
+task(device_acceptance_second_turn, 7,
+    'device_remote_recovery_acceptance.exercise_recovery sends a second chat turn on the same connection right after first_text_turn with evidence flag second_text_turn_same_session',
+    'nix develop -c python -m pytest -q t/test_android_remote_recovery_settings_navigation.py t/test_android_three_menu_device_acceptance.py t/test_android_chat_error_acceptance.py').
+task(android_full_gate, 8,
+    'Full Android/Wear gate green at the fix head (semantic parity, JVM suites, stock+recovery interop, pinned native build, APKs, secret inspection)',
+    'nix develop ./android -c bash scripts/test-android.sh').
+task(repo_full_gate, 8,
+    'Full repository battery green at the fix head (sole expected failure: this then-open contract; stage-2 exact-head gate at the merge candidate)',
+    'nix develop -c bash scripts/test-all.sh').

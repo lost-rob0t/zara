@@ -48,3 +48,35 @@ chat_error_snapshot_privacy(cause_message_forbidden, exception_text_is_private).
 % server_code=, and frame_0 line number are the real triage surface.
 chat_error_capture_triage(cause_code_invalid_argument, no_extra_signal).
 chat_error_capture_triage(triage_surface, code_server_code_and_frame_0_line).
+
+% Second-turn terminal (ZARA-CHAT-ERROR/1 on Android 0.5.1, worktree
+% fix/android-second-turn-terminal, 2026-12-12): the daemon's _run_turn
+% publishes per successful turn ResponseText -> wire assistant.response,
+% THEN AgentCompleted -> wire turn.completed. turn.completed is the
+% canonical terminal behind the gateway turn.accepted barrier;
+% assistant.response is a mid-turn commit event.
+turn_terminal_order(daemon, assistant_response_then_turn_completed).
+turn_terminal_order(client_contract, consume_through_turn_completed).
+
+% The client returned the turn at assistant.response, stranding
+% turn.completed in the dealer queue; the next submit read it as frame 0
+% and failed protocol.unexpected_message ("expected turn.accepted") —
+% every second message on one connection, force-reconnect each time.
+% Reproduced over real CURVE ZMQ by RemoteRecoveryInteropTest's second
+% same-session turn with the client fix stashed.
+second_turn_poisoning(symptom, every_other_message_unexpected_message).
+second_turn_poisoning(mechanism, assistant_response_early_return_leaves_turn_completed_queued).
+second_turn_poisoning(recovery_path, protocol_unexpected_message_is_desyncing_reconnect).
+second_turn_poisoning(regression_layers,
+    'ZaraTextClientActorTest same-session second turn + RemoteRecoveryInteropTest second turn + recovery fixture assistant.response frame + device second_text_turn_same_session').
+
+% assistant.response records/updates the turn completion: committed text
+% outranks streamed text (merge 17216d943, issue #556 commit-time degrade),
+% success still comes from assistant.completed/turn.completed agreement.
+assistant_response_semantics(text_replaces_completion_when_nonempty).
+assistant_response_semantics(terminal_activity, snapshotted_at_turn_completed).
+
+% The strict pre-accept head is intentional and unchanged: protocol.error
+% maps to a typed error, anything else fails loud as unexpected message
+% (the recovery fixture's OUT_OF_ORDER arm pins it).
+pre_accept_head(strict, intentional_fail_loud).
