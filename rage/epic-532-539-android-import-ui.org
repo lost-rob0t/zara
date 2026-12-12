@@ -336,12 +336,19 @@ RED/GREEN rounds (focused command:
 - Second layer (machine-observed): nix develop -c python -m pytest -q
   t/test_android_chat_import_contract.py -> 17 passed.
 - Android-side gate suite sanity: t/test_kiban_board.py 24 passed.
-- Full battery: nix develop -c bash scripts/test-all.sh (this head;
-  EXPECTED green except exactly
-  t/test_prolog_todo_contract.py::test_contract_structure_and_completion
-  "open tasks remain", designed red — appended below when observed).
   NOTE: scripts/test-all.sh does NOT include an android gradle phase —
   the android gate above is a separate, separately-run gate.
+- Full battery run 1 (nix develop -c bash scripts/test-all.sh, started at
+  c7a486f3b, journaled attempt invalidated: the wiki-doc commit landed
+  mid-run so prolog-verify marked the observation incomplete — result
+  recorded here as run 1 evidence, unjournaled): phases 1-9 green; phase 10
+  Pytest suite = 1 failed, 5268 passed, 15 skipped in 685.53s with the
+  single failure exactly
+  t/test_prolog_todo_contract.py::test_contract_structure_and_completion
+  (designed red — the open chat_import_epic_532 milestone ledger; never
+  touched). Fail-fast aborts phases 11-13 there — the same shape previous
+  slices' batteries reported (1 designed red + N passed). Re-observed,
+  journaled, at the final head below (battery run 2).
 
 ** Outcome
 
