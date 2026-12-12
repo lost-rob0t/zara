@@ -8,10 +8,15 @@ accident.
 
 from __future__ import annotations
 
+import json
 import re
-from typing import Any
+from typing import Any, Sequence
 
-from zara.protocol import AUDIO_OUTPUT_CONTENT_TYPE, ProtocolMessage
+from zara.protocol import (
+    AUDIO_OUTPUT_CONTENT_TYPE,
+    MAX_IMPORT_RESULT_JSON_BYTES,
+    ProtocolMessage,
+)
 from zara.runtime import events
 from zara.runtime.bridge import EventEnvelope
 from zara.runtime.commands import (
@@ -22,6 +27,17 @@ from zara.runtime.commands import (
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
     FetchFileAccess,
+    ImportForget,
+    ImportResultReceipt,
+    ImportRun,
+    ImportUploadAcceptedReceipt,
+    ImportUploadBegin,
+    ImportUploadCancelledReceipt,
+    ImportUploadCancel,
+    ImportUploadChunkAcceptedReceipt,
+    ImportUploadChunk,
+    ImportUploadCommit,
+    ImportUploadCommittedReceipt,
     PluginCatalogReceipt,
     RejectTool,
     RevokeTextContext,
@@ -35,6 +51,9 @@ from zara.runtime.commands import (
 
 MAX_WIRE_CATALOG_ENTRIES = 256
 MAX_WIRE_CAPABILITIES = 32
+IMPORT_WIRE_PREVIEW_ROWS = 100
+IMPORT_WIRE_RECORD_IDS = 128
+_IMPORT_UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 
 
 class RuntimeCodecError(ValueError):
@@ -111,11 +130,109 @@ def _context_ids(value: Any) -> tuple[str, ...]:
     return tuple(result)
 
 
-def command_from_message(message: ProtocolMessage) -> RuntimeCommand:
+def command_from_message(
+    message: ProtocolMessage,
+    payloads: Sequence[bytes] = (),
+) -> RuntimeCommand:
     """Map one executable ZARA/1 request onto the existing runtime command API."""
 
     if not isinstance(message, ProtocolMessage):
         raise RuntimeCodecError("runtime command codec requires ProtocolMessage")
+
+    if message.type == "import.upload.begin":
+        body = _closed_body(
+            message,
+            allowed=frozenset({"name", "size_bytes", "upload_id"}),
+            required=frozenset({"name", "size_bytes", "upload_id"}),
+        )
+        try:
+            return ImportUploadBegin(
+                request_id=message.id,
+                upload_id=body["upload_id"],
+                name=body["name"],
+                size_bytes=body["size_bytes"],
+            )
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(str(error)) from None
+
+    if message.type == "import.upload.chunk":
+        _closed_body(message, allowed=frozenset())
+        if message.stream_id is None or message.seq is None:
+            raise RuntimeCodecError("import.upload.chunk requires stream correlation")
+        if len(payloads) != 1 or not isinstance(payloads[0], bytes) or not payloads[0]:
+            raise RuntimeCodecError("import.upload.chunk requires exactly one payload frame")
+        try:
+            return ImportUploadChunk(
+                request_id=message.id,
+                upload_id=message.stream_id,
+                seq=message.seq,
+                payload=payloads[0],
+            )
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(str(error)) from None
+
+    if message.type == "import.upload.commit":
+        body = _closed_body(
+            message,
+            allowed=frozenset({"sha256", "upload_id"}),
+            required=frozenset({"sha256", "upload_id"}),
+        )
+        try:
+            return ImportUploadCommit(
+                request_id=message.id,
+                upload_id=body["upload_id"],
+                sha256=body["sha256"],
+            )
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(str(error)) from None
+
+    if message.type == "import.upload.cancel":
+        body = _closed_body(
+            message,
+            allowed=frozenset({"upload_id"}),
+            required=frozenset({"upload_id"}),
+        )
+        try:
+            return ImportUploadCancel(request_id=message.id, upload_id=body["upload_id"])
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(str(error)) from None
+
+    if message.type == "import.run":
+        body = _closed_body(
+            message,
+            allowed=frozenset({"consent", "dry_run", "exclude_conversation_ids", "provider", "upload_id"}),
+            required=frozenset({"consent", "dry_run", "exclude_conversation_ids", "provider", "upload_id"}),
+        )
+        exclusions = body["exclude_conversation_ids"]
+        if not isinstance(exclusions, list):
+            raise RuntimeCodecError("import.run exclude_conversation_ids must be a proper list")
+        try:
+            return ImportRun(
+                request_id=message.id,
+                upload_id=body["upload_id"],
+                provider=body["provider"],
+                dry_run=body["dry_run"],
+                consent=body["consent"],
+                exclude_conversation_ids=tuple(exclusions),
+            )
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(str(error)) from None
+
+    if message.type == "import.forget":
+        body = _closed_body(
+            message,
+            allowed=frozenset({"consent", "source", "channel_id"}),
+            required=frozenset({"consent", "source"}),
+        )
+        try:
+            return ImportForget(
+                request_id=message.id,
+                source=body["source"],
+                channel_id=body.get("channel_id", ""),
+                consent=body["consent"],
+            )
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(str(error)) from None
 
     if message.type == "turn.submit":
         body = _closed_body(
@@ -426,6 +543,79 @@ def runtime_event_to_message(
     )
 
 
+def project_import_result(result: Any) -> Any:
+    """Project a plugin result into the bounded wire shape the android codec accepts.
+
+    The chat-import plugin module is frozen; this daemon-layer projection
+    bounds the only unbounded structures in its result shapes (preview
+    conversation rows and stored-record id lists) while keeping every count
+    and flag verbatim, and guarantees the serialized result fits the android
+    decodeReply ceiling (MAX_IMPORT_RESULT_JSON_BYTES)."""
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except ValueError as error:
+            raise RuntimeCodecError("import result is not valid JSON") from error
+    if not isinstance(result, dict):
+        raise RuntimeCodecError("import result must be a JSON object")
+
+    def bound_record_ids(container: dict) -> None:
+        record_ids = container.get("record_ids")
+        if isinstance(record_ids, list) and len(record_ids) > IMPORT_WIRE_RECORD_IDS:
+            container["record_ids"] = list(record_ids[:IMPORT_WIRE_RECORD_IDS])
+            container["record_ids_truncated"] = True
+
+    row_cap = IMPORT_WIRE_PREVIEW_ROWS
+    id_cap = IMPORT_WIRE_RECORD_IDS
+    while True:
+        projected = json.loads(json.dumps(result, ensure_ascii=False))
+        conversations = projected.get("conversations")
+        if isinstance(conversations, list) and len(conversations) > row_cap:
+            projected["conversations"] = conversations[:row_cap]
+            projected["conversations_truncated"] = True
+        for scope in ("personal", "social"):
+            nested = projected.get(scope)
+            if isinstance(nested, dict):
+                bound_record_ids(nested)
+        partial = projected.get("partial_state")
+        if isinstance(partial, dict):
+            for scope in ("personal", "social"):
+                nested = partial.get(scope)
+                if isinstance(nested, dict):
+                    bound_record_ids(nested)
+        serialized = json.dumps(projected, ensure_ascii=False, separators=(",", ":"))
+        if len(serialized.encode("utf-8")) <= MAX_IMPORT_RESULT_JSON_BYTES:
+            return projected
+        if row_cap == 0 and id_cap == 0:
+            raise RuntimeCodecError("import result exceeds the wire byte limit")
+        row_cap //= 2
+        id_cap //= 2
+
+
+def import_receipt_body(receipt) -> dict[str, Any]:
+    """Serialize an import receipt into the exact reply body the android codec decodes."""
+
+    if isinstance(receipt, ImportUploadAcceptedReceipt):
+        return {"chunk_size": receipt.chunk_size, "upload_id": receipt.upload_id}
+    if isinstance(receipt, ImportUploadChunkAcceptedReceipt):
+        return {
+            "received_bytes": receipt.received_bytes,
+            "seq": receipt.seq,
+            "upload_id": receipt.upload_id,
+        }
+    if isinstance(receipt, ImportUploadCommittedReceipt):
+        return {
+            "received_bytes": receipt.received_bytes,
+            "sha256_verified": receipt.sha256_verified,
+            "upload_id": receipt.upload_id,
+        }
+    if isinstance(receipt, ImportUploadCancelledReceipt):
+        return {"upload_id": receipt.upload_id}
+    if isinstance(receipt, ImportResultReceipt):
+        return {"result": project_import_result(receipt.result)}
+    raise RuntimeCodecError("import response requires an import receipt")
+
+
 def plugin_catalog_body(receipt) -> dict[str, Any]:
     """Serialize a PluginCatalogReceipt into a bounded, redacted wire body."""
 
@@ -529,8 +719,10 @@ def protocol_error_from_exception(
 __all__ = [
     "RuntimeCodecError",
     "command_from_message",
+    "import_receipt_body",
     "plugin_catalog_body",
     "plugin_catalog_entries_from_wire",
+    "project_import_result",
     "protocol_error_from_exception",
     "runtime_event_to_message",
 ]
