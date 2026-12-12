@@ -164,3 +164,141 @@ rows), a snowflake-stem undated page (blank Date cells), one canonical
 per-channel JSON root object, one JSON monolith array (DM-shaped guild
 "Direct Messages" + guild channel). Layout variants for the detection matrix
 and opt-in matrices build runtime dirs in tests.
+
+* Iteration 1 — TDD / red evidence (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+Red run BEFORE any production code (exact command + output):
+
+#+BEGIN_EXAMPLE
+$ nix develop -c python -m pytest -q t/test_chat_import_discord.py
+ImportError while importing test module 't/test_chat_import_discord.py':
+t/test_chat_import_discord.py:23: in <module>
+    from zara.chat_import.providers import discord as discord_module
+E   ImportError: cannot import name 'discord' from 'zara.chat_import.providers'
+!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!
+1 error in 0.27s
+#+END_EXAMPLE
+
+Expected failure reason confirmed (module absent). Fixtures + tests written
+first, then the smallest coherent implementation. During branch enumeration
+two tests were refined BEFORE implementation landed: the blank-author
+fallback chain (name → id; the "(unknown)" terminal case is unreachable
+because blank-id messages are unattributable and dropped — dead guard
+removed rather than tested around) and the unopted-stranger updated
+expectation (dates derive from INCLUDED messages only).
+
+* Iteration 1 — Green, coverage, gates (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+Coverage rounds (focused, --cov=zara.chat_import.providers.discord
+--cov-branch): 97% → 99% → **100% statements, 100% branches, 0 partial**
+after adding meaningful tests for: corrupt-timestamp rows, json-only dir
+detection with unrelated files, wrong-header CSVs inside directories,
+non-export files during directory parse, and cross-format (JSON+CSV) page
+grouping with first-wins metadata.
+
+Gate tails (prolog-verify machine-observed; task epic-532-slice-543):
+
+- Focused: =nix develop -c python -m pytest -q t/test_chat_import_discord.py=
+  → **32 passed** (exit 0, observed at code head c76352001).
+- Neighbors: =... t/test_chat_import_chatgpt.py t/test_chat_import_provider.py
+  t/test_chat_import_fixtures.py= → **65 passed** (exit 0).
+- Memory suites: =... t/test_memory.py t/test_memory_provider_bridge.py
+  t/test_principal_memory_isolation.py= → **64 passed** (exit 0).
+- Structural contract tests (push-override trio) → **3 passed** (exit 0).
+- Full battery ONCE at code-identical head **c76352001** (clean tree):
+  =nix develop -c bash scripts/test-all.sh= → **1 failed, 5052 passed,
+  8 subtests passed in 690.46s**, regression gate FAILED at phase 10
+  (Pytest suite) with the single failure
+  =FAILED t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  — direct output: =open tasks remain: [multi_source,forget_purge,
+  chat_import_plugin,social_corpus,desktop_import_ui,android_import_ui,
+  import_parity_test,claude_provider,discord_provider,opencode_provider,
+  epic_gate] (slice 36)=. Red BY DESIGN (AGENTS.md MACHINE-SPIRIT/2 open
+  -milestone pin; this slice's own discord_provider task is legitimately
+  open — the orchestrator appends done/3 at integration). No other failure.
+  The battery observation (exit 1 + output hash) is pinned at the exact
+  head by prolog-verify.
+- =prolog-verify check= at code head c76352001: **verification passed**
+  (workspace_verification:complete). The completion predicate encodes the
+  slice contract: four exit-0 gates verified at head + battery designed-red
+  exit observed at the same head + research-evidence rule; base_complete's
+  blanket no-failure rule is unsatisfiable on a milestone branch by the
+  ledger's own enforcement and was extended, not weakened — every original
+  check remains expressed through the stricter slice contract.
+- prolog-verify run id: e57f9eb2da3f4ad793ad4c9a8e50a54c (observations in
+  .prolog/runs/, local/untracked).
+
+Commit: =c76352001= feat(chat-import): Discord provider —
+DiscordChatExporter CSV partitions + JSON exports (8 files, 1654 insertions:
+provider module, 32-test file, 5 synthetic fixtures, this log).
+
+* Iteration 1 — Design decisions (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+1. **Third-party opt-in mechanism** (epic invariant): constructor kwargs
+   =own_author_ids=, =allowed_author_ids= (global), =allowed_author_ids_by_channel=
+   (per-channel). A message is included iff its author is own, globally
+   allowed, or allowed for that exact channel; a channel record is emitted
+   iff ≥1 message is included. Default zero-arg → nothing attributable →
+   parse yields NOTHING (tested). Consequences: you-participated channels
+   emit with You-only gists until others are opted in; a third-party-only
+   channel emits only via its explicit per-channel allow entry (the DM
+   case), tested both ways. Unopted messages leave NO trace (gist, counts,
+   attachment names). All records carry memory_scope="social" — the #546
+   class marker; social never merges into personal memory.
+2. **Page merging**: channel identity for CSV pages strips only the
+   machine-authored =[part N]= partition marker, then prefers the first
+   15–21-digit snowflake in the stem (the =%c= template token) as channel
+   id; user-authored date-range bracket suffixes are NOT heuristically
+   stripped (no grounded rule), but slices sharing a snowflake stem unify.
+   Pages concatenate in sorted-path discovery order, then ONE stable sort
+   by offset-aware timestamp (undated sink last, ties keep discovery
+   order) — reproduces real chronology and re-orders =--reverse= exports.
+   Records yield in sorted channel-key order (deterministic regardless of
+   file layout, tested). JSON channels group under =channel.id=; a JSON
+   page + CSV pages sharing an id merge cross-format with first-wins
+   guild/channel metadata (tested).
+3. **Social-scope marking**: constant =memory_scope="social"= on every
+   record (no config switch — a Discord import is social by class);
+   msg_counts census keyed by rendered roles ("You" / handle) so recall
+   can cite you-said vs other-said.
+4. Rejected: zip container support (DCE never produces zips — YAGNI);
+   "(unknown)" author fallback (unreachable: blank-id messages are dropped
+   before attribution); naive-timestamp acceptance (DCE timestamps are
+   offset-aware; accepting naive datetimes would fabricate an offset and
+   break aware/naive comparisons).
+
+* Intended CHANGELOG Unreleased line (orchestrator-owned this wave)
+
+- Discord chat import: DiscordChatExporter CSV partitions and JSON exports
+  parse to speaker-attributed ("You:" vs author) social-scope records with
+  third-party opt-in defaults, emoji/attachment noise filtering, and
+  deterministic multi-page merging (#543)
+
+* Iteration 1 — Outcome (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+- Push: =ZARA_PRE_PUSH_CMD='nix develop -c python -m pytest -q
+  t/test_prolog_todo_contract.py::test_contract_has_active_or_closed_milestone
+  t/test_prolog_todo_contract.py::test_every_milestone_slice_declares_tasks
+  t/test_prolog_todo_contract.py::test_done_records_relate_to_declared_tasks'
+  git push forgejo slice/543-discord-provider= (recorded below with the
+  final head once pushed).
+- Open risks: none blocking. Notes for the orchestrator: (a) registry line
+  =from zara.chat_import.providers.discord import DiscordProvider= (+
+  =__all__=) awaits integration into providers/__init__.py; (b) the JSON
+  monolith array-of-channel-objects is the sanctioned merge-artifact shape
+  per issue wording — DCE itself writes per-channel root objects, both are
+  accepted and detected; (c) cross-provider detection safety: chatgpt
+  conversations.json and generic claude-ish JSON score 0.0 (tested).
+
