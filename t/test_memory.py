@@ -147,6 +147,12 @@ def test_successful_persistent_memory(monkeypatch):
             "updated": None,
             "effective_time": None,
             "dated": False,
+            "origin": "live",
+            "source": None,
+            "conversation_id": None,
+            "export_sha": None,
+            "title": None,
+            "confidence": None,
         }
     ]
 

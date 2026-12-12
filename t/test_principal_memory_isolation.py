@@ -202,3 +202,103 @@ def test_transient_memory_never_initializes_persistent_backend(monkeypatch, tmp_
     assert transient.list_memories() == []
     assert transient.sessions == {}
     assert transient.current_session_id is None
+
+
+def test_imported_history_collection_is_principal_namespaced_and_owner_tagged(monkeypatch):
+    import hashlib
+
+    digest = hashlib.blake2s(b"user:alice", digest_size=10).hexdigest()
+    client = RecordingClient()
+    install_chroma(monkeypatch, client)
+    manager = MemoryManager(
+        collection_name="zara_memory",
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("alice"),
+    )
+
+    manager.store_imported_memory(
+        "Alice's private gist", source="chatgpt", kind="imported-chat-gist"
+    )
+
+    assert client.requested_names == [
+        f"zara_memory_{digest}",
+        f"zara_ai_history_{digest}",
+    ]
+    history = client.collections[f"zara_ai_history_{digest}"]
+    assert history.upserts[0]["metadatas"][0]["principal_id"] == "user:alice"
+
+
+def test_imported_records_cannot_cross_principals(monkeypatch):
+    import hashlib
+
+    alice_digest = hashlib.blake2s(b"user:alice", digest_size=10).hexdigest()
+    bob_digest = hashlib.blake2s(b"user:bob", digest_size=10).hexdigest()
+    client = RecordingClient()
+    install_chroma(monkeypatch, client)
+    alice = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("alice"),
+    )
+    bob = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("bob"),
+    )
+
+    alice.store_imported_memory(
+        "Alice's private gist", source="chatgpt", kind="imported-chat-gist"
+    )
+    bob.store_imported_memory(
+        "Bob's own private gist", source="chatgpt", kind="imported-chat-gist"
+    )
+
+    alice_history = client.collections[f"zara_ai_history_{alice_digest}"]
+    bob_history = client.collections[f"zara_ai_history_{bob_digest}"]
+    assert len(alice_history.upserts) == 1
+    assert len(bob_history.upserts) == 1
+
+    # Simulate an index that ignores the principal scope: bob's collection
+    # answers with both principals' records. Ownership filtering must still
+    # keep alice's import away from bob.
+    bob_history.query_result = {
+        "documents": [[
+            alice_history.upserts[0]["documents"][0],
+            bob_history.upserts[0]["documents"][0],
+        ]],
+        "ids": [[
+            alice_history.upserts[0]["ids"][0],
+            bob_history.upserts[0]["ids"][0],
+        ]],
+        "metadatas": [[
+            alice_history.upserts[0]["metadatas"][0],
+            bob_history.upserts[0]["metadatas"][0],
+        ]],
+        "distances": [[0.1, 0.1]],
+    }
+
+    results = bob.retrieve("private gist")
+
+    assert [entry["text"] for entry in results] == ["Bob's own private gist"]
+    assert bob_history.queries[-1]["where"] == {"principal_id": "user:bob"}
+
+
+def test_clear_principal_state_destroys_imported_records(monkeypatch):
+    import hashlib
+
+    digest = hashlib.blake2s(b"user:alice", digest_size=10).hexdigest()
+    client = RecordingClient()
+    install_chroma(monkeypatch, client)
+    manager = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("alice"),
+    )
+    manager.remember_fact("Alice's live fact")
+    manager.store_imported_memory(
+        "Alice's imported gist", source="chatgpt", kind="imported-chat-gist"
+    )
+
+    manager.clear_principal_state()
+
+    history = client.collections[f"zara_ai_history_{digest}"]
+    assert len(history.deleted_ids) == 1
+    assert manager._memories == []
+    assert manager._history_memories == []

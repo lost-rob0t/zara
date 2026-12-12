@@ -59,7 +59,15 @@ class ForgetArgs(BaseModel):
 
 class MemoryListArgs(BaseModel):
     limit: int = Field(20, ge=1, le=50)
-    kind: Optional[Literal["fact", "summary", "transcript"]] = None
+    kind: Optional[
+        Literal[
+            "fact",
+            "summary",
+            "transcript",
+            "imported-chat-gist",
+            "imported-memory",
+        ]
+    ] = None
 
 
 def build_remember_tool(memory_manager) -> Optional[StructuredTool]:

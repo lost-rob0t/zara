@@ -5,6 +5,7 @@ Conversation memory manager with optional ChromaDB persistence.
 import hashlib
 import json
 import logging
+import math
 import os
 import re
 import urllib.request
@@ -40,6 +41,13 @@ _SEARCH_STOP_WORDS = {
 }
 _TRANSIENT_PRINCIPAL_KINDS = frozenset({"guest", "ephemeral"})
 _UNDATED_RANK_DAMPING = 0.5
+_LIVE_ORIGIN = "live"
+_IMPORTED_ORIGIN = "imported"
+DEFAULT_LIVE_RANK_WEIGHT = 1.0
+DEFAULT_IMPORTED_RANK_WEIGHT = 0.7
+IMPORTED_MEMORY_KINDS = ("imported-chat-gist", "imported-memory")
+_IMPORT_KIND_SET = frozenset(IMPORTED_MEMORY_KINDS)
+_DEFAULT_INCLUDE_KINDS = ("fact", "summary") + IMPORTED_MEMORY_KINDS
 
 
 class MemoryOperationError(RuntimeError):
@@ -143,11 +151,14 @@ class MemoryManager:
         top_k: int = 5,
         embedding_function: Optional[EmbeddingFunction] = None,
         settings: Optional[Dict[str, Any]] = None,
+        history_collection_name: str = "zara_ai_history",
         *,
         principal: Optional[Any] = None,
+        source_rank_weights: Optional[Dict[str, float]] = None,
     ) -> None:
         self.sessions: Dict[str, List[Tuple[str, str]]] = {}
         self.collection_name = collection_name
+        self.history_collection_name = history_collection_name
         self.persist_directory = persist_directory
         self.embedding_model = embedding_model
         self.enabled = enabled
@@ -155,11 +166,18 @@ class MemoryManager:
         self.settings = settings or {}
         self.summary_max_chars = int(self.settings.get("summary_max_chars", 4000))
         self._memories: List[Dict[str, Any]] = []
+        self._history_memories: List[Dict[str, Any]] = []
         self._collection = None
+        self._history_collection = None
+        self._client = None
         self._embedding_function = None
         self.current_session_id: Optional[str] = None
         self.health_status = "disabled" if not self.enabled else "local_fallback"
         self.health_error: Optional[str] = None
+        self.imported_sources = self._resolve_imported_sources(self.settings)
+        self._source_rank_weights = self._resolve_source_rank_weights(
+            self.settings, source_rank_weights
+        )
 
         if principal is not None:
             # Import lazily because zara.server builds runtime backends that import
@@ -177,11 +195,15 @@ class MemoryManager:
         self._local_owner = self.principal_kind == "local-owner"
         self._effective_collection_name = self._collection_name_for_principal()
 
-        if not self.enabled or self._transient:
+        if not self.enabled:
+            self._warn_backfill_unpersisted("memory is disabled")
+            return
+        if self._transient:
             return
         if not _CHROMADB_AVAILABLE:
             self.health_error = "ChromaDB is unavailable"
             logger.warning("[MemoryManager] %s; using local memory", self.health_error)
+            self._warn_backfill_unpersisted(self.health_error)
             return
 
         try:
@@ -189,6 +211,7 @@ class MemoryManager:
             self.health_status = "persistent"
         except Exception as error:
             self._use_local_fallback(error)
+            self._warn_backfill_unpersisted(self.health_error)
 
     @staticmethod
     def _principal_field(principal: Optional[Any], name: str, default: str) -> str:
@@ -200,23 +223,115 @@ class MemoryManager:
     def _collection_name_for_principal(self) -> str:
         if self._local_owner:
             return self.collection_name
-        digest = hashlib.blake2s(
+        return f"{self.collection_name}_{self._principal_digest()}"
+
+    def _history_collection_name_for_principal(self) -> str:
+        if self._local_owner:
+            return self.history_collection_name
+        return f"{self.history_collection_name}_{self._principal_digest()}"
+
+    def _principal_digest(self) -> str:
+        return hashlib.blake2s(
             self.principal_id.encode("utf-8"), digest_size=10
         ).hexdigest()
-        return f"{self.collection_name}_{digest}"
+
+    @staticmethod
+    def _resolve_imported_sources(settings: Dict[str, Any]) -> Tuple[str, ...]:
+        sources = settings.get("imported_sources")
+        if sources is None:
+            return ()
+        if not isinstance(sources, (list, tuple)):
+            raise ValueError("memory.imported_sources must be a list of source names")
+        cleaned = []
+        for source in sources:
+            if (
+                not isinstance(source, str)
+                or not source.strip()
+                or source != source.strip()
+            ):
+                raise ValueError(
+                    "memory.imported_sources entries must be non-empty trimmed strings"
+                )
+            cleaned.append(source)
+        return tuple(dict.fromkeys(cleaned))
+
+    @staticmethod
+    def _validated_rank_weight(name: str, value: Any) -> float:
+        try:
+            weight = float(value)
+        except (TypeError, ValueError):
+            raise ValueError(f"rank weight for {name!r} must be a number") from None
+        if not math.isfinite(weight) or weight <= 0:
+            raise ValueError(
+                f"rank weight for {name!r} must be a finite number above zero"
+            )
+        return weight
+
+    @classmethod
+    def _resolve_source_rank_weights(
+        cls, settings: Dict[str, Any], override: Optional[Dict[str, float]]
+    ) -> Dict[str, float]:
+        weights = {
+            _LIVE_ORIGIN: cls._validated_rank_weight(
+                _LIVE_ORIGIN,
+                settings.get("live_rank_weight", DEFAULT_LIVE_RANK_WEIGHT),
+            ),
+            _IMPORTED_ORIGIN: cls._validated_rank_weight(
+                _IMPORTED_ORIGIN,
+                settings.get("imported_rank_weight", DEFAULT_IMPORTED_RANK_WEIGHT),
+            ),
+        }
+        configured = settings.get("source_rank_weights") or {}
+        if not isinstance(configured, dict):
+            raise ValueError(
+                "memory.source_rank_weights must be a mapping of source name to weight"
+            )
+        for name, weight in configured.items():
+            weights[str(name)] = cls._validated_rank_weight(str(name), weight)
+        if override is not None:
+            if not isinstance(override, dict):
+                raise ValueError(
+                    "source_rank_weights must be a mapping of source name to weight"
+                )
+            for name, weight in override.items():
+                weights[str(name)] = cls._validated_rank_weight(str(name), weight)
+        return weights
+
+    def _warn_backfill_unpersisted(self, reason: str) -> None:
+        if not self.imported_sources:
+            return
+        logger.warning(
+            "[MemoryManager] Backfill sources configured but persistent memory is "
+            "unavailable (%s); imported backfill will NOT persist for: %s",
+            reason,
+            ", ".join(self.imported_sources),
+        )
 
     def _setup_chroma(self, embedding_function: Optional[EmbeddingFunction]) -> None:
         self._embedding_function = embedding_function or self._build_embedding_function()
-        client = self._build_client()
+        self._client = self._build_client()
         if self._embedding_function is not None:
-            self._collection = client.get_or_create_collection(
+            self._collection = self._client.get_or_create_collection(
                 name=self._effective_collection_name,
                 embedding_function=self._embedding_function,
             )
         else:
-            self._collection = client.get_or_create_collection(
+            self._collection = self._client.get_or_create_collection(
                 name=self._effective_collection_name
             )
+
+    def _ensure_history_collection(self):
+        if self._history_collection is not None or self._client is None:
+            return self._history_collection
+        name = self._history_collection_name_for_principal()
+        if self._embedding_function is not None:
+            self._history_collection = self._client.get_or_create_collection(
+                name=name,
+                embedding_function=self._embedding_function,
+            )
+        else:
+            self._history_collection = self._client.get_or_create_collection(name=name)
+        return self._history_collection
 
     def _build_client(self):
         if not self.persist_directory:
@@ -252,6 +367,7 @@ class MemoryManager:
 
     def _use_local_fallback(self, error: Exception) -> None:
         self._collection = None
+        self._history_collection = None
         self._embedding_function = None
         self.health_status = "local_fallback"
         self.health_error = f"{type(error).__name__}: {error}"
@@ -368,22 +484,171 @@ class MemoryManager:
             effective_time=effective_time,
         )
 
+    def store_imported_memory(
+        self,
+        text: str,
+        *,
+        source: str,
+        kind: str,
+        conversation_id: Optional[str] = None,
+        export_sha: Optional[str] = None,
+        title: Optional[str] = None,
+        confidence: Optional[float] = None,
+        tags: Optional[List[str]] = None,
+        created: Optional[str] = None,
+        updated: Optional[str] = None,
+        effective_time: Optional[str] = None,
+    ) -> Optional[str]:
+        """Store an imported/backfilled memory with full provenance metadata.
+
+        Imports land in the per-principal imported-history collection and never
+        touch the live memory collection. ``effective_time`` defaults to ABSENT:
+        a real conversation timestamp must be supplied by the caller — ingest
+        time is never fabricated as conversation time, and records without one
+        stay undated (damped in ranking).
+        """
+        if not self.enabled:
+            return None
+        text = (text or "").strip()
+        if not text:
+            return None
+        source = self._validated_source_name(source, "source")
+        if kind not in _IMPORT_KIND_SET:
+            raise ValueError(f"kind must be one of {sorted(_IMPORT_KIND_SET)}")
+        confidence_value = self._validated_confidence(confidence)
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        created_iso = self._resolved_timestamp(created, "created", now_iso)
+        updated_iso = self._resolved_timestamp(updated, "updated", created_iso)
+        effective_iso: Optional[str] = None
+        if effective_time is not None:
+            _parse_iso_timestamp(effective_time, "effective_time")
+            effective_iso = effective_time.strip()
+
+        memory_id = str(uuid.uuid4())
+        tag_list = self._normalize_tags(tags)
+        metadata: Dict[str, Any] = {
+            "kind": kind,
+            "tags": ",".join(tag_list),
+            "session_id": "",
+            "source": source,
+            "conversation_id": (conversation_id or "").strip(),
+            "export_sha": (export_sha or "").strip(),
+            "title": (title or "").strip(),
+            "created_at": created_iso,
+            "updated_at": updated_iso,
+            "principal_id": self.principal_id,
+        }
+        if effective_iso is not None:
+            metadata["effective_time"] = effective_iso
+        if confidence_value is not None:
+            metadata["confidence"] = confidence_value
+
+        try:
+            history = self._ensure_history_collection()
+        except Exception as error:
+            self._use_local_fallback(error)
+            history = None
+        return self._persist_record(
+            history, memory_id, text, metadata, tag_list, self._history_memories
+        )
+
+    @staticmethod
+    def _validated_source_name(value: Any, field: str) -> str:
+        if (
+            not isinstance(value, str)
+            or not value.strip()
+            or value != value.strip()
+        ):
+            raise ValueError(f"{field} must be a non-empty trimmed string")
+        return value
+
+    @staticmethod
+    def _validated_confidence(value: Any) -> Optional[float]:
+        if value is None:
+            return None
+        try:
+            confidence = float(value)
+        except (TypeError, ValueError):
+            raise ValueError("confidence must be a number between 0 and 1") from None
+        if not math.isfinite(confidence) or not 0.0 <= confidence <= 1.0:
+            raise ValueError("confidence must be a number between 0 and 1")
+        return confidence
+
+    def rebuild_imported_source(self, source: str) -> int:
+        """Wipe one imported source's records; live memories are never touched.
+
+        This is the wipe half of a rebuild: callers re-derive the source by
+        storing records again through ``store_imported_memory`` afterwards.
+        """
+        source = self._validated_source_name(source, "source")
+        if not self.enabled:
+            return 0
+        records = self._history_records()
+        selected_ids = [
+            record["id"]
+            for record in records
+            if record.get("id")
+            and self._metadata_owned(record.get("metadata", {}))
+            and record.get("metadata", {}).get("source") == source
+        ]
+        if not selected_ids:
+            return 0
+        if self._history_collection is not None:
+            try:
+                self._history_collection.delete(ids=selected_ids)
+            except Exception as error:
+                raise MemoryOperationError(
+                    f"Imported source rebuild failed: {error}"
+                ) from error
+        selected = set(selected_ids)
+        self._history_memories = [
+            record
+            for record in self._history_memories
+            if record.get("id") not in selected
+        ]
+        return len(selected_ids)
+
+    def _history_records(self) -> List[Dict[str, Any]]:
+        if self._history_collection is None:
+            return [dict(record) for record in self._history_memories]
+        try:
+            result = self._history_collection.get(include=["documents", "metadatas"])
+        except Exception as error:
+            raise MemoryOperationError(
+                f"Imported memory could not be read: {error}"
+            ) from error
+        ids = result.get("ids") or []
+        documents = result.get("documents") or []
+        metadatas = result.get("metadatas") or []
+        return [
+            {
+                "id": memory_id,
+                "text": documents[index] if index < len(documents) else "",
+                "metadata": metadatas[index] if index < len(metadatas) else {},
+            }
+            for index, memory_id in enumerate(ids)
+        ]
+
     def retrieve(
         self,
         query: str,
         k: Optional[int] = None,
-        include_kinds: Optional[Iterable[str]] = ("fact", "summary"),
+        include_kinds: Optional[Iterable[str]] = _DEFAULT_INCLUDE_KINDS,
         tags: Optional[List[str]] = None,
         *,
         time_start: Optional[str] = None,
         time_end: Optional[str] = None,
         sort_by_time: bool = False,
     ) -> List[Dict[str, Any]]:
-        """Retrieve memories by similarity with optional time awareness.
+        """Retrieve memories by similarity, merged across sources.
 
-        Similarity stays the primary ranking signal; time bounds filter dated
-        records, undated records are damped instead of hidden or fabricated.
-        ``sort_by_time`` flips the ordering to newest-first (undated last).
+        Live memories and imported backfill are queried and merged with
+        per-source rank weights (live outranks imported at equal similarity by
+        default). Similarity stays the primary ranking signal; time bounds
+        filter dated records, undated records are damped instead of hidden or
+        fabricated. ``sort_by_time`` flips the ordering to newest-first
+        (undated last).
         """
         if not self.enabled:
             return []
@@ -434,7 +699,7 @@ class MemoryManager:
             return []
         kinds = set(include_kinds) if include_kinds else None
         tag_list = self._normalize_tags(tags)
-        records = self._all_records(require_persistent=True)
+        records = self._all_records(require_persistent=True) + self._history_records()
         matches = [
             record
             for record in records
@@ -532,7 +797,23 @@ class MemoryManager:
                 raise MemoryOperationError(
                     f"Principal memory teardown failed: {error}"
                 ) from error
+        if self._history_collection is not None:
+            try:
+                records = self._history_records()
+                owned_ids = [
+                    record["id"]
+                    for record in records
+                    if record.get("id")
+                    and self._metadata_owned(record.get("metadata", {}))
+                ]
+                if owned_ids:
+                    self._history_collection.delete(ids=owned_ids)
+            except Exception as error:
+                raise MemoryOperationError(
+                    f"Principal memory teardown failed: {error}"
+                ) from error
         self._memories.clear()
+        self._history_memories.clear()
         self.sessions.clear()
         self.current_session_id = None
 
@@ -573,13 +854,39 @@ class MemoryManager:
         sort_by_time: bool,
     ) -> List[Dict[str, Any]]:
         candidate_count = max(limit * 3, limit)
+        entries: List[Dict[str, Any]] = []
+        for collection, origin in self._chroma_targets():
+            entries.extend(
+                self._query_source_collection(
+                    collection, origin, query, candidate_count, kinds, tags
+                )
+            )
+        return self._apply_time_awareness(
+            entries, limit, start_bound, end_bound, sort_by_time, distance_scores=True
+        )
+
+    def _chroma_targets(self) -> List[Tuple[Any, str]]:
+        targets = [(self._collection, _LIVE_ORIGIN)]
+        if self._history_collection is not None:
+            targets.append((self._history_collection, _IMPORTED_ORIGIN))
+        return targets
+
+    def _query_source_collection(
+        self,
+        collection,
+        origin: str,
+        query: str,
+        candidate_count: int,
+        kinds: Optional[set[str]],
+        tags: List[str],
+    ) -> List[Dict[str, Any]]:
         query_kwargs: Dict[str, Any] = {
             "query_texts": [query],
             "n_results": candidate_count,
         }
         if not self._local_owner:
             query_kwargs["where"] = {"principal_id": self.principal_id}
-        result = self._collection.query(**query_kwargs)
+        result = collection.query(**query_kwargs)
         documents = (result.get("documents") or [[]])[0]
         ids = (result.get("ids") or [[]])[0]
         metadatas = (result.get("metadatas") or [[]])[0]
@@ -590,17 +897,26 @@ class MemoryManager:
             metadata = metadatas[idx] if idx < len(metadatas) else {}
             if not self._matches_filters(metadata, kinds, tags):
                 continue
-            entries.append(
-                self._retrieve_entry(
-                    ids[idx] if idx < len(ids) else None,
-                    text,
-                    metadata,
-                    distances[idx] if idx < len(distances) else None,
-                )
+            entry = self._retrieve_entry(
+                ids[idx] if idx < len(ids) else None,
+                text,
+                metadata,
+                distances[idx] if idx < len(distances) else None,
             )
+            entry["origin"] = origin
+            entry["rank_weight"] = self._rank_weight_for(origin, metadata.get("source"))
+            entries.append(entry)
+        return entries
 
-        return self._apply_time_awareness(
-            entries, limit, start_bound, end_bound, sort_by_time, distance_scores=True
+    def _rank_weight_for(self, origin: str, source_name: Optional[str]) -> float:
+        if source_name:
+            weight = self._source_rank_weights.get(source_name)
+            if weight is not None:
+                return weight
+        if origin == _LIVE_ORIGIN:
+            return self._source_rank_weights.get(_LIVE_ORIGIN, DEFAULT_LIVE_RANK_WEIGHT)
+        return self._source_rank_weights.get(
+            _IMPORTED_ORIGIN, DEFAULT_IMPORTED_RANK_WEIGHT
         )
 
     def _retrieve_local(
@@ -616,24 +932,33 @@ class MemoryManager:
         query_lower = self._normalize_text(query)
         query_terms = self._search_terms(query)
         entries = []
-        for record in self._memories:
-            metadata = record.get("metadata", {})
-            if not self._matches_filters(metadata, kinds, tags):
-                continue
-            text = record.get("text", "")
-            if not text:
-                continue
-            normalized_text = self._normalize_text(text)
-            phrase_hits = normalized_text.count(query_lower)
-            if phrase_hits:
-                score = -float(phrase_hits)
-            else:
-                text_terms = set(self._search_terms(text))
-                overlap = len(set(query_terms) & text_terms)
-                if overlap == 0:
+        for store, origin in (
+            (self._memories, _LIVE_ORIGIN),
+            (self._history_memories, _IMPORTED_ORIGIN),
+        ):
+            for record in store:
+                metadata = record.get("metadata", {})
+                if not self._matches_filters(metadata, kinds, tags):
                     continue
-                score = -(overlap / max(1, len(set(query_terms))))
-            entries.append(self._retrieve_entry(record.get("id"), text, metadata, score))
+                text = record.get("text", "")
+                if not text:
+                    continue
+                normalized_text = self._normalize_text(text)
+                phrase_hits = normalized_text.count(query_lower)
+                if phrase_hits:
+                    score = -float(phrase_hits)
+                else:
+                    text_terms = set(self._search_terms(text))
+                    overlap = len(set(query_terms) & text_terms)
+                    if overlap == 0:
+                        continue
+                    score = -(overlap / max(1, len(set(query_terms))))
+                entry = self._retrieve_entry(record.get("id"), text, metadata, score)
+                entry["origin"] = origin
+                entry["rank_weight"] = self._rank_weight_for(
+                    origin, metadata.get("source")
+                )
+                entries.append(entry)
 
         return self._apply_time_awareness(
             entries, limit, start_bound, end_bound, sort_by_time, distance_scores=False
@@ -649,6 +974,7 @@ class MemoryManager:
         created = metadata.get("created") or metadata.get("created_at")
         updated = metadata.get("updated") or metadata.get("updated_at") or created
         effective_time = metadata.get("effective_time")
+        confidence = metadata.get("confidence")
         return {
             "id": memory_id,
             "text": text,
@@ -658,6 +984,12 @@ class MemoryManager:
             "updated": updated,
             "effective_time": effective_time,
             "dated": self._parsed_effective_time(metadata) is not None,
+            "origin": _LIVE_ORIGIN,
+            "source": metadata.get("source"),
+            "conversation_id": metadata.get("conversation_id") or None,
+            "export_sha": metadata.get("export_sha") or None,
+            "title": metadata.get("title") or None,
+            "confidence": float(confidence) if confidence is not None else None,
         }
 
     def _parsed_effective_time(self, metadata: Dict[str, Any]) -> Optional[datetime]:
@@ -690,15 +1022,29 @@ class MemoryManager:
             kept.append((entry, effective))
 
         if sort_by_time:
-            return self._sorted_by_time(kept)[:limit]
-        return self._ranked_with_time_damping(
-            kept, distance_scores=distance_scores
-        )[:limit]
+            ranked = self._sorted_by_time(kept, distance_scores=distance_scores)
+        else:
+            ranked = self._ranked_with_time_damping(
+                kept, distance_scores=distance_scores
+            )
+        return [self._public_entry(entry) for entry in ranked[:limit]]
+
+    @staticmethod
+    def _public_entry(entry: Dict[str, Any]) -> Dict[str, Any]:
+        return {key: value for key, value in entry.items() if key != "rank_weight"}
 
     def _sorted_by_time(
-        self, kept: List[Tuple[Dict[str, Any], Optional[datetime]]]
+        self,
+        kept: List[Tuple[Dict[str, Any], Optional[datetime]]],
+        *,
+        distance_scores: bool,
     ) -> List[Dict[str, Any]]:
-        ordered = sorted(kept, key=lambda pair: self._similarity_key(pair[0]))
+        ordered = sorted(
+            kept,
+            key=lambda pair: self._weighted_similarity_key(
+                pair[0], distance_scores=distance_scores
+            ),
+        )
         dated = [pair for pair in ordered if pair[1] is not None]
         undated = [pair for pair in ordered if pair[1] is None]
         dated.sort(key=lambda pair: pair[1], reverse=True)
@@ -712,17 +1058,28 @@ class MemoryManager:
     ) -> List[Dict[str, Any]]:
         def order_key(pair: Tuple[Dict[str, Any], Optional[datetime]]) -> Tuple[float, float]:
             entry, effective = pair
-            raw = self._similarity_key(entry)
+            weighted = self._weighted_similarity_key(
+                entry, distance_scores=distance_scores
+            )
             if effective is not None:
-                damped = raw
+                damped = weighted
             elif distance_scores:
-                damped = raw / _UNDATED_RANK_DAMPING
+                damped = weighted / _UNDATED_RANK_DAMPING
             else:
-                damped = raw * _UNDATED_RANK_DAMPING
+                damped = weighted * _UNDATED_RANK_DAMPING
             recency = -effective.timestamp() if effective is not None else float("inf")
             return (damped, recency)
 
         return [entry for entry, _ in sorted(kept, key=order_key)]
+
+    def _weighted_similarity_key(
+        self, entry: Dict[str, Any], *, distance_scores: bool
+    ) -> float:
+        raw = self._similarity_key(entry)
+        weight = entry.get("rank_weight")
+        if weight is None:
+            return raw
+        return raw / weight if distance_scores else raw * weight
 
     @staticmethod
     def _similarity_key(entry: Dict[str, Any]) -> float:
@@ -772,8 +1129,21 @@ class MemoryManager:
             "principal_id": self.principal_id,
         }
 
-        if self._collection is None:
-            self._memories.append(
+        return self._persist_record(
+            self._collection, memory_id, text, metadata, tag_list, self._memories
+        )
+
+    def _persist_record(
+        self,
+        collection,
+        memory_id: str,
+        text: str,
+        metadata: Dict[str, Any],
+        tag_list: List[str],
+        fallback_store: List[Dict[str, Any]],
+    ) -> str:
+        if collection is None:
+            fallback_store.append(
                 {
                     "id": memory_id,
                     "text": text,
@@ -781,9 +1151,8 @@ class MemoryManager:
                 }
             )
             return memory_id
-
         try:
-            self._collection.upsert(
+            collection.upsert(
                 ids=[memory_id],
                 documents=[text],
                 metadatas=[metadata],
@@ -791,7 +1160,7 @@ class MemoryManager:
             return memory_id
         except Exception as error:
             self._use_local_fallback(error)
-            self._memories.append(
+            fallback_store.append(
                 {
                     "id": memory_id,
                     "text": text,
@@ -895,5 +1264,7 @@ def build_memory_manager(
         top_k=int(settings.get("top_k", 5)),
         embedding_function=embedding_function,
         settings=settings,
+        history_collection_name=settings.get("history_collection_name", "zara_ai_history"),
         principal=principal,
+        source_rank_weights=settings.get("source_rank_weights"),
     )
