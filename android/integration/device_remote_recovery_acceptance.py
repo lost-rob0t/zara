@@ -242,6 +242,25 @@ def select_conversation_from_drawer(device: Device, title: str) -> None:
     device.await_drawer_state(False)
 
 
+def assert_first_thread_history_intact(device: Device) -> None:
+    # Switching back must render the first conversation's OWN history: the
+    # older turn pair above (the first ping, which the second thread never
+    # had, plus its reply with activity) and the second same-session pair at
+    # the newest end. The persisted store is checked for the exact
+    # second-turn text as well, since the composer overlay can occlude the
+    # newest user bubble on headless emulators.
+    for _ in range(3):
+        device.adb("shell", "input", "swipe", "540", "500", "540", "1500", "220")
+    device.await_contains("recovery device ping", timeout=10.0)
+    device.await_contains("1 thought · 2 commands ran", timeout=10.0)
+    for _ in range(3):
+        device.adb("shell", "input", "swipe", "540", "1500", "540", "500", "220")
+    device.await_contains("stock server response", timeout=10.0)
+    stored = device.adb("shell", "run-as", "ai.zara.app", "cat", "files/conversations.bin", binary=True)
+    if b"second ping same session" not in stored:
+        raise AssertionError("Persisted first-conversation history lost the second same-session turn")
+
+
 def exercise_recovery(device: Device, fixture: dict[str, str]) -> dict[str, object]:
     evidence: dict[str, object] = {}
     evidence.update(connect_recovery_fixture(device, fixture))
@@ -263,7 +282,7 @@ def exercise_recovery(device: Device, fixture: dict[str, str]) -> dict[str, obje
     device.capture("recovery-second-thread")
 
     select_conversation_from_drawer(device, "recovery device ping")
-    device.await_contains("second ping same session", timeout=15.0)
+    assert_first_thread_history_intact(device)
     evidence["first_thread_history_intact"] = True
 
     complete_voice_turn(device, "stock voice transcript")
