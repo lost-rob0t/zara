@@ -136,6 +136,7 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
             "ping",
             "conversation.open",
             "capability.snapshot",
+            "plugin.catalog",
             "device.action.accepted",
             "device.action.result",
             "device.action.error",

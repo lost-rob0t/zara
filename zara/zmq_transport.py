@@ -79,6 +79,23 @@ from zara.server import PrincipalContext
 
 logger = logging.getLogger(__name__)
 
+RUNTIME_REQUEST_TYPES = frozenset(
+    {
+        "turn.submit",
+        "turn.cancel",
+        "tool.approve",
+        "tool.reject",
+        "approval.policy",
+        "approval.always",
+        "approval.inputs",
+        "file.access",
+        "prolog.query",
+        "plugin.catalog",
+        "context.text.acquire",
+        "context.text.revoke",
+    }
+)
+
 _DEFAULT_AUDIO_OUTPUT_FORMAT = {
     "codec": AUDIO_OUTPUT_CODEC,
     "sample_rate": 24000,
@@ -911,20 +928,7 @@ class ZaraZmqGateway:
         }:
             self._handle_audio_input(socket, route, state, message, decoded.payloads)
             return
-        if message.type in {
-            "turn.submit",
-            "turn.cancel",
-            "tool.approve",
-            "tool.reject",
-            "approval.policy",
-            "approval.always",
-            "approval.inputs",
-            "file.access",
-            "prolog.query",
-            "plugin.catalog",
-            "context.text.acquire",
-            "context.text.revoke",
-        }:
+        if message.type in RUNTIME_REQUEST_TYPES:
             self._dispatch_runtime(socket, route, state, message)
             return
         self._send(
@@ -2992,6 +2996,7 @@ __all__ = [
     "DeviceActionHandle",
     "ProtocolRemoteError",
     "TransportConfig",
+    "RUNTIME_REQUEST_TYPES",
     "ZaraZmqGateway",
     "ZmqZaraClient",
     "apply_socket_options",

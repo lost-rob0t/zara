@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Fixed
+
+- The desktop Settings → Plugins page works again on daemon-backed desktops: the security gateway classified the read-only `plugin.catalog` request as an unknown message type and answered "request is not authorized" before it ever reached the plugin runtime, so the page showed "Plugin runtime state is unavailable: ProtocolRemoteError: request is not authorized" with an empty list. The gateway now authorizes `plugin.catalog` under the `session.basic` capability every enrolled local-owner client already holds (no re-pairing needed), and a new conformance guard fails when a runtime-dispatched message type lacks a gateway capability mapping, so the two tables can't drift apart silently again (#530).
+
 ## 0.5.1 - 2026-12-11
 
 ### Added
