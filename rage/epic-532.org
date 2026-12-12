@@ -206,3 +206,26 @@ issue is #543 — noted for the closing comment.
   provider suites 127 passed; structural contract 3 passed.
 - Ledger: done(multi_source, ...) appended at this head.
 - Wave B opens: worker-536 dispatched (forget/purge, memory track frees).
+
+** 2026-12-11 — slice 42c (#545) integrated
+- Reviewer-545: APPROVE (A-H pass; coverage reproduced 100%/100% at 219 stmts
+  / 80 branches; the custom verifier complete/0 audited as strict — forbids
+  every failing observation except the exact designed-red battery argv,
+  requires the single FAILED line + "1 failed," summary in the evidence
+  bytes; live-DB evidence arithmetic reconciles 609+676+124 = 1409 rows).
+  MINORs 1 + 4 fixed by worker-545 in a bounded round (dead disjunct replaced
+  with exact-id pin — which exposed the old pin as wrong — mutation-killed;
+  docstring live-snapshot caveat; f635280bf, executable lines byte-identical);
+  MINOR 2 (red only quoted for a new-file slice) accepted and noted; MINOR 3
+  resolved by merge-head re-observation.
+- Integration: no-ff merge of slice/545-opencode-provider (tip f635280bf)
+  → orchestrator-owned OpenCodeProvider registry line + CHANGELOG line =
+  e24203b0b.
+- Gates re-observed at e24203b0b (clean HEAD, prolog-verify observed): ALL
+  provider suites (opencode+discord+claude+chatgpt+provider+fixtures+
+  changelog) 148 passed; registry import observed (provider_id=opencode,
+  v1+v2); memory suites 149 passed; structural contract 3 passed.
+- Ledger: done(opencode_provider, ...) appended at this head.
+- Label note from reviewer: the worker's log says "Slice 42b" — the ledger
+  task opencode_provider (slice 42) is authoritative; close comment keeps
+  one label per slice (42a claude, 42b discord, 42c opencode).
