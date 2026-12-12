@@ -86,3 +86,13 @@ issue is #543 — noted for the closing comment.
   tests (the designed-open completion test excluded), full battery evidence
   recorded in rage + prolog-verify per slice. The FINAL epic -> master push
   runs the hook unsuppressed (milestone closed by then; battery green).
+
+** 2026-12-11 — slice 34 (#535) integrated
+- Reviewer-535: APPROVE (A-G pass; 3 MINOR findings — addendum gap resolved,
+  stale-at-tip resolved by re-observation at the merge head, cosmetic bound
+  logged in the slice rage log addendum).
+- Integration: no-ff merge of slice/535-provider-interface (tip 9e3fd570b)
+  → epic/chat-import-532 = 49882a0c6.
+- Gates re-observed at 49882a0c6 (prolog-verify observed, epic worktree):
+  focused 34 passed; neighbors 64 passed; structural contract tests 3 passed.
+- Ledger: done(provider_interface, '49882a0c6', ...) appended.

@@ -1783,3 +1783,6 @@ slice(43, "Epic close: real-export import gate on desktop + android, tek9 recall
 task(epic_gate, 43,
     'the real 2026 export imported through the desktop flow and the android flow; "when did I name tek9?" answered correctly (2023-10-04, the Project Name Generator conversation) with a citation on both surfaces; observed steps documented in the epic closing comment; the automated probe test runs only when ZARA_IMPORT_GATE_ZIP is set and skips cleanly in CI',
     'ZARA_IMPORT_GATE_ZIP=<export> nix develop -c python -m pytest -q t/test_chat_import_real_export.py && nix develop -c bash scripts/test-all.sh').
+
+done(provider_interface, '49882a0c6',
+    'nix develop -c python -m pytest -q t/test_chat_import_provider.py t/test_chat_import_fixtures.py: 34 passed and neighbors t/test_memory.py t/test_memory_provider_bridge.py t/test_principal_memory_isolation.py: 64 passed, re-observed at integration head 49882a0c6 via prolog-verify observe; full battery at worker head c524573ae (code-identical to tip 9e3fd570b except rage prose): 1 failed = t/test_prolog_todo_contract.py::test_contract_structure_and_completion "open tasks remain" (designed open-milestone red), 4955 passed; reviewer-535 APPROVE with independent re-verification of focused/neighbor gates at the tip and coverage 100% lines + 100% branches (125 stmts, 46 branches) on zara.chat_import').

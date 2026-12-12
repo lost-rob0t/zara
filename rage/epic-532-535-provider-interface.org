@@ -301,3 +301,16 @@ the candidate head with ONLY the contract completion test red, as
 documented above.
 
 
+
+* Integrator addendum (orchestrator-532, 2026-12-11)
+- Reviewer-535 verdict: APPROVE (checks A-G all pass). Findings logged:
+  (1) MINOR rage push addendum gap — resolved by this section: the final
+  docs commit 9e3fd570b was pushed alongside 8cc0c1927, remote tip verified.
+  (2) MINOR prolog-verify stale-at-tip — resolved: focused (34 passed),
+  neighbors (64 passed), and the three structural contract tests (3 passed)
+  re-observed at integration head 49882a0c6 via prolog-verify observe in the
+  epic worktree. (3) MINOR cosmetic assertion bound in
+  t/test_chat_import_provider.py:330 (<= vs == on gist turn bound) — logged
+  for a future touching slice; assertion remains valid and meaningful.
+- Slice merged into epic/chat-import-532 as 49882a0c6 (no-ff), ledger
+  done(provider_interface) appended with the observed evidence.
