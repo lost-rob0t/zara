@@ -422,3 +422,22 @@ the payloads-aware signature (=(self, socket, route, state, message,
   bytes are identical to the battery head (docs-only delta). Focused and
   neighbor gates are re-observed at the final tip immediately after this
   commit.
+
+** Push
+
+- ZARA_PRE_PUSH_CMD='nix develop -c python -m pytest -q
+  t/test_prolog_todo_contract.py::test_contract_has_active_or_closed_milestone
+  t/test_prolog_todo_contract.py::test_every_milestone_slice_declares_tasks
+  t/test_prolog_todo_contract.py::test_done_records_relate_to_declared_tasks'
+  git push forgejo slice/539-daemon-import-wire -> new branch on
+  git.starintel.actor/nsaspy/zara; pre-push structural contract tests:
+  3 passed in 0.16s (journaled at the same state).
+- PUSHED TIP: 6e2b482f3 (prolog-verify check passed at this exact head
+  immediately before the push: "verification passed"; the battery was
+  journaled at the code-identical tree per the designed-red convention
+  above).
+- This commit (push record) is docs-only; per the epic merge model the
+  integrator re-observes gates at the merge head.
+- CI: Forgejo Actions has no branch-push workflows; CI runs on the PR
+  (planner-selected light tier) — the orchestrator opens/integrates the
+  slice PR into epic/chat-import-ui → epic/chat-import-532.
