@@ -209,16 +209,55 @@ def assert_footer_truth(device: Device, fragment: str) -> None:
     device.await_contains(fragment, timeout=15.0)
 
 
+def assert_tool_activity_rendered(device: Device) -> None:
+    # The fixture's faked turn runs two tool calls; the assistant card shows
+    # the collapsed "2 commands ran" chip until tapped, then one row per tool
+    # with the humanized tool name.
+    device.tap("2 commands ran")
+    device.await_contains("Memory remember", timeout=10.0)
+    device.await_contains("Web search", timeout=10.0)
+
+
+def open_conversation_drawer(device: Device) -> None:
+    device.tap_tag("zara.navigation.open-menu")
+    device.await_drawer_state(True)
+
+
+def new_chat_from_drawer(device: Device) -> None:
+    open_conversation_drawer(device)
+    device.tap("＋  New chat")
+    device.await_drawer_state(False)
+
+
+def select_conversation_from_drawer(device: Device, title: str) -> None:
+    open_conversation_drawer(device)
+    device.tap(title)
+    device.await_drawer_state(False)
+
+
 def exercise_recovery(device: Device, fixture: dict[str, str]) -> dict[str, object]:
     evidence: dict[str, object] = {}
     evidence.update(connect_recovery_fixture(device, fixture))
 
     send_chat_turn(device, "recovery device ping", "stock server response")
     evidence["first_text_turn"] = True
+    assert_footer_truth(device, "REMOTE")
+    assert_tool_activity_rendered(device)
+    evidence["tool_calls_rendered"] = True
+    device.capture("recovery-tool-activity")
     send_chat_turn(device, "second ping same session", "stock server response")
     evidence["second_text_turn_same_session"] = True
     assert_footer_truth(device, "REMOTE")
     device.capture("recovery-text-turn")
+
+    new_chat_from_drawer(device)
+    send_chat_turn(device, "second thread ping", "stock server response")
+    evidence["second_thread_turn_completed"] = True
+    device.capture("recovery-second-thread")
+
+    select_conversation_from_drawer(device, "recovery device ping")
+    device.await_contains("second ping same session", timeout=15.0)
+    evidence["first_thread_history_intact"] = True
 
     complete_voice_turn(device, "stock voice transcript")
     evidence["voice_turn_completed"] = True

@@ -315,6 +315,35 @@ class RecoveryFixture:
         with self._lock:
             return self._armed == "VERSION_MISMATCH"
 
+    def send_tool_sequence(
+        self,
+        identity: bytes,
+        state: _SessionState,
+        turn: str,
+        conversation: str | None,
+        tool_run_id: str,
+        tool_name: str,
+    ) -> None:
+        # Faked tool call in the daemon's order. The ZARA/1 tool.completed body
+        # contract is {tool_run_id, tool_name, success} — results live
+        # server-side and are not a wire field.
+        for type_, body in (
+            ("tool.queued", {"tool_name": tool_name, "tool_run_id": tool_run_id}),
+            ("tool.started", {"tool_name": tool_name, "tool_run_id": tool_run_id}),
+            ("tool.completed", {"success": True, "tool_name": tool_name, "tool_run_id": tool_run_id}),
+        ):
+            self._send(
+                identity,
+                self._message(
+                    type_,
+                    session=state.session_id,
+                    turn=turn,
+                    conversation=conversation,
+                    seq=state.next_seq(),
+                    body=body,
+                ),
+            )
+
     def handle_turn(self, identity: bytes, state: _SessionState, message: ProtocolMessage) -> None:
         mode = self.take_armed()
         state.turn_count += 1
@@ -392,6 +421,22 @@ class RecoveryFixture:
                 seq=state.next_seq(),
                 body={"text": "stock server response"},
             ),
+        )
+        self.send_tool_sequence(
+            identity,
+            state,
+            turn_id,
+            conversation,
+            f"recovery-run-{state.turn_count}-remember",
+            "memory.remember",
+        )
+        self.send_tool_sequence(
+            identity,
+            state,
+            turn_id,
+            conversation,
+            f"recovery-run-{state.turn_count}-search",
+            "web.search",
         )
         self._send(
             identity,
