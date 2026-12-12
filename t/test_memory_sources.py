@@ -118,10 +118,11 @@ def local_manager(monkeypatch, **kwargs) -> MemoryManager:
     return MemoryManager(**kwargs)
 
 
-def scripted_manager(monkeypatch, live, history=None, **kwargs) -> MemoryManager:
+def scripted_manager(monkeypatch, live, history=None, social=None, **kwargs) -> MemoryManager:
     collections = {
         "zara_memory": live,
         "zara_ai_history": history if history is not None else ScriptedCollection(),
+        "zara_social": social if social is not None else ScriptedCollection(),
     }
     install_chroma(monkeypatch, NamedClient(collections))
     manager = MemoryManager(
@@ -141,7 +142,7 @@ def gist(text, memory_id, distance=0.1, source="chatgpt", metadata=None):
 def test_imported_memory_stores_full_provenance_metadata(monkeypatch):
     live = RecordingCollection()
     history = RecordingCollection()
-    install_chroma(monkeypatch, NamedClient({"zara_memory": live, "zara_ai_history": history}))
+    install_chroma(monkeypatch, NamedClient({"zara_memory": live, "zara_ai_history": history, "zara_social": ScriptedCollection()}))
     manager = MemoryManager(embedding_function=lambda texts: [[1.0] for _ in texts])
 
     memory_id = manager.store_imported_memory(
@@ -177,7 +178,7 @@ def test_imported_memory_stores_full_provenance_metadata(monkeypatch):
 def test_imported_memory_lands_in_history_collection_not_live(monkeypatch):
     live = RecordingCollection()
     history = RecordingCollection()
-    client = NamedClient({"zara_memory": live, "zara_ai_history": history})
+    client = NamedClient({"zara_memory": live, "zara_ai_history": history, "zara_social": ScriptedCollection()})
     install_chroma(monkeypatch, client)
     manager = MemoryManager(embedding_function=lambda texts: [[1.0] for _ in texts])
 
@@ -186,7 +187,7 @@ def test_imported_memory_lands_in_history_collection_not_live(monkeypatch):
         "An imported gist", source="chatgpt", kind="imported-chat-gist"
     )
 
-    assert client.requested_names == ["zara_memory", "zara_ai_history"]
+    assert client.requested_names == ["zara_memory", "zara_ai_history", "zara_social"]
     assert len(live.upserts) == 1
     assert len(history.upserts) == 1
     assert history.upserts[0]["metadatas"][0]["source"] == "chatgpt"
@@ -286,6 +287,7 @@ def test_history_collections_are_per_principal_namespaced(monkeypatch):
         {
             f"zara_memory_{digest}": live,
             f"zara_ai_history_{digest}": history,
+            f"zara_social_{digest}": ScriptedCollection(),
         }
     )
     install_chroma(monkeypatch, client)
@@ -301,6 +303,7 @@ def test_history_collections_are_per_principal_namespaced(monkeypatch):
     assert client.requested_names == [
         f"zara_memory_{digest}",
         f"zara_ai_history_{digest}",
+        f"zara_social_{digest}",
     ]
     metadata = history.upserts[0]["metadatas"][0]
     assert metadata["principal_id"] == "user:alice"
@@ -457,7 +460,7 @@ def test_retrieval_entries_surface_imported_provenance(monkeypatch):
 def test_rebuild_imported_source_wipes_only_that_source(monkeypatch):
     live = RecordingCollection()
     history = RecordingCollection()
-    install_chroma(monkeypatch, NamedClient({"zara_memory": live, "zara_ai_history": history}))
+    install_chroma(monkeypatch, NamedClient({"zara_memory": live, "zara_ai_history": history, "zara_social": ScriptedCollection()}))
     manager = MemoryManager(embedding_function=lambda texts: [[1.0] for _ in texts])
     manager.remember_fact("A live fact that must survive")
     manager.store_imported_memory(
@@ -510,7 +513,7 @@ def test_import_upsert_failure_falls_back_to_history_mirror(monkeypatch):
 
     live = RecordingCollection()
     history = FailingHistoryCollection()
-    install_chroma(monkeypatch, NamedClient({"zara_memory": live, "zara_ai_history": history}))
+    install_chroma(monkeypatch, NamedClient({"zara_memory": live, "zara_ai_history": history, "zara_social": ScriptedCollection()}))
     manager = MemoryManager(embedding_function=lambda texts: [[1.0] for _ in texts])
 
     memory_id = manager.store_imported_memory(
@@ -588,7 +591,7 @@ def test_sort_by_time_merges_sources_newest_first_across_origins(monkeypatch):
 def test_clear_principal_state_destroys_imported_records(monkeypatch):
     live = RecordingCollection()
     history = RecordingCollection()
-    install_chroma(monkeypatch, NamedClient({"zara_memory": live, "zara_ai_history": history}))
+    install_chroma(monkeypatch, NamedClient({"zara_memory": live, "zara_ai_history": history, "zara_social": ScriptedCollection()}))
     manager = MemoryManager(embedding_function=lambda texts: [[1.0] for _ in texts])
     manager.remember_fact("A live fact")
     manager.store_imported_memory(
@@ -684,7 +687,7 @@ def test_no_backfill_warning_when_chroma_is_healthy(monkeypatch, caplog):
 
     live = RecordingCollection()
     history = RecordingCollection()
-    install_chroma(monkeypatch, NamedClient({"zara_memory": live, "zara_ai_history": history}))
+    install_chroma(monkeypatch, NamedClient({"zara_memory": live, "zara_ai_history": history, "zara_social": ScriptedCollection()}))
 
     with caplog.at_level(logging.WARNING, logger="zara.memory"):
         manager = MemoryManager(

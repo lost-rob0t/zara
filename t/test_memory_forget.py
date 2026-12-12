@@ -133,10 +133,16 @@ def local_manager(monkeypatch, **kwargs) -> MemoryManager:
     return MemoryManager(**kwargs)
 
 
-def chroma_manager(monkeypatch, live, history, **kwargs) -> MemoryManager:
+def chroma_manager(monkeypatch, live, history, social=None, **kwargs) -> MemoryManager:
     install_chroma(
         monkeypatch,
-        NamedClient({"zara_memory": live, "zara_ai_history": history}),
+        NamedClient(
+            {
+                "zara_memory": live,
+                "zara_ai_history": history,
+                "zara_social": social if social is not None else RecordingCollection(),
+            }
+        ),
     )
     return MemoryManager(
         embedding_function=lambda texts: [[1.0] for _ in texts], **kwargs

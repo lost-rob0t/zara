@@ -41,7 +41,7 @@ from .tools.registry import ToolRegistry
 from .tools.file_access import FileAccessPolicy, bind_file_access_scope
 from .user_hooks import UserHookLoader
 from ..config import ZaraConfig, get_config
-from ..memory import build_memory_manager, memory_entry_date_suffix, memory_provider_plugin, MemoryManager
+from ..memory import build_memory_manager, memory_entry_date_suffix, memory_provider_plugin, social_entry_attribution, MemoryManager
 from ..latency import LatencyTrace
 
 
@@ -529,6 +529,35 @@ class AgentManager:
         text = self._build_memory_context(state["user_input"])
         if text:
             state["_zara_context_transients"].append(TransientContext("memory", text))
+        social = self._build_social_context(state["user_input"])
+        if social:
+            state["_zara_context_transients"].append(TransientContext("social", social))
+
+    def _build_social_context(self, user_input: str) -> Optional[str]:
+        retrieve_social = getattr(self.memory_manager, "retrieve_social", None)
+        if retrieve_social is None:
+            return None
+        entries = retrieve_social(user_input, k=self.memory_top_k)
+        if not entries:
+            return None
+
+        lines = []
+        for entry in entries:
+            text = entry.get("text") if isinstance(entry, dict) else str(entry)
+            if not text:
+                continue
+            lines.append(
+                f"- {text}{memory_entry_date_suffix(entry)}"
+                f"{social_entry_attribution(entry)}"
+            )
+
+        if not lines:
+            return None
+
+        rendered = "Social context:\n" + "\n".join(lines)
+        if len(rendered) > self.memory_context_limit:
+            rendered = rendered[: self.memory_context_limit].rstrip()
+        return rendered
 
     async def _context_assemble(self, _llm, _registry, state, **_kwargs):
         owner = state["_zara_context_owner"]
