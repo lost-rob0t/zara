@@ -182,10 +182,9 @@ async def test_trim_keeps_fresh_results_at_or_above_the_fresh_floor():
     assert fresh
     clipped = fresh[0]
     assert clipped.content.endswith(_LEG_TOOL_TRUNCATION_SUFFIX)
-    kept = len(clipped.content) - len(_LEG_TOOL_TRUNCATION_SUFFIX)
-    assert kept >= _LEG_TOOL_FRESH_FLOOR
+    assert len(clipped.content) - len(_LEG_TOOL_TRUNCATION_SUFFIX) >= _LEG_TOOL_FRESH_FLOOR
     assert clipped.additional_kwargs["zara_truncated"] == {
-        "shown": kept,
+        "shown": len(clipped.content),
         "total": 12000,
     }
 

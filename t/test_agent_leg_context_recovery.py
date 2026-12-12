@@ -308,7 +308,7 @@ async def test_trimmed_leg_tool_results_carry_truncation_metadata(caplog):
     assert clipped.content.endswith("[truncated]")
     metadata = clipped.additional_kwargs["zara_truncated"]
     assert metadata["total"] == 6000
-    assert metadata["shown"] == len(clipped.content) - len("\n[truncated]")
+    assert metadata["shown"] == len(clipped.content)
     assert metadata["shown"] >= 4000
     assert any(
         isinstance(message, ToolMessage) and len(message.content) == 6000

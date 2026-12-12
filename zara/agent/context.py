@@ -62,7 +62,7 @@ _LEG_TOOL_FRESH_FLOOR = 4000
 _LEG_TOOL_TRUNCATION_SUFFIX = "\n[truncated]"
 
 
-def trim_provider_context(messages, *, tool_floor: int = _LEG_TOOL_FLOOR):
+def trim_provider_context(messages):
     """Build a leg-local message view under the provider budget.
 
     Tool legs append provider-visible messages after the turn was built to
@@ -70,14 +70,14 @@ def trim_provider_context(messages, *, tool_floor: int = _LEG_TOOL_FLOOR):
     Instead of killing the turn, the agent trims its own view with the
     least destructive reduction that fits:
 
-    1. drop oldest completed human-led turn groups (the trailing in-flight
-       group survives whole so tool_call/result pairing stays valid);
-    2. clip oldest tool outputs toward the budget with a two-tier floor:
-       tool results in the trailing in-flight group keep the fresh floor
-       (``_LEG_TOOL_FRESH_FLOOR``) so fresh evidence is never shredded to a
-       fragment, while older results keep the small ``tool_floor``; every
-       clipped result carries ``zara_truncated`` metadata (chars shown and
-       total) next to its visible ``[truncated]`` suffix;
+    1. drop oldest completed human-led turn groups wholesale (the trailing
+       in-flight group survives whole so tool_call/result pairing stays
+       valid);
+    2. clip the surviving trailing group's tool outputs toward the budget,
+       never below the fresh floor (``_LEG_TOOL_FRESH_FLOOR``); every
+       clipped result carries ``zara_truncated`` metadata (final content
+       length shown, original length total) next to its visible
+       ``[truncated]`` suffix;
     3. drop per-turn transient and skill context (base prompt and summary
        survive).
 
@@ -116,20 +116,18 @@ def trim_provider_context(messages, *, tool_floor: int = _LEG_TOOL_FLOOR):
     if count(lead + body) > budget:
         overflow = count(lead + body) - budget
         suffix_length = len(_LEG_TOOL_TRUNCATION_SUFFIX)
-        trailing_start = len(body) - len(groups[-1])
         for index, message in enumerate(body):
             if overflow <= 0:
                 break
             if not isinstance(message, ToolMessage) or not isinstance(message.content, str):
                 continue
-            floor = _LEG_TOOL_FRESH_FLOOR if index >= trailing_start else tool_floor
-            if len(message.content) <= floor:
+            if len(message.content) <= _LEG_TOOL_FRESH_FLOOR:
                 continue
-            keep = max(floor, len(message.content) - overflow - suffix_length)
+            keep = max(_LEG_TOOL_FRESH_FLOOR, len(message.content) - overflow - suffix_length)
             overflow -= len(message.content) - keep
             truncated_kwargs = dict(message.additional_kwargs or {})
             truncated_kwargs["zara_truncated"] = {
-                "shown": keep,
+                "shown": keep + suffix_length,
                 "total": len(message.content),
             }
             body[index] = message.model_copy(
