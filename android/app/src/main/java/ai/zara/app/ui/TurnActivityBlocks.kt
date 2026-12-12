@@ -1,6 +1,9 @@
 package ai.zara.app.ui
 
 import ai.zara.app.conversations.TurnActivityBlock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import ai.zara.ui.icon.AutoRenewIcon
 import ai.zara.ui.icon.CheckCircleIcon
@@ -22,7 +25,7 @@ class TurnActivityBlocksState(blocks: List<TurnActivityBlock>) {
 
     val chipLabel: String? = TurnActivitySummary.label(this.blocks)
 
-    var expanded: Boolean = false
+    var expanded: Boolean by mutableStateOf(false)
         private set
 
     val visibleBlocks: List<TurnActivityBlock>

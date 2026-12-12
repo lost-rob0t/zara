@@ -794,6 +794,9 @@ task(recovery_interop_second_turn, 7,
 task(device_acceptance_second_turn, 7,
     'device_remote_recovery_acceptance.exercise_recovery sends a second chat turn on the same connection right after first_text_turn with evidence flag second_text_turn_same_session',
     'nix develop -c python -m pytest -q t/test_android_remote_recovery_settings_navigation.py t/test_android_three_menu_device_acceptance.py t/test_android_chat_error_acceptance.py').
+task(activity_blocks_reactive, 7,
+    'TurnActivityBlocksState.expanded is Compose-reactive so the collapsed activity chip actually expands into thought/tool rows on device; the recovery acceptance taps the chip and asserts both faked tool names render',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.TurnActivityBlocksTest (plus the live recovery acceptance tapping the chip on emulator-5554)').
 task(android_full_gate, 8,
     'Full Android/Wear gate green at the fix head (semantic parity, JVM suites, stock+recovery interop, pinned native build, APKs, secret inspection)',
     'nix develop ./android -c bash scripts/test-android.sh').

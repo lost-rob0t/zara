@@ -52,6 +52,8 @@ def test_remote_flow_reaches_retained_history_response_without_accepting_absence
     tree = ast.parse(REMOTE_ACCEPTANCE.read_text(encoding="utf-8"))
     exercise = next(node for node in tree.body
                     if isinstance(node, ast.FunctionDef) and node.name == "exercise_remote_connection")
+    remote_turn = next(node for node in tree.body
+                       if isinstance(node, ast.FunctionDef) and node.name == "exercise_remote_turn")
 
     class RetainedHistoryDevice:
         def __init__(self):
@@ -86,7 +88,7 @@ def test_remote_flow_reaches_retained_history_response_without_accepting_absence
         "signal_turn_acceptance": lambda *_: None,
         "read_app_diagnostics": lambda *_: "local_model.generate.begin" if local_model_used else "",
     }
-    exec(compile(ast.Module(body=[exercise], type_ignores=[]), str(REMOTE_ACCEPTANCE), "exec"), namespace)
+    exec(compile(ast.Module(body=[exercise, remote_turn], type_ignores=[]), str(REMOTE_ACCEPTANCE), "exec"), namespace)
     device = RetainedHistoryDevice()
     if local_model_used:
         with pytest.raises(AssertionError, match="local-model fallback"):

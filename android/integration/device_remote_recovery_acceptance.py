@@ -87,11 +87,18 @@ def send_chat_turn(device: Device, text: str, expect: str, timeout: float = 25.0
 def open_chat_and_submit(device: Device, text: str) -> None:
     open_menu(device, "Chat")
     device.tap_tab("Chat")
-    device.await_label("Ask anything…", timeout=10.0)
-    device.tap("Ask anything…")
-    type_printable_ascii(device, text)
-    device.press_back()
-    device.tap("↑")
+    # The composer field can lose the first typed burst while the IME is still
+    # settling, which would leave a focused-but-empty field and a no-op send.
+    # Verify the query actually landed before sending; retype once if not.
+    for _ in range(2):
+        device.await_label("Ask anything…", timeout=10.0)
+        device.await_send_ready()
+        device.tap("Ask anything…")
+        type_printable_ascii(device, text)
+        device.press_back()
+        if device.find_contains(text) is not None:
+            break
+    device.tap_tag("zara.composer.send")
 
 
 def diagnostics_preview_text(device: Device) -> str:
@@ -142,7 +149,7 @@ def connect_recovery_fixture(device: Device, fixture: dict[str, str]) -> dict[st
     device.tap("Pin server key")
     device.await_contains("Client identity and server pin are ready", timeout=10.0)
 
-    device.await_label("tcp://host:port")
+    device.reveal("tcp://host:port")
     device.tap("tcp://host:port")
     type_printable_ascii(device, android_endpoint)
     device.press_back()
@@ -210,12 +217,12 @@ def assert_footer_truth(device: Device, fragment: str) -> None:
 
 
 def assert_tool_activity_rendered(device: Device) -> None:
-    # The fixture's faked turn runs two tool calls; the assistant card shows
-    # the collapsed "2 commands ran" chip until tapped, then one row per tool
-    # with the humanized tool name.
-    device.tap("2 commands ran")
-    device.await_contains("Memory remember", timeout=10.0)
-    device.await_contains("Web search", timeout=10.0)
+    # The fixture's faked turn streams one thought segment and runs two tool
+    # calls; the assistant card collapses them into the summary chip until
+    # tapped, then one row per block renders with the humanized tool names.
+    device.tap("1 thought · 2 commands ran")
+    device.await_contains("Memory Remember", timeout=10.0)
+    device.await_contains("Web Search", timeout=10.0)
 
 
 def open_conversation_drawer(device: Device) -> None:
