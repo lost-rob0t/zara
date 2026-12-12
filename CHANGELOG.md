@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Added
+
+- Memory records now show when they were stored (and when an import updated them): retrieval results carry `created_at`/`updated_at` in their metadata, and every memory presentation surface cites the time — the injected "Relevant memories:" context, the `recall` tool, and the `memory_list` listing the desktop and Android chat render show `(stored 2026-12-12 16:40 UTC)` per record, becoming `(updated ...)` when a record's update time differs from its creation time. Records without timestamps (legacy or plugin-provided) keep rendering unchanged (#568).
+
 ### Fixed
 
 - Persistent memory no longer splits its own storage after a backend failure: when ChromaDB rejects the configured embedding function at startup or dies mid-session, the fallback to the local memory store now fully tears down the retained Chroma client and collection handles, and a later lazy re-creation attempt is refused loudly instead of silently attaching a fresh ephemeral collection. Writes and reads therefore always agree on one canonical store — previously a fallback could leave memories invisible to retrieval for the rest of the process (#565).

@@ -112,6 +112,15 @@ bound implementation. Tools still use the existing approval/cancellation path.
 first ten records, then an overflow count) while carrying the approval marker,
 so permanent deletion waits for the canonical approval decision.
 
+Memory presentation surfaces cite record times. Records stored by the built-in
+manager carry =created_at= and =updated_at= in their metadata (equal at store
+time), and the timestamp renderer appends =(stored YYYY-MM-DD HH:MM UTC)= to the
+injected "Relevant memories:" context, =recall= and =memory_list= output — the
+memory listing text the desktop and Android chat surfaces display — flipping to
+=(updated ...)= when a record's =updated_at= differs (imported backfill).
+Metadata without timestamps renders unchanged. =t/test_memory_timestamp_surfaces.py=
+pins all three surfaces plus the undated-record degrade path.
+
 * Failure and recovery
 
 No user/task turn is accepted while binding is incomplete. Before dispatch, Core

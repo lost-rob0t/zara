@@ -92,6 +92,23 @@ def _ollama_embed(texts: List[str], base_url: str, model: str) -> List[List[floa
     return vectors
 
 
+def format_memory_stamp(metadata: Optional[Dict[str, Any]]) -> str:
+    """Render a bounded stored/updated stamp for memory presentation surfaces."""
+    if not isinstance(metadata, dict):
+        return ""
+    created_at = str(metadata.get("created_at") or "")
+    updated_at = str(metadata.get("updated_at") or "")
+    if updated_at and updated_at != created_at:
+        return f"(updated {_display_instant(updated_at)} UTC)"
+    if created_at:
+        return f"(stored {_display_instant(created_at)} UTC)"
+    return ""
+
+
+def _display_instant(instant: str) -> str:
+    return instant[:16].replace("T", " ")
+
+
 class MemoryManager:
     """Manage conversational memory sealed to one principal."""
 
@@ -584,12 +601,14 @@ class MemoryManager:
         memory_id = str(uuid.uuid4())
         tag_list = self._normalize_tags(tags)
         tag_string = ",".join(tag_list)
+        created_at = datetime.now(timezone.utc).isoformat()
         metadata = {
             "kind": kind,
             "tags": tag_string,
             "session_id": session_id or "",
             "source": source,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": created_at,
+            "updated_at": created_at,
             "principal_id": self.principal_id,
         }
 
