@@ -32,6 +32,15 @@ class SteeringQueue {
     }
 
     @Synchronized
+    fun prioritize(conversationId: String, entryId: String): Boolean {
+        val queue = queues[conversationId] ?: return false
+        val index = queue.indexOfFirst { it.id == entryId }
+        if (index < 0) return false
+        if (index > 0) queue.add(0, queue.removeAt(index))
+        return true
+    }
+
+    @Synchronized
     fun drainFirst(conversationId: String): Entry? {
         val queue = queues[conversationId] ?: return null
         return if (queue.isEmpty()) null else queue.removeAt(0)

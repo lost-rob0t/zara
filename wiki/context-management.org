@@ -62,8 +62,18 @@ Every canonical graph model step checks its current messages, including newly
 returned tool data, before invoking the provider. Context ownership travels in
 task-local scope, outside graph/checkpoint state. Owner/lease objects are not
 serialized. An overlarge current tool turn fails closed rather than splitting
-its calls/results. A completed output cannot expand active history beyond twice
-the configured input budget; the next input assembles within the input budget.
+its calls/results. A completed turn cannot expand active history beyond twice
+the effective input budget; when a finished turn exceeds that commit bound
+(long tool-heavy turns keep every step's full-size output), the commit
+degrades instead of discarding the turn: the oldest tool outputs are clipped
+toward the same bounded floor with a =[truncated]= marker, then the oldest
+complete turn groups are dropped. The canonical summary and the turn's final
+assistant response always survive, so the user-visible reply is never thrown
+away, and the degradation is recorded in the context audit (reason
+=commit_degrade=, clipped tool results, removed groups). Only when even the
+minimal protected content (summary plus final reply) cannot fit does the
+commit raise the budget error — a genuinely unrepresentable state. The next
+input assembles within the input budget.
 
 Regenerate replay assembles with =build_messages(..., regenerate=True)=: the
 staged history is truncated at the last =HumanMessage= (that user message and
