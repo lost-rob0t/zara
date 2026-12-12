@@ -1778,3 +1778,8 @@ task(grounding_loop_policy, 37,
 task(self_audit_close, 38,
     'kiban advance + Forgejo closes + changelog + wiki + full battery green at the final head',
     'nix develop -c bash scripts/test-all.sh').
+
+done(memory_outcomes, 'b6e2f3b8d',
+    'nix develop -c python -m pytest -q t/test_memory.py: 29 passed at b6e2f3b8d (prolog-verify observed); red first at 10 failed / 19 passed (3x TypeError return_records kwarg, 7x assertion on missing stored id, receipts, receipt cap); neighbors nix develop -c python -m pytest -q t/test_memory_provider_bridge.py t/test_principal_memory_isolation.py: 46 passed at the same head; remember returns "Stored memory (id: <uuid>).", forget echoes every deleted record as "- (id: X) [kind] bounded-text" receipts (first 10 + overflow count) on the persistent and local paths via forget(return_records=True), default count return unchanged (t/test_principal_memory_isolation.py == 1 pin green)').
+done(memory_approval_gate, 'b6e2f3b8d',
+    'forget tool carries metadata {"zara_requires_approval": True} pinned by t/test_memory.py::test_only_forget_declares_approval_requirement (remember/recall/memory_list stay ungated), inside the 29-passed t/test_memory.py run at b6e2f3b8d (prolog-verify observed); approval machinery neighbors nix develop -c python -m pytest -q t/test_runtime_tool_approval.py t/test_tool_approval_policy.py: 79 passed at the same head; sibling metadata surfaces t/test_todo_tool_gating.py t/test_chat_tools.py: 28 passed').
