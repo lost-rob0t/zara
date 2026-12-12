@@ -1852,6 +1852,34 @@ task(squad_close, 43,
 % battery); done(squad_close) records the observed battery next.
 milestone_done(remaining_bugs_squad_2026_12).
 
+% ---- remote chats completion 2026-12-12 (operator directive) ----------------
+% Operator override on the W1 parity ruling: #569 must close COMPLETE —
+% no desktop-half-only deferral. The desktop slice (merge 8d0a66bb0) remains
+% delivered history in remaining_bugs_squad_2026_12; this milestone owns the
+% remainder: live population of the chat record seam (no shipped host
+% constructs a store today, so the browser would show nothing) and the
+% Android mirror (Kotlin ZARA/1 chats codecs + Compose browse surface).
+% Worker: W1 session continuity on branch squad/w4-remote-chats off the
+% squad head.
+
+milestone(remote_chats_completion_2026_12, [
+    slice(44), slice(45), slice(46)
+]).
+
+slice(44, "Chat record population: the daemon and in-process runtime hosts construct and keep a ChatRecordStore synchronized with live conversation persistence so chats.list/chats.read serve real chats end-to-end; the desktop Remote Chats browser shows real data both embedded and daemon-backed; the review leftovers (truncated off-by-one at host.py, dead require_turn protocol parameter) are fixed").
+slice(45, "Android mirror: Kotlin ZARA/1 chats.list/chats.read codecs matching the Python schemas exactly and a Compose remote-chats browse surface mirroring the desktop dialog, pinned by desktop-side parity source assertions (Kotlin execution CI-deferred to the nightly android battery, documented)").
+slice(46, "Close: Forgejo #569 closed complete with evidence once both halves are merged, changelog states full delivery, full battery green at the final head with prolog-verify observation, milestone_done").
+
+task(chats_population, 44,
+    'chats.list/chats.read serve real conversations from a live-populated ChatRecordStore on both daemon and in-process hosts; the desktop browser renders real chats through both provider paths; bounds and per-principal ownership hold under live writes',
+    'nix develop -c python -m pytest -q t/test_remote_chat_visibility.py t/test_runtime_host.py').
+task(android_remote_chats, 45,
+    'Kotlin chats.list/chats.read codecs + Compose remote-chats surface mirroring the desktop dialog, parity-pinned from the desktop side; no Python surface regression',
+    'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py t/test_remote_chat_visibility.py').
+task(completion_close, 46,
+    'Forgejo #569 closed complete with evidence after both halves merge; changelog updated to full delivery; full battery green at the final head with prolog-verify observation, then milestone_done(remote_chats_completion_2026_12)',
+    'nix develop -c bash scripts/test-all.sh').
+
 done(mem_split_brain, '524c90f57',
     '#565 healed at 524c90f57 with review hardening 7359c1962 (merged 8d0a66bb0): _use_local_fallback now clears _client/_collection/_embedding_function symmetrically and latches _local_fallback, a latched _setup_chroma raises MemoryOperationError so no lazy re-create can write a detached ephemeral collection while reads stay local; regression tests proven red at base (AttributeError on the neutralization contract, DID NOT RAISE on the refused re-create) by the fixer and the adversarial reviewer. Observed: nix develop -c python -m pytest -q t/test_memory.py t/test_memory_provider_bridge.py -> 73 passed at the merged head (prolog-verify observed); neighbor t/test_principal_memory_isolation.py 8 passed; reviewer independently re-ran the gate in a clean checkout. wiki/memory-providers.org fallback-integrity section + changelog landed with the fix').
 done(memory_timestamps, 'ee7745da9',
