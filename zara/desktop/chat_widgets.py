@@ -43,6 +43,35 @@ from zara.desktop.theme import refresh_dynamic_style
 _FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
 
 
+class _BubbleFrame(QFrame):
+    """Bubble frame whose preferred width is set by the message row.
+
+    A text body does not produce a meaningful width hint, so the row
+    computes the preferred bubble width from font metrics. The width is
+    a preference, never a floor: ``minimumSizeHint`` stays zero-width so
+    the bubble can shrink with a narrow viewport instead of pinning the
+    conversation container at whatever width it measured while
+    parentless.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._preferred_width = 0
+
+    def set_preferred_width(self, width: int) -> None:
+        if width == self._preferred_width:
+            return
+        self._preferred_width = width
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        fallback = super().sizeHint()
+        return QSize(max(self._preferred_width, fallback.width()), fallback.height())
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        return QSize(0, super().minimumSizeHint().height())
+
+
 class _MessageBody(QTextBrowser):
     """Rich message text that follows document height instead of filling the viewport.
 
@@ -860,10 +889,10 @@ class MessageWidget(QFrame):
 
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
-        self.bubble = QFrame()
+        self.bubble = _BubbleFrame()
         self.bubble.setObjectName("zaraMessageBubble")
         self.bubble.setFrameShape(QFrame.Shape.NoFrame)
-        self.bubble.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.bubble.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
 
         self.role_label = QLabel()
         self.role_label.setObjectName("zaraMessageRole")
@@ -919,8 +948,8 @@ class MessageWidget(QFrame):
         self.regenerate_button.clicked.connect(self._request_regenerate)
         self.fork_button = QPushButton(self)
         self.fork_button.setObjectName("zaraMessageAction")
-        self.fork_button.setAccessibleName("Fork conversation here")
-        self.fork_button.setToolTip("Fork conversation here")
+        self.fork_button.setAccessibleName("Fork conversation")
+        self.fork_button.setToolTip("Fork conversation")
         make_icon_button(self.fork_button, "fork")
         self.fork_button.clicked.connect(self._request_fork)
         actions_row.addStretch(1)
@@ -1176,8 +1205,7 @@ class MessageWidget(QFrame):
     def _fit_bubble_width(self) -> None:
         available = max(220, self.width() - 8)
         if self._width_policy() == "column":
-            self.bubble.setFixedWidth(available)
-            self.reply_actions.setFixedWidth(available)
+            self._apply_row_widths(available)
             return
         ratio = 0.72 if self._message.role is MessageRole.USER else 0.84
         if self._message.role in {MessageRole.SYSTEM, MessageRole.TOOL}:
@@ -1192,8 +1220,24 @@ class MessageWidget(QFrame):
             + 68
         )
         desired = max(body_width, header_width)
-        self.bubble.setFixedWidth(max(150, min(maximum, desired)))
-        self.reply_actions.setFixedWidth(self.bubble.width())
+        self._apply_row_widths(max(150, min(maximum, desired)))
+
+    def _apply_row_widths(self, width: int) -> None:
+        """Cap the bubble and actions row at ``width`` without flooring.
+
+        ``setFixedWidth`` pins minimum and maximum together, so a width
+        computed while the widget was still parentless at Qt's default
+        640px becomes a hard layout minimum: the conversation container
+        can never shrink into a narrower window and the row's trailing
+        edge clips out of the viewport. A ceiling keeps the exact same
+        widths when space allows and lets the row track the real
+        viewport on resize.
+        """
+
+        width = max(1, width)
+        self.bubble.set_preferred_width(width)
+        self.bubble.setMaximumWidth(width)
+        self.reply_actions.setMaximumWidth(width)
 
     @staticmethod
     def _presentation_text(message: MessageRecord) -> tuple[str, str]:

@@ -208,6 +208,28 @@ def test_android_steering_send_now_mirrors_desktop_row_and_flow() -> None:
     assert "fun prioritize(conversationId: String, entryId: String): Boolean" in queue
 
 
+def test_android_fork_turn_row_mirrors_the_desktop_user_row() -> None:
+    desktop_widgets = (
+        REPO_ROOT / "zara/desktop/chat_widgets.py"
+    ).read_text(encoding="utf-8")
+    assert 'setAccessibleName("Fork conversation")' in desktop_widgets
+    assert 'setToolTip("Fork conversation")' in desktop_widgets
+
+    zara_app = (REPO_ROOT / "android/app/src/main/java/ai/zara/app/ui/ZaraApp.kt").read_text(
+        encoding="utf-8"
+    )
+    turn_row = zara_app.split("is ChatListItem.Turn ->", 1)[1].split(
+        "is ChatListItem.Activity", 1
+    )[0]
+    assert "horizontalArrangement = Arrangement.End" in turn_row
+    assert turn_row.index("UserMessage(turn.userText)") < turn_row.index("IconButton(")
+    before_fork = turn_row.split("IconButton(", 1)[0]
+    assert "turn.success" not in before_fork, (
+        "desktop shows the fork on every user message; Android must not gate it"
+    )
+    assert 'contentDescription = "Fork conversation"' in turn_row
+
+
 def test_adaptive_copilot_uses_mobile_first_header_hierarchy(tmp_path) -> None:
     qt_app = app()
     settings = QSettings(str(tmp_path / "desktop-mobile-header.ini"), QSettings.Format.IniFormat)
