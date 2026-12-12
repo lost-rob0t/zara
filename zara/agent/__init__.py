@@ -41,7 +41,7 @@ from .tools.registry import ToolRegistry
 from .tools.file_access import FileAccessPolicy, bind_file_access_scope
 from .user_hooks import UserHookLoader
 from ..config import ZaraConfig, get_config
-from ..memory import build_memory_manager, memory_provider_plugin, MemoryManager
+from ..memory import build_memory_manager, memory_entry_date_suffix, memory_provider_plugin, MemoryManager
 from ..latency import LatencyTrace
 
 
@@ -621,7 +621,7 @@ class AgentManager:
             if isinstance(metadata, dict):
                 kind = metadata.get("kind", "")
             prefix = f"[{kind}] " if kind else ""
-            lines.append(f"- {prefix}{text}")
+            lines.append(f"- {prefix}{text}{memory_entry_date_suffix(entry)}")
 
         if not lines:
             return None
