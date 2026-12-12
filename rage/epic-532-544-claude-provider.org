@@ -1,0 +1,100 @@
+#+TITLE: Slice 42 (#544) — chat-import: Claude provider (claude.ai data export)
+#+AUTHOR: worker-544@opencode
+#+STARTUP: lognoteclock-out
+
+* Iteration 1 — consumption
+:PROPERTIES:
+:ID: epic-532-544-consumption
+:AUTHOR: worker-544@opencode
+:END:
+
+- Consumed issue: nsaspy/zara#544 "chat-import: Claude provider (claude.ai
+  data export)", slice 42 of milestone =chat_import_epic_532= (epic #532).
+- Exact starting commit: =6b7701c11= (branch =slice/544-claude-provider=,
+  based on =epic/chat-import-532=; carries the frozen #535 seam and the
+  approved #538 ChatGPT provider as reference implementation).
+- Ledger task: =claude_provider=, slice 42; gate
+  =nix develop -c python -m pytest -q t/test_chat_import_claude.py=.
+- Owned files: =zara/chat_import/providers/claude.py=,
+  =t/test_chat_import_claude.py=, new files under
+  =t/fixtures/chat_import/claude_edge/=, this log.
+- Out of scope (boundaries): =providers/__init__.py= registration is
+  ORCHESTRATOR-owned this wave; CHANGELOG.md is orchestrator-owned; the
+  slice ledger (.prolog/kb/slice_contract.pl) is not edited by workers.
+
+** Real-archive evidence availability
+
+- NONE available for claude.ai: no real "Export data" archive exists in the
+  environment and no user data may enter the repo. This slice is therefore
+  SYNTHETIC-ONLY: fixtures are structurally faithful to the documented
+  claude.ai export shape but every id, timestamp, title, and message text is
+  synthetic ("Synthetic"-prefixed). Any structural assumption the research
+  could not confirm from primary sources is recorded below as a design
+  decision with its fallback behavior.
+
+** Research findings (Brave, tech-research goggles; 2026-12-11)
+
+Sources: MHammett/content-intelligence#422 (real 2026-10-27 export,
+structure only), masuda-masuo/ashiato#105 (557-conversation real-export
+block census), pdlourenco/ClaudeProjectExport README (layout variants),
+evenfall.ai export guide (text-field rendering trap), tidyleaf guide,
+Agent-Deployment-Co/argus#95. The format is UNDOCUMENTED by Anthropic;
+everything is observational, so the provider stays tolerant.
+
+Confirmed structure (conversations.json): top-level array; conversation =
+uuid, name, created_at/updated_at (ISO 8601), account, summary (newer),
+chat_messages = FLAT linear list in order (no tree — unlike ChatGPT's
+mapping DAG). Message = uuid, parent_message_uuid, sender human|assistant,
+created_at/updated_at, text (flat rendering), content (typed block list),
+attachments, files. Observed block types: text, tool_use, tool_result,
+thinking, injected_prompt_block, token_budget, image, document.
+
+KEY finding (evenfall): the flat =text= field is a RENDERING — where a
+block cannot be serialised (thinking, tool_use, tool_result) the exporter
+substitutes a fenced code block with a literal placeholder sentence. The
+content blocks carry the clean prose. Therefore: a present content list is
+AUTHORITATIVE (join type=text blocks); the flat text field is only the
+fallback when content is absent/not a list. This keeps exporter placeholder
+junk out of gists.
+
+Projects: legacy exports ship one projects.json holding every project
+(uuid, name, description, prompt_template = the project instructions, docs
+= knowledge files with filename/content/created_at). Newer exports ship
+projects/<uuid>.json per project instead. Per the task scope this slice
+parses the projects.json single-file shape; the per-project file layout is
+recorded as a known limitation, not silently mishandled (those files'
+basenames never match the conversations.json anchor, so detection returns
+0.0 rather than a wrong parse).
+
+Layouts: the export arrives by email link as a zip; users re-zip extracted
+contents under a wrapping folder (ClaudeProjectExport explicitly supports
+"one nested inside a containing folder"). Newer accounts get a manifest
+plus several zips per category (conversations-000.zip et al); each part is
+itself a raw zip with conversations.json at its root, which this provider's
+raw-zip path already handles.
+
+model info: reported ABSENT from most exports (argus#95) — model_era must
+degrade to None; a conversation-level =model= string is used verbatim when
+present (single documented probe point).
+
+users.json (account data incl. email) may be present in the archive: it is
+NEVER read by the provider; a test asserts its content never surfaces in
+records.
+
+** TDD red (focused gate)
+
+Command: =nix develop -c python -m pytest -q t/test_chat_import_claude.py=
+
+#+BEGIN_EXAMPLE
+ImportError while importing test module 't/test_chat_import_claude.py'.
+t/test_chat_import_claude.py:24: in <module>
+    from zara.chat_import.providers import claude as claude_module
+E   ImportError: cannot import name 'claude' from 'zara.chat_import.providers'
+1 error in 0.30s
+#+END_EXAMPLE
+
+Expected red: the provider module does not exist yet. 26 tests written
+first (seam, fixture faithfulness, detection matrix, fingerprint bound,
+parsing matrix, projects context records, rezip parity, determinism,
+degenerate shapes, streaming proof).
+
