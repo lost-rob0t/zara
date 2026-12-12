@@ -660,6 +660,53 @@ def test_agent_manager_replaces_only_builtin_memory_tools():
     ]
 
 
+def test_rejected_custom_embedding_fully_neutralizes_persistent_handles(monkeypatch):
+    install_chroma(
+        monkeypatch,
+        SimpleNamespace(
+            get_or_create_collection=lambda **kwargs: (_ for _ in ()).throw(
+                ValueError("embedding function rejected")
+            )
+        ),
+    )
+
+    manager = MemoryManager(embedding_function=lambda texts: [[1.0] for _ in texts])
+
+    assert manager.health_status == "local_fallback"
+    assert "embedding function rejected" in manager.health_error
+    assert manager._client is None
+    assert manager._collection is None
+    assert manager._embedding_function is None
+    memory_id = manager.remember_fact("Fallback stored fact")
+    assert [entry["id"] for entry in manager.retrieve("Fallback stored fact")] == [
+        memory_id
+    ]
+    assert [entry["id"] for entry in manager.list_memories()] == [memory_id]
+
+
+def test_lazy_recreation_after_fallback_refused_and_local_store_stays_canonical(
+    monkeypatch,
+):
+    collection = FakeCollection(query_error=RuntimeError("backend died"))
+    install_chroma(monkeypatch, FakeClient(collection))
+    manager = MemoryManager(embedding_function=lambda texts: [[1.0] for _ in texts])
+
+    assert manager.retrieve("anything") == []
+    assert manager.health_status == "local_fallback"
+    local_id = manager.remember_fact("Written while in fallback")
+
+    with pytest.raises(memory_module.MemoryOperationError):
+        manager._setup_chroma(lambda texts: [[1.0] for _ in texts])
+
+    results = manager.retrieve("Written while in fallback")
+    assert [entry["id"] for entry in results] == [local_id]
+    assert [entry["text"] for entry in results] == ["Written while in fallback"]
+    assert manager._client is None
+    assert manager._collection is None
+    assert manager._embedding_function is None
+    assert manager.health_status == "local_fallback"
+
+
 def test_agent_manager_rejects_incomplete_memory_provider_before_tool_mutation():
     class Registry:
         def unregister_tools(self, _names):

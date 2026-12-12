@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Fixed
+
+- Persistent memory no longer splits its own storage after a backend failure: when ChromaDB rejects the configured embedding function at startup or dies mid-session, the fallback to the local memory store now fully tears down the retained Chroma client and collection handles, and a later lazy re-creation attempt is refused loudly instead of silently attaching a fresh ephemeral collection. Writes and reads therefore always agree on one canonical store — previously a fallback could leave memories invisible to retrieval for the rest of the process (#565).
+
 ## 0.5.1 - 2026-12-11
 
 ### Added

@@ -117,7 +117,9 @@ class MemoryManager:
         self.summary_max_chars = int(self.settings.get("summary_max_chars", 4000))
         self._memories: List[Dict[str, Any]] = []
         self._collection = None
+        self._client = None
         self._embedding_function = None
+        self._local_fallback = False
         self.current_session_id: Optional[str] = None
         self.health_status = "disabled" if not self.enabled else "local_fallback"
         self.health_error: Optional[str] = None
@@ -167,15 +169,20 @@ class MemoryManager:
         return f"{self.collection_name}_{digest}"
 
     def _setup_chroma(self, embedding_function: Optional[EmbeddingFunction]) -> None:
+        if self._local_fallback:
+            raise MemoryOperationError(
+                "Persistent memory fell back to the local store; "
+                "refusing to re-create chroma collections"
+            )
         self._embedding_function = embedding_function or self._build_embedding_function()
-        client = self._build_client()
+        self._client = self._build_client()
         if self._embedding_function is not None:
-            self._collection = client.get_or_create_collection(
+            self._collection = self._client.get_or_create_collection(
                 name=self._effective_collection_name,
                 embedding_function=self._embedding_function,
             )
         else:
-            self._collection = client.get_or_create_collection(
+            self._collection = self._client.get_or_create_collection(
                 name=self._effective_collection_name
             )
 
@@ -213,7 +220,9 @@ class MemoryManager:
 
     def _use_local_fallback(self, error: Exception) -> None:
         self._collection = None
+        self._client = None
         self._embedding_function = None
+        self._local_fallback = True
         self.health_status = "local_fallback"
         self.health_error = f"{type(error).__name__}: {error}"
         logger.warning(

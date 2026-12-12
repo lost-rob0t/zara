@@ -37,6 +37,18 @@ binds it to the runtime principal, then accepts user/task turns. Non-memory tool
 and subsystem policy remain unchanged. A deliberately disabled built-in memory
 configuration continues to behave as before.
 
+* Built-in fallback storage integrity
+
+The built-in MemoryManager keeps exactly one canonical store after a
+persistent-memory failure. When ChromaDB is unavailable, rejects the configured
+embedding function, or fails mid-session, the local fallback path tears down the
+retained Chroma client, collection, and embedding-function handles together, so
+no detached handle survives the fallback. Re-creating the Chroma collections
+while the manager is in local fallback raises =MemoryOperationError= instead of
+silently attaching a fresh ephemeral collection that writes would target while
+reads stay local. =t/test_memory.py= pins the neutralization and the refused
+re-creation.
+
 * Provider contract
 
 During =start(runtime)=, the selected plugin publishes an object using the existing
