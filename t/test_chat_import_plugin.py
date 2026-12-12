@@ -296,6 +296,142 @@ def test_bare_string_exclusion_is_refused(service):
     assert "iterable" in result["error"]
 
 
+def test_bridge_from_config_builds_a_real_manager(service):
+    from zara_chat_import_service.bridge import MemoryBridge
+
+    bridge = MemoryBridge.from_config({"enabled": False})
+    assert bridge.source_summaries() == []
+    assert bridge.search("anything") == []
+    assert bridge.search_social("anything") == []
+
+
+def test_bridge_from_config_without_a_section_reads_the_global_config(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    import zara.config as config_module
+    from zara_chat_import_service.bridge import MemoryBridge
+
+    monkeypatch.setattr(
+        config_module,
+        "get_config",
+        lambda: SimpleNamespace(get_section=lambda name: {"enabled": False}),
+    )
+    bridge = MemoryBridge.from_config()
+    assert bridge.source_summaries() == []
+
+
+def test_bridge_social_surface_round_trip(monkeypatch, tmp_path):
+    import zara.memory as memory_module
+    from zara.chat_import.record import ChatRecord
+    from zara_chat_import_service.bridge import MemoryBridge
+
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        social_own_author_ids={"111"},
+    )
+    bridge = MemoryBridge(manager)
+    record = ChatRecord(
+        conversation_id="chan-9",
+        source="testsource",
+        title="Channel",
+        created=None,
+        updated=None,
+        effective_time=None,
+        gist="You: hello there",
+        model_era=None,
+        msg_counts={"You": 1},
+        memory_scope="social",
+        provenance={"export_sha": "sha-s"},
+    )
+    result = bridge.apply_social(
+        [record],
+        source="testsource",
+        author_ids_by_conversation={"chan-9": ["111"]},
+    )
+    assert result["stored"] == 1
+
+    hits = bridge.search_social("hello")
+    assert hits, "stored social gist must be retrievable"
+    hit = hits[0]
+    assert "You: hello there" in hit["text"]
+    assert "(speakers:" in hit["text"]
+    assert hit["citation"]["source"] == "testsource"
+    assert hit["citation"]["conversation_id"] == "chan-9"
+
+    filtered = bridge.search_social("hello", source="other")
+    assert filtered == []
+
+    purged = bridge.delete_source("testsource")
+    assert purged["source"] == "testsource"
+    assert purged["deleted"] == 1
+    assert bridge.search_social("hello") == []
+
+
+def test_bridge_personal_surface_records_real_provenance(monkeypatch, tmp_path):
+    from datetime import datetime, timezone
+
+    import zara.memory as memory_module
+    from zara.chat_import.record import ChatRecord
+    from zara_chat_import_service.bridge import MemoryBridge
+
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts]
+    )
+    bridge = MemoryBridge(manager)
+    record = ChatRecord(
+        conversation_id="conv-1",
+        source="testsource",
+        title="Titled conversation",
+        created=datetime(2025, 1, 1, tzinfo=timezone.utc),
+        updated=datetime(2025, 1, 1, tzinfo=timezone.utc),
+        effective_time=datetime(2025, 1, 1, tzinfo=timezone.utc),
+        gist="user: the embedding cache keeps stale vectors",
+        model_era="gpt-5",
+        msg_counts={"user": 1},
+        provenance={"export_sha": "sha-p"},
+    )
+    result = bridge.apply_personal([record], source="testsource")
+    assert result["stored"] == 1
+
+    hits = bridge.search("embedding cache", source="testsource")
+    assert hits, "imported gist must be retrievable with a source filter"
+    hit = hits[0]
+    assert "(2025-01-01)" in hit["text"]
+    assert hit["citation"]["conversation_id"] == "conv-1"
+    assert hit["citation"]["export_sha"] == "sha-p"
+    assert hit["citation"]["kind"] == "imported-chat-gist"
+
+    summaries = bridge.source_summaries()
+    assert summaries[0]["source"] == "testsource"
+    assert summaries[0]["records"] == 1
+
+
+def test_fetch_with_unregistered_provider_id_is_a_structured_error(service):
+    plugin, archive = service
+    core = plugin._ensure_service()
+    core.manifest().register_archive(
+        "ghostsource", str(archive), "sha", "nosuchprovider"
+    )
+    result = json.loads(plugin.fetch_chat_conversation("ghostsource", "c1"))
+    assert result["status"] == "error"
+    assert "nosuchprovider" in result["error"]
+
+
+def test_explicit_provider_that_does_not_recognize_the_path_is_refused(service):
+    plugin, archive = service
+    text_archive = archive.parent / "not-an-export.txt"
+    text_archive.write_text("not a chatgpt export\n", encoding="utf-8")
+    result = json.loads(
+        plugin.import_chat_export(str(text_archive), provider="chatgpt")
+    )
+    assert result["status"] == "error"
+    assert "does not recognize" in result["error"]
+
+
 def test_no_chromadb_and_no_network_modules_in_the_plugin():
     import ast
 
