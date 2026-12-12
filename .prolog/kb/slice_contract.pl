@@ -1744,7 +1744,6 @@ done(models_kb_close, 'cd50a9bab',
 % closing per the effect_gating_2026_12 precedent with the closing battery
 % binding to this milestone-closed head.
 milestone_done(multi_provider_catalog_2026_12).
-||||||| parent of 0f1210604 (ledger: open agent_self_audit_2026_12 milestone (slices 34-38) + rage log for #550-#555)
 
 % Agent self-audit milestone (2026-12-12): fixes for the six issues filed from
 % Zara's 2026-12-11 chat self-audit (#550-#555), consumed as RAGE iterations on
