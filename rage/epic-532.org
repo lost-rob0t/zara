@@ -376,3 +376,27 @@ issue is #543 — noted for the closing comment.
   hand-enumerated (derivable later); epic-gate checklist must include the
   same-recall-answer-with-citation tie-in.
 - Ledger: done(import_parity_test, ...) appended at this head.
+
+** 2026-12-12 — slice 41b-part2 (daemon-half wire) integrated into the UI branch
+- Reviewer-539b SEND-BACK: MAJOR coverage-honesty (7 uncovered helper lines in
+  backend.py _require_import_token/_parse_plugin_result — the epic's third
+  occurrence of the module-level-helper blind spot). Fix round (tests + wiki +
+  rage only, production diff zero): 8 test additions reach every mode with
+  pinned refusal messages; final honest union coverage: backend.py 36-62
+  0 missing; wiki clamp-limitation sentence; rage arithmetic corrected.
+- Integrator verification at merge head bfb385d49: focused 202 passed;
+  protocol/security/android-contract/demux neighbors 187 passed; backend.py
+  miss list starts at 81-86 — region 36-62 fully covered (union coverage
+  re-run at this head).
+- Integration: no-ff merge of slice/539-daemon-import-wire (tip f3235b41c)
+  → epic/chat-import-ui = bfb385d49.
+- Ledger: done(android_import_ui) superseded — the superseding record
+  includes the daemon wire half (end-to-end android path now implementable:
+  client SAF streaming + daemon validators/codec/scratch/digest-gated run).
+- UI branch complete: desktop + android + daemon wire + parity all merged.
+  Next: merge epic/chat-import-ui into epic/chat-import-532 as one unit,
+  then epic_gate.
+- Epic-gate evidence notes (reviewer-539b): import.* is transport-trusted
+  (CURVE/ZAP at daemon assembly; #129 defers principal binding) with
+  client-sent consent verbatim — the plugin consent gate is the enforcement
+  point; state this in the gate documentation.
