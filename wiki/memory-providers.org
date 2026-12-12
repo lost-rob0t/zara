@@ -103,6 +103,10 @@ The built-in manager keeps two record families per principal:
 - imported backfill: collection =zara_ai_history[_<principal-digest>]=,
   written only by =store_imported_memory=, created lazily on first import.
 
+Social-scope records (Discord/messages) are a third family with their own
+collection and consent model — see the social corpus section below; they
+never enter this section's personal surfaces.
+
 Imported records carry the provenance schema =(source, conversation_id,
 export_sha, created, updated, kind, confidence, title)= where =source= is
 the provider name ("chatgpt" now, later "claude" and others coexist as
@@ -123,34 +127,118 @@ re-derives them with a new =export_sha=. =clear_principal_state= destroys
 imported records as well; =forget()= stays scoped to live memories. The
 revocation surface for imports is =delete_by_source= below.
 
+* Social corpus (Discord/messages — own collection, extra context only)
+
+The built-in manager keeps a THIRD per-principal record family: collection
+=zara_social[_<principal-digest>]=, written only by the social store API and
+attached eagerly and idempotently at construction next to the live and
+imported-history collections (restarts re-attach it). Social records are
+physically separate from personal memory and are queried only through
+=retrieve_social(query, k)= — =retrieve()= never addresses the social
+collection or mirror, so a social record structurally cannot surface in
+personal retrieval, and injection renders social content under its own
+distinct header.
+
+Record shape: one record per channel (kind =social-gist=,
+=conversation_id= = the channel key). The gist text carries the provider's
+speaker prefixes (=You:= for own authors, =<handle>:= for opted-in others —
+the Discord provider's attribution convention); metadata carries the
+id-level attribution: =author_id= (an own author id when the principal
+participated, else the sorted-first consented author), =author_ids=
+(comma-joined consented ids), =author_handle=, =own= (bool, derived by the
+store — never caller-asserted), =msg_counts= (JSON census keyed by role),
+plus =channel_id=, =guild_id=, =title=, =export_sha=, =source=,
+=confidence=. Timestamps follow the import semantics: =created= defaults to
+ingest time, =updated= to =created=, =effective_time= defaults to ABSENT —
+real conversation times pass through verbatim; records without one stay
+undated and damped, never fabricated.
+
+Consent (storage-side, defense in depth behind the provider's emission-side
+filter) is configured on the manager:
+
+#+begin_src toml
+[memory]
+social_own_author_ids = ["111"]     # author ids that ARE this principal
+social_allowed_author_ids = ["222"] # globally opted-in third parties
+[memory.social_allowed_author_ids_by_channel]
+"chan-9" = ["333"]                  # per-channel opt-ins
+#+end_src
+
+Defaults are EMPTY: with no configured identity nothing can be stored —
+fail-closed like the provider's emit-nothing default. Entries must be
+non-empty trimmed strings (a bare string raises ValueError);
+=by_channel= values are validated the same way. At store time:
+=store_social_memory(text, *, source, author_id, channel_id, ...)= accepts
+own-author records by default (own flag derived from
+=social_own_author_ids=), accepts explicitly opted-in authors (global or
+per-channel), and REFUSES any other author with ValueError — nothing is
+stored. =apply_social_records(records, *, source,
+author_ids_by_conversation=None, exclude_conversation_ids=None)= is the
+batch surface a chat-import plugin calls with ChatRecord-shaped records:
+user exclusions first, =is_do_not_remember= flags second, then full
+validation of the pending batch BEFORE anything is stored (all-or-nothing):
+=memory_scope == "social"= is REQUIRED (personal-scoped records are refused
+with ValueError — the structural mirror of the personal path's refusal),
+=record.source == source=, non-blank gist, and every conversation needs an
+=author_ids_by_conversation= entry whose ids ALL pass the manager's consent
+gate — a missing identity or one unconsented id refuses the whole
+application. =SocialApplicationResult(source, stored, record_ids,
+skipped_excluded, skipped_do_not_remember)= reports both exclusion paths.
+
+Retrieval: =retrieve_social(query, k)= returns entries with the attribution
+fields at top level (author_id, author_ids, author_handle, own, channel_id,
+guild_id, msg_counts parsed back, plus the standard date/provenance
+fields). Social records rank with =DEFAULT_SOCIAL_RANK_WEIGHT = 0.5= —
+below imported 0.7 and live 1.0 (exact-source overrides from
+=source_rank_weights= still win) — composed with the undated damping.
+Injection adds a SECOND transient block after the memory block:
+
+#+begin_example
+Social context:
+- Guild — #channel (2024-11-15) (speakers: You, alice): You: hello ...
+#+end_example
+
+Attribution always renders: =social_entry_attribution= prefers the census,
+then author ids, then the handle/id, and falls back to "(speakers:
+unknown)" — a social entry is never presented without its speakers, and
+the block is never presented as the user's own statements, preferences or
+history. External plugin providers without =retrieve_social= render no
+social block (the provider contract gains nothing required).
+
 * Forget / purge (import revocation surface)
 
 The import analogue of the #526 revocation principle — stored state the user
 can revoke — is =MemoryManager.delete_by_source(source)=. =source= matches
 the import source axis exactly: the chat-import provider ids ("chatgpt",
-"claude"; "discord" records live in the social corpus, "opencode" when that
-provider lands). It deletes every imported record of that source across
-kinds (gists and imported-memory records alike) from this principal's
-imported-history store and returns a =SourcePurgeResult=:
+"claude", "discord"; "opencode" when that provider lands). It deletes every
+imported record of that source across kinds (gists and imported-memory
+records alike) from this principal's imported-history store AND every
+social record of that source from the social corpus, returning a
+=SourcePurgeResult=:
 
 #+begin_example
 SourcePurgeResult(source, deleted, by_kind, by_collection)
 #+end_example
 
-=by_kind= counts the deleted records per kind; =by_collection= maps the
-purged store ("zara_ai_history[_<principal-digest>]", or ="memory"= for the
-in-memory mirror when persistence is unavailable) to its deleted count. The
-shape extends unchanged when the social corpus (slice 40) adds its own
-collection. Atomic semantics: records are selected by a read-only
-owned+source-filtered pass, then removed with ONE id-scoped delete, so the
-purge is all-or-nothing — a read or delete failure raises
-=MemoryOperationError= and leaves the store unchanged; the source is either
-fully gone or fully intact, never half-purged. Live memories, live sessions
-and other sources' records are structurally out of the blast radius (the
-live collection is never addressed; foreign-principal records in a shared
-store fail the ownership filter). Unknown sources purge nothing (a zero
-result, not an error); a disabled manager purges nothing.
+=by_kind= counts the deleted records per kind; =by_collection= maps each
+non-zero-contributing store (the effective collection name, or ="memory"=
+for the in-memory mirrors when persistence is unavailable) to its deleted
+count. Pass =conversation_id= (the channel key) to revoke a single channel
+within the source instead of the whole source. Atomic semantics: records
+are selected by a read-only owned+source(+channel)-filtered pass over BOTH
+stores before anything is mutated, then each collection is removed with ONE
+id-scoped atomic delete, so each collection is all-or-nothing — a read or
+delete failure raises =MemoryOperationError= and leaves the in-memory
+mirrors unchanged; should a cross-collection purge fail after the first
+collection's atomic delete succeeded, re-running the same purge completes
+it (purges are idempotent). Live memories, live sessions and other sources'
+records are structurally out of the blast radius (the live collection is
+never addressed; foreign-principal records in a shared store fail the
+ownership filter). Unknown sources purge nothing (a zero result, not an
+error); a disabled manager purges nothing.
 =rebuild_imported_source= is the same purge path returning just the count.
+=clear_principal_state= destroys social-corpus records as well; =forget()=
+and =list_memories= stay scoped to live memories and personal imports.
 
 * Import application (per-record exclusion)
 
@@ -238,7 +326,9 @@ claude = 0.6
 manager cannot persist (memory disabled, ChromaDB unavailable, or Chroma
 setup failed) while backfill sources are declared, startup logs a warning
 naming every affected source instead of silently dropping imports into
-volatile memory. Weights must be finite numbers above zero. The default
+volatile memory. Weights must be finite numbers above zero; the social
+origin weight (=social_rank_weight=, default 0.5, below imported) weights
+the social query the same way. The default
 =include_kinds= for =retrieve()= is =("fact", "summary",
 "imported-chat-gist", "imported-memory")=, so backfilled history ranks into
 injection below live memories; callers can narrow with =include_kinds=.
