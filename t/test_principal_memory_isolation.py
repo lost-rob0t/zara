@@ -287,6 +287,43 @@ def test_imported_records_cannot_cross_principals_even_when_the_index_ignores_pr
     assert bob_history.queries[-1]["where"] == {"principal_id": "user:bob"}
 
 
+def test_delete_by_source_cannot_cross_principals_even_when_the_index_ignores_principal_scope(monkeypatch):
+    class SharedIndexClient:
+        def __init__(self) -> None:
+            self.collection = FakeCollection()
+            self.requested_names = []
+
+        def get_or_create_collection(self, *, name, **_kwargs):
+            self.requested_names.append(name)
+            return self.collection
+
+    client = SharedIndexClient()
+    install_chroma(monkeypatch, client)
+    alice = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("alice"),
+    )
+    bob = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("bob"),
+    )
+
+    alice_id = alice.store_imported_memory(
+        "Alice's imported gist", source="chatgpt", kind="imported-chat-gist"
+    )
+    bob_id = bob.store_imported_memory(
+        "Bob's own imported gist", source="chatgpt", kind="imported-chat-gist"
+    )
+    bob.remember_fact("Bob's live fact")
+
+    result = alice.delete_by_source("chatgpt")
+
+    assert result.deleted == 1
+    assert client.collection.deleted_ids == [alice_id]
+    stored_texts = {item["documents"][0] for item in client.collection.upserts}
+    assert {"Bob's own imported gist", "Bob's live fact"} <= stored_texts
+
+
 def test_clear_principal_state_destroys_imported_records(monkeypatch):
     import hashlib
 

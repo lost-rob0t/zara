@@ -11,8 +11,9 @@ import re
 import urllib.request
 import urllib.error
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,9 @@ _TRANSIENT_PRINCIPAL_KINDS = frozenset({"guest", "ephemeral"})
 _UNDATED_RANK_DAMPING = 0.5
 _LIVE_ORIGIN = "live"
 _IMPORTED_ORIGIN = "imported"
+_PERSONAL_MEMORY_SCOPE = "personal"
+_RECORD_KIND_PROJECT_CONTEXT = "project_context"
+_MEMORY_FALLBACK_COLLECTION_LABEL = "memory"
 DEFAULT_LIVE_RANK_WEIGHT = 1.0
 DEFAULT_IMPORTED_RANK_WEIGHT = 0.7
 IMPORTED_MEMORY_KINDS = ("imported-chat-gist", "imported-memory")
@@ -52,6 +56,27 @@ _DEFAULT_INCLUDE_KINDS = ("fact", "summary") + IMPORTED_MEMORY_KINDS
 
 class MemoryOperationError(RuntimeError):
     """Raised when a memory mutation cannot be completed safely."""
+
+
+@dataclass(frozen=True)
+class SourcePurgeResult:
+    """Counts describing one delete_by_source purge."""
+
+    source: str
+    deleted: int
+    by_kind: Dict[str, int]
+    by_collection: Dict[str, int]
+
+
+@dataclass(frozen=True)
+class ImportApplicationResult:
+    """Truthful per-batch report of one apply_imported_records call."""
+
+    source: str
+    stored: int
+    record_ids: Tuple[str, ...]
+    skipped_excluded: Tuple[str, ...]
+    skipped_do_not_remember: Tuple[str, ...]
 
 
 def _parse_iso_timestamp(value: str, field: str) -> datetime:
@@ -583,39 +608,67 @@ class MemoryManager:
             raise ValueError("confidence must be a number between 0 and 1")
         return confidence
 
+    def delete_by_source(self, source: str) -> SourcePurgeResult:
+        """Purge every imported record of one source; live memories are untouched.
+
+        ``source`` matches the import source axis exactly ("chatgpt",
+        "claude", ...). All-or-nothing: records are selected by a read-only
+        owned+source-filtered pass, then removed with one id-scoped delete
+        against the imported-history collection (or the in-memory mirror when
+        persistence is unavailable). A failure during the read or the delete
+        raises :class:`MemoryOperationError` and leaves the store unchanged;
+        the delete itself is a single atomic operation, so the source is
+        either fully gone or fully intact — never half-purged.
+        """
+        source = self._validated_source_name(source, "source")
+        if not self.enabled:
+            return SourcePurgeResult(source=source, deleted=0, by_kind={}, by_collection={})
+        selected = [
+            record
+            for record in self._history_records()
+            if record.get("id")
+            and self._metadata_owned(record.get("metadata", {}))
+            and record.get("metadata", {}).get("source") == source
+        ]
+        selected_ids = [record["id"] for record in selected]
+        if not selected_ids:
+            return SourcePurgeResult(source=source, deleted=0, by_kind={}, by_collection={})
+        if self._history_collection is not None:
+            try:
+                self._history_collection.delete(ids=selected_ids)
+            except Exception as error:
+                raise MemoryOperationError(
+                    f"Imported source purge failed: {error}"
+                ) from error
+        selected_set = set(selected_ids)
+        self._history_memories = [
+            record
+            for record in self._history_memories
+            if record.get("id") not in selected_set
+        ]
+        by_kind: Dict[str, int] = {}
+        for record in selected:
+            kind = record.get("metadata", {}).get("kind") or "unknown"
+            by_kind[kind] = by_kind.get(kind, 0) + 1
+        collection_label = (
+            self._history_collection_name_for_principal()
+            if self._history_collection is not None
+            else _MEMORY_FALLBACK_COLLECTION_LABEL
+        )
+        return SourcePurgeResult(
+            source=source,
+            deleted=len(selected_ids),
+            by_kind=by_kind,
+            by_collection={collection_label: len(selected_ids)},
+        )
+
     def rebuild_imported_source(self, source: str) -> int:
         """Wipe one imported source's records; live memories are never touched.
 
         This is the wipe half of a rebuild: callers re-derive the source by
         storing records again through ``store_imported_memory`` afterwards.
         """
-        source = self._validated_source_name(source, "source")
-        if not self.enabled:
-            return 0
-        records = self._history_records()
-        selected_ids = [
-            record["id"]
-            for record in records
-            if record.get("id")
-            and self._metadata_owned(record.get("metadata", {}))
-            and record.get("metadata", {}).get("source") == source
-        ]
-        if not selected_ids:
-            return 0
-        if self._history_collection is not None:
-            try:
-                self._history_collection.delete(ids=selected_ids)
-            except Exception as error:
-                raise MemoryOperationError(
-                    f"Imported source rebuild failed: {error}"
-                ) from error
-        selected = set(selected_ids)
-        self._history_memories = [
-            record
-            for record in self._history_memories
-            if record.get("id") not in selected
-        ]
-        return len(selected_ids)
+        return self.delete_by_source(source).deleted
 
     def _history_records(self) -> List[Dict[str, Any]]:
         if self._history_collection is None:
@@ -637,6 +690,201 @@ class MemoryManager:
             }
             for index, memory_id in enumerate(ids)
         ]
+
+    def apply_imported_records(
+        self,
+        records: Iterable[Any],
+        *,
+        source: str,
+        exclude_conversation_ids: Optional[Iterable[str]] = None,
+    ) -> ImportApplicationResult:
+        """Apply parsed import records to the store with per-record exclusion.
+
+        Records are ChatRecord objects (or any object with the same fields)
+        from a chat_import provider. ``source`` is the provider source axis
+        value and every record must agree with it. Conversations listed in
+        ``exclude_conversation_ids`` (the plugin/UI inverse-exclusion list)
+        and records the parser flagged ``is_do_not_remember`` never reach the
+        store; the exclusion list is honored first when both apply. The whole
+        pending batch is validated before anything is stored, so an invalid
+        record raises ValueError without storing anything. A
+        ``memory_scope`` other than "personal" is refused: social corpora
+        never merge into personal memory. ``provenance["record_kind"] ==
+        "project_context"`` stores kind "imported-memory"; everything else
+        stores "imported-chat-gist".
+        """
+        source = self._validated_source_name(source, "source")
+        excluded_ids = self._validated_exclusion_set(exclude_conversation_ids)
+        pending = []
+        skipped_excluded: List[str] = []
+        skipped_do_not_remember: List[str] = []
+        for record in records:
+            conversation_id = getattr(record, "conversation_id", None)
+            if isinstance(conversation_id, str) and conversation_id in excluded_ids:
+                skipped_excluded.append(conversation_id)
+                continue
+            if getattr(record, "is_do_not_remember", False):
+                skipped_do_not_remember.append(conversation_id)
+                continue
+            pending.append(record)
+        for record in pending:
+            self._validated_import_record(record, source)
+        record_ids: List[str] = []
+        for record in pending:
+            memory_id = self.store_imported_memory(
+                text=record.gist,
+                source=source,
+                kind=self._import_record_kind(record),
+                conversation_id=record.conversation_id,
+                export_sha=self._import_export_sha(record),
+                title=getattr(record, "title", ""),
+                confidence=getattr(record, "confidence", None),
+                created=self._imported_timestamp(record.created),
+                updated=self._imported_timestamp(record.updated),
+                effective_time=self._imported_timestamp(record.effective_time),
+            )
+            if memory_id:
+                record_ids.append(memory_id)
+        return ImportApplicationResult(
+            source=source,
+            stored=len(record_ids),
+            record_ids=tuple(record_ids),
+            skipped_excluded=tuple(skipped_excluded),
+            skipped_do_not_remember=tuple(skipped_do_not_remember),
+        )
+
+    @staticmethod
+    def _validated_exclusion_set(
+        exclude_conversation_ids: Optional[Iterable[str]],
+    ) -> set:
+        excluded: set = set()
+        for conversation_id in exclude_conversation_ids or ():
+            if (
+                not isinstance(conversation_id, str)
+                or not conversation_id.strip()
+                or conversation_id != conversation_id.strip()
+            ):
+                raise ValueError(
+                    "exclude_conversation_ids entries must be non-empty trimmed strings"
+                )
+            excluded.add(conversation_id)
+        return excluded
+
+    def _validated_import_record(self, record: Any, source: str) -> None:
+        conversation_id = getattr(record, "conversation_id", None)
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise ValueError(
+                "imported record conversation_id must be a non-empty string"
+            )
+        record_source = getattr(record, "source", None)
+        if record_source != source:
+            raise ValueError(
+                f"imported record source {record_source!r} does not match "
+                f"import source {source!r}"
+            )
+        scope = getattr(record, "memory_scope", _PERSONAL_MEMORY_SCOPE)
+        if scope != _PERSONAL_MEMORY_SCOPE:
+            raise ValueError(
+                f"refusing to import {scope!r}-scoped conversation "
+                f"{conversation_id!r} into personal memory"
+            )
+        gist = getattr(record, "gist", "")
+        if not isinstance(gist, str) or not gist.strip():
+            raise ValueError(
+                f"imported conversation {conversation_id!r} has no gist content"
+            )
+        title = getattr(record, "title", "")
+        if not isinstance(title, str):
+            raise ValueError("imported record title must be a string")
+        provenance = getattr(record, "provenance", None)
+        if provenance is None:
+            provenance = {}
+        if not isinstance(provenance, Mapping):
+            raise ValueError("imported record provenance must be a mapping")
+        export_sha = provenance.get("export_sha")
+        if export_sha is not None and not isinstance(export_sha, str):
+            raise ValueError("imported record export_sha must be a string")
+        for field in ("created", "updated", "effective_time"):
+            value = getattr(record, field, None)
+            if value is not None and not isinstance(value, datetime):
+                raise ValueError(f"imported record {field} must be a datetime or None")
+        self._validated_confidence(getattr(record, "confidence", None))
+
+    @staticmethod
+    def _import_record_kind(record: Any) -> str:
+        provenance = getattr(record, "provenance", None) or {}
+        if provenance.get("record_kind") == _RECORD_KIND_PROJECT_CONTEXT:
+            return "imported-memory"
+        return "imported-chat-gist"
+
+    @staticmethod
+    def _import_export_sha(record: Any) -> Optional[str]:
+        provenance = getattr(record, "provenance", None) or {}
+        return provenance.get("export_sha")
+
+    @staticmethod
+    def _imported_timestamp(value: Optional[datetime]) -> Optional[str]:
+        return value.isoformat() if value is not None else None
+
+    def import_source_summaries(self) -> List[Dict[str, Any]]:
+        """Answer "what did I import" per source: counts, kinds, date windows.
+
+        One summary per imported source present in this principal's history
+        store, sorted by source name. Windows come from parsed
+        ``effective_time`` stamps only (UTC-normalized ISO); records without
+        one are counted as ``undated`` and never widen the window. Live
+        memories are not part of the import manifest.
+        """
+        grouped: Dict[str, Dict[str, Any]] = {}
+        for record in self._history_records():
+            metadata = record.get("metadata", {})
+            if not self._metadata_owned(metadata):
+                continue
+            source = metadata.get("source")
+            if not source:
+                continue
+            summary = grouped.setdefault(
+                source,
+                {
+                    "source": source,
+                    "records": 0,
+                    "conversations": set(),
+                    "kinds": {},
+                    "undated": 0,
+                    "earliest": None,
+                    "latest": None,
+                    "export_shas": set(),
+                },
+            )
+            summary["records"] += 1
+            kind = metadata.get("kind") or "unknown"
+            summary["kinds"][kind] = summary["kinds"].get(kind, 0) + 1
+            conversation_id = metadata.get("conversation_id")
+            if conversation_id:
+                summary["conversations"].add(conversation_id)
+            export_sha = metadata.get("export_sha")
+            if export_sha:
+                summary["export_shas"].add(export_sha)
+            effective = self._parsed_effective_time(metadata)
+            if effective is None:
+                summary["undated"] += 1
+            else:
+                if summary["earliest"] is None or effective < summary["earliest"]:
+                    summary["earliest"] = effective
+                if summary["latest"] is None or effective > summary["latest"]:
+                    summary["latest"] = effective
+        summaries = []
+        for source in sorted(grouped):
+            summary = grouped[source]
+            summary["conversations"] = len(summary["conversations"])
+            summary["export_shas"] = sorted(summary["export_shas"])
+            summary["kinds"] = dict(sorted(summary["kinds"].items()))
+            if summary["earliest"] is not None:
+                summary["earliest"] = summary["earliest"].isoformat()
+            if summary["latest"] is not None:
+                summary["latest"] = summary["latest"].isoformat()
+            summaries.append(summary)
+        return summaries
 
     def retrieve(
         self,
