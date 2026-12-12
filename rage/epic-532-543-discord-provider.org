@@ -288,12 +288,11 @@ provider module, 32-test file, 5 synthetic fixtures, this log).
 :AUTHOR: worker-543@opencode
 :END:
 
-- Push: =ZARA_PRE_PUSH_CMD='nix develop -c python -m pytest -q
-  t/test_prolog_todo_contract.py::test_contract_has_active_or_closed_milestone
-  t/test_prolog_todo_contract.py::test_every_milestone_slice_declares_tasks
-  t/test_prolog_todo_contract.py::test_done_records_relate_to_declared_tasks'
-  git push forgejo slice/543-discord-provider= (recorded below with the
-  final head once pushed).
+- Pushed: pre-push override ran the three structural contract tests (**3
+  passed**) per the orchestrator's push protocol; new branch
+  =slice/543-discord-provider= created on Forgejo at **cd17c690c**
+  (2026-12-11). PR seed: https://git.starintel.actor/nsaspy/zara/compare/master...slice/543-discord-provider
+- Final head after this docs commit: recorded in the appended line below.
 - Open risks: none blocking. Notes for the orchestrator: (a) registry line
   =from zara.chat_import.providers.discord import DiscordProvider= (+
   =__all__=) awaits integration into providers/__init__.py; (b) the JSON
