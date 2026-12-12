@@ -750,3 +750,29 @@ kiban_card(552, triage, 52, 'bug: destructive memory tools are not approval-gate
 kiban_card(553, triage, 53, 'bug: agent narrates fabricated search findings and writes ungrounded priors into permanent memory when tool evidence is unreadable').
 kiban_card(554, triage, 54, 'enhancement: tool-loop discipline — retries change one variable, diagnostics first on anomaly, bounded opening reads, stated assumptions before writes').
 kiban_card(555, triage, 55, 'bug: MCP tool is_error never reaches ToolMessage.status or ToolFailed — error payloads reach the model as success').
+
+% Agent self-audit close-out (2026-12-12, 2026-12-12T05:13:56Z): PR 560 merged at
+% bd2d7e6ee on master (branch agent-self-audit-2026-12, reviewer
+% ALLOW_MERGE). Issues #550-#555 closed on Forgejo with per-issue evidence
+% comments; the full battery ran 13/13 at the branch head 04f66afee (both
+% the ledger close and the pre-push hook). Cards advance triage->finished
+% per the cards-advance-on-merge convention; finished state recorded as
+% append-only move history below.
+kiban_move('2026-12-12T05:13:56Z', 550, triage, finished, 'agent self-audit fix merged via PR 560 (merge commit bd2d7e6ee), reviewer ALLOW_MERGE, full battery 13/13 at 04f66afee; issue closed on Forgejo with evidence comment 22925').
+kiban_move('2026-12-12T05:13:56Z', 551, triage, finished, 'agent self-audit fix merged via PR 560 (merge commit bd2d7e6ee), reviewer ALLOW_MERGE, full battery 13/13 at 04f66afee; issue closed on Forgejo with evidence comment 22927').
+kiban_move('2026-12-12T05:13:56Z', 552, triage, finished, 'agent self-audit fix merged via PR 560 (merge commit bd2d7e6ee), reviewer ALLOW_MERGE, full battery 13/13 at 04f66afee; issue closed on Forgejo with evidence comment 22929').
+kiban_move('2026-12-12T05:13:56Z', 553, triage, finished, 'agent self-audit fix merged via PR 560 (merge commit bd2d7e6ee), reviewer ALLOW_MERGE, full battery 13/13 at 04f66afee; issue closed on Forgejo with evidence comment 22934').
+kiban_move('2026-12-12T05:13:56Z', 554, triage, finished, 'agent self-audit fix merged via PR 560 (merge commit bd2d7e6ee), reviewer ALLOW_MERGE, full battery 13/13 at 04f66afee; issue closed on Forgejo with evidence comment 22938').
+kiban_move('2026-12-12T05:13:56Z', 555, triage, finished, 'agent self-audit fix merged via PR 560 (merge commit bd2d7e6ee), reviewer ALLOW_MERGE, full battery 13/13 at 04f66afee; issue closed on Forgejo with evidence comment 22944').
+
+% Retire the six closed cards. The agent self-audit batch sat at the
+% triage column's tail (authored ranks 50-55 in the ascending-issue
+% 2026-12-12 batch), so retracting them leaves ranks 1-49 contiguous and
+% no displaced tail needs re-authoring.
+:- dynamic(kiban_card/4).
+:- retractall(kiban_card(550, _, _, _)).
+:- retractall(kiban_card(551, _, _, _)).
+:- retractall(kiban_card(552, _, _, _)).
+:- retractall(kiban_card(553, _, _, _)).
+:- retractall(kiban_card(554, _, _, _)).
+:- retractall(kiban_card(555, _, _, _)).

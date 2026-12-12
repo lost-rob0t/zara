@@ -430,3 +430,44 @@
 - The pre-push hook battery at the pushed head is the final-merge
   evidence; ledger done/3 facts still cite pre-rebase SHAs as
   historical observed evidence (append-only, SHA note unchanged).
+
+** Post-merge administration (2026-12-12, PR #560 merged)
+- PR #560 merged at bd2d7e6ee on master (branch agent-self-audit-2026-12;
+  administration worktree kiban/advance-self-audit-close — the worktree
+  came up on stale master d8b6d9c7b and was reset to origin/master
+  bd2d7e6ee before any administration work ran).
+- Entry-count correction: the close record above said "four accurate
+  newest-first Unreleased entries"; the branch actually carried FIVE —
+  grounding/loop policy (#553/#554), leg trim (#550), MCP is_error
+  (#555), memory outcomes (#551), forget approval gating (#552).
+  Count error in prose only; the entries themselves were accurate.
+- Tracker closes (tea, from this worktree): all six issues closed with
+  per-issue evidence comments after substituting the merge SHA
+  bd2d7e6ee into the prepared close bodies:
+  #550 comment 22925, #551 comment 22927, #552 comment 22929,
+  #553 comment 22934, #554 comment 22938, #555 comment 22944.
+  Verified via tea: six of six show (closed) with exactly one comment
+  each.
+- Kiban advance (append-only, stamp 2026-12-12T05:13:56Z):
+  - Mirror regenerated AFTER the closes: 285 issues, stamp
+    2026-12-12T05:12:47Z; #550-#555 all carry closed state (an earlier
+    regen attempt raced the tea closes and still showed open — rerun
+    confirmed).
+  - Six kiban_move triage->finished records citing PR 560, merge
+    bd2d7e6ee, reviewer ALLOW_MERGE, battery 13/13 at 04f66afee, and
+    the per-issue Forgejo evidence comment ids.
+  - Retire block: dynamic/4 declaration + retractall for the six
+    authored cards. Rank arithmetic correction: the close instruction
+    assumed the six sat at triage ranks 32-37 with the whole tail
+    shifting up six; the effective view (swipl kiban_current_card)
+    showed the batch at ranks 50-55 — the triage column's TAIL in the
+    ascending-issue batch — so retracting them leaves ranks 1-49
+    contiguous with NO displaced tail to re-author. Verified: 49
+    effective triage ranks, numlist 1..49 exact match.
+  - Rendered view: finished column renders 0 cards by convention —
+    retired cards render nowhere; their finished state lives in the
+    append-only move history (the #513/#432 precedent).
+- Master CI verification at bd2d7e6ee (Forgejo commit status API,
+  polled ~5 minutes): ALL 11 contexts success — pytest shards 0-5,
+  daemon-lifecycle security scripts, prolog CI plan, prolog phase
+  gates, fast regression phases, publish-result-to-discord.
