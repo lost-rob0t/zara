@@ -1800,3 +1800,61 @@ done(grounding_loop_policy, 'a9db20ac1',
 done(self_audit_close, '477f4912e',
     'Close deliverables: changelog reconciled (four accurate newest-first Unreleased entries covering #550-#555 across the slice commits) and wiki landed at 477f4912e (memory-providers.org: receipts + approval gate + signature-based receipt detection; tool-approvals.org: forget gated; mcp.org: is_error surfaced as failed tool call with redacted+bounded reason; context-management.org: leg trim floors + zara_truncated on both surfaces); scripts/test-coverage.sh and coverage-baseline.json do not exist on this branch — the coverage harness is open work tracked as kiban card #414 (p1) — so no coverage delta is computable for the close; the full battery nix develop -c bash scripts/test-all.sh runs green at the ledger head, machine-observed via prolog-verify with the per-phase summary recorded in rage/agent-self-audit-2026-12.org; the kiban triage->finished advance citing the merge SHA and the Forgejo closes for #550-#555 with evidence comments are POST-MERGE administration tracked in rage/agent-self-audit-2026-12.org — they execute after the PR merges, including the reviewer-note follow-ups (#553 agent-mode hook-surface scope note, #550 build-time _clip_tool_overflow small-floor note), the mirror regen and BOARD render on master').
 milestone_done(agent_self_audit_2026_12).
+
+% ---- Milestone: fleet signing split (2026-12-12) ------------------------------
+% Provenance: rage/566-release-signing-split.org (operator directive,
+% Forgejo #566). Releases/stable/F-Droid move to a real long-lived release
+% key; the rolling android-latest channel stays debug-signed and ships
+% side-by-side as "Zara Debug" (.debug applicationId suffix); F-Droid
+% retains older versions via the infra publisher's archive; the updater
+% and watch installer realign onto Forgejo + the hub. Companion infra work
+% lands in starintel-labs/starintel-infra. Release cert
+% 154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a5ac8; debug
+% cert 4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9.
+milestone(fleet_signing_split_2026_12, [
+    slice(1), slice(2), slice(3), slice(4), slice(5)
+]).
+
+slice(1, "Release signing identity: gradle release signing in all app modules, gate release-fleet phases, two-channel dist layout with per-channel signer pins").
+slice(2, "Fleet identity: .debug suffixed rolling fleet (applicationId, label, LOCAL_AI permission, companion id, org authority) with variant-aware watch install").
+slice(3, "Distribution realign: updater Forgejo/hub channels with variant gating, wiki + changelog + 0.5.2 version context").
+slice(4, "Infra companion: publisher release/rolling dist layout, stable append-only + fdroid archive retention, generation pruning, keystore deploy entries").
+slice(5, "Full repository gate green at the candidate head; v0.5.2 cut, published, and listed with retained history in F-Droid").
+
+task(gradle_release_signing, 1,
+    'every app module signs buildTypes.release with ZARA_ANDROID_RELEASE_KEYSTORE (password via ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD, fail-closed consumers); signer checker pins release 154cfbf2... and debug 4dd2af2a... per channel',
+    'nix develop -c python -m pytest -q t/test_android_signing_split.py t/test_android_release_contract.py').
+task(release_and_rolling_gate_phases, 1,
+    'test-android.sh assembles the release fleet and the suffixed rolling fleet in per-fleet daemons after the debug gate, skipped when their keystore/env is absent (keystore-less CI), signer+installability verified per channel',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_signing_split.py').
+task(dist_two_channels, 1,
+    'build-android-apks.sh lays out dist/release + dist/rolling with pinned signer verification per channel and a bundle manifest carrying signer_release/signer_rolling; the flake derivation provisions both keystores from the host secret dir',
+    'nix develop -c python -m pytest -q t/test_hydra_distribution_contract.py t/test_android_signing_split.py').
+
+task(fleet_identity_suffix_plumbing, 2,
+    'zaraFleetIdSuffix (or ZARA_FLEET_ID_SUFFIX) drives applicationId + Zara Debug label across all 14 app modules and generated FleetIdentity constants (phone id, suffixed LOCAL_AI permission, companion id, suffixed org authority/permission) with canonical literals unchanged when unset',
+    'nix develop -c python -m pytest -q t/test_android_signing_split.py t/test_org_app_fleet.py').
+task(variant_aware_watch_and_localai, 2,
+    'LocalAiRemoteProtocol + MainActivity companion + OrgHome constants read FleetIdentity; WearApkRepository selects the hub channel matching the running variant (release: stable current-manifest pointer, debug: rolling latest)',
+    'nix develop -c python -m pytest -q t/test_android_signing_split.py').
+
+task(updater_channels_variant_gating, 3,
+    'versioned channel reads the Forgejo release API, rolling channel reads the hub zara-latest.manifest.txt + sha256 sidecar in the publisher aggregate format, trusted hosts are exactly git.starintel.actor + zara.starintel.actor, and each variant is offered only channels it can install',
+    'nix develop -c python -m pytest -q t/test_android_signing_split.py t/test_hydra_distribution_contract.py').
+task(docs_version_bump, 3,
+    'wiki channel + security-model sections describe the release/debug split, CHANGELOG entry, version.properties 0.5.2/versionCode 10 with release target promoted',
+    'nix develop -c python -m pytest -q t/test_android_release_contract.py t/test_hydra_distribution_contract.py').
+
+task(infra_publisher_two_channel_retention, 4,
+    'infra publisher consumes dist/release + dist/rolling, keeps apk/stable append-only with a same-name-different-bytes fail-closed check, enables fdroid archive_older without deleting published APKs, prunes publisher generations, writes apk/stable/current.manifest.txt',
+    'infra worktree gate: python3 tests/test_zara_mirror_hub_index.py + tests/test_zara_mirror_public_view.py + zara-mirror-regression.sh').
+task(infra_deploy_release_keystore, 4,
+    'infra deploy entrypoint installs the release keystore + password env to source-build (0440 nixbld) and the regression pins both keystores',
+    'infra worktree gate: bash tests/zara-mirror-regression.sh').
+
+task(full_signing_battery, 5,
+    'scripts/test-all.sh and nix flake check green at the candidate head with the ledger closed',
+    'nix develop -c bash scripts/test-all.sh').
+task(release_052_cut, 5,
+    'v0.5.2 minted from the merged candidate, hydra zara-release build published by the mirror, F-Droid lists retained history (0.5.0 restored, 0.5.1, 0.5.2 release-signed)',
+    'live verification: forgejo release assets + fdroid index-v2 + signer digests probed from the operator workstation').

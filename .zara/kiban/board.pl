@@ -776,3 +776,13 @@ kiban_move('2026-12-12T05:13:56Z', 555, triage, finished, 'agent self-audit fix 
 :- retractall(kiban_card(553, _, _, _)).
 :- retractall(kiban_card(554, _, _, _)).
 :- retractall(kiban_card(555, _, _, _)).
+
+
+% Board sync 2026-12-12: card the refreshed mirror's uncarded open issue.
+:- dynamic(kiban_card/4).
+kiban_card(565, triage, 50, 'memory: chroma-rejected custom embedding leaves MemoryManager split-brained — _client survives _use_local_fallback, lazy re-create writes ephemeral while reads stay local').
+
+
+% Board sync 2026-12-12: card #566 (release signing split, operator directive).
+:- dynamic(kiban_card/4).
+kiban_card(566, triage, 51, 'release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention').
