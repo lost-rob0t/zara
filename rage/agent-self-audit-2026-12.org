@@ -235,3 +235,72 @@
     38 passed (prolog-verify observed).
 - Slice 38 (close): part 2 pending — wiki, full battery, Forgejo closes,
   ledger close after the round-4 review verdict.
+
+** Slice 38 close, part 2 (2026-12-12)
+- Reviewer round-4 verdict: ALLOW, findings were notes only — close
+  authorized.
+- Close part 1 (round-3 review fixes): F1 at 76ebec00c (signature-based
+  receipt-support detection replaces the blind TypeError retry; red
+  proof was the provider's forget executing twice under the old retry),
+  F2+F5 at 53e882f3f (unreachable older-tier clip branch removed,
+  zara_truncated "shown" harmonized to final-content-length across the
+  trim and tools-node surfaces). Gates: memory trio 79 passed,
+  context quartet 38 passed (prolog-verify observed).
+- Wiki (477f4912e): memory-providers.org (receipts + approval gate +
+  signature-based receipt detection), tool-approvals.org (forget
+  gated), mcp.org (is_error surfaced as failed tool call, payload
+  preserved, redacted+bounded reason), context-management.org (leg
+  trim floors + zara_truncated on both surfaces). No wiki page exists
+  for the system-prompt policy block (customization.org does not cover
+  [agent].system_prompt) — recorded here instead of creating a page,
+  per the close instruction.
+- Changelog reconciliation: four accurate newest-first Unreleased
+  entries cover #550-#555; no duplicates; no concurrent master entries
+  (branch is off the latest master). No edits needed.
+- Coverage ratchet: scripts/test-coverage.sh and coverage-baseline.json
+  DO NOT EXIST on this branch or master — the harness is open work
+  tracked as kiban card #414 (p1: "AGENTS.md promises the coverage
+  harness; build scripts/test-coverage.sh + baseline"). No coverage
+  delta is computable; no baseline was fabricated in the close slice.
+  Substitute regression evidence: the full battery green (below) plus
+  the slice test additions (roughly +90 focused tests across the six
+  task surfaces).
+- Ledger close (d66284404): done(self_audit_close, '477f4912e', ...)
+  + milestone_done(agent_self_audit_2026_12) appended (git add -f,
+  append-only); contract_satisfied/0 resolves true; all six tasks
+  carry done/3 with machine-observed gates.
+- Authoritative battery at the ledger head d66284404
+  (nix develop -c bash scripts/test-all.sh, prolog-verify observed):
+  Phases run: 13 — Phases passed: 13 — Phases failed: 0 — ALL PHASES
+  PASSED. Key phases: Pytest suite "4982 passed, 234 warnings, 8
+  subtests passed in 698.66s"; runtime tool approvals 44 passed;
+  security scripts (config/process/file-tool/replies/memory/llm/
+  streaming/server-lifecycle batches) all green; latency budgets and
+  packaging/Nix PASS. Explicit flip proof at the same head:
+  t/test_prolog_todo_contract.py "4 passed" (1 failed at milestone
+  open — the deliberate enforcement is now satisfied) and
+  t/test_kiban_board.py "24 passed".
+- Post-merge checklist (executes after the PR merges; tracked here as
+  the close record — deliberately NOT done pre-merge):
+  1. Forgejo closes for #550-#555 with evidence comments
+     (git.starintel.actor/nsaspy/zara via tea), citing the merge SHA.
+     #553's comment additionally carries the agent-mode hook-surface
+     scope boundary note (the invariant policy block composes through
+     build_agent_system_prompt for the chat path; agent_mode_hooks'
+     personality fingerprint intentionally keeps hashing
+     base_agent_system_prompt alone, so hook-stage context is outside
+     the policy surface). #550's comment additionally carries the
+     build-time _clip_tool_overflow small-floor follow-up note (the
+     turn-start clipper at context-management build time still clips
+     toward _LEG_TOOL_FLOOR=40 without zara_truncated metadata; the
+     harmonized shown-arithmetic applies to the leg trim and tools-node
+     clip surfaces).
+  2. Kiban advance: append kiban_move records triage->finished for the
+     six cards (#550-#555) citing the merge SHA, per the cards-advance-
+     on-merge convention; no authored-card rewrites.
+  3. Mirror regen + BOARD render on master: import_issues.py --source
+     forgejo, then swipl render.pl > .zara/kiban/BOARD.md, commit the
+     pair if drifted.
+- Final worktree state: branch agent-self-audit-2026-12, clean tree,
+  ledger closed, milestone agent_self_audit_2026_12 done. Awaiting the
+  final reviewer pass, then push/PR.
