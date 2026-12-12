@@ -13,6 +13,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from zara.agent.graph import run_conversation_loop
 from zara.agent.tools.registry import ToolRegistry
+from zara.runtime import events
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "mcp_test_server.py"
@@ -93,5 +94,72 @@ async def test_natural_language_turn_selects_discovered_mcp_tool(tmp_path):
         assert "RETE networks" in str(result["response"])
         assert result["tool_results"]
         assert result["tool_results"][0]["tool"] == llm.selected_tool
+    finally:
+        await registry.shutdown_async()
+
+
+class FailingToolLLM:
+    """Deterministic LLM double that calls the fixture's is_error tool."""
+
+    def __init__(self):
+        self.bound_tools = []
+        self.saw_status = None
+        self.saw_content = None
+
+    def bind_tools(self, tools):
+        self.bound_tools = list(tools)
+        return self
+
+    async def ainvoke(self, messages):
+        last = messages[-1]
+        if isinstance(last, ToolMessage):
+            self.saw_status = last.status
+            self.saw_content = str(last.content)
+            return AIMessage(content="the tool failure reached me as an error")
+
+        tool = next(tool for tool in self.bound_tools if tool.name.startswith("mcp__fixture__fail"))
+        return AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "name": tool.name,
+                    "args": {},
+                    "id": "call-mcp-fail-1",
+                    "type": "tool_call",
+                }
+            ],
+        )
+
+
+@pytest.mark.asyncio
+async def test_mcp_is_error_payload_surfaces_as_tool_failure(tmp_path):
+    registry = ToolRegistry(config=FakeConfig(tmp_path))
+    llm = FailingToolLLM()
+    published = []
+    state = {
+        "messages": [HumanMessage(content="Zara ask the fixture tool to fail")],
+        "step_count": 0,
+        "max_steps": 4,
+        "tool_results": [],
+    }
+
+    try:
+        await run_conversation_loop(llm, registry, state, publisher=published.append)
+        assert llm.saw_status == "error"
+        assert "fixture tool failure" in llm.saw_content
+        failures = [
+            event
+            for event in published
+            if isinstance(event, events.ToolFailed)
+            and event.tool_name.startswith("mcp__fixture__fail")
+        ]
+        assert len(failures) == 1
+        completed = [
+            event
+            for event in published
+            if isinstance(event, events.ToolCompleted)
+            and event.tool_name.startswith("mcp__fixture__fail")
+        ]
+        assert completed == []
     finally:
         await registry.shutdown_async()
