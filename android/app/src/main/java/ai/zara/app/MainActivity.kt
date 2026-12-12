@@ -144,6 +144,10 @@ class MainActivity : ComponentActivity() {
     private var pairingUiGeneration = 0L
     private var pluginCatalogState by mutableStateOf<ai.zara.app.plugins.PluginCatalogState?>(null)
     private var pluginCatalogBusy by mutableStateOf(false)
+    private var remoteChatsState by mutableStateOf<ai.zara.app.peer.RemoteChatsState?>(null)
+    private var remoteChatsBusy by mutableStateOf(false)
+    private var openedRemoteChat by mutableStateOf<ai.zara.app.peer.RemoteChatRecord?>(null)
+    private var openedRemoteChatError by mutableStateOf<String?>(null)
     private lateinit var samsungHealthController: SamsungHealthUiController
     private var samsungHealthState by mutableStateOf(SamsungHealthUiState())
     private lateinit var healthGoalStore: HealthGoalStore
@@ -829,6 +833,12 @@ class MainActivity : ComponentActivity() {
                 projectState = projectState,
                 pluginCatalogState = pluginCatalogState,
                 pluginCatalogBusy = pluginCatalogBusy,
+                remoteChatsState = remoteChatsState,
+                remoteChatsBusy = remoteChatsBusy,
+                openedRemoteChat = openedRemoteChat,
+                openedRemoteChatError = openedRemoteChatError,
+                onRefreshRemoteChats = { refreshRemoteChats() },
+                onOpenRemoteChat = { conversationId -> openRemoteChat(conversationId) },
                 pendingApprovals = derivePendingApprovals(conversationState),
                 permissionsAvailable = permissionsAvailable,
                 approvalPolicy = approvalPolicyFor(currentRemoteConversationId),
@@ -1564,6 +1574,41 @@ class MainActivity : ComponentActivity() {
                         state != null -> state
                         else -> ai.zara.app.plugins.PluginCatalogState.localUnavailable()
                     }
+                }
+            }
+        }
+    }
+
+    private fun refreshRemoteChats() {
+        if (remoteChatsBusy) return
+        remoteChatsBusy = true
+        appSession.remoteChats().whenComplete { state, error ->
+            runOnUiThread {
+                if (!isDestroyed) {
+                    remoteChatsBusy = false
+                    remoteChatsState = when {
+                        error != null -> {
+                            openedRemoteChatError = UiOperationFailure.summarize(error)
+                            ai.zara.app.peer.RemoteChatsState.localUnavailable()
+                        }
+                        state != null -> state
+                        else -> ai.zara.app.peer.RemoteChatsState.localUnavailable()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun openRemoteChat(conversationId: String) {
+        if (remoteChatsBusy) return
+        remoteChatsBusy = true
+        openedRemoteChatError = null
+        appSession.readRemoteChat(conversationId).whenComplete { record, error ->
+            runOnUiThread {
+                if (!isDestroyed) {
+                    remoteChatsBusy = false
+                    openedRemoteChat = record
+                    openedRemoteChatError = error?.let(UiOperationFailure::summarize)
                 }
             }
         }

@@ -403,13 +403,20 @@ def test_runtime_host_lists_and_reads_chats_from_the_seam(tmp_path: Path):
 
 
 def test_runtime_host_without_chat_records_refuses_loudly():
+    from zara.runtime.backend import UnsupportedRuntimeCommand
     from zara.runtime.host import RuntimeHost, RuntimeHostState
 
     host = RuntimeHost(_stub_backend())
     try:
         host.start().result(timeout=5.0)
-        with pytest.raises(Exception, match="chat records"):
-            host.submit(ListPeerChats(request_id="r-list")).result(timeout=5.0)
+        for command in (
+            ListPeerChats(request_id="r-list"),
+            ReadPeerChat(request_id="r-read", conversation_id="conv-1"),
+        ):
+            with pytest.raises(
+                UnsupportedRuntimeCommand, match="chat records are unavailable"
+            ):
+                host.submit(command).result(timeout=5.0)
     finally:
         if host.state not in {RuntimeHostState.NEW, RuntimeHostState.STOPPED, RuntimeHostState.FAILED}:
             host.shutdown("test cleanup").result(timeout=5.0)
@@ -443,8 +450,9 @@ def test_chats_messages_require_memory_read_capability():
 
 
 class ChatSupervisor:
-    def __init__(self, store: ChatRecordStore) -> None:
+    def __init__(self, store: ChatRecordStore, conversations=None) -> None:
         self.store = store
+        self.conversations = conversations
         self.commands = []
 
     def submit(self, principal, command):
@@ -453,7 +461,9 @@ class ChatSupervisor:
         from zara.runtime.host import RuntimeHost
 
         self.commands.append((principal, command))
-        host = RuntimeHost(_stub_backend(), chat_records=self.store)
+        host = RuntimeHost(
+            _stub_backend(), chat_records=self.store, conversations=self.conversations
+        )
         if isinstance(command, ListPeerChats):
             receipt = host._chat_list_receipt(command)
         elif isinstance(command, ReadPeerChat):
@@ -770,3 +780,288 @@ def test_remote_chats_dialog_surfaces_provider_failures():
     assert status is not None
     assert "peer did not answer" in status.text()
     dialog.close()
+
+
+# --- live population (slice 44) ----------------------------------------------
+
+
+def _conversation_db(tmp_path: Path):
+    from zara.database import DatabaseManager
+
+    return DatabaseManager(tmp_path / "conversations.db")
+
+
+def _stop_host(host) -> None:
+    from zara.runtime.host import RuntimeHostState
+
+    if host.state not in {
+        RuntimeHostState.NEW,
+        RuntimeHostState.STOPPED,
+        RuntimeHostState.FAILED,
+    }:
+        host.shutdown("test cleanup").result(timeout=5.0)
+    host.join(timeout=5.0)
+
+
+def test_in_process_host_serves_live_conversations_after_exchange(tmp_path: Path):
+    from zara.runtime.host import RuntimeHost
+
+    db = _conversation_db(tmp_path)
+    seam = ChatRecordStore(tmp_path / "seam")
+    store = ConversationStore(db)
+    store.bind_chat_records(seam)
+    service = ConversationService(store)
+    state = service.create_conversation("Synced live chat")
+    service.add_user_message(state.conversation.id, "first live message", request_id="r1")
+    service.add_user_message(state.conversation.id, "second live message", request_id="r2")
+
+    host = RuntimeHost(_stub_backend(), chat_records=seam, conversations=store)
+    try:
+        host.start().result(timeout=5.0)
+        listing = host.submit(ListPeerChats(request_id="live-list")).result(timeout=5.0)
+        assert [chat.title for chat in listing.chats] == ["Synced live chat"]
+        assert listing.chats[0].message_count == 2
+        assert listing.chats[0].device_id == seam.device_id
+
+        reading = host.submit(
+            ReadPeerChat(request_id="live-read", conversation_id=state.conversation.id)
+        ).result(timeout=5.0)
+        assert [message.text for message in reading.record.messages] == [
+            "first live message",
+            "second live message",
+        ]
+    finally:
+        _stop_host(host)
+
+
+def test_chat_list_reconciles_conversations_written_without_the_sync_hook(
+    tmp_path: Path,
+):
+    from zara.runtime.host import RuntimeHost
+
+    db = _conversation_db(tmp_path)
+    seam = ChatRecordStore(tmp_path / "seam")
+    bound = ConversationStore(db)
+    bound.bind_chat_records(seam)
+    bound_service = ConversationService(bound)
+    synced = bound_service.create_conversation("Locally synced chat")
+    bound_service.add_user_message(synced.conversation.id, "synced", request_id="r1")
+
+    foreign = ConversationStore(db)
+    foreign_service = ConversationService(foreign)
+    other = foreign_service.create_conversation("Other process chat")
+    foreign_service.add_user_message(other.conversation.id, "written by another process", request_id="r2")
+
+    host = RuntimeHost(_stub_backend(), chat_records=seam, conversations=foreign)
+    try:
+        host.start().result(timeout=5.0)
+        listing = host.submit(ListPeerChats(request_id="reconcile-list")).result(timeout=5.0)
+        titles = {chat.title for chat in listing.chats}
+        assert {"Locally synced chat", "Other process chat"} <= titles
+        other_summary = next(
+            chat for chat in listing.chats if chat.title == "Other process chat"
+        )
+        assert other_summary.message_count == 1
+    finally:
+        _stop_host(host)
+
+
+def test_second_principal_conversations_stay_separately_owned(tmp_path: Path):
+    from zara.conversation_schema import PORTABLE_LOCAL_PRINCIPAL_ID
+    from zara.runtime.host import RuntimeHost
+    from zara.server import PrincipalContext
+
+    db = _conversation_db(tmp_path)
+    seam = ChatRecordStore(tmp_path / "seam")
+    local = ConversationStore(db)
+    local.bind_chat_records(seam)
+    remote = ConversationStore(
+        db, principal=PrincipalContext("user:bob", kind="authenticated")
+    )
+    remote.bind_chat_records(seam)
+    local_service = ConversationService(local)
+    bob_service = ConversationService(remote)
+    mine = local_service.create_conversation("Mine")
+    local_service.add_user_message(mine.conversation.id, "my message", request_id="m1")
+    theirs = bob_service.create_conversation("Theirs")
+    bob_service.add_user_message(theirs.conversation.id, "their message", request_id="b1")
+
+    host = RuntimeHost(_stub_backend(), chat_records=seam, conversations=local)
+    try:
+        host.start().result(timeout=5.0)
+        listing = host.submit(ListPeerChats(request_id="owned-list")).result(timeout=5.0)
+        ownership = {
+            chat.principal_id: chat.conversation_id for chat in listing.chats
+        }
+        assert ownership[PORTABLE_LOCAL_PRINCIPAL_ID] == mine.conversation.id
+        assert ownership["user:bob"] == theirs.conversation.id
+
+        assert [chat.conversation_id for chat in seam.list_chats("user:bob")] == [
+            theirs.conversation.id
+        ]
+        assert [
+            chat.conversation_id for chat in seam.list_chats(PORTABLE_LOCAL_PRINCIPAL_ID)
+        ] == [mine.conversation.id]
+        assert seam.read_any(theirs.conversation.id).principal_id == "user:bob"
+        assert seam.read_any(mine.conversation.id).principal_id == PORTABLE_LOCAL_PRINCIPAL_ID
+    finally:
+        _stop_host(host)
+
+
+def test_chat_list_truncation_flag_is_accurate_at_the_limit(tmp_path: Path):
+    from zara.runtime.host import RuntimeHost
+
+    db = _conversation_db(tmp_path)
+    seam = ChatRecordStore(tmp_path / "seam")
+    store = ConversationStore(db)
+    store.bind_chat_records(seam)
+    service = ConversationService(store)
+    for index in range(200):
+        state = service.create_conversation(f"Chat {index}")
+        service.add_user_message(
+            state.conversation.id, f"body {index}", request_id=f"r{index}"
+        )
+
+    host = RuntimeHost(_stub_backend(), chat_records=seam, conversations=store)
+    try:
+        host.start().result(timeout=5.0)
+        exact = host.submit(ListPeerChats(request_id="exact-list")).result(timeout=5.0)
+        assert len(exact.chats) == 200
+        assert exact.truncated is False
+
+        service.create_conversation("Chat 200")
+        overflowing = host.submit(ListPeerChats(request_id="over-list")).result(timeout=5.0)
+        assert len(overflowing.chats) == 200
+        assert overflowing.truncated is True
+    finally:
+        _stop_host(host)
+
+
+def test_bounds_hold_under_live_writes(tmp_path: Path, caplog):
+    from zara.conversation_schema import PORTABLE_LOCAL_PRINCIPAL_ID
+    from zara.runtime.host import RuntimeHost
+
+    db = _conversation_db(tmp_path)
+    seam = ChatRecordStore(tmp_path / "seam")
+    store = ConversationStore(db)
+    store.bind_chat_records(seam)
+    service = ConversationService(store)
+    oversized = service.create_conversation("Bounds chat")
+
+    now = "2026-12-12T10:00:00.000000"
+    for sequence in range(1, 502):
+        db.execute(
+            """
+            INSERT INTO desktop_messages (
+                id, conversation_id, sequence, turn_id, role, content, status,
+                error, tool_run_id, created_at, updated_at, principal_id
+            ) VALUES (?, ?, ?, NULL, 'user', ?, 'complete', '', NULL, ?, ?, ?)
+            """,
+            (
+                f"bounds-{sequence}",
+                oversized.conversation.id,
+                sequence,
+                f"message {sequence}",
+                now,
+                now,
+                PORTABLE_LOCAL_PRINCIPAL_ID,
+            ),
+        )
+
+    persisted = service.add_user_message(
+        oversized.conversation.id, "one message too many", request_id="r1"
+    )
+    assert persisted is not None
+
+    healthy = service.create_conversation("Healthy chat")
+    service.add_user_message(healthy.conversation.id, "healthy body", request_id="r2")
+
+    host = RuntimeHost(_stub_backend(), chat_records=seam, conversations=store)
+    try:
+        host.start().result(timeout=5.0)
+        listing = host.submit(ListPeerChats(request_id="bounds-list")).result(timeout=5.0)
+        titles = {chat.title for chat in listing.chats}
+        assert "Healthy chat" in titles
+        assert "could not project conversation" in caplog.text
+
+        bounds_summary = next(
+            chat for chat in listing.chats if chat.title == "Bounds chat"
+        )
+        assert bounds_summary.message_count == 0
+        assert len(seam.read_any(oversized.conversation.id).messages) == 0
+        assert len(store.load_messages(oversized.conversation.id)) == 502
+    finally:
+        _stop_host(host)
+
+
+def test_daemon_gateway_serves_live_conversations(tmp_path: Path):
+    import time
+
+    import zmq
+
+    from zara.client import ZaraClientState
+    from zara.zmq_transport import TransportConfig, ZaraZmqGateway, ZmqZaraClient
+
+    db = _conversation_db(tmp_path)
+    seam = ChatRecordStore(tmp_path / "seam")
+    store = ConversationStore(db)
+    store.bind_chat_records(seam)
+    supervisor = ChatSupervisor(seam, conversations=store)
+    service = ConversationService(store)
+    state = service.create_conversation("Daemon live chat")
+    service.add_user_message(state.conversation.id, "daemon exchange", request_id="r1")
+
+    from zara.server import PrincipalContext
+
+    config = TransportConfig(
+        sndhwm=8,
+        rcvhwm=8,
+        max_message_bytes=1024 * 1024,
+        heartbeat_interval_ms=100,
+        heartbeat_timeout_ms=500,
+        linger_ms=0,
+        request_timeout=1.0,
+    )
+    endpoint = f"inproc://live-chats-{time.time_ns()}"
+    context = zmq.Context()
+    try:
+        gateway = ZaraZmqGateway(
+            endpoint,
+            supervisor=supervisor,
+            principal=PrincipalContext("local-owner"),
+            context=context,
+            config=config,
+        )
+        gateway.start().result(timeout=1.0)
+        client = ZmqZaraClient(endpoint, context=context, config=config)
+        client.start().result(timeout=1.0)
+        assert client.state is ZaraClientState.READY
+
+        listing = client.submit(ListPeerChats(request_id="daemon-list")).result(timeout=1.0)
+        assert [chat.title for chat in listing.chats] == ["Daemon live chat"]
+        assert listing.chats[0].message_count == 1
+
+        reading = client.submit(
+            ReadPeerChat(request_id="daemon-read", conversation_id=state.conversation.id)
+        ).result(timeout=1.0)
+        assert [message.text for message in reading.record.messages] == ["daemon exchange"]
+
+        client.close(timeout=1.0)
+        gateway.close(timeout=1.0)
+    finally:
+        context.term()
+
+
+def test_production_hosts_construct_the_chat_record_seam():
+    repo_root = Path(__file__).resolve().parents[1]
+    server_source = (repo_root / "zara" / "server_core.py").read_text(encoding="utf-8")
+    assert "chat_records=chat_records" in server_source
+    assert "conversations=conversations" in server_source
+
+    app_source = (repo_root / "zara" / "desktop" / "app.py").read_text(encoding="utf-8")
+    assert "chat_records=chat_records" in app_source
+    assert "conversations=store" in app_source
+
+    client_source = (repo_root / "zara" / "client.py").read_text(encoding="utf-8")
+    assert "chat_records=chat_records" in client_source
+    assert "conversations=conversations" in client_source

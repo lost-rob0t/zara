@@ -121,6 +121,7 @@ class RuntimeHost:
         config=None,
         task_store=None,
         chat_records=None,
+        conversations=None,
     ) -> None:
         self._backend_factory = backend_factory or (lambda: AgentRuntimeBackend())
         self._publisher = publisher
@@ -131,6 +132,7 @@ class RuntimeHost:
         self._config = config
         self._task_store = task_store
         self._chat_records = chat_records
+        self._conversations = conversations
 
         self._state_lock = threading.RLock()
         self._state = RuntimeHostState.NEW
@@ -826,20 +828,28 @@ class RuntimeHost:
             )
         return self._chat_records
 
+    def _reconcile_chat_records(self) -> None:
+        if self._chat_records is None or self._conversations is None:
+            return
+        self._chat_records.reconcile(self._conversations)
+
     def _chat_list_receipt(self, command) -> CommandReceipt:
         from zara.chat_records import MAX_CHAT_LIST
 
         store = self._require_chat_records()
+        self._reconcile_chat_records()
         summaries = store.list_chats(device_id=command.device_id, limit=MAX_CHAT_LIST)
+        total = store.count_chats(device_id=command.device_id)
         return ChatListReceipt(
             request_id=command.request_id,
             detail=f"{len(summaries)} chats",
             chats=tuple(summaries),
-            truncated=len(summaries) >= MAX_CHAT_LIST,
+            truncated=total > len(summaries),
         )
 
     def _chat_record_receipt(self, command) -> CommandReceipt:
         store = self._require_chat_records()
+        self._reconcile_chat_records()
         record = store.read_any(command.conversation_id)
         if record is None:
             raise RuntimeHostError(

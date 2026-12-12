@@ -377,6 +377,32 @@ class AndroidAppSession(context: Context) : AutoCloseable {
     }
 
     /**
+     * List the chats the connected peer holds (issue #569). Local mode has no
+     * peer to browse and reports an explicit unavailable state instead of
+     * pretending otherwise.
+     */
+    fun remoteChats(): CompletableFuture<ai.zara.app.peer.RemoteChatsState> {
+        val remoteConnected = state().server is ServerConnection.Connected
+        if (!remoteConnected) {
+            return CompletableFuture.completedFuture(
+                ai.zara.app.peer.RemoteChatsState.localUnavailable()
+            )
+        }
+        return controller.remoteChats()
+    }
+
+    /** Read one chat the connected peer holds (issue #569). */
+    fun readRemoteChat(conversationId: String): CompletableFuture<ai.zara.app.peer.RemoteChatRecord> {
+        val remoteConnected = state().server is ServerConnection.Connected
+        if (!remoteConnected) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Remote chat reading needs a connected remote runtime"),
+            )
+        }
+        return controller.readRemoteChat(conversationId)
+    }
+
+    /**
      * Approval + file-access authority over the ZARA/1 approval.* and
      * file.access channels (ledger slice 27). The local on-device runtime has
      * no authority port, so local mode fails honestly instead of inventing

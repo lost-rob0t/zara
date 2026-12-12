@@ -266,3 +266,82 @@ def test_adaptive_copilot_uses_mobile_first_header_hierarchy(tmp_path) -> None:
         window.close()
         window.deleteLater()
         qt_app.processEvents()
+
+
+# --- remote chats parity (#569): Kotlin chats codecs + Compose browse surface --
+
+ANDROID_APP_ROOT = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "ai" / "zara" / "app"
+DESKTOP_REMOTE_CHATS = REPO_ROOT / "zara" / "desktop" / "windows" / "remote_chats.py"
+
+
+def _android_kotlin_source(relative: str) -> str:
+    return (ANDROID_APP_ROOT / relative).read_text(encoding="utf-8")
+
+
+CHAT_WIRE_FIELDS = (
+    "chats",
+    "truncated",
+    "chat",
+    "conversation_id",
+    "title",
+    "principal_id",
+    "device_id",
+    "started_at",
+    "updated_at",
+    "message_count",
+    "messages",
+    "role",
+    "text",
+    "timestamp",
+)
+
+
+def test_android_chats_codec_mirrors_the_python_wire_schema() -> None:
+    codec = _android_kotlin_source("runtime/ZaraTextCodec.kt")
+    wire = _android_kotlin_source("peer/RemoteChats.kt")
+
+    assert '"type" to "chats.list"' in codec
+    assert '"type" to "chats.read"' in codec
+    assert '"chats.list.completed" ->' in codec
+    assert '"chats.read.completed" ->' in codec
+    for field in CHAT_WIRE_FIELDS:
+        assert f'"{field}"' in wire, field
+    assert "MAX_CHAT_SUMMARIES = 256" in wire
+    assert "MAX_CHAT_MESSAGES = 500" in wire
+    assert "MAX_CHAT_MESSAGE_CHARS = 8192" in wire
+    for role in ("user", "assistant", "tool", "system"):
+        assert f'"{role}"' in wire
+
+
+def test_android_remote_chats_surface_mirrors_the_desktop_dialog() -> None:
+    assert "class RemoteChatsDialog" in DESKTOP_REMOTE_CHATS.read_text(encoding="utf-8")
+    surface = _android_kotlin_source("ui/RemoteChatsSurface.kt")
+    assert "fun RemoteChatsSurface" in surface
+    assert "Remote chats" in surface
+    assert "onRefresh" in surface
+    assert "RemoteChatsOrigin.LOCAL_UNAVAILABLE" in surface or "unavailable" in surface
+
+
+def test_android_remote_chats_is_reachable_and_wired() -> None:
+    navigation = _android_kotlin_source("ui/AppNavigation.kt")
+    zara_app = _android_kotlin_source("ui/ZaraApp.kt")
+    codec = _android_kotlin_source("runtime/ZaraTextCodec.kt")
+    actor = _android_kotlin_source("runtime/ZaraTextClientActor.kt")
+    controller = _android_kotlin_source("runtime/AndroidTextSessionController.kt")
+    session = _android_kotlin_source("AndroidAppSession.kt")
+    activity = _android_kotlin_source("MainActivity.kt")
+
+    assert 'RemoteChats(AppMenu.Settings, "Remote chats")' in navigation
+    assert "AppSurface.RemoteChats" in zara_app
+    assert "AppSurface.RemoteChats -> RemoteChatsSurface(" in zara_app
+    assert "fun encodeChatsList(" in codec
+    assert "fun encodeChatsRead(" in codec
+    assert "TextServerMessage.ChatsListCompleted ->" in actor
+    assert "TextServerMessage.ChatsReadCompleted ->" in actor
+    assert "fun remoteChats(" in controller
+    assert "fun readRemoteChat(" in controller
+    assert "fun remoteChats(" in session
+    assert "fun readRemoteChat(" in session
+    assert "remoteChatsState" in activity
+    assert "onRefreshRemoteChats" in activity
+    assert "onOpenRemoteChat" in activity

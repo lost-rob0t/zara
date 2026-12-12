@@ -156,6 +156,8 @@ class InProcessZaraClient(ZaraClient):
         *,
         shutdown_timeout: float = 5.0,
         config=None,
+        chat_records=None,
+        conversations=None,
     ) -> None:
         self._bus = bridge.RuntimeEventBus()
         self._shutdown_timeout = max(0.1, float(shutdown_timeout))
@@ -165,6 +167,8 @@ class InProcessZaraClient(ZaraClient):
             subscriber=self._bus.subscribe,
             shutdown_timeout=self._shutdown_timeout,
             config=config,
+            chat_records=chat_records,
+            conversations=conversations,
         )
         self._closed = False
 
