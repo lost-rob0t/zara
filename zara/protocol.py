@@ -1020,7 +1020,7 @@ def _validate_chats_envelope(message: ProtocolMessage) -> None:
             raise ProtocolValidationError(
                 "chats.list.completed requires reply and session correlation"
             )
-        _validate_session_only_envelope(message, require_turn=False)
+        _validate_session_only_envelope(message)
         body = dict(message.body or {})
         if set(body) != {"chats", "truncated"} or type(body["truncated"]) is not bool:
             raise ProtocolValidationError("chats.list.completed body is invalid")
@@ -1036,7 +1036,7 @@ def _validate_chats_envelope(message: ProtocolMessage) -> None:
             raise ProtocolValidationError(
                 "chats.read.completed requires reply and session correlation"
             )
-        _validate_session_only_envelope(message, require_turn=False)
+        _validate_session_only_envelope(message)
         body = dict(message.body or {})
         if set(body) != {"chat"}:
             raise ProtocolValidationError("chats.read.completed body is invalid")
@@ -1065,10 +1065,7 @@ def _validate_chats_envelope(message: ProtocolMessage) -> None:
         return
 
 
-def _validate_session_only_envelope(
-    message: ProtocolMessage, *, require_turn: bool = True
-) -> None:
-    del require_turn
+def _validate_session_only_envelope(message: ProtocolMessage) -> None:
     if any(
         value is not None
         for value in (

@@ -102,11 +102,16 @@ def _default_desktop_client(
     """
     if _configured_conversation_policy(config) == "pure_symbolic":
         store = conversation_store or ConversationStore()
+        from zara.chat_records import bind_live_chat_records
+
+        chat_records = bind_live_chat_records(store)
         return InProcessZaraClient(
             backend_factory=lambda: PureSymbolicRuntimeBackend(
                 projection_adapter=PureSymbolicProjectionAdapter(store),
             ),
             config=config,
+            chat_records=chat_records,
+            conversations=store,
         )
     return create_daemon_client(
         _default_daemon_endpoint(config),

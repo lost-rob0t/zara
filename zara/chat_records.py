@@ -137,16 +137,75 @@ def _principal_digest(principal_id: str) -> str:
     return hashlib.blake2s(principal_id.encode("utf-8"), digest_size=8).hexdigest()
 
 
+def default_chat_record_root() -> Path:
+    """Canonical private data root for the chat record seam."""
+
+    data_home = os.environ.get("XDG_DATA_HOME") or str(
+        Path.home() / ".local" / "share"
+    )
+    return Path(data_home) / "zarathushtra" / "chats"
+
+
+def _local_device_id() -> str:
+    import socket
+
+    hostname = (socket.gethostname() or "").strip()
+    sanitized = re.sub(r"[^A-Za-z0-9._-]", "-", hostname).strip("-.")
+    return sanitized or "local"
+
+
 class ChatRecordStore:
     """File-backed chat records under one root, addressed per principal."""
 
-    def __init__(self, root: Path | str) -> None:
+    def __init__(self, root: Path | str, *, device_id: Optional[str] = None) -> None:
         self._root = Path(root)
         self._root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._device_id = (device_id or _local_device_id()).strip() or "local"
 
     @property
     def root(self) -> Path:
         return self._root
+
+    @property
+    def device_id(self) -> str:
+        return self._device_id
+
+    def record_conversation(
+        self, conversation_store, conversation_id: str
+    ) -> Optional[ChatRecord]:
+        """Project one conversation-store conversation into the seam (best-effort)."""
+
+        try:
+            record = project_conversation(
+                conversation_store, conversation_id, device_id=self._device_id
+            )
+            self.save(record)
+        except Exception as error:
+            logger.warning(
+                "[ChatRecordStore] could not project conversation %s: %s",
+                conversation_id,
+                error,
+            )
+            return None
+        return record
+
+    def reconcile(
+        self, conversation_store, *, limit: int = MAX_CHAT_LIST
+    ) -> int:
+        """Project the most recently updated conversations into the seam."""
+
+        try:
+            records = conversation_store.list_conversations(limit=limit)
+        except Exception as error:
+            logger.warning(
+                "[ChatRecordStore] conversation reconciliation failed: %s", error
+            )
+            return 0
+        projected = 0
+        for record in records:
+            if self.record_conversation(conversation_store, record.id) is not None:
+                projected += 1
+        return projected
 
     def _principal_dir(self, principal_id: str) -> Path:
         if not isinstance(principal_id, str) or not principal_id.strip():
@@ -209,6 +268,20 @@ class ChatRecordStore:
     ) -> List[ChatSummary]:
         if type(limit) is not int or not 1 <= limit <= MAX_CHAT_LIST:
             raise ValueError(f"limit must be between 1 and {MAX_CHAT_LIST}")
+        return self._matching_summaries(principal_id, device_id)[:limit]
+
+    def count_chats(
+        self,
+        principal_id: Optional[str] = None,
+        device_id: Optional[str] = None,
+    ) -> int:
+        return len(self._matching_summaries(principal_id, device_id))
+
+    def _matching_summaries(
+        self,
+        principal_id: Optional[str],
+        device_id: Optional[str],
+    ) -> List[ChatSummary]:
         directories = (
             [self._principal_dir(principal_id)]
             if principal_id is not None
@@ -241,7 +314,7 @@ class ChatRecordStore:
                     continue
                 summaries.append(record.summary())
         summaries.sort(key=lambda item: item.updated_at, reverse=True)
-        return summaries[:limit]
+        return summaries
 
     def _chat_directories(self) -> List[Path]:
         return [
@@ -327,3 +400,17 @@ class ChatRecordStore:
             raise ChatRecordError(f"chat record is missing {error}") from error
         except (TypeError, ValueError) as error:
             raise ChatRecordError(f"chat record is invalid: {error}") from error
+
+
+def bind_live_chat_records(
+    conversation_store, *, root: Optional[Path | str] = None
+) -> Optional[ChatRecordStore]:
+    """Bind a best-effort chat record seam to a conversation store (never raises)."""
+
+    try:
+        store = ChatRecordStore(root or default_chat_record_root())
+        conversation_store.bind_chat_records(store)
+    except Exception as error:
+        logger.warning("[ChatRecordStore] live chat records unavailable: %s", error)
+        return None
+    return store
