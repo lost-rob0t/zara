@@ -204,4 +204,34 @@
   before destructive writes. Changelog entry under Unreleased/Fixed.
   Ledger: done(grounding_loop_policy, 'a9db20ac1', ...) recorded at
   651344581.
-- Slice 38 (close): pending.
+- Slice 38 close, part 1 (round-3 review fixes):
+  - F1 (76ebec00c): the forget tool's blind `except TypeError` retry is
+    replaced by one-shot signature capability detection
+    (_forget_accepts_return_records: True for **kwargs / explicit kwarg,
+    False for closed signatures, None when inspection fails) — closed
+    providers get the count-only call with no exception dance, a provider
+    that accepts the kwarg but raises TypeError mid-execution surfaces
+    "Memory deletion failed: ..." with NO retry, and only the
+    inspection-failed fallback retries, narrowed to kwarg-rejection
+    messages. Red proof: a receipts-accepting provider raising
+    TypeError("boom") after side effects ran its forget TWICE under the
+    old retry (assert 2 == 1); green at the commit head:
+    t/test_memory.py + t/test_memory_provider_bridge.py +
+    t/test_principal_memory_isolation.py 79 passed (prolog-verify
+    observed).
+  - F2 + F5 (53e882f3f): trim_provider_context drops the unreachable
+    older-tier clip branch (the group-drop loop always reduces to one
+    group before clipping fires) and the dead tool_floor parameter —
+    the clip applies the fresh floor to the surviving trailing group
+    only, docstring now states the actual semantics (older groups drop
+    wholesale); _LEG_TOOL_FLOOR stays for the separate turn-start
+    clipper. zara_truncated "shown" harmonized with graph.py:
+    final-content length including the suffix (trim previously counted
+    the pre-suffix keep — red proof: {'shown': 4082} vs expected 4094).
+    Changelog slice-36 sentence rescoped truthfully ("older completed
+    turns drop wholesale"). Green at the commit head:
+    t/test_context_model_budget.py + t/test_agent_leg_context_recovery.py +
+    t/test_context_management.py + t/test_agent_context_integration.py
+    38 passed (prolog-verify observed).
+- Slice 38 (close): part 2 pending — wiki, full battery, Forgejo closes,
+  ledger close after the round-4 review verdict.
