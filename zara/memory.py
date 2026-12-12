@@ -39,10 +39,40 @@ _SEARCH_STOP_WORDS = {
     "memory", "memories", "remember", "remembered",
 }
 _TRANSIENT_PRINCIPAL_KINDS = frozenset({"guest", "ephemeral"})
+_UNDATED_RANK_DAMPING = 0.5
 
 
 class MemoryOperationError(RuntimeError):
     """Raised when a memory mutation cannot be completed safely."""
+
+
+def _parse_iso_timestamp(value: str, field: str) -> datetime:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} must be a non-empty ISO-8601 timestamp")
+    try:
+        parsed = datetime.fromisoformat(value.strip())
+    except ValueError:
+        raise ValueError(f"{field} must be a valid ISO-8601 timestamp") from None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def memory_entry_date_suffix(entry: Any) -> str:
+    """Render a "(YYYY-MM-DD)" suffix for a retrieval entry that carries dates."""
+    if not isinstance(entry, dict):
+        return ""
+    metadata = entry.get("metadata")
+    if not isinstance(metadata, dict):
+        metadata = {}
+    stamp = (
+        entry.get("effective_time")
+        or entry.get("created")
+        or metadata.get("effective_time")
+    )
+    if not stamp:
+        return ""
+    return f" ({str(stamp)[:10]})"
 
 
 def memory_provider_plugin(settings: Dict[str, Any]) -> Optional[str]:
@@ -241,6 +271,9 @@ class MemoryManager:
         session_id: str,
         summary_text: Optional[str] = None,
         source: str = "wake",
+        created: Optional[str] = None,
+        updated: Optional[str] = None,
+        effective_time: Optional[str] = None,
     ) -> Optional[str]:
         messages = self.sessions.get(session_id)
         if not messages:
@@ -249,7 +282,14 @@ class MemoryManager:
         if summary_text is not None:
             summary = self._bounded_session_text(summary_text)
             if summary:
-                self.store_session_summary(session_id, summary, source=source)
+                self.store_session_summary(
+                    session_id,
+                    summary,
+                    source=source,
+                    created=created,
+                    updated=updated,
+                    effective_time=effective_time,
+                )
             return summary
 
         transcript = self._bounded_session_text(
@@ -262,6 +302,9 @@ class MemoryManager:
                 tags=["transcript"],
                 session_id=session_id,
                 source=source,
+                created=created,
+                updated=updated,
+                effective_time=effective_time,
             )
         return transcript
 
@@ -278,6 +321,9 @@ class MemoryManager:
         tags: Optional[List[str]] = None,
         session_id: Optional[str] = None,
         source: str = "agent",
+        created: Optional[str] = None,
+        updated: Optional[str] = None,
+        effective_time: Optional[str] = None,
     ) -> Optional[str]:
         return self._store_memory(
             text=text,
@@ -285,6 +331,9 @@ class MemoryManager:
             tags=tags,
             session_id=session_id,
             source=source,
+            created=created,
+            updated=updated,
+            effective_time=effective_time,
         )
 
     def store_session_summary(
@@ -292,6 +341,9 @@ class MemoryManager:
         session_id: str,
         summary_text: str,
         source: str = "wake",
+        created: Optional[str] = None,
+        updated: Optional[str] = None,
+        effective_time: Optional[str] = None,
     ) -> Optional[str]:
         summary = self._bounded_session_text(summary_text)
         if not summary:
@@ -302,6 +354,9 @@ class MemoryManager:
             tags=["summary"],
             session_id=session_id,
             source=source,
+            created=created,
+            updated=updated,
+            effective_time=effective_time,
         )
 
     def retrieve(
@@ -310,24 +365,53 @@ class MemoryManager:
         k: Optional[int] = None,
         include_kinds: Optional[Iterable[str]] = ("fact", "summary"),
         tags: Optional[List[str]] = None,
+        *,
+        time_start: Optional[str] = None,
+        time_end: Optional[str] = None,
+        sort_by_time: bool = False,
     ) -> List[Dict[str, Any]]:
+        """Retrieve memories by similarity with optional time awareness.
+
+        Similarity stays the primary ranking signal; time bounds filter dated
+        records, undated records are damped instead of hidden or fabricated.
+        ``sort_by_time`` flips the ordering to newest-first (undated last).
+        """
         if not self.enabled:
             return []
         query = query.strip()
         if not query:
             return []
 
+        start_bound = (
+            _parse_iso_timestamp(time_start, "time_start")
+            if time_start is not None
+            else None
+        )
+        end_bound = (
+            _parse_iso_timestamp(time_end, "time_end")
+            if time_end is not None
+            else None
+        )
+        if start_bound is not None and end_bound is not None and start_bound > end_bound:
+            raise ValueError("time_start must not be after time_end")
+
         limit = int(k or self.top_k)
         kinds = set(include_kinds) if include_kinds else None
         tag_list = self._normalize_tags(tags)
 
         if self._collection is None:
-            return self._retrieve_local(query, limit, kinds, tag_list)
+            return self._retrieve_local(
+                query, limit, kinds, tag_list, start_bound, end_bound, sort_by_time
+            )
         try:
-            return self._retrieve_chroma(query, limit, kinds, tag_list)
+            return self._retrieve_chroma(
+                query, limit, kinds, tag_list, start_bound, end_bound, sort_by_time
+            )
         except Exception as error:
             self._use_local_fallback(error)
-            return self._retrieve_local(query, limit, kinds, tag_list)
+            return self._retrieve_local(
+                query, limit, kinds, tag_list, start_bound, end_bound, sort_by_time
+            )
 
     def list_memories(
         self,
@@ -351,11 +435,18 @@ class MemoryManager:
                 or record.get("metadata", {}).get("session_id") == session_id
             )
         ]
-        matches.sort(
-            key=lambda record: record.get("metadata", {}).get("created_at", ""),
-            reverse=True,
-        )
+        matches.sort(key=self._created_sort_key, reverse=True)
         return matches[:max(0, int(limit))]
+
+    @staticmethod
+    def _created_sort_key(record: Dict[str, Any]) -> datetime:
+        value = record.get("metadata", {}).get("created_at")
+        if value:
+            try:
+                return _parse_iso_timestamp(value, "created_at")
+            except ValueError:
+                return datetime.min.replace(tzinfo=timezone.utc)
+        return datetime.min.replace(tzinfo=timezone.utc)
 
     def forget(
         self,
@@ -468,6 +559,9 @@ class MemoryManager:
         limit: int,
         kinds: Optional[set[str]],
         tags: List[str],
+        start_bound: Optional[datetime],
+        end_bound: Optional[datetime],
+        sort_by_time: bool,
     ) -> List[Dict[str, Any]]:
         candidate_count = max(limit * 3, limit)
         query_kwargs: Dict[str, Any] = {
@@ -487,16 +581,18 @@ class MemoryManager:
             metadata = metadatas[idx] if idx < len(metadatas) else {}
             if not self._matches_filters(metadata, kinds, tags):
                 continue
-            entry = {
-                "id": ids[idx] if idx < len(ids) else None,
-                "text": text,
-                "metadata": metadata,
-                "score": distances[idx] if idx < len(distances) else None,
-            }
-            entries.append(entry)
+            entries.append(
+                self._retrieve_entry(
+                    ids[idx] if idx < len(ids) else None,
+                    text,
+                    metadata,
+                    distances[idx] if idx < len(distances) else None,
+                )
+            )
 
-        entries.sort(key=lambda item: item["score"] if item["score"] is not None else 0.0)
-        return entries[:limit]
+        return self._apply_time_awareness(
+            entries, limit, start_bound, end_bound, sort_by_time, distance_scores=True
+        )
 
     def _retrieve_local(
         self,
@@ -504,6 +600,9 @@ class MemoryManager:
         limit: int,
         kinds: Optional[set[str]],
         tags: List[str],
+        start_bound: Optional[datetime],
+        end_bound: Optional[datetime],
+        sort_by_time: bool,
     ) -> List[Dict[str, Any]]:
         query_lower = self._normalize_text(query)
         query_terms = self._search_terms(query)
@@ -525,17 +624,101 @@ class MemoryManager:
                 if overlap == 0:
                     continue
                 score = -(overlap / max(1, len(set(query_terms))))
-            entries.append(
-                {
-                    "id": record.get("id"),
-                    "text": text,
-                    "metadata": metadata,
-                    "score": score,
-                }
-            )
+            entries.append(self._retrieve_entry(record.get("id"), text, metadata, score))
 
-        entries.sort(key=lambda item: item["score"] if item["score"] is not None else 0.0)
-        return entries[:limit]
+        return self._apply_time_awareness(
+            entries, limit, start_bound, end_bound, sort_by_time, distance_scores=False
+        )
+
+    def _retrieve_entry(
+        self,
+        memory_id: Optional[str],
+        text: str,
+        metadata: Dict[str, Any],
+        score: Optional[float],
+    ) -> Dict[str, Any]:
+        created = metadata.get("created") or metadata.get("created_at")
+        updated = metadata.get("updated") or metadata.get("updated_at") or created
+        effective_time = metadata.get("effective_time")
+        return {
+            "id": memory_id,
+            "text": text,
+            "metadata": metadata,
+            "score": score,
+            "created": created,
+            "updated": updated,
+            "effective_time": effective_time,
+            "dated": self._parsed_effective_time(metadata) is not None,
+        }
+
+    def _parsed_effective_time(self, metadata: Dict[str, Any]) -> Optional[datetime]:
+        value = metadata.get("effective_time")
+        if not value:
+            return None
+        try:
+            return _parse_iso_timestamp(value, "effective_time")
+        except ValueError:
+            return None
+
+    def _apply_time_awareness(
+        self,
+        entries: List[Dict[str, Any]],
+        limit: int,
+        start_bound: Optional[datetime],
+        end_bound: Optional[datetime],
+        sort_by_time: bool,
+        *,
+        distance_scores: bool,
+    ) -> List[Dict[str, Any]]:
+        kept = []
+        for entry in entries:
+            effective = self._parsed_effective_time(entry["metadata"])
+            if effective is not None:
+                if start_bound is not None and effective < start_bound:
+                    continue
+                if end_bound is not None and effective > end_bound:
+                    continue
+            kept.append((entry, effective))
+
+        if sort_by_time:
+            return self._sorted_by_time(kept)[:limit]
+        return self._ranked_with_time_damping(
+            kept, distance_scores=distance_scores
+        )[:limit]
+
+    def _sorted_by_time(
+        self, kept: List[Tuple[Dict[str, Any], Optional[datetime]]]
+    ) -> List[Dict[str, Any]]:
+        ordered = sorted(kept, key=lambda pair: self._similarity_key(pair[0]))
+        dated = [pair for pair in ordered if pair[1] is not None]
+        undated = [pair for pair in ordered if pair[1] is None]
+        dated.sort(key=lambda pair: pair[1], reverse=True)
+        return [entry for entry, _ in dated + undated]
+
+    def _ranked_with_time_damping(
+        self,
+        kept: List[Tuple[Dict[str, Any], Optional[datetime]]],
+        *,
+        distance_scores: bool,
+    ) -> List[Dict[str, Any]]:
+        def order_key(pair: Tuple[Dict[str, Any], Optional[datetime]]) -> Tuple[float, float]:
+            entry, effective = pair
+            raw = self._similarity_key(entry)
+            if effective is not None:
+                damped = raw
+            elif distance_scores:
+                damped = raw / _UNDATED_RANK_DAMPING
+            else:
+                damped = raw * _UNDATED_RANK_DAMPING
+            recency = -effective.timestamp() if effective is not None else float("inf")
+            return (damped, recency)
+
+        return [entry for entry, _ in sorted(kept, key=order_key)]
+
+    @staticmethod
+    def _similarity_key(entry: Dict[str, Any]) -> float:
+        score = entry.get("score")
+        return float(score) if score is not None else 0.0
 
     def _store_memory(
         self,
@@ -544,12 +727,22 @@ class MemoryManager:
         tags: Optional[List[str]],
         session_id: Optional[str],
         source: str,
+        created: Optional[str] = None,
+        updated: Optional[str] = None,
+        effective_time: Optional[str] = None,
     ) -> Optional[str]:
         if not self.enabled:
             return None
         text = (text or "").strip()
         if not text:
             return None
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        created_iso = self._resolved_timestamp(created, "created", now_iso)
+        updated_iso = self._resolved_timestamp(updated, "updated", created_iso)
+        effective_iso = self._resolved_timestamp(
+            effective_time, "effective_time", created_iso
+        )
 
         if kind == "fact":
             duplicate_id = self._find_duplicate_fact(text)
@@ -564,7 +757,9 @@ class MemoryManager:
             "tags": tag_string,
             "session_id": session_id or "",
             "source": source,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": created_iso,
+            "updated_at": updated_iso,
+            "effective_time": effective_iso,
             "principal_id": self.principal_id,
         }
 
@@ -595,6 +790,13 @@ class MemoryManager:
                 }
             )
             return memory_id
+
+    @staticmethod
+    def _resolved_timestamp(value: Optional[str], field: str, default: str) -> str:
+        if value is None:
+            return default
+        _parse_iso_timestamp(value, field)
+        return value.strip()
 
     def _find_duplicate_fact(self, text: str) -> Optional[str]:
         normalized = self._normalize_text(text)
