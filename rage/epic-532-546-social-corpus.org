@@ -1,0 +1,232 @@
+#+TITLE: Slice 40 — #546 memory: social corpus dataset (Discord/messages in own Chroma collection, extra-context retrieval only)
+#+AUTHOR: worker-546@opencode
+#+STARTUP: lognoteclock-out
+
+* Iteration 1 — consumption
+:PROPERTIES:
+:ID: epic-532-slice-546-consumption
+:AUTHOR: worker-546@opencode
+:END:
+- Consumed issue: nsaspy/zara#546 (memory: social corpus dataset —
+  Discord/messages in own Chroma collection, extra-context retrieval only),
+  slice 40 of epic milestone =chat_import_epic_532= (epic #532). Note: the
+  issue body cites "Discord provider (#544)"; the actual Discord provider
+  issue is #543 (already integrated as slice 42b) — orchestrator's numbering
+  correction applies.
+- Exact starting commit: =bb7c075b1= (branch =slice/546-social-corpus=, based
+  on =epic/chat-import-532=; carries integrated slices 34 (#535 provider
+  seam), 35 (#533 dated records), 36 (#534 multi-source collections),
+  37 (#538 chatgpt), 42a (#544 claude), 42b (#543 discord), 42c (#545
+  opencode), 38 (#536 forget/purge)).
+- Date: 2026-12-11.
+- Boundaries honored: owns =zara/memory.py=,
+  =zara/agent/tools/memory_tools.py= (only if the API demands it),
+  =zara/agent/__init__.py= (minimal injection wiring for the Social context
+  block), =t/test_memory_social.py= (new), targeted extensions to the other
+  memory test files ONLY where behavior changed, =wiki/memory-providers.org=,
+  this log. Does NOT touch =zara/chat_import/**= (frozen),
+  =t/test_chat_import_*=, =zara-plugins/**= (#537's), =CHANGELOG.md= (skip
+  decided: user-visible with the plugin slice #537 — noted in the outcome),
+  =.prolog/kb/slice_contract.pl= (orchestrator-owned ledger),
+  =zara/desktop/=, =android/=, =zara/config.py=.
+- Ledger cross-check (read-only grep of =.prolog/kb/slice_contract.pl=):
+  =slice(40, "#546 memory: social corpus dataset — zara_social_ collection,
+  speaker attribution, extra-context retrieval only")= with
+  =task(social_corpus, 40, …)= and gate =nix develop -c python -m pytest -q
+  t/test_memory_social.py= matches this directive. The ledger is the
+  orchestrator's to close; I do not append =done/3=.
+- Reviewer-536 API contract notes I build on: exclusion ids = iterable of
+  non-empty trimmed strings or None (bare str raises ValueError); skip lists
+  = Tuple[str, ...]; =SourcePurgeResult.by_collection= shape extends
+  unchanged when the social collection lands; =apply_imported_records=
+  social refusal is the structural guarantee — DO NOT loosen it.
+
+* Iteration 1 — research findings
+:PROPERTIES:
+:AUTHOR: worker-546@opencode
+:END:
+
+- Discord provider (slice 42b, frozen) emission-side consent:
+  =DiscordProvider(own_author_ids, allowed_author_ids,
+  allowed_author_ids_by_channel)=; a message is included only when its
+  author id is an own author, in the global allow list, or in that channel's
+  allow list; default (no configuration) emits NOTHING; third-party authors
+  never enter records without explicit opt-in. Every record carries
+  =memory_scope="social"=, =conversation_id= = channel key,
+  =provenance={"export_sha", "channel_id"[, "guild_id"]}=, =msg_counts=
+  census keyed by role ("You" for own authors, handles for opted-in others),
+  and a gist whose turns are prefixed =You:= / =<handle>:= — that prefix
+  convention IS the provider's speaker attribution.
+- =distill_gist= renders =f"{turn.role}: {text}"= lines: the attribution
+  prefixes live in the record TEXT; =ChatRecord= carries no per-turn author
+  id list, so id-level author identity must be supplied by the caller at
+  store time (the plugin owns the provider's consent config it constructed
+  the provider with).
+- Slice-36 model I extend: per-principal collections
+  =zara_memory[_<digest>]= (live) and =zara_ai_history[_<digest>]=
+  (personal imports), both attached EAGERLY and idempotently in
+  =_setup_chroma= (the reviewer-534 restart blind-spot fix). retrieve()
+  queries exactly those two collections via =_chroma_targets()=; the local
+  fallback scans exactly =_memories= + =_history_memories=.
+- Slice-38 purge: =delete_by_source(source) -> SourcePurgeResult(source,
+  deleted, by_kind, by_collection)= — read-only owned+source-filtered
+  selection over =_history_records()=, ONE id-scoped delete, mirror filter,
+  all-or-nothing with =MemoryOperationError= on read/delete failure;
+  =rebuild_imported_source= delegates returning =.deleted=.
+- Slice-35/36 time semantics: verbatim ISO stamps validated with
+  =_parse_iso_timestamp= (naive=UTC); imports default =created= to ingest
+  time, =updated= to =created=, =effective_time= to ABSENT — a record
+  without a real conversation timestamp stays undated and is damped in
+  ranking (=_UNDATED_RANK_DAMPING= 0.5), never fabricated.
+- Weighting convention (slice 36): weights worsen per score path — chroma
+  distances / w, local negative-overlap × w — composed AFTER with the
+  undated damping; defaults live 1.0, imported 0.7. Applied per path in
+  =_weighted_similarity_key=.
+- Injection surface (=zara/agent/__init__.py=): the core:memory-recall hook
+  =_context_memory_recall= appends =TransientContext("memory",
+  self._build_memory_context(user_input))=; =_build_memory_context= calls
+  =retrieve(user_input, k=…)= positionally-with-k only (provider contract:
+  no new required retrieve parameters) and renders "Relevant memories:".
+  Transient contexts are not persisted across turns (existing tests pin
+  that for the memory block). Light injection tests use
+  =AgentManager.__new__(AgentManager)= with a duck-typed manager.
+- =clear_principal_state= currently wipes live + history collections and
+  mirrors; a third collection would be a cross-restart isolation hole if
+  forgotten — must be extended in the same stroke (slice-36 lesson).
+- Chroma facts: metadata values cannot be None ("" stored for absent
+  strings); =collection.delete(ids=…)= and =collection.get(include=[…])=
+  are the surfaces the fakes implement; =msg_counts= is a mapping so it
+  must be JSON-encoded to ride in metadata.
+
+* Iteration 1 — design decisions
+:PROPERTIES:
+:AUTHOR: worker-546@opencode
+:END:
+
+** Third per-principal collection, eager attach, structural isolation
+
+Chosen: a third per-principal Chroma collection =zara_social[_<blake2s
+-digest>]= (same digest scheme as live/history) holding ALL social-scope
+records, attached EAGERLY and idempotently in =_setup_chroma= (both
+embedding branches) with an =_ensure_social_collection= idempotent fast
+path for the store path — the slice-36 restart blind-spot pattern repeated
+deliberately, with a restart-path test required. retrieve() is NOT
+extended: =_chroma_targets()= keeps exactly (live, imported) and the local
+fallback keeps exactly =_memories= + =_history_memories=, so a social
+record physically cannot surface in =retrieve()= — the
+never-personal-memory invariant is structural (collection separation +
+separate query surface), not disciplinary. =clear_principal_state= gains
+the social wipe + mirror clear in the same stroke (principal teardown must
+destroy all principal state).
+
+** Record shape: channel-level records, prefix-convention attribution
+
+Social records mirror the flow the frozen provider feeds the future plugin:
+one record per channel (=conversation_id= = channel key), gist TEXT carries
+the provider's =You:/<handle>:= prefixes (the "prefix convention" option of
+deliverable 2, aligned with the discord provider), and METADATA carries the
+id-level attribution: =author_id= (primary: an own author id when the
+principal participated, else the sorted-first consented author),
+=author_ids= (comma-joined sorted consented ids), =author_handle=
+(single-store display handle, "" when absent), =own= (bool: principal
+participation — derived by the store, never caller-asserted), =msg_counts=
+(JSON census: ={"You": n, "alice": m}=), plus =channel_id=, =guild_id=,
+=conversation_id=, =title=, =export_sha=, =source=, =kind="social-gist"=,
+=tags=, =session_id=""=, =principal_id=. Timestamps follow the import
+semantics of slice 36: =created= defaults to ingest time, =updated= to
+=created=, =effective_time= defaults to ABSENT — real conversation times
+pass through verbatim, undated records stay undated and damped, nothing is
+fabricated. Rejected alternative: per-turn records — the distilled gist
+cannot be split back into turns (messages may contain the separators), and
+per-turn records would fabricate a record shape the provider cannot emit.
+
+** Consent: manager-level identity config + store-time enforcement
+
+The principal/own-author identity parameter is manager-level config
+(constructor + =[memory]= settings): =social_own_author_ids= (the author
+ids that ARE this principal in social sources — Discord snowflakes are
+globally unique, so a flat set is sound), =social_allowed_author_ids=
+(globally opted-in third-party authors), =social_allowed_author_ids_by_
+channel= (per-channel opt-ins keyed by channel id). Defaults are EMPTY:
+with no configured identity nothing can be stored — fail-closed like the
+provider's emit-nothing default. Validation is strict (None or iterable of
+non-empty trimmed strings; a bare string raises ValueError — the slice-38
+exclusion-list lesson; by-channel values validated the same way).
+
+Enforcement is at store time inside the manager (defense in depth behind
+the provider's emission-side filter):
+- =store_social_memory(text, *, source, author_id, author_handle="",
+  channel_id, guild_id="", conversation_id=None, export_sha=None,
+  title=None, msg_counts=None, confidence=None, tags=None, created=None,
+  updated=None, effective_time=None)= — =author_id= required non-empty;
+  consent gate: author in own set → accepted with =own=True= (own-author
+  records in by default); author in global or channel opt-in → accepted
+  with =own=False=; anything else raises ValueError and stores nothing.
+- =apply_social_records(records, *, source, author_ids_by_conversation=
+  None, exclude_conversation_ids=None) -> SocialApplicationResult= — the
+  batch surface the #537 plugin calls. ChatRecord-shaped duck records; per
+  record: user exclusions first, =is_do_not_remember= second, then batch
+  validation BEFORE any store (all-or-nothing): =memory_scope == "social"=
+  REQUIRED here (the structural mirror of the personal path's refusal,
+  which stays untouched), =record.source == source=, non-blank gist,
+  string title, mapping provenance with string export_sha, None-or-datetime
+  times, validated confidence, mapping msg_counts of str→non-negative int;
+  then the consent re-check: =author_ids_by_conversation[conversation_id]=
+  must supply at least one id and EVERY id must pass the manager's consent
+  gate — a missing/empty identity entry or one unconsented id raises
+  ValueError and nothing is stored. The plugin passes the same id lists it
+  configured the provider with; the manager re-checks them against its own
+  durable config.
+
+** Retrieval: separate lower-weight surface, always attributed
+
+=retrieve_social(query, k=None)= queries ONLY the social collection (or
+the =_social_memories= mirror), applies the same per-path weighting
+convention with =DEFAULT_SOCIAL_RANK_WEIGHT = 0.5= (below imported 0.7 and
+live 1.0 — the constant relationship is pinned by test; exact-source
+overrides from =source_rank_weights= still win) composed with the undated
+damping. Entries surface the attribution fields at top level (author_id,
+author_ids, author_handle, own, channel_id, guild_id, msg_counts parsed
+back to a mapping, plus the standard date/provenance fields) so attribution
+travels with every retrieved entry. A shared renderer
+=social_entry_attribution(entry)= renders a =" (speakers: …)"= suffix from
+the census, falling back to author ids, handle, id, and finally
+"(speakers: unknown)" — attribution never silently disappears. Injection
+(=zara/agent/__init__.py=, minimal): =_build_social_context= renders the
+distinct "Social context:" block; =_context_memory_recall= appends it as a
+SECOND =TransientContext("social", …)= after the memory block. Duck-typed
+=getattr(memory_manager, "retrieve_social", None)= guard: external plugin
+providers without the method render no social block (provider contract
+untouched; retrieve() gains no parameters). Block capped at the existing
+=memory_context_limit=.
+
+** Purge: one canonical path extended across collections and channels
+
+=delete_by_source(source, *, conversation_id=None)= keeps its contract and
+extends its blast radius to BOTH stores: the read-only owned+source(+
+conversation)-filtered selection now covers =_history_records()= AND
+=_social_records()= (a read failure raises before any mutation); deletes
+run per collection (history first, then social), each a single id-scoped
+atomic delete; a delete failure raises =MemoryOperationError= with both
+mirrors untouched. Cross-collection atomicity caveat, documented honestly:
+if the first collection's delete succeeds and the second fails, the raise
+leaves one collection purged — the purge is idempotent, so re-running the
+same purge completes it (each collection is individually all-or-nothing).
+=by_kind= counts the combined selection; =by_collection= extends the
+slice-38 pattern with only the non-zero-contributing labels (the effective
+collection name, or ="memory"= for the in-memory mirrors, which merge into
+one label when both fall back). =conversation_id= (the channel key) gives
+per-channel revocation within a source; it validates as a non-empty
+trimmed string. =rebuild_imported_source= still delegates and returns the
+combined count. =apply_imported_records=' social refusal is untouched.
+
+** Surfaces deliberately NOT touched
+
+=forget()= stays live-only; =list_memories= and =import_source_summaries=
+stay personal (live+history) — social state is inspected/revoked through
+the social surfaces and the plugin, never mixed into personal-memory
+listing (the never-personal-memory invariant covers presentation too);
+=memory_tools.py= needs no change (the social block is injection-side; the
+plugin slice owns any LLM tool for social state); =zara/config.py=
+untouched (new =[memory]= keys plumb through the generic settings path and
+are documented in the wiki).
