@@ -1707,3 +1707,79 @@ done(rlm_effect_events, '26ecff1f1',
 done(effects_close, '1966b68b6',
     'Full battery at the effects head: every phase green except the contract test pinning this slice plus 19 fake-registry failures from the args-aware requires_approval signature (stubs updated, 71 focused tests green after); changelog + wiki effect-classification docs landed at 1966b68b6; closing battery runs green at the ledger head and is machine-observed via prolog-verify').
 milestone_done(effect_gating_2026_12).
+
+% Epic #532 — chat history import & memory backfill (orchestrator: opencode-532).
+% Mapping note: the Forgejo board is authoritative for child numbering
+% (540 desktop UI, 539 android UI, 542 parity test, 541 backfill writer,
+% 544 claude, 543 discord).
+% Deferral record: the backfill-writer issue (#541) is NOT registered as a
+% task — it is blocked by #486 (file-backed chat persistence, still open).
+% When #486 lands, #541 joins as a new slice in this milestone or its
+% successor; per the epic scope decision it does not block epic closure.
+milestone(chat_import_epic_532, [
+    slice(34), slice(35), slice(36), slice(37),
+    slice(38), slice(39), slice(40), slice(41),
+    slice(42), slice(43)
+]).
+
+slice(34, "#535 chat-import: ChatProvider interface + ChatRecord schema + deterministic distillation contract + sanitized golden fixtures (2024 monolithic + 2026 sharded shapes, edge cases)").
+task(provider_interface, 34,
+    'zara/chat_import/ package: ChatProvider protocol (provider_id, export_format_version, detect(path|content_uri) -> confidence, parse(path) -> iterator[ChatRecord]); ChatRecord (conversation_id, source, title, created/updated/effective_time, gist, model_era, msg_counts, memory_scope + is_do_not_remember flags, confidence, provenance export_sha); deterministic blake2b export_sha; deterministic bounded gist helper; sanitized golden fixtures; t/test_chat_import_provider.py + t/test_chat_import_fixtures.py',
+    'nix develop -c python -m pytest -q t/test_chat_import_provider.py t/test_chat_import_fixtures.py').
+
+slice(35, "#533 memory: dated memory records — created/updated/effective_time on every record, time filter/sort retrieval, undated damped confidence").
+task(dated_memory, 35,
+    'MemoryManager records carry created/updated/effective_time (imports keep the conversation real window, not ingest time); retrieve() accepts optional time bounds/sort; undated content gets damped confidence and never a fabricated date; legacy timestamp-less records stay readable; dates surface wherever memory is injected',
+    'nix develop -c python -m pytest -q t/test_memory_dates.py').
+
+slice(36, "#534 memory: multi-source collections — imported-history source axis with weighted retrieval merge and rebuild lifecycle").
+task(multi_source, 36,
+    'per-principal imported-history collection (zara_ai_history_) or equivalent source metadata axis; retrieve() weighted merge with live memories outranking imported backfill at equal similarity; record metadata schema (source, conversation_id, export_sha, created, updated, kind, confidence, title); kinds imported-chat-gist + imported-memory with confidence passthrough; per-source wipe + re-derive rebuild; loud warning when backfilled sources are configured but Chroma is disabled',
+    'nix develop -c python -m pytest -q t/test_memory_sources.py').
+
+slice(37, "#538 chat-import: ChatGPT provider — 2024 monolithic + 2026 sharded exports, ZIP entry streaming, flag handling").
+task(chatgpt_provider, 37,
+    'ChatGPTProvider on the ChatProvider seam: detect both export generations; mapping walk of the parent/child node tree from current_node with role filtering and content_type handling (text, real_time_user_audio_transcript, tool turns) preserving dangling unanswered turns; conversations-NNN shard iteration; media-heavy dirs (pages/, sites/, spaces/) skipped without loading; is_do_not_remember + memory_scope respected at parse time; conversation_summaries reused as candidate gists with confidence passthrough and undated damping; 5.2 GB zips streamed entry-by-entry (never fully extracted)',
+    'nix develop -c python -m pytest -q t/test_chat_import_chatgpt.py').
+
+slice(38, "#536 memory: forget/purge API — delete_by_source, per-record exclusion, manifest answerability").
+task(forget_purge, 38,
+    'MemoryManager.delete_by_source(source) atomic per-principal purge of an entire import; per-conversation exclusion honored at parse time (is_do_not_remember respected, inverse exclusion list supported); import manifest answers "what did I import"; revocation-surface principle per #526',
+    'nix develop -c python -m pytest -q t/test_memory_forget.py').
+
+slice(39, "#537 chat-import: service plugin in default install set — import/search/fetch/status/forget BaseTools").
+task(chat_import_plugin, 39,
+    'zara-plugins plugins/zara-chat-import: public entry discovered via [modules].search_paths; all state XDG-private under the chat-import plugin dir (import manifest, provider registry, archive path registry); LangChain BaseTools import_chat_export / search_chat_history / fetch_chat_conversation / import_status / forget_chat_import; memory writes only through MemoryManager; zero network; deterministic tool-schema + dry-run tests',
+    'cd zara-plugins && python3 -m pytest -q plugins/zara-chat-import/test && nix develop -c python -m pytest -q t/test_chat_import_plugin.py').
+
+slice(40, "#546 memory: social corpus dataset — zara_social_ collection, speaker attribution, extra-context retrieval only").
+task(social_corpus, 40,
+    'own per-principal zara_social_ collection separate from live and personal-import datasets; records carry speaker attribution (author handle/id, you-said vs other-said), channel/guild context, real timestamps; own messages in by default per source, third-party authors/channels strictly opt-in; retrieval injected as a distinct lower-weight attributed block ("Social context:") never presented as the user statements or preferences; purge per source/channel through the delete_by_source API',
+    'nix develop -c python -m pytest -q t/test_memory_social.py').
+
+slice(41, "#540 + #539 + #542 chat-import UI: desktop flow + android SAF flow + parity contract test (one branch, both surfaces)").
+task(desktop_import_ui, 41,
+    'desktop settings entry "Import chat history": file pick -> provider auto-detect -> preview (conversation count, date range, model eras, masked account email) -> consent gate with per-conversation exclusions -> streaming parse with progress + cancel -> completion report with fetch/forget instructions verbatim; dry_run preview through the plugin tool contract; UI holds no parsing logic; actionable errors (wrong file type, corrupt shard, Chroma disabled)',
+    'nix develop -c python -m pytest -q t/test_desktop_chat_import.py').
+task(android_import_ui, 41,
+    'android import flow from the plugins/settings surface: SAF ACTION_OPEN_DOCUMENT + takePersistableUriPermission; 5.2 GB zips streamed through the content resolver (never copied into app storage); same stage set as desktop; background import lifecycle-safe (resumable or fail-clean on process death, never half-indexed); Compose patterns matching the existing surfaces',
+    'cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "*ChatImport*"').
+task(import_parity_test, 41,
+    'extends the t/test_desktop_mobile_parity.py source-assertion pattern: identical stage set (detect, preview, consent, exclusions, progress, report, forget), identical masked-preview rule, both surfaces route through the same plugin tool contract with no surface-local parsing; fails if either surface adds an import behavior the other lacks',
+    'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py').
+
+slice(42, "#544 + #543 + #545 sibling providers: claude.ai export, DiscordChatExporter, opencode session DB").
+task(claude_provider, 42,
+    'ClaudeProvider: claude.ai "Export data" zip in both raw and re-zipped layouts; conversations.json / chat_conversations.json shapes; projects.json project knowledge + instructions imported as context records',
+    'nix develop -c python -m pytest -q t/test_chat_import_claude.py').
+task(discord_provider, 42,
+    'DiscordProvider: DiscordChatExporter CSV pages + JSON monoliths; guild/channel grouping; own messages in by default, other authors opt-in per channel; emoji/attachment noise excluded from gists; multi-participant gists carry speaker attribution and land in the social dataset (#546), never personal memory',
+    'nix develop -c python -m pytest -q t/test_chat_import_discord.py').
+task(opencode_provider, 42,
+    'OpenCodeProvider: read-only immutable snapshot access to the local opencode SQLite DB (session/message/part tables); title/directory/model/time-window gist per session; subagent sessions (parent_id set) collapsed into parent records; sub-minute sessions excluded by default with an opt-in include flag; live DB and WAL never touched',
+    'nix develop -c python -m pytest -q t/test_chat_import_opencode.py').
+
+slice(43, "Epic close: real-export import gate on desktop + android, tek9 recall with citation on both surfaces, consolidated changelog, children closed, final battery green at the merge head").
+task(epic_gate, 43,
+    'the real 2026 export imported through the desktop flow and the android flow; "when did I name tek9?" answered correctly (2023-10-04, the Project Name Generator conversation) with a citation on both surfaces; observed steps documented in the epic closing comment; the automated probe test runs only when ZARA_IMPORT_GATE_ZIP is set and skips cleanly in CI',
+    'ZARA_IMPORT_GATE_ZIP=<export> nix develop -c python -m pytest -q t/test_chat_import_real_export.py && nix develop -c bash scripts/test-all.sh').

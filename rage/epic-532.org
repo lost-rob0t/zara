@@ -1,0 +1,74 @@
+#+TITLE: Epic #532 — Chat history import & memory backfill (orchestrator log)
+#+AUTHOR: orchestrator-532 (opencode)
+#+STARTUP: lognoteclock-out
+
+* Epic consumption
+:PROPERTIES:
+:ID: epic-532-consumption
+:AUTHOR: orchestrator-532@opencode
+:END:
+
+- Consumed issue: nsaspy/zara#532 (epic), children #533 #534 #535 #536 #537 #538 #539 #540 #541 #542 #543 #544 #545 #546.
+- Exact starting commit: =a46433c76= (master, "Merge pull request 'tests: adapt the leg-context fake registry to the args-aware approval gate' (#528)").
+- Epic branch: =epic/chat-import-532= (this branch carries the force-added
+  =.prolog/kb/slice_contract.pl= milestone ledger; per AGENTS.md the milestone
+  must be fully satisfied before it merges to master — one final merge PR,
+  same pattern as milestone PR #519).
+- Ledger milestone: =chat_import_epic_532=, slices 34–43, tasks
+  provider_interface, dated_memory, multi_source, chatgpt_provider,
+  forget_purge, chat_import_plugin, social_corpus, desktop_import_ui,
+  android_import_ui, import_parity_test, claude_provider, discord_provider,
+  opencode_provider, epic_gate.
+
+* Numbering correction (Forgejo board is authoritative)
+
+The orchestrator directive's child numbering is shifted relative to Forgejo in
+four places. Resolved mapping used throughout this epic:
+
+| Directive said          | Forgejo truth                            |
+|-------------------------+------------------------------------------|
+| #539 desktop UI         | *#540* desktop UI                        |
+| #540 android UI         | *#539* android UI                        |
+| #541 parity test        | *#542* parity test                       |
+| #542 backfill writer    | *#541* backfill writer (blocked by #486) |
+| #543 claude provider    | *#544* claude provider                   |
+| #544 discord provider   | *#543* discord provider                  |
+
+#546's own body cites "Discord provider (#544)"; the actual Discord provider
+issue is #543 — noted for the closing comment.
+
+* Merge model (house ledger law)
+
+- Intermediate slices merge into =epic/chat-import-532= (reviewed; focused
+  gates green; full battery green except =t/test_prolog_todo_contract.py=
+  which pins the open milestone — red by design per AGENTS.md, precedent:
+  effect-gating ledger notes).
+- =milestone_done(chat_import_epic_532)= appended only when every task
+  carries =done/3= with observed evidence; then ONE PR
+  =epic/chat-import-532= → master; per-issue close comments cite the slice
+  branch + integration SHA and are amended with the final master merge SHA.
+- CHANGELOG: consolidated =Unreleased= entries accumulate on the epic branch
+  per user-visible slice; the final merge PR carries them (changelog contract
+  satisfied at the merge unit that lands on master).
+
+* Deferrals (decided, not relitigated)
+
+- #541 backfill writer: blocked by #486 (still open as of a46433c76) →
+  recorded as blocked on the epic; NOT a ledger task; skipped.
+- Encryption at rest (#487), symbolic/Prolog memory, consolidation extractor:
+  out of scope. Social data never merges into personal memory collections.
+  No personal data (emails, phones, user.json) in fixtures or any public
+  repo — fixtures are synthetic-but-structurally-faithful.
+
+* Orchestration log
+:PROPERTIES:
+:AUTHOR: orchestrator-532@opencode
+:END:
+
+** 2026-12-11 — epic opened
+- Ledger milestone registered (slices 34–43) and committed force-added on the
+  epic branch.
+- Discord start announcement sent (pre-authorized by the epic directive).
+- Wave 0 dispatched: worker-535 (provider interface, owns =zara/chat_import/=
+  + =t/test_chat_import_* fixtures/tests=), worker-533 (dated memory, owns
+  =zara/memory.py= + =t/test_memory_dates.py= + related memory tests).
