@@ -149,3 +149,20 @@ issue is #543 — noted for the closing comment.
   ORCHESTRATOR-owned for this wave — workers deliver provider modules +
   tests + fixtures; registry lines land at integration. #545 opencode
   dispatches when #534 integrates and a slot frees.
+
+** 2026-12-11 — slice 42a (#544) integrated
+- Reviewer-544: APPROVE (A-H pass; coverage reproduced 100%/100% at 229 stmts
+  / 90 branches; TDD red coherent — parse-veto expectation present in the red
+  commit). One MINOR (negative half of the veto conjunction unpinned) fixed by
+  worker-544 in a bounded round: mutation-verified test (veto all→any fails
+  exactly the new test), 27 focused passed, test-only diff.
+- Integration: no-ff merge of slice/544-claude-provider (tip 797bc0ca6)
+  → epic/chat-import-532 = ce8a78d2b; orchestrator-owned registry line
+  (ClaudeProvider) + CHANGELOG Unreleased claude line landed as 832116013.
+- Gates re-observed at 832116013 (clean HEAD, prolog-verify observed):
+  claude+chatgpt+provider+fixtures+changelog 95 passed; memory neighbors 64
+  passed; structural contract 3 passed; registry import check: ClaudeProvider
+  constructs zero-arg with provider_id "claude".
+- Convention note for #545/#537: adopt the provenance record_kind
+  (conversation | project_context) convention for consumer consistency.
+- Ledger: done(claude_provider, ...) appended at this head.
