@@ -220,10 +220,38 @@
 - Neighbors: =t/test_memory_social.py t/test_memory_forget.py
   t/test_memory_sources.py t/test_memory_dates.py → 180 passed= — observed.
 - nix flake check (zara-plugins registry: validator + pinned-rev
-  compatibility + runtime layout + per-plugin unittest checks): run at the
-  committed plugin tip; result recorded in the final report.
-- Full battery: =nix develop -c bash scripts/test-all.sh= run ONCE at the
-  candidate head in the epic worktree; result recorded in the final report.
+  compatibility + installed-compatibility + runtime layout + per-plugin
+  unittest checks): FIRST run caught a real drift the AST validator cannot
+  see — the registry entry's description differed from PluginMetadata's
+  (=zara-chat-import: metadata description mismatch=, byte-exact expected/
+  got in the failure). Fixed by syncing the registry description to the
+  exact PluginMetadata string (189 chars) and adding a stdlib regression
+  test (test_registry_entry_agrees_with_metadata_exactly) that pins the
+  full entry agreement so the drift fails the plugin suite first. SECOND
+  run at the fixed tip: =all checks passed!= (39 packages incl.
+  zara-chat-import-0.1.0, compatibility against pinned zara b1ca89d52,
+  installed-compatibility over the runtime layout, per-plugin tests with
+  the pinned zara on PYTHONPATH — the suite's clean-skip integration tests
+  behave correctly in the sandbox). Re-run confirmed after the final test
+  additions.
+- Coverage (combined union of both suites, one coverage database):
+  415 stmts / 26 miss / 94% — plugin-suite-only 88%, zara-repo-suite-only
+  84%; the suites are complementary by design (plugin side: service/core/
+  manifest/lifecycle details with fake seams; zara side: REAL providers,
+  REAL MemoryManager, REAL bridge bodies incl. the social surface round
+  trip). Remaining 26 lines are defensive error branches (non-int k, empty
+  inputs, save() wrapper, render default=str fallback) and are documented
+  rather than chased with execution-only tests.
+- Full battery: =nix develop -c bash scripts/test-all.sh= run at the epic
+  worktree. First run (head 1d37825ff + in-flight test additions):
+  =1 failed, 5251 passed, 6 skipped, 8 subtests passed in 652.45s= — the
+  sole failure is =t/test_prolog_todo_contract.py::
+  test_contract_structure_and_completion=, the open-milestone completion
+  pin that is red BY DESIGN while =chat_import_epic_532= has open tasks
+  (AGENTS.md); no other failure of any kind. =t/test_chat_import_plugin.py=
+  skipped cleanly inside the battery (no ZARA_PLUGINS_REPO in that env;
+  plugin not yet on the public registry main). A strict second run at the
+  FINAL candidate head (after the last test additions) is recorded below.
 
 * TDD note on the zara-repo integration test
 
@@ -269,6 +297,28 @@
   (consent=false default returns the would-purge summary).
 - Prolog-verify completion gate: final =prolog-verify check= runs after the
   battery and the push, at the exact candidate head.
+
+* Final head gate re-observations
+
+- After the last test commit (real-bridge social/personal round trips,
+  real-registry refusal paths), all focused gates were re-observed at the
+  final candidate head via prolog-verify:
+  - Plugin suite (nix + ZARA_REPO): =Ran 68 tests ... OK= (0 skips — the
+    real-Zara integration tests ran).
+  - Plugin suite (stdlib canonical command): =Ran 66 tests ... OK
+    (skipped=2)=.
+  - Focused zara-repo: =12 passed=.
+  - Neighbors: =180 passed=.
+  - Structural contract tests: =3 passed=.
+  - Registry validator + nix flake check at the final plugin tip
+    (44c60864): =all checks passed!= (journaled).
+  - Combined coverage re-measured after the additions: 94% union (plugin
+    suite alone 88%+ with the new lifecycle/state-dir tests; zara-repo
+    suite alone covers the real-provider/real-bridge surface).
+
+* Final battery at the candidate head
+
+TODO-RECORDED-BELOW
 
 * Default install set finding (final)
 
