@@ -6,8 +6,8 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- The agent's Prolog knowledge base now owns a model catalog (`kb/models.pl`), seeded from the existing desktop, agent, and Android model presets, with a validated, idempotent runtime registration API (`model_register`/`model_unregister` plus a provider-kind registry) that later slices use for live catalog fetching, scoring, and runtime model selection. This slice changes no default model resolution or behavior anywhere.
 - Desktop and Android steering queue rows gain a send-now (➤) button after the remove button: it submits that queued message immediately instead of waiting for the in-flight reply to finish. When a reply is generating, send-now stops the in-flight turn through the same stop mechanism and delivers the chosen entry first; the rest of the queue keeps its order (#531).
-
 ### Fixed
 
 - Desktop chat no longer breaks when you widen the window and then shrink it back: message bubbles kept the hard width they were given while the window was wide, wedging the conversation so your messages were clipped at the right edge, the fork icon fell outside the view, and a stray horizontal scrollbar appeared. Bubbles now always re-fit to the real viewport width, long message bodies grow to their full height instead of hiding an inner scrollbar behind a 220/280px cap, and the conversation only ever scrolls vertically.

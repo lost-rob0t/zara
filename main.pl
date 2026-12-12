@@ -8,6 +8,7 @@
 :- use_module('modules/project_kb').
 :- use_module('modules/health_reasoning').
 :- use_module('kb/config').          % shared semantic configuration
+:- use_module('kb/models').          % multi-provider model catalog
 :- use_module('kb/device_providers'). % Linux device provider configuration (desktop only)
 :- use_module('kb/android_control').  % typed Android ADB plans + vision policy
 :- use_module('kb/intents').
