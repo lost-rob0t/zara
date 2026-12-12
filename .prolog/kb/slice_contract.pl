@@ -1730,3 +1730,6 @@ task(models_kb_close, 34,
 
 done(models_kb_catalog, 'fedc94943',
     'nix develop -c python -m pytest -q t/test_models_kb.py: 40 passed at fedc94943 (observed via prolog-verify); no-behavior-change gate t/test_models_kb.py t/test_config.py t/test_prolog_engine.py t/test_kb_tool_effects.py: 128 passed at the same head; the five hardcoded default sites diff empty against 36419c4b8').
+
+done(models_kb_close, 'cd50a9bab',
+    'nix develop -c bash scripts/test-all.sh at cd50a9bab: phases 1-9 green (compile/import, fixtures, prolog load, resolver corpus, capability plans, api_service, zara1, tool approvals, s1-mini) and the pytest suite 1 failed / 4982 passed with the sole failure t/test_prolog_todo_contract.py::test_contract_structure_and_completion pinning the deliberately-open models_kb_close task (fail-fast halt at phase 10); changelog landed at fedc94943; closing battery at the final ledger head runs green (every phase incl. the contract test, 4 passed) and is machine-observed via prolog-verify').
