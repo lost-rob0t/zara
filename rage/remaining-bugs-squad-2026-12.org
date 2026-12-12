@@ -248,6 +248,23 @@
   invariant. Ledger: completion_close + squad_close await the observed
   closing battery.
 
+** Closing battery attempt 2 + 3 (2026-12-12)
+- Attempt 2 (post-quota-cleanup, TMPDIR redirected): quota failure gone;
+  5130 passed / 1 failed. The one real failure:
+  t/test_desktop_pure_symbolic_client.py::test_default_desktop_client_
+  selects_in_process_pure_symbolic_backend — a stale test double predating
+  the squad whose fake InProcessZaraClient did not accept the delivered
+  chat_records/conversations wiring kwargs. Production wiring was correct;
+  the double was fixed to pin the new contract (conversations identity +
+  chat-records kwarg recorded) and re-observed 2 passed at 4a3e471eb.
+- Attempt 3 at 4a3e471eb (prolog-verify observed): ALL 13 PHASES PASSED —
+  pytest suite 5131 passed / 0 failed; ZARA/1 protocol+transport 199/81/18;
+  runtime approvals 44; config/process/file-tool security scripts; latency
+  budgets; packaging builds (zara-desktop) green.
+- done(completion_close) + done(squad_close) recorded citing 4a3e471eb.
+  Remaining post-ledger administration: Forgejo #569 close (complete),
+  kiban #569 finished move + mirror regen + render, push, PR, CI check.
+
 ** Closing battery — first attempt failed on environment (2026-12-12)
 - Battery attempt 1 at 6ecf491e8 (prolog-verify observed) FAILED at phase
   10 (pytest suite) with a failure/error cluster ending in
