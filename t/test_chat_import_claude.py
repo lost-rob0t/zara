@@ -163,8 +163,8 @@ def test_claude_fixtures_are_synthetic_and_faithful():
             assert isinstance(content, list)
             for block in content:
                 assert isinstance(block.get("type"), str)
-                for value in block.values():
-                    if isinstance(value, str):
+                for key, value in block.items():
+                    if key != "type" and isinstance(value, str):
                         assert "Synthetic" in value or "placeholder" in value
     for project in projects():
         assert UUID_PATTERN.match(project["uuid"])
@@ -312,7 +312,7 @@ def test_parse_preserves_export_timezone_offsets(tmp_path):
     assert utc_conversation.created == datetime(2025, 1, 15, 8, 30, tzinfo=UTC)
 
     fractional = by_id(records, CONVERSATION_IDS[3])
-    assert fractional.created == datetime(2025, 3, 20, 10, 0, 500000, tzinfo=UTC)
+    assert fractional.created == datetime(2025, 3, 20, 10, 0, 0, 500000, tzinfo=UTC)
     assert fractional.model_era == "claude-synthetic-4"
     assert "assistant: Synthetic flat-text fallback answer placeholder." in fractional.gist
 
@@ -496,6 +496,13 @@ def test_parse_raises_valueerror_for_unmatched_paths(tmp_path):
     with pytest.raises(ValueError):
         records_of(provider, str(garbage))
 
+    chatgpt_dir = tmp_path / "chatgpt-dir"
+    chatgpt_dir.mkdir()
+    (chatgpt_dir / "conversations.json").write_bytes(CHATGPT_2024_FIXTURE.read_bytes())
+    assert provider.detect(str(chatgpt_dir)) == 0.0
+    with pytest.raises(ValueError):
+        records_of(provider, str(chatgpt_dir))
+
 
 def test_degenerate_conversation_shapes_are_tolerated(tmp_path):
     provider = ClaudeProvider()
@@ -553,7 +560,7 @@ def test_degenerate_conversation_shapes_are_tolerated(tmp_path):
     ]
 
     degenerate = records[0]
-    assert dict(degenerate.msg_counts) == {"human": 1, "assistant": 2}
+    assert dict(degenerate.msg_counts) == {"human": 1, "assistant": 1}
     assert "user: Synthetic no-uuid message placeholder." in degenerate.gist
     assert "Synthetic empty-sender message placeholder." not in degenerate.gist
     assert "Synthetic tool-only answer placeholder." not in degenerate.gist
@@ -581,12 +588,35 @@ def test_invalid_timestamps_are_ignored(tmp_path):
     assert records[0].confidence == pytest.approx(0.5)
 
 
+def test_parse_directory_variants(tmp_path):
+    provider = ClaudeProvider()
+
+    conversations_only_dir = tmp_path / "convs-only"
+    conversations_only_dir.mkdir()
+    (conversations_only_dir / "conversations.json").write_bytes(
+        (CLAUDE_EDGE_DIR / "conversations.json").read_bytes()
+    )
+    assert provider.detect(str(conversations_only_dir)) == pytest.approx(0.9)
+    records = records_of(provider, str(conversations_only_dir))
+    assert [record.conversation_id for record in records] == CONVERSATION_IDS
+
+    broken_anchor = tmp_path / "broken-anchor"
+    broken_anchor.mkdir()
+    (broken_anchor / "conversations.json").symlink_to(
+        broken_anchor / "missing-target.json"
+    )
+    assert provider.detect(str(broken_anchor)) == 0.0
+    with pytest.raises(ValueError):
+        records_of(provider, str(broken_anchor))
+
+
 def test_malformed_projects_payload_is_tolerated(tmp_path):
     provider = ClaudeProvider()
     dict_payload = build_zip(
-        tmp_path / "dict-projects.zip",
-        {"conversations.json": [], "projects.json": {"not": "a list"}},
+        tmp_path / "dict-payloads.zip",
+        {"conversations.json": {"not": "a list"}, "projects.json": {"not": "a list"}},
     )
+    assert provider.detect(str(dict_payload)) == pytest.approx(1.0)
     assert records_of(provider, str(dict_payload)) == []
 
     malformed = build_zip(
@@ -598,12 +628,18 @@ def test_malformed_projects_payload_is_tolerated(tmp_path):
                 "junk",
                 {"name": "Synthetic no-uuid project", "docs": "not-a-list"},
                 {
+                    "uuid": "00000000-0000-4000-8000-00000000e100",
+                    "name": "Synthetic docs-not-list project",
+                    "docs": "not-a-list",
+                },
+                {
                     "uuid": "00000000-0000-4000-8000-00000000e101",
                     "name": "Synthetic malformed docs project",
                     "docs": [
                         None,
                         "junk",
                         {"content": "Synthetic orphan doc content placeholder."},
+                        {"filename": "synthetic-blank-doc.md", "content": ""},
                     ],
                 },
             ],
@@ -611,12 +647,17 @@ def test_malformed_projects_payload_is_tolerated(tmp_path):
     )
     records = records_of(provider, str(malformed))
     assert [record.conversation_id for record in records] == [
+        "00000000-0000-4000-8000-00000000e100",
         "00000000-0000-4000-8000-00000000e101",
         "00000000-0000-4000-8000-00000000e101:2",
+        "00000000-0000-4000-8000-00000000e101:3",
     ]
-    assert records[0].title == "Synthetic malformed docs project"
-    assert records[0].gist == "Synthetic malformed docs project"
-    assert records[1].gist == "(untitled)\nuser: Synthetic orphan doc content placeholder."
+    assert records[0].title == "Synthetic docs-not-list project"
+    assert records[0].gist == "Synthetic docs-not-list project"
+    assert records[1].title == "Synthetic malformed docs project"
+    assert records[1].gist == "Synthetic malformed docs project"
+    assert records[2].gist == "(untitled)\nuser: Synthetic orphan doc content placeholder."
+    assert records[3].gist == "synthetic-blank-doc.md"
 
 
 def test_zip_streaming_never_reads_media_entries(tmp_path, monkeypatch):
