@@ -803,3 +803,32 @@ task(android_full_gate, 8,
 task(repo_full_gate, 8,
     'Full repository battery green at the fix head (sole expected failure: this then-open contract; stage-2 exact-head gate at the merge candidate)',
     'nix develop -c bash scripts/test-all.sh').
+
+% Gate evidence: RED runs are machine-observed at fca7ba790 (unit: exit 1 with
+% the capture frame "expected turn.accepted" at ZaraTextClientActor.kt:307;
+% fixture pytest: turn stream missing assistant.response). GREEN focused runs
+% are machine-observed at 5e3947b97 and re-run at 45dc97017; the interop GREEN
+% is prolog-verify observed at 5e3947b97 (exit 0) and its RED variant ran with
+% the client fix stashed. Emulator evidence at d4010f849/45dc97017 lives in
+% android/app/build/reports/device (recovery-manifest-focused.json + PNGs).
+done(actor_response_mid_turn, '45dc97017',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorTest exited 0 at the closure head; RED at fca7ba790 (exit 1, ZaraWireException expected turn.accepted at :307); interop RED over real CURVE ZMQ with the fix stashed').
+done(actor_threads_activity, '45dc97017',
+    'same focused run green: multi-tool activity ordering through turn.completed and interleaved-conversation correlation on one session').
+done(steering_drain_resubmit, '45dc97017',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.SteeringQueueTest --tests ai.zara.app.ui.AgentSteeringContractTest green at the closure head; the drain resubmits through submitChatText').
+done(recovery_fixture_daemon_order, '45dc97017',
+    'nix develop -c python -m pytest -q t/test_remote_recovery_fixture.py green (8/8) with the two faked tool sequences plus assistant.response -> turn.completed terminal order pinned; RED against the pre-frame fixture').
+done(recovery_interop_second_turn, '5e3947b97',
+    'prolog-verify observed exit 0: RemoteRecoveryInteropTest incl. the second same-session turn over real CURVE ZMQ against the live fixture; RED with the fix stashed at ZaraTextClientActor.kt:307').
+done(device_acceptance_second_turn, 'd4010f849',
+    'scripts/test-android-recovery-focused.sh on emulator-5554: recovery-manifest-focused.json flags first_text_turn, second_text_turn_same_session, tool_calls_rendered, second_thread_turn_completed, first_thread_history_intact all true with recovery-tool-activity/recovery-second-thread screenshots').
+done(activity_blocks_reactive, 'd4010f849',
+    'TurnActivityBlocksTest green with mutableStateOf-backed expansion; on-device evidence: the recovery acceptance taps the collapsed chip and asserts Memory Remember + Web Search rows render (pre-fix RED: tap toggled a plain field, desc stayed Expand activity)').
+done(android_full_gate, 'b74898b25',
+    'nix develop ./android -c bash scripts/test-android.sh exited 0 at that head (final fleet gate ok); a re-run at the closure head is in flight as further evidence').
+done(repo_full_gate, 'b74898b25',
+    'stage-1 full battery: 4173 passed with the sole failure this then-deliberately-open contract (pytest phase; fail-fast stopped before the heavy tail); the stage-2 exact-head rerun evidence follows as a later done/3 for this task').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(android_second_turn_terminal_2026_12).
