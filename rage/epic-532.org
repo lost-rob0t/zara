@@ -313,3 +313,24 @@ issue is #543 — noted for the closing comment.
   distinctly on BOTH surfaces; search description discloses k×4 over-fetch —
   surfaces mirroring tool descriptions sync from the merged registry.
 - Ledger: done(chat_import_plugin, ...) appended at this head.
+
+** 2026-12-12 — slice 41a (#540) integrated into the UI branch
+- Reviewer-540: APPROVE (A-H pass; consent/masking/no-parsing verified;
+  battery byte-authentic at 9801f7fc4). MINORs: 1 accepted precedent
+  (quote-only red, new-file slice), 3 accepted (verbatim plugin error shown);
+  MINOR 2 (discovery-gate test not mutation-discriminating) fixed by
+  worker-540 in a micro round (sentinel + different-metadata-name entry;
+  mutation kills it; production byte-identical) at a9d556f75.
+- Integration: no-ff merge of slice/540-desktop-import-ui (tip a9d556f75)
+  → epic/chat-import-ui = 1cd15836b (UI integration branch, shared with
+  slice 41b android + 41c parity).
+- Gates re-observed at 1cd15836b (prolog-verify observed, fresh verifier
+  init in the UI worktree): desktop focused 58 passed (ZARA_PLUGINS_REPO at
+  the merged registry); memory+plugin neighbors 249 passed + 15 designed
+  skips; provider suites 148 passed; structural contract 3 passed.
+- Parity brief banked for #542: IMPORT_STAGES exact tuple + order from
+  zara/desktop/windows/chat_import.py:45; driver InstalledChatImportDriver;
+  payload keys per reviewer NOTES; honesty semantics (no fake stage
+  progress) must mirror on android.
+- Ledger: done(desktop_import_ui, ...) appended at this head (UI-branch
+  integration SHA; the final epic-branch merge re-observes).
