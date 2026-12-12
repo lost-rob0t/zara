@@ -360,6 +360,7 @@ class SettingsWindow(QWidget):
     restart_requested = Signal()
     pairing_progress_observed = Signal(str, str)
     pairing_finished = Signal(str, str)
+    import_dialog_factory: Optional[Callable[[], object]] = None
 
     def __init__(
         self,
@@ -859,8 +860,31 @@ class SettingsWindow(QWidget):
         self._plugins_entries_layout.setContentsMargins(0, 0, 0, 0)
         self._plugins_entries_layout.setSpacing(8)
         form.addRow("Installed plugins", self._plugins_entries_host)
+
+        self.import_chat_history_button = QPushButton("Import chat history…")
+        self.import_chat_history_button.setObjectName("zaraSecondaryAction")
+        self.import_chat_history_button.clicked.connect(self.open_chat_import)
+        import_hint = QLabel(
+            "Import chat exports (ChatGPT, Claude, Discord, opencode) into "
+            "local memory with explicit consent, previews, and "
+            "per-conversation exclusions."
+        )
+        import_hint.setObjectName("zaraSettingsHint")
+        import_hint.setWordWrap(True)
+        form.addRow("", import_hint)
+        form.addRow("", self.import_chat_history_button)
         self.refresh_plugins_page()
         return page
+
+    def open_chat_import(self) -> None:
+        """Open the consent-gated chat-history import wizard."""
+        if self.import_dialog_factory is not None:
+            self.import_dialog_factory()
+            return
+        from zara.desktop.windows.chat_import import ChatImportDialog
+
+        dialog = ChatImportDialog(self.config, parent=self)
+        dialog.exec()
 
     def refresh_plugins_page(self) -> None:
         for label in self._plugin_entry_labels:
