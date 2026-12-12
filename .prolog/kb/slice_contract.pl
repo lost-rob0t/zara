@@ -1707,3 +1707,23 @@ done(rlm_effect_events, '26ecff1f1',
 done(effects_close, '1966b68b6',
     'Full battery at the effects head: every phase green except the contract test pinning this slice plus 19 fake-registry failures from the args-aware requires_approval signature (stubs updated, 71 focused tests green after); changelog + wiki effect-classification docs landed at 1966b68b6; closing battery runs green at the ledger head and is machine-observed via prolog-verify').
 milestone_done(effect_gating_2026_12).
+
+% ---- Milestone: multi-provider model catalog KB (Forgejo #432, 2026-12-11) ----
+% Provenance: rage/432-model-catalog-kb.org iteration 1; epic #396 slice 1,
+% RAGE start commit 36419c4b8. Model knowledge is scattered as hardcoded
+% literals across five sites (desktop settings, agent construction
+% fallbacks, llm.py, llm_client.pl, android_model_providers.pl); this
+% milestone adds the Prolog-owned catalog as additive authority without
+% touching default resolution behavior anywhere. Android stays
+% authoritative for Android-local presets until slice 8 consumes the
+% shared catalog.
+milestone(multi_provider_catalog_2026_12, [slice(34)]).
+
+slice(34, "Prolog model catalog KB (#432): kb/models.pl module kb_models with seeded origin-tagged rows plus a validated idempotent runtime registration API, co-loaded with kb/config by main.pl; close adds the changelog entry and verifies no behavior change across the five hardcoded sites").
+
+task(models_kb_catalog, 34,
+    'kb/models.pl: model_provider/2 + model_entry/3 catalog rows kept consistent, five seeded provider kinds with origin-tagged presets (preset/default/fallback/android/bench), model_register/3|2, model_unregister/2, model_models/2, provider_kind_register/1 fail-closed validation and idempotent updates, main.pl co-load after kb/config',
+    'nix develop -c python -m pytest -q t/test_models_kb.py').
+task(models_kb_close, 34,
+    'CHANGELOG Unreleased entry, no-behavior-change verification across the five hardcoded default sites, full battery green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
