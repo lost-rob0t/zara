@@ -129,3 +129,100 @@ Acceptance:
   t/test_models_kb.py + main.pl wiring + ledger milestone + seeds; red
   first, then green; focused gates + swipl co-load proof; prolog-verify
   observed. Evidence appended below.
+
+** RED (step 1)
+
+- Wrote =t/test_models_kb.py= first (40 tests: seeds, well-formedness,
+  flat/catalog consistency, happy paths, idempotency incl. atom/string
+  dual representation, 13 parametrized validation rejections with
+  before/after catalog equality, unregister semantics,
+  provider_kind_register surface, boundary lengths).
+- Command: =nix develop -c python -m pytest -q t/test_models_kb.py=
+- Result: =40 errors in 1.33s= — every test errored at fixture setup with
+  =zara.prolog_engine.PrologStartupError: Prolog file not found:
+  /home/unseen/git/worktrees/zarathushtra-slice-432-model-catalog-kb/kb/models.pl=
+  (the expected reason: kb/models.pl does not exist yet).
+
+** GREEN (step 2)
+
+- Implemented =kb/models.pl= (module =kb_models=) and added
+  =:- use_module('kb/models').          % multi-provider model catalog=
+  to =main.pl= immediately after the =kb/config= line.
+- One test-side fix during the green run: the =string_tag= rejection
+  goal used single quotes ('preset' is an atom and legitimately valid);
+  corrected to a double-quoted string term. No production change was
+  driven by a failing assertion.
+- Command: =nix develop -c python -m pytest -q t/test_models_kb.py=
+- Result: =40 passed in 0.81s=, exit 0.
+- Order-independence: single mutating test alone =1 passed=; seed test
+  alone in a fresh process =1 passed=; full file re-run =40 passed=. The
+  =catalog= fixture retracts the whole dynamic catalog and re-consults
+  kb/models.pl before AND after each test (PySWIP is one process-wide
+  runtime; same pattern as t/test_wake_words.py).
+
+** Neighbor gates + contract (step 3, at head 4bef9db9b)
+
+- =nix develop -c python -m pytest -q t/test_kb_tool_effects.py
+  t/test_config.py t/test_prolog_engine.py= → =88 passed=, exit 0
+  (default llm resolution untouched).
+- =nix develop -c python -m pytest -q t/test_prolog_todo_contract.py= →
+  =1 failed, 3 passed=; the sole failure is
+  =test_contract_structure_and_completion= with returncode 6
+  (=open tasks remain= over the deliberately-open models_kb_catalog +
+  models_kb_close tasks). All structural checks pass (no duplicate ids,
+  no orphans, non-empty gates, tasks inside milestone slices, every
+  slice has tasks, done/milestone_done relation intact). This stays red
+  by design until the close-out worker records done/3.
+- swipl co-load acceptance:
+  =nix develop -c swipl -q -s kb/config.pl -s kb/models.pl -g
+  "aggregate_all(count, kb_models:model_entry(_,_,_), N),
+  kb_models:model_register(openai, 'coaload-probe', [bench]),
+  kb_models:model_unregister(openai, 'coaload-probe'), format('co-load
+  ok: ~w rows, mutation round-trip clean~n', [N]), halt=" → stdout
+  =co-load ok: 16 rows, mutation round-trip clean=, exit 0. No
+  predicate conflicts loading both files together in plain swipl.
+
+** Design decisions recorded during implementation
+
+- Stored tags are canonical: =sort/2= (sorted, duplicate-free) both for
+  seeds and for every registration, so "same tags no-op / different tags
+  update in place" is order-insensitive and every (kind, id) keeps a
+  single canonical row.
+- Model ids accept atom or string per the contract and are stored
+  canonically as atoms (string→atom via =atom_string/2=), so the two
+  encodings map to one idempotent row. Provider kinds stay atoms; a
+  string kind is a deterministic =kb_models_provider_kind= rejection.
+- Failure style follows the repo's typed-error convention
+  (modules/config_loader.pl, modules/zara_hooks.pl): validation throws
+  closed-vocabulary =error(domain_error(kb_models_provider_kind|_
+  model_id|_tag|_tags, Term), _)= BEFORE any mutation, so rejections
+  never touch the catalog; tests pin this via =pytest.raises(
+  PrologQueryError)= plus before/after catalog equality (verified
+  empirically that pyswip surfaces the throw as PrologQueryError and the
+  runtime stays usable).
+- =model_register/2= default tags = [preset] (matches the seed origin
+  vocabulary where presets are the primary registration).
+- Registered kind extension is end-to-end tested: a fresh kind accepts a
+  model registration immediately after =provider_kind_register/1=.
+
+** Commits
+
+- ddaedff05 =feat(models): prolog model catalog KB with validated runtime
+  mutation API (#432)= — kb/models.pl, t/test_models_kb.py, main.pl wire.
+- 4bef9db9b =ledger: open multi_provider_catalog_2026_12 slice 34 for
+  #432= — .prolog/kb/slice_contract.pl milestone append (force-added;
+  .prolog/ is locally excluded).
+
+** Notes / observations (no drive-by fixes)
+
+- The pre-commit style-gate hook ran on both commits and skipped itself
+  with =style-gate: expert interface not available at
+  .zara/experts/bin/zara-expert - skipping style gate= (per-worktree
+  expert binary absent in this worktree). No findings; not fixed
+  drive-by.
+- Loading .prolog/kb/slice_contract.pl under swipl emits pre-existing
+  discontiguous warnings (=milestone_done/1=, =done/3= scattered by the
+  append-only history); verified identical warnings on HEAD before this
+  change. Not introduced by this slice.
+- nix eval-cache SQLite "busy" warning appeared once under parallel nix
+  develop runs; ignored (nix retried successfully).
