@@ -2,7 +2,7 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-12T04:10:40Z — 285 issues (157 open, 128 closed)
+synced: forgejo nsaspy/zara 2026-12-12T04:40:05Z — 285 issues (157 open, 128 closed)
 
 Next (bug-first): #518 — Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) [triage, rank 28, bug]
 > Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it)
