@@ -425,11 +425,10 @@ def test_default_fetcher_sends_hostname_host_header():
 
 def test_pinned_https_connection_keeps_tls_identity_on_hostname(monkeypatch):
     recorded: dict = {}
-    real_create_connection = socket.create_connection
 
     def recording_create_connection(address, *args, **kwargs):
         recorded["destination"] = tuple(address)
-        return real_create_connection(address, *args, **kwargs)
+        return socket.socket()
 
     class _RecordingContext:
         def wrap_socket(self, sock, server_hostname=None):
