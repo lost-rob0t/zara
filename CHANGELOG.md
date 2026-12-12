@@ -6,6 +6,8 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- Five desktop Copilot knowledge-base facts silently stated nothing: unquoted capitalized identifiers (`BottomPinScroller`, `QPlainTextEdit_document_size_height_is_unreliable`, `ConversationService_mutates_MessageRecord_in_place`, `SettingsDocument_toml_array_validators_reject_edits_never_touch_file`, `QTextDocument_size_height_stale_use_lineCount`) parsed as singleton variables, so the clauses loaded with zero syntax errors but "matched anything" and could not be queried for their intended values. They are now quoted atoms that read back ground, and a new KB load-conformance gate (`t/test_desktop_copilot_kb_atoms.py`, wired into the prolog gates) fails on any unquoted capitalized identifier in the file so this silent-corruption class cannot recur (#520).
+
 - The desktop Settings → Plugins page works again on daemon-backed desktops: the security gateway classified the read-only `plugin.catalog` request as an unknown message type and answered "request is not authorized" before it ever reached the plugin runtime, so the page showed "Plugin runtime state is unavailable: ProtocolRemoteError: request is not authorized" with an empty list. The gateway now authorizes `plugin.catalog` under the `session.basic` capability every enrolled local-owner client already holds (no re-pairing needed), and a new conformance guard fails when a runtime-dispatched message type lacks a gateway capability mapping, so the two tables can't drift apart silently again (#530).
 
 ## 0.5.1 - 2026-12-11
