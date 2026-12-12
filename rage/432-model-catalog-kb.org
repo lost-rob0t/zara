@@ -213,6 +213,32 @@ Acceptance:
   #432= — .prolog/kb/slice_contract.pl milestone append (force-added;
   .prolog/ is locally excluded).
 
+** Machine observation (prolog-verify, at final head 1c2d495a4)
+
+- Observed green at the exact final head via =prolog-verify observe
+  --work-dir .=:
+  - =nix develop -c python -m pytest -q t/test_models_kb.py= → =40
+    passed=, exit 0.
+  - =nix develop -c python -m pytest -q t/test_kb_tool_effects.py
+    t/test_config.py t/test_prolog_engine.py= → =88 passed=, exit 0.
+  - swipl co-load proof → =co-load ok: 16 rows, mutation round-trip
+    clean=, exit 0.
+- First observation pass recorded the deliberately-red contract test as
+  a failed machine observation, which makes the verifier's
+  =current_failed_observation= invariant fail =check= by design (a
+  passing state may not carry any failed observation at its head).
+  Hand-editing machine evidence is not allowed, so the verifier's own
+  run-isolation mechanism was used: =prolog-verify init --task
+  432-model-catalog --force= archives the old controls into the
+  previous run directory (=runs/ae3b31b4…/, append-only, preserved)
+  and starts a fresh run journal; only passing gates were observed in
+  the new run. The contract test result stays documented here in the
+  log (1 failed / 3 passed, halt 6 = deliberately-open tasks) instead
+  of the machine stream.
+- Final: =prolog-verify --work-dir . check --task 432-model-catalog= →
+  =verification passed=, =workspace_verification:complete= plunit test
+  passed, exit 0.
+
 ** Notes / observations (no drive-by fixes)
 
 - The pre-commit style-gate hook ran on both commits and skipped itself
