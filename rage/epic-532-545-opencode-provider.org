@@ -286,5 +286,50 @@ committed; =.prolog/= kept local/untracked):
   - Orphan subagent children (parent row absent) are emitted as
     ordinary sessions; the sub-minute default typically excludes them.
 
+* Fix round — reviewer-545 findings 1 and 4 (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-545@opencode
+:END:
+
+Reviewer-545: APPROVED with 4 MINORs; this bounded round fixes 1 and 4,
+skips 2 and 3 per orchestrator instruction.
+
+- Finding 1 (test dead assertion): dropped =or records= and pinned the
+  exact expected id list in
+  =test_directory_detection_prefers_opencode_db=
+  (=["ses_undated", "ses_p1", "ses_long", "ses_edge", "ses_orphan"]= —
+  the previous pin =["ses_p1"]= was itself wrong, masked by the dead
+  disjunct). Mutation-verified per TDD: flipped the =opencode.db=
+  preference in =_resolve_db= so the directory resolves the foreign
+  channel-named db first → the test FAILED (detect 0.0 vs expected 1.0)
+  → mutant killed; preference restored → green. Provider diff contains
+  no executable change from the mutation round.
+- Finding 4 (docstring caveat): the snapshot paragraph of the module
+  docstring now states in one sentence that export_sha is streamed
+  before the snapshot connection opens, so on a LIVE database a
+  concurrent checkpoint can diverge the connection's view from the
+  hashed bytes (immutable mode cannot detect this); canonical imports
+  point at a stable copy or an idle opencode; the provider never
+  writes. Mirrors the rage-log caveat recorded above.
+- Findings 2 and 3: skipped per orchestrator instruction.
+
+Gates at this fix tip:
+
+- Focused: =nix develop -c python -m pytest -q t/test_chat_import_opencode.py=
+  → =21 passed=; coverage =--cov-branch= still =100% / 100%= (219 stmts
+  / 80 branches).
+- Neighbors: =nix develop -c python -m pytest -q t/test_chat_import_chatgpt.py
+  t/test_chat_import_claude.py t/test_chat_import_provider.py
+  t/test_chat_import_fixtures.py= → =92 passed=.
+- The reviewer's neighbor command includes =t/test_chat_import_discord.py=:
+  that file does NOT exist at this branch's base (=c09c9a4cd=, #543
+  discord in-flight, unintegrated) — the discord leg is N/A at this
+  head and lands with orchestrator integration.
+- No battery re-run: diff is test tightening + docstring only; the
+  provider's executable lines are byte-identical to =db218c37a= (the
+  mutation was applied and fully reverted), so the battery evidence at
+  =db218c37a= stands per protocol.
+
+
 
 

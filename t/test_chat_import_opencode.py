@@ -564,7 +564,13 @@ def test_directory_detection_prefers_opencode_db(tmp_path):
     build_foreign_db(data_dir / "opencode-experimental.db")
     assert provider.detect(str(data_dir)) == pytest.approx(1.0)
     records = records_of(provider, str(data_dir))
-    assert [record.conversation_id for record in records] == ["ses_p1"] or records
+    assert [record.conversation_id for record in records] == [
+        "ses_undated",
+        "ses_p1",
+        "ses_long",
+        "ses_edge",
+        "ses_orphan",
+    ]
     assert all(record.source == "opencode" for record in records)
 
 

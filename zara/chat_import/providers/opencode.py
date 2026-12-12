@@ -7,8 +7,11 @@ carries hot WAL/SHM sidecars, so this provider only ever opens immutable
 read-only snapshots (``file:...?mode=ro&immutable=1``): no locks, no
 sidecars, SQLite itself rejects writes, and the freshest uncheckpointed
 WAL frames are invisible by construction — a parse is a consistent
-snapshot of the main DB file and export_sha fingerprints exactly the
-bytes that were read.
+snapshot of the main DB file; export_sha is streamed before the snapshot
+connection opens, so on a LIVE database a concurrent checkpoint can
+diverge the connection's view from the hashed bytes (immutable mode
+cannot detect this) — canonical imports point the provider at a stable
+copy or an idle opencode, and the provider never writes.
 
 Two schema generations exist in the wild and mixed databases carry both
 (legacy rows are migrated forward), so exactly one is parsed:
