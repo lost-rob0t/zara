@@ -104,6 +104,15 @@ class ZaraTextClientActor(
          * healthy session.
          */
         const val DEFAULT_TURN_EVENT_TIMEOUT_MILLIS = 60_000
+
+        /**
+         * A consented daemon-side ingest of a multi-GB export parses and stores
+         * for a long time; the run command waits a dedicated 30-minute budget.
+         */
+        const val IMPORT_RUN_BUDGET_MILLIS = 1_800_000
+
+        /** Purges span both imported stores and can take minutes on big sources. */
+        const val IMPORT_FORGET_BUDGET_MILLIS = 300_000
     }
 
     @Volatile
@@ -338,6 +347,162 @@ class ZaraTextClientActor(
             }
         }
         throw StaleTextSessionException("text session closed during plugin catalog request")
+    }
+
+    /**
+     * Chunked chat-import transport (issue #539). These commands run on the
+     * dedicated import connection this actor instance owns; the daemon-side
+     * contract is coordinated separately. Budgets: per-chunk waits use the
+     * request budget; a real ingest gets a long dedicated budget because
+     * daemon-side parsing and storing of a 5.2 GB export is not instant.
+     */
+    fun importUploadBegin(
+        generation: Long,
+        sessionId: String,
+        uploadId: String,
+        archiveName: String,
+        sizeBytes: Long,
+    ): CompletableFuture<ImportReply.UploadAccepted> =
+        importCommand(generation, sessionId) { active, requestId ->
+            active.send(
+                ZaraImportWire.encodeUploadBegin(
+                    requestId, sessionId, uploadId, archiveName, sizeBytes, nextTimestamp(),
+                )
+            )
+            receiveImportReply(active, requestBudgetMillis, requestId, sessionId)
+        }.thenApply { it as ImportReply.UploadAccepted }
+
+    fun importUploadChunk(
+        generation: Long,
+        sessionId: String,
+        uploadId: String,
+        seq: Long,
+        chunk: ByteArray,
+    ): CompletableFuture<ImportReply.ChunkAccepted> =
+        importCommand(generation, sessionId) { active, requestId ->
+            active.send(
+                ZaraImportWire.encodeUploadChunk(requestId, sessionId, uploadId, seq, chunk, nextTimestamp())
+            )
+            receiveImportReply(active, requestBudgetMillis, requestId, sessionId)
+        }.thenApply { it as ImportReply.ChunkAccepted }
+
+    fun importUploadCommit(
+        generation: Long,
+        sessionId: String,
+        uploadId: String,
+        sha256: String,
+    ): CompletableFuture<ImportReply.UploadCommitted> =
+        importCommand(generation, sessionId) { active, requestId ->
+            active.send(
+                ZaraImportWire.encodeUploadCommit(requestId, sessionId, uploadId, sha256, nextTimestamp())
+            )
+            receiveImportReply(active, requestBudgetMillis, requestId, sessionId)
+        }.thenApply { it as ImportReply.UploadCommitted }
+
+    fun importUploadCancel(
+        generation: Long,
+        sessionId: String,
+        uploadId: String,
+    ): CompletableFuture<ImportReply.UploadCancelled> =
+        importCommand(generation, sessionId) { active, requestId ->
+            active.send(
+                ZaraImportWire.encodeUploadCancel(requestId, sessionId, uploadId, nextTimestamp())
+            )
+            receiveImportReply(active, requestBudgetMillis, requestId, sessionId)
+        }.thenApply { it as ImportReply.UploadCancelled }
+
+    fun importRun(
+        generation: Long,
+        sessionId: String,
+        uploadId: String,
+        provider: String,
+        dryRun: Boolean,
+        consent: Boolean,
+        excludeConversationIds: List<String>,
+    ): CompletableFuture<String> =
+        importCommand(generation, sessionId, budgetMillis = IMPORT_RUN_BUDGET_MILLIS) { active, requestId ->
+            active.send(
+                ZaraImportWire.encodeRun(
+                    requestId, sessionId, uploadId, provider, dryRun, consent, excludeConversationIds, nextTimestamp(),
+                )
+            )
+            receiveImportReply(active, IMPORT_RUN_BUDGET_MILLIS, requestId, sessionId)
+        }.thenApply { (it as ImportReply.RunCompleted).resultJson }
+
+    fun importForget(
+        generation: Long,
+        sessionId: String,
+        source: String,
+        channelId: String?,
+        consent: Boolean,
+    ): CompletableFuture<String> =
+        importCommand(generation, sessionId, budgetMillis = IMPORT_FORGET_BUDGET_MILLIS) { active, requestId ->
+            active.send(
+                ZaraImportWire.encodeForget(requestId, sessionId, source, channelId, consent, nextTimestamp())
+            )
+            receiveImportReply(active, IMPORT_FORGET_BUDGET_MILLIS, requestId, sessionId)
+        }.thenApply { (it as ImportReply.ForgetCompleted).resultJson }
+
+    /** Snap the session, run one import command on the dedicated connection. */
+    private fun importCommand(
+        generation: Long,
+        sessionId: String,
+        budgetMillis: Int = requestBudgetMillis,
+        command: (active: TextDealer, requestId: String) -> ImportReply,
+    ): CompletableFuture<ImportReply> = submit {
+        val current = session
+            ?: throw StaleTextSessionException("text client is not connected")
+        if (current.generation != generation || current.sessionId != sessionId) {
+            throw StaleTextSessionException("import command belongs to a stale session")
+        }
+        val active = dealer ?: throw StaleTextSessionException("text dealer is unavailable")
+        val requestId = nextRequestId()
+        try {
+            command(active, requestId)
+        } catch (error: Throwable) {
+            if (error is TextRequestTimeoutException && budgetMillis == requestBudgetMillis) {
+                reportConnectionFailureIfCurrent(error, current, ai.zara.app.telemetry.ZaraOperation.SUBMIT)
+            }
+            throw error
+        }
+    }
+
+    private fun receiveImportReply(
+        active: TextDealer,
+        timeoutMillis: Int,
+        requestId: String,
+        sessionId: String,
+    ): ImportReply {
+        while (true) {
+            val frames = active.receive(timeoutMillis)
+                ?: throw TextRequestTimeoutException("ZARA/1 import response timed out")
+            val import = try {
+                ZaraImportWire.decodeReply(frames)
+            } catch (_: ZaraWireException) {
+                null
+            }
+            if (import != null) {
+                if (import.replyTo != requestId) {
+                    throw ZaraWireException("import reply correlation mismatch")
+                }
+                verifySession(import.sessionId, sessionId)
+                return import
+            }
+            when (val message = ZaraTextCodec.decode(frames)) {
+                is TextServerMessage.ProtocolError -> throw ZaraWireException(
+                    "import command failed: ${message.code}",
+                    code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_SERVER_ERROR,
+                    serverCode = message.code,
+                    retryable = message.retryable,
+                )
+                is TextServerMessage.RuntimeStopped -> throw ZaraWireException(
+                    "server runtime stopped during import: ${message.reason}",
+                    code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_RUNTIME_STOPPED,
+                    retryable = true,
+                )
+                else -> Unit
+            }
+        }
     }
 
     /**

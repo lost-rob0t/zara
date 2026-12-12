@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import ai.zara.ui.theme.ZaraSemanticTokens
@@ -29,6 +30,7 @@ internal fun PluginsSurface(
     state: PluginCatalogState?,
     busy: Boolean,
     onRefresh: () -> Unit,
+    onImportChatHistory: () -> Unit = {},
     padding: PaddingValues,
 ) {
     var search by rememberSaveable { mutableStateOf("") }
@@ -70,7 +72,19 @@ internal fun PluginsSurface(
                             }
                         )
                     }
-                    filtered.forEach { entry -> PluginEntryCard(entry) }
+                    filtered.forEach { entry ->
+                        PluginEntryCard(entry)
+                        if (entry.name == "zara-chat-import" && entry.enabled) {
+                            SectionCard("CHAT HISTORY") {
+                                MutedNotice("Import a chat export into the desktop runtime with an explicit consent gate.")
+                                androidx.compose.material3.Button(
+                                    modifier = Modifier.testTag("zara.chatimport.entry"),
+                                    enabled = !busy,
+                                    onClick = onImportChatHistory,
+                                ) { Text("Import chat history") }
+                            }
+                        }
+                    }
                 }
                 if (state.truncated) {
                     SectionCard("BOUNDS") {
