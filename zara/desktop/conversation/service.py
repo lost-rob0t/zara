@@ -211,6 +211,21 @@ class ConversationService:
             state.steering_queue = remaining
             return ConversationUpdate(conversation_id=conversation_id)
 
+    def prioritize_steering(self, conversation_id: str, entry_id: str) -> Optional[SteeringEntry]:
+        """Hoist one queued entry to the front so the next flush delivers it."""
+        with self._lock:
+            state = self.get_state(conversation_id)
+            queue = state.steering_queue
+            index = next(
+                (position for position, entry in enumerate(queue) if entry.id == entry_id),
+                None,
+            )
+            if index is None:
+                return None
+            if index:
+                queue.insert(0, queue.pop(index))
+            return queue[0]
+
     def pop_steering(self, conversation_id: str) -> Optional[SteeringEntry]:
         with self._lock:
             queue = self.get_state(conversation_id).steering_queue

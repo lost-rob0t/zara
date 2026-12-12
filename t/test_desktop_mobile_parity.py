@@ -176,6 +176,38 @@ def test_outrun_stylesheet_uses_android_surface_and_density_vocabulary() -> None
     assert "QScrollArea#zaraThemeStrip" in stylesheet
 
 
+ANDROID_STEERING_QUEUE = REPO_ROOT / "android/app/src/main/java/ai/zara/app/ui/SteeringQueue.kt"
+
+
+def test_android_steering_send_now_mirrors_desktop_row_and_flow() -> None:
+    zara_app = (REPO_ROOT / "android/app/src/main/java/ai/zara/app/ui/ZaraApp.kt").read_text(
+        encoding="utf-8"
+    )
+    strip = zara_app.split("private fun SteeringQueueStrip(", 1)[1].split(
+        "private fun CompactComposer(", 1
+    )[0]
+    assert strip.index("onRemove(entry.id)") < strip.index("onSendNow(entry.id)")
+    assert strip.index('contentDescription = "Remove queued message"') < strip.index(
+        'contentDescription = "Send now queued message ${entry.text}"'
+    )
+    assert strip.count("onSendNow: (String) -> Unit") == 1
+    assert 'testTag("zara.steering.send-now")' in strip
+    assert zara_app.count("onSendSteeringNow: (String) -> Unit = {}") == 2
+    assert "onSendNow = onSendSteeringNow" in zara_app
+
+    main_activity = (
+        REPO_ROOT / "android/app/src/main/java/ai/zara/app/MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    assert "onSendSteeringNow = { entryId ->" in main_activity
+    assert "steeringQueue.prioritize(conversationId, entryId)" in main_activity
+    assert "fun cancelActiveTextReply()" in main_activity
+    assert "onCancelTextReply = { cancelActiveTextReply() }" in main_activity
+    assert "if (operationBusy) {\n                            cancelActiveTextReply()" in main_activity
+
+    queue = ANDROID_STEERING_QUEUE.read_text(encoding="utf-8")
+    assert "fun prioritize(conversationId: String, entryId: String): Boolean" in queue
+
+
 def test_adaptive_copilot_uses_mobile_first_header_hierarchy(tmp_path) -> None:
     qt_app = app()
     settings = QSettings(str(tmp_path / "desktop-mobile-header.ini"), QSettings.Format.IniFormat)

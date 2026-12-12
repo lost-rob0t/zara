@@ -17,12 +17,13 @@ from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from zara.database import DatabaseManager
-from zara.desktop.conversation import ConversationService, ConversationStore
+from zara.desktop.chat_widgets import SteeringQueueBar
+from zara.desktop.conversation import ConversationService, ConversationStore, SteeringEntry
 from zara.desktop.theme import desktop_stylesheet
 from zara.desktop.windows import CopilotWindow
 from zara.desktop.windows.chat import FullChatWindow
 from zara.runtime import events
-from zara.runtime.commands import CommandReceipt, SubmitTurn
+from zara.runtime.commands import CancelTurn, CommandReceipt, SubmitTurn
 
 
 def app() -> QApplication:
@@ -144,6 +145,84 @@ def test_service_remove_steering_drops_only_matching_entry(tmp_path) -> None:
     assert service.remove_steering(conversation_id, dropped.id) is not None
     assert [entry.text for entry in service.steering_entries(conversation_id)] == ["keep"]
     assert service.remove_steering(conversation_id, "missing") is None
+
+
+def test_service_prioritize_steering_moves_entry_to_front(tmp_path) -> None:
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "steering-prioritize.db"))
+    )
+    conversation_id = service.create_conversation().conversation.id
+    first = service.enqueue_steering(conversation_id, "first")
+    second = service.enqueue_steering(conversation_id, "second")
+    third = service.enqueue_steering(conversation_id, "third")
+
+    assert service.prioritize_steering(conversation_id, third.id) is not None
+    assert [entry.id for entry in service.steering_entries(conversation_id)] == [
+        third.id,
+        first.id,
+        second.id,
+    ]
+    assert service.prioritize_steering(conversation_id, "missing") is None
+    service.prioritize_steering(conversation_id, third.id)
+    assert [entry.id for entry in service.steering_entries(conversation_id)] == [
+        third.id,
+        first.id,
+        second.id,
+    ]
+
+
+# -- SteeringQueueBar send-now affordance -------------------------------------
+
+
+def test_steering_bar_send_now_button_emits_entry_id() -> None:
+    app()
+    bar = SteeringQueueBar()
+    try:
+        bar.set_entries(
+            (
+                SteeringEntry(id="entry-1", text="first"),
+                SteeringEntry(id="entry-2", text="second"),
+            )
+        )
+        seen: list[str] = []
+        bar.send_now_requested.connect(seen.append)
+
+        bar.send_button("entry-2").click()
+
+        assert seen == ["entry-2"]
+    finally:
+        bar.deleteLater()
+
+
+def test_steering_bar_row_orders_text_remove_then_send_now() -> None:
+    app()
+    bar = SteeringQueueBar()
+    try:
+        bar.set_entries((SteeringEntry(id="entry-1", text="only"),))
+        row = bar.rows_layout.itemAt(0).widget()
+        row_layout = row.layout()
+
+        assert row_layout.count() == 3
+        assert row_layout.itemAt(0).widget().objectName() == "zaraSteeringQueueText"
+        assert row_layout.itemAt(1).widget().objectName() == "zaraSteeringRemove"
+        assert row_layout.itemAt(2).widget().objectName() == "zaraSteeringSendNow"
+    finally:
+        bar.deleteLater()
+
+
+def test_steering_bar_send_now_accessibility() -> None:
+    app()
+    bar = SteeringQueueBar()
+    try:
+        bar.set_entries((SteeringEntry(id="entry-1", text="read the log"),))
+        button = bar.send_button("entry-1")
+
+        assert isinstance(button, QPushButton)
+        assert button.text() == "➤"
+        assert button.accessibleName() == "Send now queued message read the log"
+        assert button.toolTip() == "Send this queued message now"
+    finally:
+        bar.deleteLater()
 
 
 # -- Copilot window steering --------------------------------------------------
@@ -292,6 +371,43 @@ def test_copilot_steering_chip_can_be_removed_before_flush(tmp_path) -> None:
         dispose(window)
 
 
+def test_copilot_send_now_interrupts_active_turn_and_delivers_first(tmp_path) -> None:
+    qt_app, bridge, service, window = make_copilot(tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        begin_turn(service, conversation_id, "first question", "req-1", "turn-1")
+        window.sync_from_shared_state()
+        chosen = service.enqueue_steering(conversation_id, "jump the queue")
+        kept = service.enqueue_steering(conversation_id, "keep waiting")
+        window.sync_from_shared_state()
+
+        window.steering_bar.send_button(chosen.id).click()
+        qt_app.processEvents()
+
+        cancels = [command for command in bridge.commands if isinstance(command, CancelTurn)]
+        assert [command.turn_id for command in cancels] == ["turn-1"]
+        assert [entry.text for entry in service.steering_entries(conversation_id)] == [
+            "jump the queue",
+            "keep waiting",
+        ]
+        assert submitted_texts(bridge) == []
+
+        service.apply_event(
+            events.TurnCancelled(
+                turn_id="turn-1", conversation_id=conversation_id, reason="send now"
+            )
+        )
+        window.sync_from_shared_state()
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == ["jump the queue"]
+        assert [entry.text for entry in service.steering_entries(conversation_id)] == [
+            "keep waiting"
+        ]
+    finally:
+        dispose(window)
+
+
 def test_copilot_queue_follows_conversation_binding(tmp_path) -> None:
     qt_app, bridge, service, window = make_copilot(tmp_path)
     try:
@@ -338,6 +454,85 @@ def test_copilot_idle_submit_keeps_normal_path(tmp_path) -> None:
 # -- Full chat window mirrors the copilot behavior ----------------------------
 
 
+def test_full_chat_send_now_submits_entry_when_idle(tmp_path) -> None:
+    qt_app, bridge, service, window = make_full_chat(tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        entry = service.enqueue_steering(conversation_id, "send me now")
+        window._refresh_steering_bar()
+
+        window.steering_bar.send_button(entry.id).click()
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == ["send me now"]
+        assert service.steering_entries(conversation_id) == ()
+    finally:
+        dispose(window)
+
+
+def test_full_chat_send_now_interrupts_active_turn_and_delivers_first(tmp_path) -> None:
+    qt_app, bridge, service, window = make_full_chat(tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        begin_turn(service, conversation_id, "first question", "req-1", "turn-1")
+        window.apply_conversation_update(None)
+        kept = service.enqueue_steering(conversation_id, "keep waiting")
+        chosen = service.enqueue_steering(conversation_id, "jump the queue")
+        window.apply_conversation_update(None)
+
+        window.steering_bar.send_button(chosen.id).click()
+        qt_app.processEvents()
+
+        cancels = [command for command in bridge.commands if isinstance(command, CancelTurn)]
+        assert [command.turn_id for command in cancels] == ["turn-1"]
+        assert [entry.text for entry in service.steering_entries(conversation_id)] == [
+            "jump the queue",
+            "keep waiting",
+        ]
+        assert submitted_texts(bridge) == []
+
+        service.apply_event(
+            events.TurnCancelled(
+                turn_id="turn-1", conversation_id=conversation_id, reason="send now"
+            )
+        )
+        window.apply_conversation_update(None)
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == ["jump the queue"]
+
+        submitted = bridge.commands[-1]
+        service.bind_receipt(
+            CommandReceipt(
+                request_id=submitted.request_id, turn_id="turn-2", detail="turn accepted"
+            )
+        )
+        service.apply_event(events.TurnStarted(turn_id="turn-2", conversation_id=conversation_id))
+        complete_turn(service, conversation_id, "turn-2")
+        window.apply_conversation_update(None)
+        qt_app.processEvents()
+
+        assert submitted_texts(bridge) == ["jump the queue", "keep waiting"]
+    finally:
+        dispose(window)
+
+
+def test_full_chat_send_now_ignores_unknown_entry_id(tmp_path) -> None:
+    qt_app, bridge, service, window = make_full_chat(tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        begin_turn(service, conversation_id, "first question", "req-1", "turn-1")
+        window.apply_conversation_update(None)
+
+        window._send_steering_entry_now("missing")
+        qt_app.processEvents()
+
+        assert bridge.commands == []
+        assert service.steering_entries(conversation_id) == ()
+    finally:
+        dispose(window)
+
+
 def test_full_chat_queues_mid_generation_message(tmp_path) -> None:
     qt_app, bridge, service, window = make_full_chat(tmp_path)
     try:
@@ -372,6 +567,7 @@ def test_stylesheet_styles_the_steering_queue_strip() -> None:
     stylesheet = desktop_stylesheet("outrun")
     assert "QFrame#zaraSteeringQueue" in stylesheet
     assert "QPushButton#zaraSteeringRemove" in stylesheet
+    assert "QPushButton#zaraSteeringSendNow" in stylesheet
 
 
 # -- Event filter regression guard --------------------------------------------

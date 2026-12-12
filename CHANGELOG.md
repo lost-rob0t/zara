@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Added
+
+- Desktop and Android steering queue rows gain a send-now (➤) button after the remove button: it submits that queued message immediately instead of waiting for the in-flight reply to finish. When a reply is generating, send-now stops the in-flight turn through the same stop mechanism and delivers the chosen entry first; the rest of the queue keeps its order (#531).
+
 ### Fixed
 
 - Desktop chat: the fork button now sits beside your message instead of floating above the reply, matching the Android layout — user messages render as one row with the bubble and its fork icon trailing at the right edge, and the below-bubble actions row is assistant-only (copy, regenerate).
