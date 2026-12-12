@@ -49,9 +49,17 @@ class AgentSteeringContractTest {
     @Test fun `mainactivity owns the queue and drains it on turn completion`() {
         assertTrue(mainActivity.contains("val steeringQueue = SteeringQueue()"))
         assertTrue(mainActivity.contains("steeringQueue.enqueue("))
-        assertTrue(mainActivity.contains("steeringQueue.drainFirst("))
         assertTrue(mainActivity.contains("steeringQueue.remove("))
-        assertTrue(mainActivity.contains("drainSteeringQueue("))
+    }
+
+    @Test fun `queued message resubmits as the next turn over the same session`() {
+        val drain = mainActivity.substringAfter("drainSteeringQueue = { conversationId, conversation, project ->")
+            .substringBefore("\n            }")
+        // A message submitted mid-turn waits in the queue; when the busy turn
+        // finishes, the drained entry starts its own turn through the same
+        // submitChatText path (same app session, no reconnect in between).
+        assertTrue(drain.contains("steeringQueue.drainFirst(conversationId)"))
+        assertTrue(drain.contains("submitChatText(next.text, record, project)"))
     }
 
     @Test fun `steering entries reach the chat surface as compose state`() {

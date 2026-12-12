@@ -385,7 +385,7 @@ class ZaraTextClientActor(
                         if (event.success != completion.success) {
                             throw ZaraWireException("turn completion success mismatch")
                         }
-                        return completion
+                        return completion.copy(activity = activityTracker.blocks())
                     }
                     is TextServerMessage.AssistantResponse -> {
                         verifySession(event.sessionId, sessionId)
@@ -395,13 +395,18 @@ class ZaraTextClientActor(
                         if (accepted.conversationId != null && event.conversationId != accepted.conversationId) {
                             throw ZaraWireException("assistant response conversation is stale")
                         }
-                        return TextTurnResult(
-                            conversationId = event.conversationId ?: accepted.conversationId,
-                            turnId = accepted.turnId,
-                            text = event.text,
-                            success = !event.truncated,
-                            activity = activityTracker.blocks(),
-                        )
+                        val existing = assistantCompletion
+                        if (existing == null) {
+                            assistantCompletion = TextTurnResult(
+                                conversationId = event.conversationId ?: accepted.conversationId,
+                                turnId = accepted.turnId,
+                                text = event.text,
+                                success = !event.truncated,
+                                activity = activityTracker.blocks(),
+                            )
+                        } else if (event.text.isNotEmpty()) {
+                            assistantCompletion = existing.copy(text = event.text)
+                        }
                     }
                     is TextServerMessage.ProtocolError -> {
                         verifySession(event.sessionId, sessionId)

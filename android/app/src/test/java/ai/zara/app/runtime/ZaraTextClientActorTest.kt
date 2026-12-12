@@ -1,5 +1,6 @@
 package ai.zara.app.runtime
 
+import ai.zara.app.conversations.TurnActivityBlock
 import java.util.ArrayDeque
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -120,6 +121,139 @@ class ZaraTextClientActorTest {
         assertEquals(true, rootCause(error) is StaleTextSessionException)
         client.close()
     }
+
+    @Test fun `second turn succeeds when the daemon sends assistant response before turn completed`() {
+        val dealer = ScriptedTextDealer(
+            responses = listOf(
+                helloOk("hello-ok", "req-1", "session-1", 2),
+                capabilityAck("caps-ok", "req-caps", "session-1", 3),
+                turnAccepted("accepted-1", "req-2", "conversation-1", "turn-1"),
+                turnFrame("assistant.completed", "done-1", "conversation-1", "turn-1", 1, "{\"success\":true,\"text\":\"hello\"}"),
+                assistantResponse("resp-1", "conversation-1", "turn-1", "hello"),
+                turnFrame("turn.completed", "turn-done-1", "conversation-1", "turn-1", 2, "{\"success\":true}"),
+                turnAccepted("accepted-2", "req-3", "conversation-1", "turn-2"),
+                turnFrame("assistant.completed", "done-2", "conversation-1", "turn-2", 3, "{\"success\":true,\"text\":\"again\"}"),
+                turnFrame("turn.completed", "turn-done-2", "conversation-1", "turn-2", 4, "{\"success\":true}"),
+            )
+        )
+        val client = clientOver(dealer, "req-1", "req-caps", "req-2", "req-3", turns = 2)
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), generation = 4).get()
+
+        val first = client.submitText(4, "session-1", "conversation-1", "hello").get()
+        assertEquals(TextTurnResult("conversation-1", "turn-1", "hello", true), first)
+        val second = client.submitText(4, "session-1", "conversation-1", "again").get()
+        assertEquals(TextTurnResult("conversation-1", "turn-2", "again", true), second)
+        client.close()
+    }
+
+    @Test fun `assistant response completes the turn when assistant completed is absent`() {
+        val dealer = ScriptedTextDealer(
+            responses = listOf(
+                helloOk("hello-ok", "req-1", "session-1", 2),
+                capabilityAck("caps-ok", "req-caps", "session-1", 3),
+                turnAccepted("accepted-1", "req-2", "conversation-1", "turn-1"),
+                assistantResponse("resp-1", "conversation-1", "turn-1", "committed reply"),
+                turnFrame("turn.completed", "turn-done-1", "conversation-1", "turn-1", 1, "{\"success\":true}"),
+            )
+        )
+        val client = clientOver(dealer, "req-1", "req-caps", "req-2")
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), generation = 4).get()
+
+        val result = client.submitText(4, "session-1", "conversation-1", "hello").get()
+        assertEquals(TextTurnResult("conversation-1", "turn-1", "committed reply", true), result)
+        client.close()
+    }
+
+    @Test fun `multiple tool calls in one turn keep activity in order and still complete`() {
+        val dealer = ScriptedTextDealer(
+            responses = listOf(
+                helloOk("hello-ok", "req-1", "session-1", 2),
+                capabilityAck("caps-ok", "req-caps", "session-1", 3),
+                turnAccepted("accepted-1", "req-2", "conversation-1", "turn-1"),
+                turnFrame("tool.queued", "tool-1", "conversation-1", "turn-1", 1, "{\"tool_name\":\"web_search\",\"tool_run_id\":\"run-a\"}"),
+                turnFrame("tool.started", "tool-2", "conversation-1", "turn-1", 2, "{\"tool_name\":\"web_search\",\"tool_run_id\":\"run-a\"}"),
+                turnFrame("tool.completed", "tool-3", "conversation-1", "turn-1", 3, "{\"success\":true,\"tool_name\":\"web_search\",\"tool_run_id\":\"run-a\"}"),
+                turnFrame("tool.queued", "tool-4", "conversation-1", "turn-1", 4, "{\"tool_name\":\"run_shell\",\"tool_run_id\":\"run-b\"}"),
+                turnFrame("tool.started", "tool-5", "conversation-1", "turn-1", 5, "{\"tool_name\":\"run_shell\",\"tool_run_id\":\"run-b\"}"),
+                turnFrame("tool.completed", "tool-6", "conversation-1", "turn-1", 6, "{\"success\":true,\"tool_name\":\"run_shell\",\"tool_run_id\":\"run-b\"}"),
+                turnFrame("assistant.completed", "done-1", "conversation-1", "turn-1", 7, "{\"success\":true,\"text\":\"done\"}"),
+                assistantResponse("resp-1", "conversation-1", "turn-1", "done"),
+                turnFrame("turn.completed", "turn-done-1", "conversation-1", "turn-1", 8, "{\"success\":true}"),
+            )
+        )
+        val client = clientOver(dealer, "req-1", "req-caps", "req-2")
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), generation = 4).get()
+
+        val result = client.submitText(4, "session-1", "conversation-1", "hello").get()
+        assertEquals("done", result.text)
+        val commands = result.activity.map { it.kind }.filterIsInstance<TurnActivityBlock.Kind.Command>()
+        assertEquals(
+            listOf(
+                TurnActivityBlock.Kind.Command("run-a", "web_search", TurnActivityBlock.CommandState.Succeeded),
+                TurnActivityBlock.Kind.Command("run-b", "run_shell", TurnActivityBlock.CommandState.Succeeded),
+            ),
+            commands,
+        )
+        client.close()
+    }
+
+    @Test fun `interleaved conversations stay correlated on one session`() {
+        val dealer = ScriptedTextDealer(
+            responses = listOf(
+                helloOk("hello-ok", "req-1", "session-1", 2),
+                capabilityAck("caps-ok", "req-caps", "session-1", 3),
+                turnAccepted("accepted-a1", "req-2", "conversation-a", "turn-1"),
+                turnFrame("assistant.completed", "done-a1", "conversation-a", "turn-1", 1, "{\"success\":true,\"text\":\"hello-a\"}"),
+                assistantResponse("resp-a1", "conversation-a", "turn-1", "hello-a"),
+                turnFrame("turn.completed", "turn-done-a1", "conversation-a", "turn-1", 2, "{\"success\":true}"),
+                turnAccepted("accepted-b1", "req-3", "conversation-b", "turn-2"),
+                turnFrame("assistant.completed", "done-b1", "conversation-b", "turn-2", 3, "{\"success\":true,\"text\":\"hello-b\"}"),
+                assistantResponse("resp-b1", "conversation-b", "turn-2", "hello-b"),
+                turnFrame("turn.completed", "turn-done-b1", "conversation-b", "turn-2", 4, "{\"success\":true}"),
+                turnAccepted("accepted-a2", "req-4", "conversation-a", "turn-3"),
+                turnFrame("assistant.completed", "done-a2", "conversation-a", "turn-3", 5, "{\"success\":true,\"text\":\"hello-a2\"}"),
+                turnFrame("turn.completed", "turn-done-a2", "conversation-a", "turn-3", 6, "{\"success\":true}"),
+            )
+        )
+        val client = clientOver(dealer, "req-1", "req-caps", "req-2", "req-3", "req-4", turns = 3)
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), generation = 4).get()
+
+        assertEquals(
+            TextTurnResult("conversation-a", "turn-1", "hello-a", true),
+            client.submitText(4, "session-1", "conversation-a", "hi").get(),
+        )
+        assertEquals(
+            TextTurnResult("conversation-b", "turn-2", "hello-b", true),
+            client.submitText(4, "session-1", "conversation-b", "hi").get(),
+        )
+        assertEquals(
+            TextTurnResult("conversation-a", "turn-3", "hello-a2", true),
+            client.submitText(4, "session-1", "conversation-a", "hi again").get(),
+        )
+        client.close()
+    }
+
+    private fun clientOver(dealer: ScriptedTextDealer, vararg requestIds: String, turns: Int = 1): ZaraTextClientActor =
+        ZaraTextClientActor(
+            dealerFactory = TextDealerFactory { dealer },
+            requestIds = sequenceOf(*requestIds).iterator(),
+            timestamps = (sequenceOf(1L, 2L) + generateSequence { 9L }.take(turns)).iterator(),
+        )
+
+    private fun turnAccepted(id: String, replyTo: String, conversation: String, turn: String): List<ByteArray> =
+        server("{\"conversation_id\":\"$conversation\",\"id\":\"$id\",\"payload_count\":0,\"reply_to\":\"$replyTo\",\"session_id\":\"session-1\",\"timestamp_ns\":4,\"turn_id\":\"$turn\",\"type\":\"turn.accepted\"}")
+
+    private fun turnFrame(type: String, id: String, conversation: String, turn: String, seq: Int, body: String): List<ByteArray> =
+        server("{\"body\":$body,\"conversation_id\":\"$conversation\",\"id\":\"$id\",\"payload_count\":0,\"seq\":$seq,\"session_id\":\"session-1\",\"timestamp_ns\":10,\"turn_id\":\"$turn\",\"type\":\"$type\"}")
+
+    private fun assistantResponse(id: String, conversation: String, turn: String, text: String): List<ByteArray> =
+        server("{\"body\":{\"text\":\"$text\",\"truncated\":false},\"conversation_id\":\"$conversation\",\"id\":\"$id\",\"payload_count\":0,\"session_id\":\"session-1\",\"timestamp_ns\":10,\"turn_id\":\"$turn\",\"type\":\"assistant.response\"}")
+
+    private fun helloOk(id: String, replyTo: String, sessionId: String, timestamp: Long): List<ByteArray> =
+        server(
+            "{\"body\":{\"max_payload_bytes\":4194304,\"max_payload_frame_bytes\":1048576,\"max_payload_frames\":16,\"version\":1},\"id\":\"$id\",\"payload_count\":0," +
+                "\"reply_to\":\"$replyTo\",\"session_id\":\"$sessionId\",\"timestamp_ns\":$timestamp,\"type\":\"hello.ok\"}"
+        )
 
     private fun capabilityAck(id: String, replyTo: String, sessionId: String, timestamp: Long): List<ByteArray> =
         server(
