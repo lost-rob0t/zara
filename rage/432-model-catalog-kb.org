@@ -402,3 +402,47 @@ Board due diligence (prolog over .zara/kiban/board.pl+issues.pl,
 ordered #432, which overrides the autonomous bugs-first pick per
 operator directive. Ledger state pre-slice: last closed milestone
 effect_gating_2026_12; no active milestone.
+* Reviewer gate (2026-12-11)
+
+- Round 1 (reviewer subagent, adversarial audit of the full branch diff
+  =36419c4b8..c509cc7f3=): *VERDICT: PASS*. All three acceptance criteria
+  proven by reviewer-run probes (raw swipl co-load + double consult with
+  empty export intersection; 24 adversarial mutation probes; five-site
+  empty diff; append-only ledger verified; hygiene greps clean; verifier
+  journal 13 observations all exit 0). Findings: 1 should-fix
+  (=require_tags/1= accepted a free variable inside the tag list via
+  negation-as-failure unification — persisted =_VAR= unifies with any
+  later tag query) + nits: empty-tag-list unpinned, duplicate-tag
+  canonicalization unpinned, changelog wording (optional), header missing
+  the update semantic, merge-time CHANGELOG conflict risk (origin/master
+  moved to b06e2537e with its own Added bullet — keep both at merge).
+- Fixer commit =b89922343= (TDD): rejection condition now
+  =(\+ atom(Tag) ; \+ known_model_tag(Tag))= with the same
+  =domain_error(kb_models_tag, _)= throw shape and no-mutation-before-throw
+  property; header documents no-op / replace-in-place / empty-tags
+  semantics; 4 new tests. RED =2 failed, 42 passed= (both free-var cases
+  DID NOT RAISE) then GREEN =44 passed=; neighbors =132 passed=; verifier
+  observed the focused gate at the committed tip.
+- Round 2 (same reviewer, delta =c509cc7f3..b89922343=): *VERDICT: PASS*.
+  Fresh-process attack reproduction: both free-var registrations throw,
+  row counts 16/16 before and after; unknown-atom and string tags still
+  throw; canonicalization and empty-list semantics pinned; all gates
+  re-run green at the tip.
+
+* Close (2026-12-11)
+
+- Milestone-closed ledger commit: =3b3026ee3=
+  (=milestone_done(multi_provider_catalog_2026_12)= appended after the
+  reviewer gate, per the effect_gating_2026_12 precedent; the contract
+  window finding proved the gate only accepts a closed milestone).
+- Contract test at =3b3026ee3=: *4 passed* (was 1 failed / 3 passed
+  throughout the deliberate open-milestone window).
+- Closing battery at =3b3026ee3=, machine-observed via prolog-verify:
+  =nix develop -c bash scripts/test-all.sh= — *ALL 13 PHASES PASSED*
+  (compile/import, fixtures, prolog load, resolver corpus, capability
+  plans, api_service, ZARA/1, tool approvals, S1-mini, pytest suite,
+  security scripts, latency budgets, packaging), exit 0;
+  =prolog-verify check --task 432-model-catalog= → verification passed.
+- Branch tip at close: =3b3026ee3=; ahead of master by W1+W2+fixer+close
+  commits; the five hardcoded default sites remain byte-identical to
+  =36419c4b8= (re-verified by reviewer round 1).
