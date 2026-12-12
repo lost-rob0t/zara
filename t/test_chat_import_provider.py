@@ -197,6 +197,8 @@ def test_chat_record_rejects_invalid_field_values():
         dated_record(effective_time=object())
     with pytest.raises(ValueError, match="model_era"):
         dated_record(model_era=42)
+    with pytest.raises(ValueError, match="gist"):
+        dated_record(gist=42)
     with pytest.raises(ValueError, match="msg_counts"):
         dated_record(msg_counts="user: 2")
     with pytest.raises(ValueError, match="msg_counts"):
@@ -207,8 +209,14 @@ def test_chat_record_rejects_invalid_field_values():
         dated_record(msg_counts={"": 1})
     with pytest.raises(ValueError, match="provenance"):
         dated_record(provenance={"export_sha": 123})
+    with pytest.raises(ValueError, match="provenance"):
+        dated_record(provenance=["a" * 128])
+    with pytest.raises(ValueError, match="provenance"):
+        dated_record(provenance={"": "a" * 128, "export_sha": "b" * 128})
     with pytest.raises(ValueError, match="is_do_not_remember"):
         dated_record(is_do_not_remember=1)
+    with pytest.raises(ValueError, match="confidence"):
+        dated_record(confidence="0.5")
 
 
 def test_chat_record_rejects_out_of_range_confidence():

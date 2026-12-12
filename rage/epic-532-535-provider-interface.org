@@ -165,6 +165,26 @@ Green (exact command):
 
 ** TDD cycle 2 — golden fixtures + structural/privacy tests
 
+Red (exact command):
+=nix develop -c python -m pytest -q t/test_chat_import_fixtures.py= →
+=9 failed, 1 passed in 0.29s= — every failure is FileNotFoundError from
+the not-yet-existing fixture files (expected reason); the single pass is
+the user.json-absence check, vacuous until fixtures exist.
+
+Fixture generation (throwaway script in /tmp, not committed) surfaced and
+fixed two fidelity bugs before green: (a) the 2024 root node initially
+received a second id from the node() helper instead of reusing the
+mapping key; (b) the first message node in BOTH shapes carried =parent:
+null= instead of chaining from the message-less root node — real exports
+chain root → first message (verified against the shard node schema during
+research). Parent-chain faithfulness asserted post-fix in a standalone
+check: exactly one message-less root per conversation; every non-root
+parent resolves.
+
+Green (exact command):
+=nix develop -c python -m pytest -q t/test_chat_import_provider.py t/test_chat_import_fixtures.py=
+→ =34 passed in 0.18s=.
+
 ** Test plan (acceptance criteria → tests)
 
 
