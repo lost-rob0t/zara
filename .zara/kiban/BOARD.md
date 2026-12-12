@@ -2,7 +2,7 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-12T04:40:05Z — 285 issues (157 open, 128 closed)
+synced: forgejo nsaspy/zara 2026-12-12T05:12:47Z — 285 issues (151 open, 134 closed)
 
 Next (bug-first): #518 — Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) [triage, rank 28, bug]
 > Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it)
@@ -60,12 +60,6 @@ Next (bug-first): #518 — Desktop chat: message row clips out of viewport in na
 | 47 | #545 | chat-import: opencode provider (local session DB, read-only) | - | chat-import: opencode provider (local session DB, read-only) |
 | 48 | #546 | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only | - | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only |
 | 49 | #547 | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) | - | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) |
-| 50 | #550 | bug: mid-turn budget trim clips tool results to a 40-char floor — the model acts on shredded evidence with no error signal | bug | bug: mid-turn budget trim clips tool results to a 40-char floor — the model acts on shredded evidence with no error signal |
-| 51 | #551 | bug: memory tools return unobservable outcomes — remember stores with no id, forget deletes with no echo of what it destroyed | bug | bug: memory tools return unobservable outcomes — remember stores with no id, forget deletes with no echo of what it destroyed |
-| 52 | #552 | bug: destructive memory tools are not approval-gated — forget permanently deletes with no zara_requires_approval and no bundling/sequencing guard | bug | bug: destructive memory tools are not approval-gated — forget permanently deletes with no zara_requires_approval and no bundling/sequencing guard |
-| 53 | #553 | bug: agent narrates fabricated search findings and writes ungrounded priors into permanent memory when tool evidence is unreadable | bug | bug: agent narrates fabricated search findings and writes ungrounded priors into permanent memory when tool evidence is unreadable |
-| 54 | #554 | enhancement: tool-loop discipline — retries change one variable, diagnostics first on anomaly, bounded opening reads, stated assumptions before writes | - | enhancement: tool-loop discipline — retries change one variable, diagnostics first on anomaly, bounded opening reads, stated assumptions before writes |
-| 55 | #555 | bug: MCP tool is_error never reaches ToolMessage.status or ToolFailed — error payloads reach the model as success | bug | bug: MCP tool is_error never reaches ToolMessage.status or ToolFailed — error payloads reach the model as success |
 
 ## update issues (`update`)
 
@@ -208,7 +202,7 @@ Next (bug-first): #518 — Desktop chat: message row clips out of viewport in na
 
 | column | cards |
 |--------|-------|
-| triage | 55 |
+| triage | 49 |
 | update | 5 |
 | p0 | 8 |
 | p1 | 44 |
