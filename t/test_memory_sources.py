@@ -85,6 +85,18 @@ class NamedClient:
         return self.collections[name]
 
 
+class PersistentNamedClient:
+    """Keeps collections across manager constructions like a real chroma store."""
+
+    def __init__(self):
+        self.collections = {}
+        self.requested_names = []
+
+    def get_or_create_collection(self, *, name, **_kwargs):
+        self.requested_names.append(name)
+        return self.collections.setdefault(name, RecordingCollection())
+
+
 def install_chroma(monkeypatch, client):
     import zara.memory as memory_module
 
@@ -107,9 +119,10 @@ def local_manager(monkeypatch, **kwargs) -> MemoryManager:
 
 
 def scripted_manager(monkeypatch, live, history=None, **kwargs) -> MemoryManager:
-    collections = {"zara_memory": live}
-    if history is not None:
-        collections["zara_ai_history"] = history
+    collections = {
+        "zara_memory": live,
+        "zara_ai_history": history if history is not None else ScriptedCollection(),
+    }
     install_chroma(monkeypatch, NamedClient(collections))
     manager = MemoryManager(
         embedding_function=lambda texts: [[1.0] for _ in texts], **kwargs
@@ -683,3 +696,102 @@ def test_no_backfill_warning_when_chroma_is_healthy(monkeypatch, caplog):
     assert not any(
         record.levelno == logging.WARNING for record in caplog.records
     )
+
+
+def test_persisted_history_survives_restart_for_retrieval_and_rebuild(monkeypatch):
+    client = PersistentNamedClient()
+    install_chroma(monkeypatch, client)
+
+    first = MemoryManager(embedding_function=lambda texts: [[1.0] for _ in texts])
+    first.store_imported_memory(
+        "Lisbon planning gist", source="chatgpt", kind="imported-chat-gist"
+    )
+    first.store_imported_memory(
+        "Claude session gist", source="claude", kind="imported-chat-gist"
+    )
+
+    second = MemoryManager(embedding_function=lambda texts: [[1.0] for _ in texts])
+
+    results = second.retrieve("lisbon planning gist")
+    assert sorted(entry["source"] for entry in results) == ["chatgpt", "claude"]
+
+    deleted = second.rebuild_imported_source("chatgpt")
+    assert deleted == 1
+
+    remaining = second.retrieve("gist")
+    assert sorted(entry["source"] for entry in remaining) == ["claude"]
+    assert client.collections["zara_memory"].deleted_ids == []
+
+
+def test_undated_import_penalty_composes_with_rank_weight_chroma(monkeypatch):
+    live = ScriptedCollection()
+    live.script(
+        [
+            {
+                "id": "live-1",
+                "text": "fence dispute neighbour",
+                "metadata": {
+                    "kind": "fact",
+                    "tags": "",
+                    "effective_time": "2024-05-01T10:00:00+00:00",
+                },
+                "distance": 0.2,
+            }
+        ]
+    )
+    history = ScriptedCollection()
+    history.script([gist("fence dispute neighbour", "import-1", distance=0.2)])
+    manager = scripted_manager(
+        monkeypatch, live, history, settings={"imported_rank_weight": 1.2}
+    )
+
+    boosted = manager.retrieve("fence dispute neighbour")
+    assert [entry["id"] for entry in boosted] == ["live-1", "import-1"]
+
+    history.script(
+        [
+            gist(
+                "fence dispute neighbour",
+                "import-1",
+                distance=0.2,
+                metadata={"effective_time": "2024-05-01T10:00:00+00:00"},
+            )
+        ]
+    )
+    dated = manager.retrieve("fence dispute neighbour")
+    assert [entry["id"] for entry in dated] == ["import-1", "live-1"]
+
+
+def test_undated_import_penalty_composes_with_rank_weight_local(monkeypatch):
+    undated = local_manager(monkeypatch, settings={"imported_rank_weight": 1.2})
+    undated.remember_fact(
+        "The fence dispute neighbour story",
+        effective_time="2024-05-01T10:00:00+00:00",
+    )
+    undated.store_imported_memory(
+        "The fence dispute neighbour story",
+        source="chatgpt",
+        kind="imported-chat-gist",
+    )
+
+    assert [entry["origin"] for entry in undated.retrieve("fence dispute neighbour")] == [
+        "live",
+        "imported",
+    ]
+
+    dated = local_manager(monkeypatch, settings={"imported_rank_weight": 1.2})
+    dated.remember_fact(
+        "The fence dispute neighbour story",
+        effective_time="2024-05-01T10:00:00+00:00",
+    )
+    dated.store_imported_memory(
+        "The fence dispute neighbour story",
+        source="chatgpt",
+        kind="imported-chat-gist",
+        effective_time="2024-05-01T10:00:00+00:00",
+    )
+
+    assert [entry["origin"] for entry in dated.retrieve("fence dispute neighbour")] == [
+        "imported",
+        "live",
+    ]

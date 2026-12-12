@@ -310,14 +310,22 @@ class MemoryManager:
     def _setup_chroma(self, embedding_function: Optional[EmbeddingFunction]) -> None:
         self._embedding_function = embedding_function or self._build_embedding_function()
         self._client = self._build_client()
+        history_name = self._history_collection_name_for_principal()
         if self._embedding_function is not None:
             self._collection = self._client.get_or_create_collection(
                 name=self._effective_collection_name,
                 embedding_function=self._embedding_function,
             )
+            self._history_collection = self._client.get_or_create_collection(
+                name=history_name,
+                embedding_function=self._embedding_function,
+            )
         else:
             self._collection = self._client.get_or_create_collection(
                 name=self._effective_collection_name
+            )
+            self._history_collection = self._client.get_or_create_collection(
+                name=history_name
             )
 
     def _ensure_history_collection(self):

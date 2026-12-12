@@ -128,6 +128,8 @@ def test_forget_all_clears_only_bound_principal(monkeypatch):
 
 
 def test_persistent_collections_are_principal_namespaced_and_owner_tagged(monkeypatch):
+    import hashlib
+
     client = RecordingClient()
     install_chroma(monkeypatch, client)
 
@@ -144,12 +146,19 @@ def test_persistent_collections_are_principal_namespaced_and_owner_tagged(monkey
     alice.remember_fact("alice fact")
     bob.remember_fact("bob fact")
 
-    assert len(set(client.requested_names)) == 2
-    assert all(name.startswith("zara_memory_") for name in client.requested_names)
-    alice_collection = client.collections[client.requested_names[0]]
-    bob_collection = client.collections[client.requested_names[1]]
-    assert alice_collection.upserts[0]["metadatas"][0]["principal_id"] == "user:alice"
-    assert bob_collection.upserts[0]["metadatas"][0]["principal_id"] == "user:bob"
+    assert len(set(client.requested_names)) == 4
+    assert all(
+        name.startswith("zara_memory_") or name.startswith("zara_ai_history_")
+        for name in client.requested_names
+    )
+    alice_live = client.collections[f"zara_memory_{hashlib.blake2s(b'user:alice', digest_size=10).hexdigest()}"]
+    bob_live = client.collections[f"zara_memory_{hashlib.blake2s(b'user:bob', digest_size=10).hexdigest()}"]
+    alice_history = client.collections[f"zara_ai_history_{hashlib.blake2s(b'user:alice', digest_size=10).hexdigest()}"]
+    bob_history = client.collections[f"zara_ai_history_{hashlib.blake2s(b'user:bob', digest_size=10).hexdigest()}"]
+    assert alice_live.upserts[0]["metadatas"][0]["principal_id"] == "user:alice"
+    assert bob_live.upserts[0]["metadatas"][0]["principal_id"] == "user:bob"
+    assert alice_history.upserts == []
+    assert bob_history.upserts == []
 
 
 def test_persistent_query_requires_owner_filter_and_drops_mismatched_results(monkeypatch):
@@ -228,7 +237,7 @@ def test_imported_history_collection_is_principal_namespaced_and_owner_tagged(mo
     assert history.upserts[0]["metadatas"][0]["principal_id"] == "user:alice"
 
 
-def test_imported_records_cannot_cross_principals(monkeypatch):
+def test_imported_records_cannot_cross_principals_even_when_the_index_ignores_principal_scope(monkeypatch):
     import hashlib
 
     alice_digest = hashlib.blake2s(b"user:alice", digest_size=10).hexdigest()
@@ -256,9 +265,6 @@ def test_imported_records_cannot_cross_principals(monkeypatch):
     assert len(alice_history.upserts) == 1
     assert len(bob_history.upserts) == 1
 
-    # Simulate an index that ignores the principal scope: bob's collection
-    # answers with both principals' records. Ownership filtering must still
-    # keep alice's import away from bob.
     bob_history.query_result = {
         "documents": [[
             alice_history.upserts[0]["documents"][0],

@@ -48,9 +48,12 @@ class ScriptedCollection:
 class ScriptedClient:
     def __init__(self, collection):
         self.collection = collection
+        self.other_collections = {}
 
-    def get_or_create_collection(self, **_kwargs):
-        return self.collection
+    def get_or_create_collection(self, *, name="zara_memory", **_kwargs):
+        if name == "zara_memory":
+            return self.collection
+        return self.other_collections.setdefault(name, ScriptedCollection())
 
 
 def install_chroma(monkeypatch, collection):
