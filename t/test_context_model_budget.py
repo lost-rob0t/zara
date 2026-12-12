@@ -117,6 +117,81 @@ async def test_commit_bound_uses_effective_budget():
 
 @pytest.mark.asyncio
 async def test_leg_guard_trims_against_model_budget():
+    manager = _manager(model_limit=lambda: 600)
+    lease = manager.begin_turn("budget-turn")
+    build = await manager.build_messages(lease, "now")
+    fat_view = [
+        *build.messages,
+        HumanMessage(content="older question", id="user:old"),
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "t", "args": {}, "id": "call-0", "type": "tool_call"}],
+        ),
+        ToolMessage(content="y" * 500, tool_call_id="call-0"),
+        HumanMessage(content="follow-up", id="user:fresh"),
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "t", "args": {}, "id": "call-1", "type": "tool_call"}],
+        ),
+        ToolMessage(content="z" * 500, tool_call_id="call-1"),
+    ]
+
+    with provider_context_scope(manager, lease):
+        trimmed = trim_provider_context(fat_view)
+
+    assert trimmed is not None
+    assert _char_counter(trimmed) <= 600
+    assert fat_view[-1].content == "z" * 500
+    assert not any(
+        isinstance(message, ToolMessage) and message.tool_call_id == "call-0"
+        for message in trimmed
+    )
+    fresh = [
+        message
+        for message in trimmed
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-1"
+    ]
+    assert fresh and fresh[0].content == "z" * 500
+
+
+@pytest.mark.asyncio
+async def test_trim_keeps_fresh_results_at_or_above_the_fresh_floor():
+    from zara.agent.context import _LEG_TOOL_FRESH_FLOOR, _LEG_TOOL_TRUNCATION_SUFFIX
+
+    manager = _manager(model_limit=lambda: 4100)
+    lease = manager.begin_turn("budget-turn")
+    build = await manager.build_messages(lease, "now")
+    fat_view = [
+        *build.messages,
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "t", "args": {}, "id": "call-1", "type": "tool_call"}],
+        ),
+        ToolMessage(content="z" * 12000, tool_call_id="call-1"),
+    ]
+
+    with provider_context_scope(manager, lease):
+        trimmed = trim_provider_context(fat_view)
+
+    assert trimmed is not None
+    fresh = [
+        message
+        for message in trimmed
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-1"
+    ]
+    assert fresh
+    clipped = fresh[0]
+    assert clipped.content.endswith(_LEG_TOOL_TRUNCATION_SUFFIX)
+    kept = len(clipped.content) - len(_LEG_TOOL_TRUNCATION_SUFFIX)
+    assert kept >= _LEG_TOOL_FRESH_FLOOR
+    assert clipped.additional_kwargs["zara_truncated"] == {
+        "shown": kept,
+        "total": 12000,
+    }
+
+
+@pytest.mark.asyncio
+async def test_trim_fails_loudly_when_the_fresh_floor_cannot_fit():
     manager = _manager(model_limit=lambda: 100)
     lease = manager.begin_turn("budget-turn")
     build = await manager.build_messages(lease, "now")
@@ -126,15 +201,14 @@ async def test_leg_guard_trims_against_model_budget():
             content="",
             tool_calls=[{"name": "t", "args": {}, "id": "call-1", "type": "tool_call"}],
         ),
-        ToolMessage(content="z" * 300, tool_call_id="call-1"),
+        ToolMessage(content="z" * 12000, tool_call_id="call-1"),
     ]
 
     with provider_context_scope(manager, lease):
         trimmed = trim_provider_context(fat_view)
 
-    assert trimmed is not None
-    assert _char_counter(trimmed) <= 100
-    assert fat_view[-1].content == "z" * 300
+    assert trimmed is None
+    assert fat_view[-1].content == "z" * 12000
 
 
 class _ProfileLLM:
