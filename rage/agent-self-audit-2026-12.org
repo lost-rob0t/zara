@@ -163,5 +163,45 @@
   older group, transient-drop budget). Changelog entry under
   Unreleased/Fixed. Ledger: done(trim_seam, '3d9591204', ...) recorded at
   6bd249745.
-- Slice 37 (grounding + loop discipline policy): pending.
+** Round 4 (2026-12-12): slice 35 hardening + slice 37 prompt policy
+- Slice 35 review hardening (F1 + F2, tests only) at 6c6feb985:
+  - F1: secret-free reason pin — the fixture gained a leak() tool whose
+    is_error payload embeds api_key=sk-fixture-secret-000 (a shape
+    zara's _SECRET_PATTERN redactor matches, verified by reading
+    graph.py first); the published ToolFailed.reason is pinned
+    credential-free and <=400 chars
+    (t/test_mcp_agent_integration.py::test_mcp_error_reason_is_secret_free_and_bounded,
+    green pin — _bounded_error_text redacts before bounding on the
+    ToolException path).
+  - F2: batch continuation pin — one assistant batch of [echo success,
+    fail is_error] returns both ToolMessages in order, exactly 1
+    ToolCompleted + 1 ToolFailed, and the loop proceeds to the answer
+    (test_mcp_error_in_batch_continues_the_turn; one harness iteration:
+    the first draft asserted the LLM answer on the batch INPUT message
+    instead of the final response).
+  - Item A gate: t/test_mcp_agent_integration.py 4 passed at 6c6feb985
+    (prolog-verify observed); t/test_tool_error_isolation.py 12 passed.
+- Slice 37 (grounding + loop discipline prompt policy, #553 + #554):
+  DONE at a9db20ac1. Red proof: t/test_prompt_contract.py 3 failed /
+  5 passed (grounding anchors, custom-override survival, reply-format
+  composition missing from the built prompt). Green at the commit head
+  (prolog-verify observed): t/test_prompt_contract.py 8 passed;
+  t/test_config.py 64 passed; prompt-sensitive neighbors (org_reply_format,
+  llm, task_turn_context, agent_turn_integrity, agent_turn_failure_history,
+  agent_loop_backend_registry, context_transactions) 99 passed.
+  Mechanism: build_agent_system_prompt appends a fixed
+  _AGENT_POLICY_GUIDANCE block unconditionally after
+  base_agent_system_prompt(config), so the policy survives any
+  [agent].system_prompt override exactly like the existing
+  reply-guidance appends; agent_mode_hooks' personality fingerprint
+  keeps using base_agent_system_prompt and is untouched. Grounding
+  rules: no fabricated findings/citations (evidence must have appeared
+  in a tool result), explicit negative results, no untraceable
+  memories-as-fact, no self-seeded recall corroboration,
+  zara_truncated degraded-evidence disclosure. Loop rules: one stated
+  variable per retry (identical-shape cap two), diagnostics-first on
+  the first anomalous result, bounded reads by default, stated reading
+  before destructive writes. Changelog entry under Unreleased/Fixed.
+  Ledger: done(grounding_loop_policy, 'a9db20ac1', ...) recorded at
+  651344581.
 - Slice 38 (close): pending.
