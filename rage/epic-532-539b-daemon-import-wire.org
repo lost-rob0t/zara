@@ -399,10 +399,17 @@ the payloads-aware signature (=(self, socket, route, state, message,
   t/test_runtime_host.py t/test_host_api_service.py
   t/test_pure_symbolic_runtime_backend.py t/test_qt_runtime_bridge.py ->
   244 passed. Wider zmq/voice/server-endpoint spot checks green
-  (test_zmq_transport* family 65+ passed; test_desktop_chat_import +
-  test_chat_import_plugin 72 passed, 16 environmental ZARA_PLUGINS_REPO
-  skips).
-- Changed-code coverage: zero missing lines across the new-code regions
+  (test_zmq_transport* family 65+ passed; [CORRECTED in the reviewer-539b
+  fix round — the number 72 belonged to a FOUR-file run:
+  test_server_zmq_endpoint.py + test_voice_zmq_transport.py +
+  test_desktop_chat_import.py + test_chat_import_plugin.py = 72 passed,
+  16 environmental ZARA_PLUGINS_REPO skips; the named PAIR alone is
+  57 passed + 16 skipped, and 67 passed + 16 skipped with
+  test_chat_import_fixtures.py added]).
+- Changed-code coverage: [CORRECTED in the reviewer-539b fix round — the
+  original "zero missing lines" claim was scoped wrong and falsified for
+  backend.py; see the fix-round addendum below for the honest final
+  numbers] zero missing lines across the round-5 audited regions
   (protocol import validators, protocol_runtime import codec + projection,
   commands import commands, backend registry + seam) under the union run;
   coverage-baseline floors untouched.
@@ -441,3 +448,84 @@ the payloads-aware signature (=(self, socket, route, state, message,
 - CI: Forgejo Actions has no branch-push workflows; CI runs on the PR
   (planner-selected light tier) — the orchestrator opens/integrates the
   slice PR into epic/chat-import-ui → epic/chat-import-532.
+
+** Reviewer-539b fix round (SEND-BACK: 1 MAJOR + 2 MINORs; production diff zero)
+:PROPERTIES:
+:CREATED: [2026-12-12]
+:END:
+
+Production files untouched this round — tests (t/test_protocol_import_wire.py),
+wiki/android.org, and this log only; the battery evidence at d136e9248 /
+the code-identical tree stands.
+
+*** Finding 1 (MAJOR — coverage honesty): round-5 claim falsified and corrected
+
+The reviewer is right: my round-5 "ZERO missing lines in the new-code
+regions (… backend.py registry + seam)" claim audited the
+ImportUploadRegistry class body and the LangGraphRuntimeBackend seam
+methods but silently excluded the module-level helpers
+=_require_import_token= (backend.py lines 36-47) and
+=_parse_plugin_result= (backend.py lines 50-60), which are equally new
+code. Re-verification before fixing confirmed every flagged line
+uncovered: 38, 41-42, 44, 46 (token rejections: empty/non-str,
+surrogate, >64 bytes, bad token) and 52, 56-57, 59 (payload parsing:
+bytes decode, non-JSON tool payload, non-object payload). Eight
+test-only additions now reach each mode and assert its exact refusal
+message:
+
+- test_registry_begin_refuses_invalid_upload_ids (invalid chars /
+  >64 bytes / empty / lone surrogate — via =registry.begin=, the
+  =ValueError= text pinned per case) + the non-string id case;
+- test_backend_run_import_decodes_bytes_tool_payloads (bytes tool
+  payload decodes — the happy decode branch);
+- test_backend_run_import_refuses_non_json_tool_payloads
+  ("import tool returned a non-JSON payload");
+- test_backend_run_import_refuses_non_object_tool_payloads
+  ("import tool returned a non-object payload").
+
+Final union coverage (t/test_protocol_import_wire.py +
+t/test_protocol.py + t/test_protocol_runtime.py, honest): zero missing
+lines in EVERY new-code region, now explicitly including the
+module-level helper block — backend.py lines 36-62 (0 missing; module
+total 772 stmts, 407 miss, 47% — the module-level remainder is
+pre-existing LangGraph turn machinery covered by other suites),
+protocol.py lines 900-1105 import validators (0 missing; module 947
+stmts, 411 miss, 57%), protocol_runtime.py lines 141-235 import codec +
+545-620 projection (0 missing; module 373 stmts, 70 miss, 81%),
+commands.py lines 310-440 import commands (0 missing; module 329 stmts,
+23 miss, 93%). Coverage-baseline floors untouched.
+
+Recurring lesson, recorded for the epic: module-level validation and
+parsing helpers are this epic's recurring uncovered-line shape (the
+slice-36 contract fixes, the slice-42a veto conjunction, and now this
+helper block were all found there). Next adjudication must enumerate
+EVERY new top-level helper as its own region before claiming closure —
+region bounds derived from class/method bodies are not sufficient.
+
+*** Finding 2 (MINOR): wiki clamp sentence added
+
+wiki/android.org import contract now states the clamp reads the default
+transport limit (=ProtocolLimits().max_payload_frame_bytes=) and that a
+configured lower =max_payload_frame_bytes= is not yet threaded into the
+import seam. No production change (reviewer's integration-time option).
+
+*** Finding 3 (MINOR): neighbor numbers corrected
+
+The "72 passed" figure belonged to the four-file run
+(test_server_zmq_endpoint.py + test_voice_zmq_transport.py +
+test_desktop_chat_import.py + test_chat_import_plugin.py = 72 passed +
+16 skips); the named pair alone is 57 passed + 16 skipped, and 67 + 16
+with test_chat_import_fixtures.py added. Corrected in place above.
+
+*** Fix-round gates
+
+- Focused: =nix develop -c python -m pytest -q
+  t/test_protocol_import_wire.py= -> 202 passed (194 + 8 new).
+- Union coverage run: the flagged line groups covered; final numbers
+  above.
+- Neighbors: =nix develop -c python -m pytest -q t/test_protocol.py
+  t/test_protocol_runtime.py t/test_daemon_security_transport.py
+  t/test_android_chat_import_contract.py= -> green (366 passed with the
+  focused file in the same run).
+- No battery re-run: production diff zero (verified by
+  =git diff d136e9248..HEAD -- zara/= being empty before push).

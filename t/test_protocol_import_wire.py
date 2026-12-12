@@ -1249,6 +1249,15 @@ class FakeImportTool:
         return json.dumps(self.result)
 
 
+class RawImportTool:
+    def __init__(self, name: str, payload) -> None:
+        self.name = name
+        self.payload = payload
+
+    def invoke(self, arguments: dict):
+        return self.payload
+
+
 class FakeToolRegistry:
     def __init__(self, tools) -> None:
         self._tools = {tool.name: tool for tool in tools}
@@ -1658,6 +1667,79 @@ def test_backend_reuses_one_registry_instance(tmp_path):
     backend = _started_backend(tmp_path)
     first = backend._require_import_registry()
     assert backend._require_import_registry() is first
+
+
+@pytest.mark.parametrize(
+    ("token", "refusal"),
+    [
+        ("bad id", "upload_id has invalid characters"),
+        ("u" * 65, "upload_id exceeds byte limit"),
+        ("", "upload_id must be a non-empty string"),
+        ("bad-\ud800-id", "upload_id must contain valid UTF-8"),
+    ],
+)
+def test_registry_begin_refuses_invalid_upload_ids(registry, token, refusal):
+    with pytest.raises(ValueError, match=refusal):
+        registry.begin(token, "threads.zip", 1)
+
+
+def test_registry_begin_refuses_non_string_upload_ids(registry):
+    with pytest.raises(ValueError, match="upload_id must be a non-empty string"):
+        registry.begin(None, "threads.zip", 1)
+
+
+def _committed_backend(tmp_path, tool):
+    backend = _started_backend(tmp_path, tools=[tool])
+    backend.import_upload_begin("upload-1", "threads.zip", 5)
+    backend.import_upload_chunk("upload-1", 1, b"bytes")
+    backend.import_upload_commit("upload-1", _digest_of(b"bytes"))
+    return backend
+
+
+def test_backend_run_import_decodes_bytes_tool_payloads(tmp_path):
+    tool = RawImportTool(
+        "chat_import.import",
+        json.dumps({"status": "preview", "provider": "chatgpt"}).encode("utf-8"),
+    )
+    backend = _committed_backend(tmp_path, tool)
+    loop = asyncio.new_event_loop()
+    try:
+        result = loop.run_until_complete(
+            backend.run_import(
+                "upload-1", "auto", dry_run=True, consent=False, exclude_conversation_ids=()
+            )
+        )
+    finally:
+        loop.close()
+    assert result == {"status": "preview", "provider": "chatgpt"}
+
+
+def test_backend_run_import_refuses_non_json_tool_payloads(tmp_path):
+    backend = _committed_backend(tmp_path, RawImportTool("chat_import.import", "not json {"))
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(ValueError, match="non-JSON payload"):
+            loop.run_until_complete(
+                backend.run_import(
+                    "upload-1", "auto", dry_run=True, consent=False, exclude_conversation_ids=()
+                )
+            )
+    finally:
+        loop.close()
+
+
+def test_backend_run_import_refuses_non_object_tool_payloads(tmp_path):
+    backend = _committed_backend(tmp_path, RawImportTool("chat_import.import", "[1, 2, 3]"))
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(ValueError, match="non-object payload"):
+            loop.run_until_complete(
+                backend.run_import(
+                    "upload-1", "auto", dry_run=True, consent=False, exclude_conversation_ids=()
+                )
+            )
+    finally:
+        loop.close()
 
 
 def test_registry_construction_survives_unlinkable_leftovers(tmp_path):

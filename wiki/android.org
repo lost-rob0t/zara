@@ -287,7 +287,10 @@ Invariants:
   applies its own preference by sending =min(preference, accepted.chunk_size)=.
   =accepted.chunk_size= is the authoritative negotiation — there is no
   hello-time import negotiation (the daemon never consults =hello.ok= for
-  chunk size).
+  chunk size). The clamp currently reads the default transport limit
+  (=ProtocolLimits().max_payload_frame_bytes=); a configured lower
+  =max_payload_frame_bytes= is not yet threaded into the import seam, so
+  deployments overriding it below 1 MiB must also clamp client-side.
 - *Flow control is stop-and-wait*: the client awaits each chunk ack before
   reading the next, keeping the memory ceiling at one chunk on both sides
   regardless of archive size; the daemon acks after appending to scratch.
