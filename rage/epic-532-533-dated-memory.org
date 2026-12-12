@@ -217,3 +217,48 @@
 - CHANGELOG: intentionally NOT updated in this slice (directive: dated
   memory becomes user-visible with the ChatGPT import slices; the epic's
   consolidated =Unreleased= entries land with the final merge PR).
+
+* Iteration 1 — outcome
+:PROPERTIES:
+:AUTHOR: worker-533@opencode
+:END:
+
+- Commits on =slice/533-dated-memory=:
+  - =43e712a1f= memory: created/updated/effective_time on records with
+    time-aware retrieval (=zara/memory.py= + =t/test_memory_dates.py=);
+  - =54f64daa1= agent: surface memory dates in injected context and memory
+    tools (=zara/agent/__init__.py=, =zara/agent/tools/memory_tools.py=,
+    =t/test_memory.py= extension, =wiki/memory-providers.org=);
+  - =b68a731a5= rage: this log.
+- Re-observed at =b68a731a5=: focused =34 passed=; neighbors =64 passed=;
+  consumer suites =113 passed=.
+- Full battery re-observed at =b68a731a5= (machine-observed, no workspace
+  change during run): =1 failed, 4955 passed … (0:11:05)= — identical
+  result, the sole failure is
+  =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  =open tasks remain: […, dated_memory, …] (slice 34)=, red by design.
+- Push performed with the orchestrator's sanctioned pre-push override
+  (=ZARA_PRE_PUSH_CMD= running only the three structural contract tests),
+  which also re-runs the full battery at the pushed head via the hook.
+- Design decision for the record (issue deliverable 2): time acts as a
+  filter + damping + tie-break signal ALONGSIDE similarity by default, with
+  an explicit =sort_by_time= flip to recency-primary. Rationale: default
+  injection is similarity-driven (changing that would alter behavior for
+  every existing caller, including duck-typed plugin providers); the flag
+  gives import/citation callers deterministic newest-first ordering.
+- API surface added:
+  - =remember_fact(text, tags=None, session_id=None, source="agent",
+    created=None, updated=None, effective_time=None)=
+  - =store_session_summary(session_id, summary_text, source="wake",
+    created=None, updated=None, effective_time=None)=
+  - =summarise_session(session_id, summary_text=None, source="wake",
+    created=None, updated=None, effective_time=None)=
+  - =retrieve(query, k=None, include_kinds=("fact","summary"), tags=None,
+    *, time_start=None, time_end=None, sort_by_time=False)=
+  - retrieval entries gain top-level =created=, =updated=,
+    =effective_time=, =dated=; =memory_entry_date_suffix(entry)= shared
+    rendering helper.
+- Deviations: none from the directive. The uncovered-residual note in the
+  coverage section documents the +10pp ambition gap on =zara/memory.py=
+  (+4pp achieved; all NEW lines covered; residual misses are pre-existing
+  surfaces owned by other slices).
