@@ -1,0 +1,36 @@
+#+TITLE: Slice 38 — #536 memory: forget/purge API (delete_by_source, per-record exclusion, manifest answerability)
+#+AUTHOR: worker-536@opencode
+#+STARTUP: lognoteclock-out
+
+* Iteration 1 — consumption
+:PROPERTIES:
+:ID: epic-532-slice-536-consumption
+:AUTHOR: worker-536@opencode
+:END:
+- Consumed issue: nsaspy/zara#536 (memory: forget/purge API —
+  forget-by-source + per-record exclusion, consent analog per the #526
+  revocation-surface principle), slice 38 of epic milestone
+  =chat_import_epic_532= (epic #532).
+- Exact starting commit: =4ffa7dd84= (branch =slice/536-forget-purge=, based
+  on =epic/chat-import-532=; carries integrated slices 34 (#535 seam), 35
+  (#533 dates), 36 (#534 multi-source), 37 (#538 chatgpt), 42a (#544
+  claude), 42b (#543 discord)).
+- Date: 2026-12-11.
+- Boundaries honored: owns =zara/memory.py=,
+  =zara/agent/tools/memory_tools.py= (only if the API demands it),
+  =zara/agent/__init__.py= (only if the injection surface demands it),
+  =t/test_memory_forget.py= (new), targeted extensions to
+  =t/test_memory_sources.py= / =t/test_memory_dates.py= / =t/test_memory.py= /
+  =t/test_memory_provider_bridge.py= / =t/test_principal_memory_isolation.py=
+  ONLY where behavior changed, =wiki/memory-providers.org=, this log.
+  Does NOT touch =zara/chat_import/**= (frozen seam + providers),
+  =t/test_chat_import_*=, =zara-plugins/**= (#537 plugin worker),
+  =CHANGELOG.md= (user-visible with the plugin slice #537 — decision noted),
+  =.prolog/kb/slice_contract.pl= (orchestrator-owned ledger),
+  =zara/desktop/=, =android/=, =zara/config.py=.
+- Ledger cross-check (read-only grep of =.prolog/kb/slice_contract.pl=):
+  =slice(38, "#536 memory: forget/purge API — delete_by_source, per-record
+  exclusion, manifest answerability")= with =task(forget_purge, 38, …)= and
+  gate =nix develop -c python -m pytest -q t/test_memory_forget.py= matches
+  this directive. The ledger is the orchestrator's to close; I do not append
+  =done/3=.
