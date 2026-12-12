@@ -1844,6 +1844,14 @@ task(squad_close, 43,
     'kiban triage-to-finished advances with the merge SHAs, Forgejo closes for #565 #568 #569 #530 #520 #518 #495 with evidence, changelog reconciled, full battery green at the final head with prolog-verify observation, then milestone_done(remaining_bugs_squad_2026_12)',
     'nix develop -c bash scripts/test-all.sh').
 
+% The seven bug tasks carry done/3 with observed gates (W1 8d0a66bb0, W3
+% 4c0acf6c6, W2 9356ecfd1 — all reviewer ALLOW_MERGE); kiban advances and
+% Forgejo closes landed with evidence (#569 stays open by the parity
+% ruling). Closing the milestone ahead of the closing battery per the
+% slice-ledger close-window invariant (reviewer -> milestone_done ->
+% battery); done(squad_close) records the observed battery next.
+milestone_done(remaining_bugs_squad_2026_12).
+
 done(mem_split_brain, '524c90f57',
     '#565 healed at 524c90f57 with review hardening 7359c1962 (merged 8d0a66bb0): _use_local_fallback now clears _client/_collection/_embedding_function symmetrically and latches _local_fallback, a latched _setup_chroma raises MemoryOperationError so no lazy re-create can write a detached ephemeral collection while reads stay local; regression tests proven red at base (AttributeError on the neutralization contract, DID NOT RAISE on the refused re-create) by the fixer and the adversarial reviewer. Observed: nix develop -c python -m pytest -q t/test_memory.py t/test_memory_provider_bridge.py -> 73 passed at the merged head (prolog-verify observed); neighbor t/test_principal_memory_isolation.py 8 passed; reviewer independently re-ran the gate in a clean checkout. wiki/memory-providers.org fallback-integrity section + changelog landed with the fix').
 done(memory_timestamps, 'ee7745da9',
