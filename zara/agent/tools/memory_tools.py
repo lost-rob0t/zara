@@ -74,7 +74,7 @@ def build_remember_tool(memory_manager) -> Optional[StructuredTool]:
             source="agent",
         )
         if memory_id:
-            return "Stored memory."
+            return f"Stored memory (id: {memory_id})."
         return "No memory stored."
 
     return remember
@@ -168,14 +168,21 @@ def build_forget_tool(memory_manager) -> Optional[StructuredTool]:
                 return "There is no current memory session to forget."
 
         try:
-            deleted = memory_manager.forget(
+            result = memory_manager.forget(
                 memory_id=memory_id,
                 query=query,
                 session_id=session_id,
                 all_memories=all_memories,
+                return_records=True,
             )
         except Exception as error:
             return f"Memory deletion failed: {error}"
+        if isinstance(result, list):
+            receipts = result
+            deleted = len(result)
+        else:
+            receipts = []
+            deleted = result
         if deleted == 0:
             if current_session:
                 return "Current memory session cleared."
@@ -183,6 +190,16 @@ def build_forget_tool(memory_manager) -> Optional[StructuredTool]:
                 return "All memory sessions cleared; no stored memories matched."
             return "No matching memories found."
         noun = "memory" if deleted == 1 else "memories"
-        return f"Permanently deleted {deleted} {noun}."
+        lines = [f"Permanently deleted {deleted} {noun}."]
+        for receipt in receipts[:10]:
+            kind = receipt.get("kind") or ""
+            prefix = f" [{kind}]" if kind else ""
+            lines.append(
+                f"- (id: {receipt.get('id', '')}){prefix} {receipt.get('text', '')}"
+            )
+        if len(receipts) > 10:
+            lines.append(f"... and {len(receipts) - 10} more deleted.")
+        return "\n".join(lines)
 
+    forget.metadata = {"zara_requires_approval": True}
     return forget
