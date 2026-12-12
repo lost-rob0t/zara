@@ -239,3 +239,85 @@
   → 160 passed.
 - Structural contract tests (the push-protocol trio): 3 passed.
 - Full battery at the exact candidate head: recorded below after commit.
+
+* Stage-by-stage UX contract as implemented (strings + payload shapes)
+
+- Parity constant: IMPORT_STAGES = ("detect", "preview", "consent",
+  "exclusions", "progress", "report", "forget") in
+  zara/desktop/windows/chat_import.py — the exact strings #542's parity
+  test enforces; the dialog renders all seven in a stage strip
+  ("● stage" marks the active one).
+- Entry: settings Plugins page → button labeled exactly
+  "Import chat history…" (objectName zaraSecondaryAction) →
+  ChatImportDialog(config, parent) → open_chat_import().
+- detect: "Choose export file…" (injectable chooser; default
+  QFileDialog filter "Chat exports (*.zip *.json);;All files (*)").
+  Flow drives chat_import.import with its defaults (dry_run=true,
+  consent=false) — provider auto-detect IS the plugin's detect. Preflight
+  warnings rendered above: memory.enabled=false → "Long-term memory is
+  disabled (memory.enabled=false) — imports would not persist. Enable
+  Long-term memory under Tools & Privacy, save, and restart Zara.";
+  chroma absent → "ChromaDB is unavailable — memory is using the volatile
+  local fallback ... will not survive a restart."; broken plugin discovery
+  → "chat_import tool failed"-free structured error with
+  error_kind=plugin_unavailable and detail "Install or enable the
+  zara-chat-import plugin (registry: github:lost-rob0t/zara-plugins#
+  zara-chat-import), then restart Zara. ..."
+- preview: renders the plugin payload verbatim-derived: "Detected
+  provider: <provider>", "<N> conversations · scopes: personal P, social
+  S", "Dates: <earliest[:10]> → <latest[:10]> (<undated> undated)",
+  "Model eras: <era> ×<count>", "Account: <account_email_masked>"
+  (masked form only — the full address can never appear), "export_sha:
+  <sha>"; plus the plugin's consent_hint verbatim on the status line.
+  Payload keys consumed: status/provider/conversation_count/date_window/
+  model_eras/scopes/account_email_masked/conversations[rows]/do_not_remember/
+  consent_hint/export_sha.
+- consent: statement text (what: dated, provenance-stamped memory records
+  per kept conversation + social records where opted in; where: local
+  per-principal Chroma collections on this machine; local-only: zero
+  network) + dual checkboxes ("Run the real import (not a preview)" →
+  dry_run=false; "I consent to storing this history in my local Zara
+  memory" → consent=true). confirm_import REFUSES (kind=refused, stage
+  consent) unless BOTH are set; refusal text: "Real import requires BOTH
+  confirmations ... Nothing was stored."
+- exclusions: picker built from preview.conversations rows; checkbox
+  labels "<title> [<conversation_id>]" plus "· do-not-remember" /
+  "· social" flags; empty titles fall back to the id; rows listed in
+  do_not_remember start CHECKED (excluded by default); the flow seeds
+  excluded_ids from the payload's do_not_remember before the picker opens.
+  Pass-through: the real call always sends exclude_conversation_ids as a
+  proper list[str]; flow.set_exclusions raises ValueError on a bare
+  string.
+- progress: page shows "Import tool running: parse → distill → embed →
+  index. No per-stage progress is available; the tool reports one honest
+  result." + indeterminate bar + Cancel. Cancel is honest: it cannot
+  interrupt the running tool call; it stops any further stage and the
+  late true payload renders marked after_cancel with the prefix "Cancel
+  was requested while the import tool was running; the result below is
+  its real outcome." A cancelled run refuses confirm_import ("Cancel
+  stopped this run — start again from a fresh preview."); forget stays
+  available as recovery.
+- report: "N conversation records imported into memory"; "<M>
+  conversation(s) excluded by you"; "<K> conversation(s) skipped as
+  do-not-remember" (broken out); "Date window: ..." from the retained
+  preview; "export_sha: <sha>"; "Forget this import later with:
+  forget_chat_import(source='<source>')" VERBATIM from the payload's
+  forget_hint; "Fetch a conversation verbatim with
+  fetch_chat_conversation(source='<source>', conversation_id='<id>')".
+  chat_import.status is driven right after an imported outcome and its
+  sources render under "Store state:".
+- partial failure (status=error WITH partial_state): distinct panel
+  (never a raw exception string) — "The import partially stored records
+  before failing:", "<S> social records stored" / "social: nothing
+  stored", same for personal, then the payload's recovery_hint VERBATIM,
+  and "Forget the partial import…" pre-filled with payload.source →
+  drives chat_import.forget preview (consent=false) → consent checkbox →
+  purge (consent=true) → status refresh.
+- forget stage: "Forgetting source <s> would purge <n> stored records
+  (live memories are untouched)." + the plugin's consent_hint verbatim +
+  purge consent checkbox gating the button.
+- Errors → next steps: "does not recognize"/"recognizes" → "Pick a
+  supported archive: a ChatGPT, Claude, Discord, or opencode export.";
+  "could not be parsed" → "re-export it and try again";
+  error_kind=plugin_unavailable → install/enable hint; refusals render on
+  the status label; stage errors render on their own stage page.
