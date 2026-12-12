@@ -18,6 +18,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
 _CONTEXT_BASE_ID = "context:base"
 _CONTEXT_SUMMARY_ID = "context:summary"
+_COMMIT_DEGRADE_REASON = "commit_degrade"
 _GENERATED_PREFIXES = (
     _CONTEXT_BASE_ID,
     "context:transient:",
@@ -202,6 +203,7 @@ class ContextAudit:
     skill_context_included: bool = False
     reason: str = "build"
     summary_revision: int = 0
+    clipped_tool_results: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -522,7 +524,7 @@ class ContextManager:
 
         self._require_active(lease)
         budget = self.effective_max_tokens
-        messages = self._clip_tool_overflow(
+        messages, _ = self._clip_tool_overflow(
             self._assemble(lease, user_input, transient_items, skill_context), budget,
         )
         token_count = self._count(messages)
@@ -547,19 +549,82 @@ class ContextManager:
     ) -> None:
         self._require_active(lease)
         history = self._clean_history(result_messages)
-        if self._count(history) > 2 * self.effective_max_tokens:
-            raise ContextBudgetError("completed turn exceeds active history limit")
+        bounded, clipped_results, removed_groups = self._bound_committed_history(history)
+        if clipped_results or removed_groups:
+            self._audit = replace(
+                self._audit,
+                token_count=self._count(bounded),
+                clipped_tool_results=clipped_results,
+                removed_groups=self._audit.removed_groups + tuple(removed_groups),
+                reason=_COMMIT_DEGRADE_REASON,
+            )
         old_summary, _ = _split_summary(self._history)
-        new_summary, _ = _split_summary(history)
+        new_summary, _ = _split_summary(bounded)
         compressed = self._built_lease == lease and bool(self._audit.compressed_groups)
         if new_summary is not None and (new_summary != old_summary or compressed):
             self._summary_revision += 1
         self._audit = replace(self._audit, summary_revision=self._summary_revision)
-        self._history = history
+        self._history = bounded
         self._built_lease = None
         self._provider_record = None
         self._revision += 1
         self._active_lease = None
+
+    def _bound_committed_history(
+        self,
+        history: list[BaseMessage],
+    ) -> tuple[list[BaseMessage], tuple[str, ...], tuple[tuple[str, ...], ...]]:
+        """Degrade an overlarge completed turn instead of discarding it.
+
+        The commit bound is twice the effective input budget, but long
+        tool-heavy turns keep every step's full-size output and can exceed
+        even that. The least destructive reduction that fits wins: clip the
+        oldest tool outputs first, then drop the oldest complete turn
+        groups. The canonical summary and the turn's final assistant
+        response always survive; only when even that minimal protected
+        content cannot fit does the turn stay unrepresentable and the
+        commit raise.
+        """
+        budget = 2 * self.effective_max_tokens
+        if self._count(history) <= budget:
+            return history, (), ()
+        bounded, clipped_results = self._clip_tool_overflow(history, budget)
+        removed: list[tuple[str, ...]] = []
+        if self._count(bounded) > budget:
+            summary, persistent = _split_summary(bounded)
+            lead = [summary] if summary is not None else []
+            groups = _turn_groups(persistent)
+            body = [message for group in groups for message in group]
+            while len(groups) > 1 and self._count(lead + body) > budget:
+                removed.append(_group_identity(groups[0]))
+                groups = groups[1:]
+                body = [message for group in groups for message in group]
+            if self._count(lead + body) > budget:
+                if body:
+                    removed.append(_group_identity(body))
+                bounded = lead + self._protected_turn_tail(body)
+                if self._count(bounded) > budget:
+                    raise ContextBudgetError("completed turn exceeds active history limit")
+            else:
+                bounded = lead + body
+        return bounded, clipped_results, tuple(removed)
+
+    @staticmethod
+    def _protected_turn_tail(body: list[BaseMessage]) -> list[BaseMessage]:
+        from langchain_core.messages import AIMessage, ToolMessage
+
+        for index in range(len(body) - 1, -1, -1):
+            if isinstance(body[index], AIMessage):
+                break
+        else:
+            return []
+        tail = [body[index]]
+        if getattr(tail[0], "tool_calls", None):
+            for message in body[index + 1:]:
+                if not isinstance(message, ToolMessage):
+                    break
+                tail.append(message)
+        return tail
 
     def note_provider_activity(self, lease: ContextLease, messages: Sequence[BaseMessage]) -> None:
         if self._active_lease != lease:
@@ -669,13 +734,16 @@ class ContextManager:
             remaining = [message for current in groups[1:] for message in current]
             self._history = ([summary] if summary is not None else []) + remaining
 
-    def _clip_tool_overflow(self, messages: list[BaseMessage], budget: int) -> list[BaseMessage]:
+    def _clip_tool_overflow(
+        self, messages: list[BaseMessage], budget: int,
+    ) -> tuple[list[BaseMessage], tuple[str, ...]]:
         from langchain_core.messages import ToolMessage
 
         overflow = self._count(messages) - budget
         if overflow <= 0:
-            return messages
+            return messages, ()
         clipped = list(messages)
+        clipped_results: list[str] = []
         suffix_length = len(_LEG_TOOL_TRUNCATION_SUFFIX)
         while overflow > 0:
             reduced = False
@@ -694,10 +762,11 @@ class ContextManager:
                 if reduction > 0:
                     overflow -= reduction
                     clipped[index] = replacement
+                    clipped_results.append(message.tool_call_id)
                     reduced = True
             if not reduced:
                 break
-        return clipped
+        return clipped, tuple(clipped_results)
 
     async def _compress_to_budget(
         self,
