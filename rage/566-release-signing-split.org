@@ -203,3 +203,76 @@ from then on stable upgrades chain normally under the release key.
   keystore minted (RSA-4096, PKCS12, 30y) and provisioned to
   source-build =/var/lib/zara-android/= (0440 nixbld) beside the debug
   keystore; contract-test RED baselines recorded in the run journal.
+
+* Implementation log (append-only), continued
+- 2026-12-12, slice 1 (commit 4074058ce): release signing identity. All 14
+  app modules sign =buildTypes.release= with =ZARA_ANDROID_RELEASE_KEYSTORE=
+  (+ password env), config created only when the key is present so the
+  keystore-less CI path stays green; =check-android-apk-signer.sh= takes a
+  channel argument with both pins; =build-android-apks.sh= lays out
+  =dist/release= + =dist/rolling= with per-channel signer/badging/zipalign
+  verification and a bundle manifest carrying =signer_release=/=signer_rolling=/
+  =rolling_assets=; the flake derivation provisions the release keystore path,
+  sources its password env file, and sets =ZARA_FLEET_ID_SUFFIX=.debug=;
+  =test-android.sh= gains the release + rolling fleet phases (guarded,
+  hydra-only, measured per-fleet daemon doctrine); memory/release contracts
+  moved to the 23-phase reality. Contracts: =t/test_android_signing_split.py=
+  5/5 slice-1 green, memory 24/24, release contract suite green.
+- 2026-12-12, slice 2 (7d9e10dce): fleet identity. =zaraFleetIdSuffix=
+  (env fallback) drives applicationId, per-module "X Debug" labels, and
+  manifest placeholders; generated =FleetIdentity.kt= (package =ai.zara.fleet=,
+  a =Property=-injected task after the first draft captured script state and
+  gradle rejected it as a non-static inner class) carries the phone id, the
+  fleet-suffixed LOCAL_AI permission, the companion id, and the fleet-suffixed
+  org sync-home authority/permission; =LocalAiRemoteProtocol=, =MainActivity=,
+  =OrgHome= consume it; =WearApkRepository= is fleet-matched onto the hub.
+  Gradle JVM suites for :app (update), :llm-serve, :org-storage, :org-app green.
+- 2026-12-12, slice 3 (602ecf505 + f178ddf30): updater + docs + 0.5.2.
+  Trusted hosts = {git.starintel.actor, zara.starintel.actor}; versioned
+  channel reads the Forgejo release API; rolling channel reads the hub
+  aggregate manifest + resolves the phone checksum from the adjacent
+  =zara-latest.apk.sha256= sidecar (the old =phone_apk=/=phone_sha256= keys
+  no longer exist in the publisher format — the channel was dead); variant
+  gating via =installableChannels()= with the offered list traveling in
+  =UpdateState=; watch installer fleet-matched. =version.properties= 0.5.2/10
+  promoted; CHANGELOG, wiki (channels, security model, watch install),
+  =android/docs/tutorial.md=, release skill, release.yml notes updated.
+- 2026-12-12, slice 4 (infra 03ed0d0, PR #348): publisher two-tree dist,
+  stable-channel retention with the #513 immutability check, the
+  =current.manifest.txt= pointer, fdroid =archive_older= retention + archive
+  jar re-sign, =prune_generations(keep=2)=, release keystore deploy entries;
+  regression pins extended; 11 new retention units registered in the
+  =zara-mirror-publisher-unit= check.
+
+* Live build proofs (append-only)
+- Release fleet spot proof: =gradle :app:assembleRelease= with the release
+  keystore produced =app-release.apk= badging =ai.zara.app= / versionCode 10 /
+  versionName 0.5.2; signer digest matches the release pin; the channel
+  checker accepts it and rejects the debug-signed APK under the release
+  channel (fail closed).
+- Rolling fleet spot proof: suffixed =assembleDebug= (=ZARA_FLEET_ID_SUFFIX=.debug=)
+  produced =ai.zara.app.debug= / 10 / 0.5.2 signed with the debug pin;
+  cross-sign and unknown-channel checks reject.
+- Defect found by the proofs: the release cert digest pin had been
+  transcribed missing a 0 (keytool =...30:A0:5A:C8=); the verified actual
+  digest exposed it and every pin was corrected. Pins are copied from tool
+  output from now on, never retyped.
+- Defect found by the first release build: =lintVitalRelease= rejected the
+  =registerForActivityResult= usages against the ancient transitive fragment
+  1.1.0; fixed with an explicit =androidx.fragment:fragment-ktx= 1.6.2
+  dependency (debug builds never run lintVital, so this stayed latent).
+
+* Ops (append-only)
+- Release keystore minted 2026-12-12: PKCS12, RSA-4096, 30-year validity,
+  alias =zara-release=; operator copy at
+  =~/.config/starinfra/zara/zara-android-release.keystore= (0600) with the
+  password env file beside it; provisioned to source-build
+  =/var/lib/zara-android/= (0440 nixbld) ahead of the deploy.
+- Web host prepared for retention: =/var/lib/zara-mirror/stable-channel=
+  seeded with the surviving 0.5.0 tree (from the newest generation holding
+  it, digest-verified) and the served 0.5.1 tree; 34 stale generations
+  pruned (disk 98% -> 40%).
+- Sequencing: infra PR #348 merges and deploys before zara's next master
+  evaluation produces the first two-tree dist; the 0.5.2 promotion (merge of
+  the zara PR) then publishes the first release-signed stable and the F-Droid
+  index regains 0.5.0/0.5.1/0.5.2 with retained history.
