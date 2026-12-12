@@ -323,6 +323,13 @@ Invariants:
   receipts (=ImportUploadAcceptedReceipt= with =chunk_size=, …,
   =ImportResultReceipt= carrying the projected plugin result) — the
   same wire shapes the android codec pins.
+- *Authorization*: the six import commands require the =import.run=
+  capability on the enrolled CURVE key (mapped in the secure gateway's
+  capability table alongside =tool.approve= and friends). New
+  enrollments (pairing approval and the =--security-enroll-key= path)
+  grant it by default; clients enrolled BEFORE this change keep their
+  old capability set and need re-enrollment or a capability update on
+  their record before the import flow works.
 
 * Diagnostics
 
