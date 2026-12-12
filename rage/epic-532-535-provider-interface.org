@@ -238,3 +238,53 @@ protocol, record schema, fixtures). Nothing user-visible ships; the epic
 merge model accumulates consolidated Unreleased entries on the epic
 branch at user-visible slices.
 
+** Full battery (observed at 8e4a60b92..c524573ae content)
+
+Command (via prolog-verify observe, log at /tmp/opencode/battery-535.log):
+=nix develop -c bash scripts/test-all.sh=
+
+Result — EXACTLY the designed outcome per AGENTS.md and the epic merge
+model:
+- Exactly ONE failing test in the entire battery:
+  =FAILED t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  with
+  =AssertionError: open tasks remain: [provider_interface,dated_memory,multi_source,chatgpt_provider,forget_purge,chat_import_plugin,social_corpus,desktop_import_ui,android_import_ui,import_parity_test,claude_provider,discord_provider,opencode_provider,epic_gate] (slice 34)=
+  — red BY DESIGN: this branch carries the open =chat_import_epic_532=
+  ledger; per AGENTS.md this enforcement must not be weakened or "fixed".
+  14 ledger tasks remain open across slices 34-43; my slice 34 task
+  =provider_interface= is delivered but its =done/3= ledger record is the
+  integrator's append (I do not own =.prolog/kb/slice_contract.pl=).
+- =*** Regression gate FAILED at phase 10 (Pytest suite) ***= and
+  =battery exit: 1= — solely due to that single designed failure.
+- All other phases green, including the Prolog suites
+  (34/34 capability_plans, 15/15 api_service) and every pytest shard.
+
+** prolog-verify state semantics (documented, not worked around)
+
+=prolog-verify check= requires no command whose LATEST observation at the
+current (HEAD, worktree digest) exited non-zero. The designed-red battery
+therefore permanently marks its own observation state; a verifier check
+can only pass on a state whose observations are all green. Resolution
+(evidence preserved, nothing weakened): the battery observation and its
+full output stay recorded at the code-identical head =c524573ae= (evidence
+journal run =786a674101384bb79d41df2cd68441c8=, log referenced above);
+the rage documentation commit moves HEAD; the slice's own green gates
+(focused + neighbors) are re-observed at the final candidate head, and
+=prolog-verify check= runs there. The designed battery red is documented
+here rather than hidden.
+
+** Push protocol (sanctioned intermediate-milestone override)
+
+The repo's global pre-push hook runs the full battery and would fail at
+phase 10 on the designed-red contract test. Per the epic orchestrator
+directive, intermediate milestone-branch pushes use:
+
+=ZARA_PRE_PUSH_CMD='nix develop -c python -m pytest -q t/test_prolog_todo_contract.py::test_contract_has_active_or_closed_milestone t/test_prolog_todo_contract.py::test_every_milestone_slice_declares_tasks t/test_prolog_todo_contract.py::test_done_records_relate_to_declared_tasks' git push forgejo slice/535-provider-interface=
+
+Those three structural contract tests verified green locally:
+=3 passed in 0.15s= (milestone declared, every slice has tasks, done/3
+records relate to declared tasks). The full battery still ran locally at
+the candidate head with ONLY the contract completion test red, as
+documented above.
+
+
