@@ -166,3 +166,21 @@ issue is #543 — noted for the closing comment.
 - Convention note for #545/#537: adopt the provenance record_kind
   (conversation | project_context) convention for consumer consistency.
 - Ledger: done(claude_provider, ...) appended at this head.
+
+** 2026-12-11 — slice 42b (#543) integrated
+- Reviewer-543: APPROVE (A-H pass; coverage reproduced 100%/100% at 259 stmts
+  / 94 branches; the local prolog-verify completion-predicate extension
+  audited as STRICTER than base: adds the battery designed-red pin at the
+  same head+digest, subsumes the observation rule with four exit-0 pins,
+  drops nothing). MINORs 1 + 3a fixed by worker-543 in a bounded round
+  (residue deletion + mutation-verified undated-sink ordering assertion,
+  96891e25e, production diff zero); 2 (stale verifier) resolved by
+  merge-head re-observation; 3b skipped per instruction.
+- Integration: no-ff merge of slice/543-discord-provider (tip 96891e25e)
+  → epic/chat-import-532 = be85af4bc; orchestrator-owned DiscordProvider
+  registry line + CHANGELOG discord line landed as 262c3a01c.
+- Gates re-observed at 262c3a01c (clean HEAD, prolog-verify observed):
+  provider suites (discord+claude+chatgpt+provider+fixtures+changelog) 127
+  passed; registry import observed (DiscordProvider provider_id=discord);
+  memory neighbors 98 passed; structural contract 3 passed.
+- Ledger: done(discord_provider, ...) appended at this head.
