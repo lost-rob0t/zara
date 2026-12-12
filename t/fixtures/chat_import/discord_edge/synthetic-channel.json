@@ -1,0 +1,104 @@
+{
+  "guild": {
+    "id": "000000000000000100",
+    "name": "Synthetic Guild",
+    "iconUrl": "https://cdn.example.invalid/icons/placeholder.png"
+  },
+  "channel": {
+    "id": "000000000000000200",
+    "type": "TextChannel",
+    "categoryId": "000000000000000300",
+    "category": "Synthetic Category",
+    "name": "synthetic-json-channel",
+    "topic": "Synthetic topic placeholder"
+  },
+  "dateRange": {
+    "after": null,
+    "before": null
+  },
+  "exportedAt": "2026-12-10T10:00:00.0000000+00:00",
+  "messageCount": 3,
+  "messages": [
+    {
+      "id": "000000000000000201",
+      "type": "Default",
+      "timestamp": "2025-03-01T10:00:00.0000000+01:00",
+      "timestampEdited": null,
+      "isPinned": false,
+      "content": "Synthetic json opening message placeholder.",
+      "author": {
+        "id": "000000000000000001",
+        "name": "syntheticowner",
+        "discriminator": "0001",
+        "nickname": "SyntheticOwner",
+        "color": null,
+        "isBot": false,
+        "roles": [],
+        "avatarUrl": "https://cdn.example.invalid/avatars/placeholder.png"
+      },
+      "attachments": [],
+      "embeds": [],
+      "stickers": [],
+      "reactions": [],
+      "mentions": []
+    },
+    {
+      "id": "000000000000000202",
+      "type": "Default",
+      "timestamp": "2025-03-01T10:05:00.0000000+01:00",
+      "timestampEdited": "2025-03-01T10:06:00.0000000+01:00",
+      "isPinned": false,
+      "content": "Synthetic json reply with an edited timestamp placeholder.",
+      "author": {
+        "id": "000000000000000002",
+        "name": "syntheticfriend",
+        "discriminator": "0002",
+        "nickname": "SyntheticFriend",
+        "color": null,
+        "isBot": false,
+        "roles": [],
+        "avatarUrl": "https://cdn.example.invalid/avatars/placeholder.png"
+      },
+      "attachments": [],
+      "embeds": [],
+      "stickers": [],
+      "reactions": [
+        {
+          "emoji": {
+            "id": null,
+            "name": "👍",
+            "code": "thumbs_up",
+            "isAnimated": false,
+            "imageUrl": "https://cdn.example.invalid/emoji/placeholder.png"
+          },
+          "count": 2,
+          "users": []
+        }
+      ],
+      "mentions": []
+    },
+    {
+      "id": "000000000000000203",
+      "type": "MemberJoin",
+      "timestamp": "2025-03-01T10:07:00.0000000+01:00",
+      "timestampEdited": null,
+      "isPinned": false,
+      "content": "SyntheticStranger joined the server.",
+      "author": {
+        "id": "000000000000000003",
+        "name": "syntheticstranger",
+        "discriminator": "0003",
+        "nickname": "SyntheticStranger",
+        "color": null,
+        "isBot": false,
+        "roles": [],
+        "avatarUrl": "https://cdn.example.invalid/avatars/placeholder.png"
+      },
+      "attachments": [],
+      "embeds": [],
+      "stickers": [],
+      "reactions": [],
+      "mentions": []
+    }
+  ]
+}

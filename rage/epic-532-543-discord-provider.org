@@ -1,0 +1,166 @@
+#+TITLE: RAGE log — slice 42, issue #543 Discord provider (DiscordChatExporter exports)
+#+AUTHOR: worker-543@opencode
+#+STARTUP: lognoteclock-out
+
+* Issue consumption
+:PROPERTIES:
+:ID: epic-532-slice-543-consumption
+:AUTHOR: worker-543@opencode
+:END:
+- Consumed issue: nsaspy/zara#543 (chat-import: Discord provider
+  (DiscordChatExporter exports)), slice 42 of milestone
+  =chat_import_epic_532= (epic #532).
+- Note on numbering: the orchestrator directive's "#544 discord provider"
+  maps to Forgejo truth #543 per the epic log's numbering correction table.
+- Exact immutable starting commit: =6b7701c11= (epic/chat-import-532 tip:
+  contains frozen #535 seam + integrated #538 ChatGPT provider reference).
+- Branch: =slice/543-discord-provider= (worktree
+  =/home/unseen/git/worktrees/zarathushtra-epic-532-slice543=).
+- Date: 2026-12-11.
+- File ownership: zara/chat_import/providers/discord.py,
+  t/test_chat_import_discord.py, NEW files under
+  t/fixtures/chat_import/discord_edge/, this log.
+  providers/__init__.py registry line is ORCHESTRATOR-owned this wave.
+
+* Iteration 1 — Research (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+Primary sources (fetched 2026-12-11, Tyrrrz/DiscordChatExporter @ branch
+=prime=, 12,556 stars — the canonical DiscordChatExporter):
+
+- =DiscordChatExporter.Core/Exporting/CsvMessageWriter.cs= — CSV preamble is
+  exactly =AuthorID,Author,Date,Content,Attachments,Reactions=; every field is
+  =CsvEncode= d (wrapped in double quotes, inner quotes doubled — RFC4180
+  compatible, stdlib =csv= decodes it). Date column = .NET round-trip =o=
+  format: offset-aware ISO like =2024-01-15T12:30:45.1234567+00:00= (7
+  fractional digits). Reactions rendered =<emoji> (<count>)= comma-joined.
+  Attachments column = comma-joined URLs; the CSV carries NO channel id.
+- =DiscordChatExporter.Core/Exporting/JsonMessageWriter.cs= — per-channel root
+  object: =guild{id,name,iconUrl}=, =channel{id,type,categoryId,category,name,
+  topic,iconUrl?}=, =dateRange{after,before}=, =exportedAt=, =messages[]=,
+  =messageCount=. Message keys: =id,type,timestamp,timestampEdited,isPinned,
+  content,author{id,name,discriminator,nickname,color,isBot,roles,avatarUrl},
+  attachments[{id,url,fileName,fileSizeBytes}],embeds,stickers,reactions,
+  mentions,reference,...= — timestamps are DateTimeOffset (offset-aware ISO).
+  Author display handle: =nickname= (member display name) falling back to
+  =name= (username); CSV =Author= column = FullName (name#discriminator).
+- =MessageExporter.cs= — the REAL multi-page mechanism: partitioning splits
+  one channel's export into =<stem>.csv=, =<stem> [part 2].csv=,
+  =<stem> [part 3].csv= (machine-authored = [part N]= suffix injected before
+  the extension). Pages stream oldest→newest.
+- =ExportContext.cs= / =ExportCommandBase.cs= — =--utc= controls offset
+  normalization; both writers stay offset-aware. Filename template tokens:
+  =%g= server id, =%G= server name, =%c= channel id, =%C= channel name,
+  =%a=/%b= date range; DCE never produces zip containers (plain files in a
+  directory), so zip support is rejected as a non-existent shape (YAGNI).
+- Environment check: flake Python is 3.13; =datetime.fromisoformat= parses
+  .NET =o= timestamps natively incl. 7-digit fractions and =Z= (verified in
+  the dev shell).
+
+Research conclusions:
+
+1. Channel identity: JSON carries =channel.id= directly. CSV rows carry NO
+   channel id — identity must derive from the file stem: strip the machine
+   -authored = [part N]= marker, then use the first 15–21 digit snowflake
+   token as the channel id when present (=%c=-template exports), else the
+   stripped stem (=%C= name-template exports). Date-range bracket suffixes
+   from user templates are NOT stripped (user-authored, no grounded rule);
+   exports sharing a snowflake-bearing stem unify into one channel.
+2. JSON "monolith" = an array of canonical per-channel root objects (the
+   merge artifact users get by concatenating per-channel DCE outputs); each
+   element keeps the exact per-channel schema above.
+3. Mixed aware/naive timestamps: only offset-aware datetimes are kept; a
+   naive timestamp is malformed for DCE and counts as undated (never
+   fabricate an offset).
+
+* Iteration 1 — Architecture / Design (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+Module =zara/chat_import/providers/discord.py=, provider_id ="discord"=,
+export_format_version ="csv+json"=. Implements the frozen =ChatProvider=
+seam unchanged: =detect(path) -> float=, =parse(path) -> Iterator[ChatRecord]=;
+zero-arg construction works.
+
+** Detection (bounded, no full reads)
+
+- Directory: deterministic sorted walk over =*.csv=/=*.json= only; a CSV
+  whose first line equals the canonical header scores 1.0; JSON sniffed from
+  the first 4096 bytes requiring ="channel"+="messages"= tokens scores 0.9.
+  ChatGPT/Claude shapes lack both markers → 0.0.
+- Single =*.csv= → header check (1.0/0.0). Single =*.json= → sniff
+  (0.9/0.0). Other suffixes, missing paths, garbage → 0.0.
+- =parse= mirrors the chatgpt reference: raises =ValueError("not a Discord
+  export: ...")= for non-matching paths.
+
+** Conversation granularity + page merging
+
+- One ChatRecord per channel; =conversation_id= = channel id (JSON =channel.id=
+  or the snowflake/name identity derived from CSV stems); guild/channel
+  context in =title= (= "<guild> — #<channel>", CSV falls back to
+  "#<channel-key>"); =provenance["channel_id"]= carries the channel id and
+  =provenance["guild_id"]= the guild id when JSON provides one.
+- Page ordering (documented contract): directory walk in sorted-path order;
+  JSON channel arrays in element order; pages of one channel concatenated in
+  that discovery order, then ONE stable sort by timestamp (undated sink to
+  the end, ties keep discovery order). DCE partition pages are oldest→newest
+  so this reproduces real chronology; =--reverse= exports get re-ordered.
+- Records yield in sorted channel-key order. Header-only CSV pages (DCE's
+  real empty-channel artifact) parse to zero records without error.
+
+** Speaker attribution (epic invariant)
+
+- Constructor: =own_author_ids=, =allowed_author_ids=,
+  =allowed_author_ids_by_channel= — all defaulted, zero-arg works.
+- Inclusion rule: a message is included iff its author id is in
+  =own_author_ids=, the global allow list, or that channel's allow list. A
+  channel record is emitted iff ≥1 message is included.
+- DEFAULT (all empty): nothing is attributable → parse yields NO records.
+  Third parties never enter memory unopted (epic invariant).
+- Gist turns are speaker-attributed: own authors render ="You: ..."=, opted
+  -in third parties render ="<handle>: ..."= (nickname → name → id →
+  "(unknown)" fallback chain). =msg_counts= is a census of included messages
+  keyed by the same rendered roles ("authors + messages"); noise messages
+  count toward the census but never become gist turns.
+- Every record carries =memory_scope="social"= (the #546 social-dataset
+  class marker); social never merges into personal memory.
+
+** Noise policy
+
+- A message is gist-eligible iff its text contains ≥1 alphanumeric character
+  (covers empty content, attachment-only entries, emoji-only/punctuation-only
+  messages). Attachment names/URLs never appear anywhere in the record.
+
+** Timestamps & provenance
+
+- created/updated/effective_time = min/max of INCLUDED messages' parsed
+  offset-aware timestamps; effective_time = created; no parseable timestamps
+  → all three None → the seam's undated damping applies (never fabricated).
+- =export_sha=: single-file paths use =digest.export_sha=; directories use a
+  deterministic composite blake2b (basename + NUL + streamed bytes + NUL in
+  sorted-file order) over exactly the DCE-detected files — the chatgpt
+  reference pattern.
+
+** Acceptance criteria → tests (t/test_chat_import_discord.py)
+
+| Criterion                                  | Test |
+| detection matrix (CSV set / JSON / others) | test_detect_* |
+| one record per channel + merging           | test_parse_csv_pages_merge_* |
+| speaker attribution You/other              | test_gist_*attribution* |
+| third-party opt-in default + allow lists   | test_default_emits_nothing_*, test_opt_in_* |
+| noise filtering                            | test_noise_* |
+| msg_counts authors+messages                | test_msg_counts_* |
+| export_sha determinism                     | test_export_sha_* |
+| undated damping, offset-aware timestamps   | test_undated_*, test_timestamps_* |
+| seam conformance                           | test_provider_satisfies_frozen_seam |
+
+Fixtures =t/fixtures/chat_import/discord_edge/= (all synthetic: =Synthetic*=
+names, =000000000000000001=-style ids): two partition pages of one channel
+(faithful =[part 2]= naming, emoji-only + attachment-only + quoted-comma
+rows), a snowflake-stem undated page (blank Date cells), one canonical
+per-channel JSON root object, one JSON monolith array (DM-shaped guild
+"Direct Messages" + guild channel). Layout variants for the detection matrix
+and opt-in matrices build runtime dirs in tests.
