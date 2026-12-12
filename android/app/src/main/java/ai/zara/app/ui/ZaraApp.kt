@@ -354,6 +354,7 @@ fun ZaraApp(
     steeringQueueEntries: List<SteeringQueue.Entry> = emptyList(),
     onSteerText: (String, ConversationRecord, ProjectContext?) -> Unit = { _, _, _ -> },
     onRemoveSteering: (String) -> Unit = {},
+    onSendSteeringNow: (String) -> Unit = {},
     onCheckCloudConnection: () -> Unit = {},
     onCopyChatErrorDetails: (String) -> Boolean = { false },
     onCopyCodeSnippet: (String) -> Boolean = { false },
@@ -497,6 +498,7 @@ fun ZaraApp(
                                                     steeringEntries = steeringQueueEntries,
                                                     onSteer = onSteerText,
                                                     onRemoveSteering = onRemoveSteering,
+                                                    onSendSteeringNow = onSendSteeringNow,
                                                     onRetryTurn = onRetryTurn,
                                                     onReconnectRemote = onReconnectRemote,
                                                     onOpenDiagnostics = onOpenDiagnostics,
@@ -1325,6 +1327,7 @@ private fun ChatSurface(
     steeringEntries: List<SteeringQueue.Entry> = emptyList(),
     onSteer: (String, ConversationRecord, ProjectContext?) -> Unit = { _, _, _ -> },
     onRemoveSteering: (String) -> Unit = {},
+    onSendSteeringNow: (String) -> Unit = {},
     onRetryTurn: (String) -> Unit,
     onReconnectRemote: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -1483,6 +1486,7 @@ private fun ChatSurface(
         SteeringQueueStrip(
             entries = steeringEntries,
             onRemove = onRemoveSteering,
+            onSendNow = onSendSteeringNow,
         )
         pendingApprovals.forEach { prompt ->
             ApprovalCard(
@@ -1596,6 +1600,7 @@ private fun AssistantPendingMessage() {
 private fun SteeringQueueStrip(
     entries: List<SteeringQueue.Entry>,
     onRemove: (String) -> Unit,
+    onSendNow: (String) -> Unit,
 ) {
     if (entries.isEmpty()) return
     val tokens = LocalZaraTokens.current
@@ -1646,6 +1651,18 @@ private fun SteeringQueueStrip(
                             CloseIcon,
                             contentDescription = null,
                             tint = tokens.textMuted,
+                        )
+                    }
+                    IconButton(
+                        onClick = { onSendNow(entry.id) },
+                        modifier = Modifier.semantics {
+                            contentDescription = "Send now queued message ${entry.text}"
+                        }.testTag("zara.steering.send-now"),
+                    ) {
+                        Icon(
+                            SendIcon,
+                            contentDescription = null,
+                            tint = tokens.primary,
                         )
                     }
                 }

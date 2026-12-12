@@ -890,6 +890,23 @@ QPushButton#zaraSteeringRemove:hover {{
     color: {colors["danger"]};
 }}
 
+QPushButton#zaraSteeringSendNow {{
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    color: {colors["text_muted"]};
+    font-size: 13px;
+    min-width: 20px;
+    max-width: 20px;
+    min-height: 20px;
+    max-height: 20px;
+}}
+
+QPushButton#zaraSteeringSendNow:hover {{
+    background: {colors["panel_deep"]};
+    color: {colors["primary"]};
+}}
+
 QFrame#zaraApprovalBar {{
     background: {colors["panel_deep"]};
     border: 1px solid {colors["line"]};

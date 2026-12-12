@@ -411,12 +411,14 @@ class SteeringQueueBar(QFrame):
     """
 
     removal_requested = Signal(str)
+    send_now_requested = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
         self.setObjectName("zaraSteeringQueue")
         self._entries: tuple[SteeringEntry, ...] = ()
         self._remove_buttons: dict[str, QPushButton] = {}
+        self._send_buttons: dict[str, QPushButton] = {}
 
         self.queue_label = QLabel()
         self.queue_label.setObjectName("zaraSteeringQueueLabel")
@@ -439,13 +441,19 @@ class SteeringQueueBar(QFrame):
     def remove_button(self, entry_id: str) -> QPushButton:
         return self._remove_buttons[entry_id]
 
+    def send_button(self, entry_id: str) -> QPushButton:
+        return self._send_buttons[entry_id]
+
     def set_entries(self, entries: tuple[SteeringEntry, ...]) -> None:
         if entries == self._entries:
             return
         self._entries = tuple(entries)
         for button in self._remove_buttons.values():
             button.deleteLater()
+        for button in self._send_buttons.values():
+            button.deleteLater()
         self._remove_buttons.clear()
+        self._send_buttons.clear()
         while self.rows_layout.count():
             item = self.rows_layout.takeAt(0)
             widget = item.widget()
@@ -472,6 +480,15 @@ class SteeringQueueBar(QFrame):
             )
             self._remove_buttons[entry.id] = remove
             row_layout.addWidget(remove)
+            send_now = QPushButton("➤")
+            send_now.setObjectName("zaraSteeringSendNow")
+            send_now.setAccessibleName(f"Send now queued message {entry.text}")
+            send_now.setToolTip("Send this queued message now")
+            send_now.clicked.connect(
+                lambda _checked=False, entry_id=entry.id: self.send_now_requested.emit(entry_id)
+            )
+            self._send_buttons[entry.id] = send_now
+            row_layout.addWidget(send_now)
             self.rows_layout.addWidget(row)
         self._sync_visibility()
 

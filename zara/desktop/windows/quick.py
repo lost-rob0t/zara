@@ -266,6 +266,7 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         self.attach_bar.error_reported.connect(self._show_command_error)
         self.steering_bar = SteeringQueueBar()
         self.steering_bar.removal_requested.connect(self._remove_steering_entry)
+        self.steering_bar.send_now_requested.connect(self._send_steering_entry_now)
         self.approval_bar = ApprovalBar()
         self.approval_bar.approval_decided.connect(self._decide_approval)
         self.permission_chip = PermissionMenuButton()
@@ -439,6 +440,38 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
     def _remove_steering_entry(self, entry_id: str) -> None:
         self.conversations.remove_steering(self.current_conversation_id, entry_id)
         self._refresh_steering_bar()
+
+    def _send_steering_entry_now(self, entry_id: str) -> None:
+        """Submit one queued entry immediately instead of waiting for idle."""
+        conversation_id = self.current_conversation_id
+        entry = next(
+            (
+                candidate
+                for candidate in self.conversations.steering_entries(conversation_id)
+                if candidate.id == entry_id
+            ),
+            None,
+        )
+        if entry is None:
+            return
+        state = self.conversations.get_state(conversation_id)
+        if state.active_turn_id:
+            # "Don't wait": interrupt the in-flight turn with the same
+            # CancelTurn command the stop button uses, and hoist this entry
+            # to the front so the post-cancellation flush delivers it first.
+            self.conversations.prioritize_steering(conversation_id, entry_id)
+            self._refresh_steering_bar()
+            self.cancel_active_turn()
+            return
+        self.conversations.remove_steering(conversation_id, entry_id)
+        # Guard the direct submit like the idle flush does: the controller
+        # syncs synchronously on conversation_changed, before the submit
+        # receipt makes the turn active, and must not flush a sibling here.
+        self._steering_flushing = True
+        try:
+            self._submit_turn_text(entry.text)
+        finally:
+            self._steering_flushing = False
 
     def _refresh_steering_bar(self) -> None:
         self.steering_bar.set_entries(

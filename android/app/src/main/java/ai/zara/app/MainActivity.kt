@@ -681,6 +681,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            fun cancelActiveTextReply() {
+                textTurnUiGeneration += 1
+                appSession.cancelModelReply()
+                val cancelledConversation = activeTextConversation
+                val cancelledProject = activeTextProject
+                activeTextConversation?.let { id ->
+                    conversationState = conversationStore.failTurn(id, "Reply stopped.")
+                }
+                activeTextConversation = null
+                activeTextProject = null
+                operationBusy = false
+                if (cancelledConversation != null) {
+                    drainSteeringQueue(cancelledConversation, null, cancelledProject)
+                }
+            }
+
             val currentRemoteConversationId = conversationState.selectedConversation?.remoteConversationId
             val permissionsAvailable = runtimeState.server is ServerConnection.Connected &&
                 currentRemoteConversationId != null
@@ -737,21 +753,7 @@ class MainActivity : ComponentActivity() {
                 runtimeMode = runtimeMode,
                 localEmbedding = localEmbedding,
                 localSpeechState = localSpeechState,
-                onCancelTextReply = {
-                    textTurnUiGeneration += 1
-                    appSession.cancelModelReply()
-                    val cancelledConversation = activeTextConversation
-                    val cancelledProject = activeTextProject
-                    activeTextConversation?.let { id ->
-                        conversationState = conversationStore.failTurn(id, "Reply stopped.")
-                    }
-                    activeTextConversation = null
-                    activeTextProject = null
-                    operationBusy = false
-                    if (cancelledConversation != null) {
-                        drainSteeringQueue(cancelledConversation, null, cancelledProject)
-                    }
-                },
+                onCancelTextReply = { cancelActiveTextReply() },
                 onSteerText = { text, conversation, project ->
                     operationError = null
                     try {
@@ -765,6 +767,17 @@ class MainActivity : ComponentActivity() {
                     val conversationId = conversationState.selectedConversation?.id
                     if (conversationId != null && steeringQueue.remove(conversationId, entryId)) {
                         syncSteeringQueueEntries()
+                    }
+                },
+                onSendSteeringNow = { entryId ->
+                    val conversationId = conversationState.selectedConversation?.id
+                    if (conversationId != null && steeringQueue.prioritize(conversationId, entryId)) {
+                        syncSteeringQueueEntries()
+                        if (operationBusy) {
+                            cancelActiveTextReply()
+                        } else {
+                            drainSteeringQueue(conversationId, null, null)
+                        }
                     }
                 },
                 onTestLocalSpeech = {

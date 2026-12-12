@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Added
+
+- Desktop and Android steering queue rows gain a send-now (➤) button after the remove button: it submits that queued message immediately instead of waiting for the in-flight reply to finish. When a reply is generating, send-now stops the in-flight turn through the same stop mechanism and delivers the chosen entry first; the rest of the queue keeps its order (#531).
+
 ### Fixed
 
 - Chat turns no longer die with "could not complete this response" when large tool results fill the context window. A turn whose protected context (base prompt, recent turns, and your message) alone exceeds the budget now degrades the way mid-turn recovery already does: oversized tool outputs are clipped to a short preview with a `[truncated]` marker in the outgoing request — persisted history keeps the full evidence — instead of failing the whole turn. The context budget also now defaults to the running model's real context window instead of a fixed 32000; set `[context].max_tokens` explicitly to pin the budget regardless of model.
