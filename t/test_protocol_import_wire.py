@@ -719,6 +719,118 @@ def test_import_chunk_cap_matches_the_server_payload_frame_limit():
     assert IMPORT_MAX_CHUNK_BYTES == ProtocolLimits().max_payload_frame_bytes == 1024 * 1024
 
 
+def test_upload_id_non_ascii_fails_closed():
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(_begin_envelope(upload_id="upload-é")))
+
+
+def test_bounded_text_lone_surrogate_fails_closed():
+    surrogate_name = json.loads('"bad-\\ud800-name"')
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(_begin_envelope(name=surrogate_name)))
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(_typed_envelope("import.forget", {"consent": True, "source": surrogate_name})))
+
+
+def test_chunk_envelope_requires_stream_id_and_seq():
+    with pytest.raises(ProtocolValidationError):
+        decode_message(
+            encode_message(
+                ProtocolMessage(
+                    type="import.upload.chunk",
+                    id="req-2",
+                    session_id="session-1",
+                    timestamp_ns=2,
+                    payload_count=1,
+                    content_type=IMPORT_UPLOAD_CONTENT_TYPE,
+                    seq=1,
+                ),
+                payloads=(b"x",),
+            )
+        )
+    with pytest.raises(ProtocolValidationError):
+        decode_message(
+            encode_message(
+                ProtocolMessage(
+                    type="import.upload.chunk",
+                    id="req-2",
+                    session_id="session-1",
+                    timestamp_ns=2,
+                    payload_count=1,
+                    stream_id="upload-1",
+                    content_type=IMPORT_UPLOAD_CONTENT_TYPE,
+                ),
+                payloads=(b"x",),
+            )
+        )
+
+
+def _envelope_with(message_type: str, body, **envelope_overrides) -> str:
+    data = {
+        "body": body,
+        "id": "req-x",
+        "payload_count": 0,
+        "session_id": "session-1",
+        "timestamp_ns": 1,
+        "type": message_type,
+    }
+    data.update(envelope_overrides)
+    return json.dumps(data, sort_keys=True, separators=(",", ":"))
+
+
+def test_commands_reject_payload_frames():
+    begin_body = {"name": "threads.zip", "size_bytes": 1, "upload_id": "upload-1"}
+    envelope = _envelope_with(
+        "import.upload.begin", begin_body, payload_count=1
+    )
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(envelope, payloads=(b"unexpected",)))
+
+
+def test_run_rejects_non_string_provider():
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(_run_envelope(provider=7)))
+
+
+def test_run_rejects_surrogate_provider():
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(_run_envelope(provider=json.loads('"bad-\\ud800-provider"'))))
+
+
+def test_replies_reject_conversation_turn_and_payload_fields():
+    data = json.loads(ANDROID_ACCEPTED_REPLY)
+    data["conversation_id"] = "conv-1"
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(json.dumps(data, sort_keys=True, separators=(",", ":"))))
+    data = json.loads(ANDROID_ACCEPTED_REPLY)
+    data["turn_id"] = "turn-1"
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(json.dumps(data, sort_keys=True, separators=(",", ":"))))
+    data = json.loads(ANDROID_ACCEPTED_REPLY)
+    data["payload_count"] = 1
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(json.dumps(data, sort_keys=True, separators=(",", ":")), payloads=(b"x",)))
+
+
+@pytest.mark.parametrize(
+    ("message_type", "body", "overrides"),
+    [
+        ("import.upload.accepted", {"upload_id": "u"}, {}),
+        ("import.upload.accepted", {"chunk_size": 1, "upload_id": "u"}, {"received_bytes": 1}),
+        ("import.upload.chunk.accepted", {"received_bytes": 1, "upload_id": "u"}, {}),
+        ("import.upload.chunk.accepted", {"seq": 1, "upload_id": "u"}, {}),
+        ("import.upload.committed", {"sha256_verified": True, "upload_id": "u"}, {}),
+        ("import.upload.committed", {"received_bytes": 1, "upload_id": "u"}, {}),
+        ("import.upload.committed", {"received_bytes": 1, "sha256_verified": True}, {}),
+        ("import.upload.committed", {"received_bytes": 1, "sha256_verified": True, "upload_id": "u"}, {"received_bytes": "5"}),
+    ],
+)
+def test_reply_body_key_sets_fail_closed(message_type: str, body, overrides):
+    envelope = _reply_envelope(message_type, body, **overrides)
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(envelope))
+
+
 def _runtime_message(message_type: str, body=None, **overrides) -> ProtocolMessage:
     values = {
         "type": message_type,
@@ -914,6 +1026,60 @@ def test_malformed_import_bodies_are_refused_by_the_codec(message_type: str, bod
         command_from_message(_runtime_message(message_type, body=body))
 
 
+def test_codec_chunk_without_stream_correlation_is_refused():
+    message = _runtime_message(
+        "import.upload.chunk",
+        content_type=IMPORT_UPLOAD_CONTENT_TYPE,
+        payload_count=1,
+    )
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(message, payloads=(b"x",))
+    message = _runtime_message(
+        "import.upload.chunk",
+        stream_id="upload-1",
+        content_type=IMPORT_UPLOAD_CONTENT_TYPE,
+        payload_count=1,
+    )
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(message, payloads=(b"x",))
+
+
+@pytest.mark.parametrize(
+    ("message_type", "body"),
+    [
+        ("import.upload.begin", {"name": 7, "size_bytes": 1, "upload_id": "u"}),
+        ("import.upload.begin", {"name": "ok.zip", "size_bytes": -1, "upload_id": "u"}),
+        ("import.upload.commit", {"sha256": "short", "upload_id": "u"}),
+        ("import.upload.cancel", {"upload_id": "bad id"}),
+        (
+            "import.run",
+            {
+                "consent": 1,
+                "dry_run": False,
+                "exclude_conversation_ids": [],
+                "provider": "auto",
+                "upload_id": "u",
+            },
+        ),
+        (
+            "import.run",
+            {
+                "consent": True,
+                "dry_run": False,
+                "exclude_conversation_ids": [],
+                "provider": "auto",
+                "upload_id": "bad id",
+            },
+        ),
+        ("import.forget", {"consent": True, "source": ""}),
+        ("import.forget", {"consent": True, "source": "chatgpt", "channel_id": 9}),
+    ],
+)
+def test_codec_value_validation_maps_to_runtime_codec_errors(message_type: str, body):
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(_runtime_message(message_type, body=body))
+
+
 def test_accepted_receipt_body_matches_the_android_decoder():
     body = import_receipt_body(
         ImportUploadAcceptedReceipt(
@@ -966,6 +1132,34 @@ def test_result_receipt_bodies_pass_the_plugin_result_through():
         ImportResultReceipt(request_id="ack-6", result={"status": "purged", "deleted": 13})
     )
     assert forget_body == {"result": {"status": "purged", "deleted": 13}}
+
+
+def test_result_receipt_accepts_json_string_payloads():
+    body = import_receipt_body(
+        ImportResultReceipt(
+            request_id="ack-5",
+            result=json.dumps({"status": "preview", "provider": "chatgpt"}),
+        )
+    )
+    assert body == {"result": {"status": "preview", "provider": "chatgpt"}}
+
+
+def test_result_receipt_refuses_non_json_and_non_object_payloads():
+    with pytest.raises(RuntimeCodecError):
+        import_receipt_body(
+            ImportResultReceipt(request_id="ack-5", result="not json {")
+        )
+    with pytest.raises(RuntimeCodecError):
+        import_receipt_body(
+            ImportResultReceipt(request_id="ack-5", result=[1, 2, 3])
+        )
+
+
+def test_import_receipt_body_refuses_non_import_receipts():
+    from zara.runtime.commands import CommandReceipt
+
+    with pytest.raises(RuntimeCodecError):
+        import_receipt_body(CommandReceipt(request_id="ack-x"))
 
 
 def test_result_projection_keeps_small_results_verbatim():
@@ -1215,6 +1409,63 @@ def test_registry_run_gate_refuses_cancelled_upload(registry):
         registry.verified_path("upload-1")
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        lambda: ImportUploadBegin(upload_id="bad id", name="n.zip", size_bytes=1),
+        lambda: ImportUploadBegin(upload_id="u" * 65, name="n.zip", size_bytes=1),
+        lambda: ImportUploadBegin(upload_id="u", name="", size_bytes=1),
+        lambda: ImportUploadBegin(upload_id="u", name="n" * 257, size_bytes=1),
+        lambda: ImportUploadBegin(upload_id="u", name="ok", size_bytes=-1),
+        lambda: ImportUploadBegin(upload_id="u", name="ok", size_bytes=1.5),
+        lambda: ImportUploadBegin(upload_id="u", name="bad-\ud800-name", size_bytes=1),
+        lambda: ImportUploadBegin(upload_id="bad-\ud800-id", name="n.zip", size_bytes=1),
+        lambda: ImportUploadChunk(upload_id="bad id", seq=1, payload=b"x"),
+        lambda: ImportUploadChunk(upload_id="u", seq=0, payload=b"x"),
+        lambda: ImportUploadChunk(upload_id="u", seq="1", payload=b"x"),
+        lambda: ImportUploadChunk(upload_id="u", seq=1, payload=b""),
+        lambda: ImportUploadChunk(upload_id="u", seq=1, payload="text"),
+        lambda: ImportUploadChunk(upload_id="u", seq=1, payload=bytes(IMPORT_MAX_CHUNK_BYTES + 1)),
+        lambda: ImportUploadCommit(upload_id="u", sha256="nothex"),
+        lambda: ImportUploadCommit(upload_id="bad id", sha256="a" * 64),
+        lambda: ImportUploadCancel(upload_id=""),
+        lambda: ImportRun(upload_id="u", provider="", dry_run=True, consent=False),
+        lambda: ImportRun(upload_id="u", provider="not ok!", dry_run=True, consent=False),
+        lambda: ImportRun(upload_id="u", provider="p" * 129, dry_run=True, consent=False),
+        lambda: ImportRun(upload_id="u", provider="bad-\ud800-provider", dry_run=True, consent=False),
+        lambda: ImportRun(upload_id="u", provider="auto", dry_run=1, consent=False),
+        lambda: ImportRun(upload_id="u", provider="auto", dry_run=True, consent=1),
+        lambda: ImportRun(upload_id="u", provider="auto", dry_run=True, consent=False,
+                          exclude_conversation_ids=("x",) * 501),
+        lambda: ImportRun(upload_id="u", provider="auto", dry_run=True, consent=False,
+                          exclude_conversation_ids=(7,)),
+        lambda: ImportRun(upload_id="u", provider="auto", dry_run=True, consent=False,
+                          exclude_conversation_ids=("",)),
+        lambda: ImportRun(upload_id="u", provider="auto", dry_run=True, consent=False,
+                          exclude_conversation_ids=("x" * 257,)),
+        lambda: ImportRun(upload_id="u", provider="auto", dry_run=True, consent=False,
+                          exclude_conversation_ids=("bad-\ud800-id",)),
+        lambda: ImportForget(source="", consent=False),
+        lambda: ImportForget(source="s" * 129, consent=False),
+        lambda: ImportForget(source="bad-\ud800-source", consent=False),
+        lambda: ImportForget(source="chatgpt", channel_id="c" * 257, consent=False),
+        lambda: ImportForget(source="chatgpt", channel_id=9, consent=False),
+        lambda: ImportForget(source="chatgpt", consent=1),
+    ],
+)
+def test_import_commands_fail_closed_on_direct_construction(command):
+    with pytest.raises(ValueError):
+        command()
+
+
+def test_import_run_normalizes_exclusions_to_a_tuple():
+    command = ImportRun(
+        upload_id="u", provider="auto", dry_run=True, consent=False,
+        exclude_conversation_ids=["id-1", "id-2"],
+    )
+    assert command.exclude_conversation_ids == ("id-1", "id-2")
+
+
 def test_backend_import_seam_round_trip(tmp_path):
     backend = _started_backend(tmp_path)
     chunk_size = backend.import_upload_begin("upload-1", "threads.zip", 12)
@@ -1319,6 +1570,107 @@ def test_backend_run_forget_invokes_the_plugin_forget_tool(tmp_path):
     assert tool.calls == [
         {"source": "chatgpt", "channel_id": "chan-9", "consent": True}
     ]
+
+
+def test_agent_backend_facade_delegates_the_import_seam(tmp_path):
+    from zara.runtime.backend import AgentRuntimeBackend, LangGraphRuntimeBackend
+
+    manager = FakeAgentManager(tmp_path / "config")
+    backend = AgentRuntimeBackend(lambda: manager)
+    asyncio.run(backend.start())
+    assert backend.import_upload_begin("u1", "threads.zip", 1) == IMPORT_MAX_CHUNK_BYTES
+    assert backend.import_upload_chunk("u1", 1, b"bytes") == 5
+    received, verified = backend.import_upload_commit("u1", _digest_of(b"bytes"))
+    assert (received, verified) == (5, True)
+    assert backend.import_upload_path("u1") == tmp_path / "config" / "import_uploads" / "u1.part"
+    backend.import_upload_cancel("u1")
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(Exception):
+            loop.run_until_complete(
+                backend.run_import("u1", "auto", True, False, ())
+            )
+        with pytest.raises(UnsupportedRuntimeCommand):
+            loop.run_until_complete(backend.run_forget("chatgpt", "", False))
+    finally:
+        loop.close()
+
+
+def test_commands_reject_trace_and_flag_correlation():
+    begin_body = {"name": "threads.zip", "size_bytes": 1, "upload_id": "upload-1"}
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(_envelope_with("import.upload.begin", begin_body, flags={"idempotent": True})))
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(_envelope_with("import.upload.begin", begin_body, trace_id="trace-1")))
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(_envelope_with("import.upload.begin", begin_body, turn_id="turn-1")))
+
+
+def test_cancelled_reply_rejects_unknown_body_fields():
+    envelope = _reply_envelope("import.upload.cancelled", {"upload_id": "u", "extra": 1})
+    with pytest.raises(ProtocolValidationError):
+        decode_message(frames(envelope))
+
+
+def test_codec_chunk_refuses_non_integer_seq():
+    message = _runtime_message(
+        "import.upload.chunk",
+        stream_id="upload-1",
+        seq="1",
+        content_type=IMPORT_UPLOAD_CONTENT_TYPE,
+        payload_count=1,
+    )
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(message, payloads=(b"x",))
+
+
+def test_backend_without_state_dir_refuses_uploads(tmp_path):
+    from zara.runtime.backend import LangGraphRuntimeBackend
+
+    manager = FakeAgentManager(config_dir=None)
+    backend = LangGraphRuntimeBackend(lambda: manager)
+    asyncio.run(backend.start())
+    with pytest.raises(UnsupportedRuntimeCommand):
+        backend.import_upload_begin("u1", "threads.zip", 1)
+
+
+def test_unstarted_backend_import_seam_raises_runtime_error(tmp_path):
+    from zara.runtime.backend import LangGraphRuntimeBackend
+
+    backend = LangGraphRuntimeBackend(lambda: FakeAgentManager(tmp_path / "config"))
+    with pytest.raises(RuntimeError):
+        backend.import_upload_begin("u1", "threads.zip", 1)
+    loop = asyncio.new_event_loop()
+    try:
+        with pytest.raises(RuntimeError):
+            loop.run_until_complete(
+                backend.run_import("u1", "auto", True, False, ())
+            )
+        with pytest.raises(RuntimeError):
+            loop.run_until_complete(backend.run_forget("chatgpt", "", False))
+    finally:
+        loop.close()
+
+
+def test_backend_reuses_one_registry_instance(tmp_path):
+    from zara.runtime.backend import LangGraphRuntimeBackend
+
+    backend = _started_backend(tmp_path)
+    first = backend._require_import_registry()
+    assert backend._require_import_registry() is first
+
+
+def test_registry_construction_survives_unlinkable_leftovers(tmp_path):
+    from zara.runtime.backend import ImportUploadRegistry
+
+    state_dir = tmp_path / "import_uploads"
+    blocked = state_dir / "blocked.part"
+    blocked.mkdir(parents=True)
+    registry = ImportUploadRegistry(state_dir)
+    assert blocked.is_dir()
+    registry.begin("upload-1", "threads.zip", 1)
+    registry.append("upload-1", 1, b"x")
+    registry.commit("upload-1", _digest_of(b"x"))
 
 
 def test_host_dispatch_produces_typed_import_receipts(tmp_path):

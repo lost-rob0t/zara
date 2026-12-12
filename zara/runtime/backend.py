@@ -1456,6 +1456,36 @@ class AgentRuntimeBackend(RuntimeBackend):
     ) -> tuple[dict[str, Any], ...]:
         return await self._delegate.query_prolog(goal, max_solutions)
 
+    def import_upload_begin(self, upload_id: str, name: str, size_bytes: int) -> int:
+        return self._delegate.import_upload_begin(upload_id, name, size_bytes)
+
+    def import_upload_chunk(self, upload_id: str, seq: int, payload: bytes) -> int:
+        return self._delegate.import_upload_chunk(upload_id, seq, payload)
+
+    def import_upload_commit(self, upload_id: str, sha256: str) -> tuple[int, bool]:
+        return self._delegate.import_upload_commit(upload_id, sha256)
+
+    def import_upload_cancel(self, upload_id: str) -> None:
+        self._delegate.import_upload_cancel(upload_id)
+
+    def import_upload_path(self, upload_id: str) -> Path:
+        return self._delegate.import_upload_path(upload_id)
+
+    async def run_import(
+        self,
+        upload_id: str,
+        provider: str,
+        dry_run: bool,
+        consent: bool,
+        exclude_conversation_ids: tuple[str, ...] = (),
+    ) -> dict:
+        return await self._delegate.run_import(
+            upload_id, provider, dry_run, consent, exclude_conversation_ids
+        )
+
+    async def run_forget(self, source: str, channel_id: str = "", consent: bool = False) -> dict:
+        return await self._delegate.run_forget(source, channel_id, consent=consent)
+
     async def stop(self) -> None:
         await self._delegate.stop()
 

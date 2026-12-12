@@ -401,10 +401,15 @@ class ImportRun(RuntimeCommand):
         _require_import_token(self.upload_id, "upload_id")
         if not isinstance(self.provider, str) or not self.provider:
             raise ValueError("provider must be a non-empty string")
-        if self.provider != "auto" and not re.fullmatch(
-            IMPORT_UPLOAD_ID_PATTERN, self.provider
-        ):
-            raise ValueError("provider must be auto or a provider id")
+        try:
+            provider_bytes = self.provider.encode("utf-8")
+        except UnicodeError:
+            raise ValueError("provider must contain valid UTF-8") from None
+        if self.provider != "auto":
+            if len(provider_bytes) > 128:
+                raise ValueError("provider exceeds byte limit")
+            if not re.fullmatch(IMPORT_UPLOAD_ID_PATTERN, self.provider):
+                raise ValueError("provider must be auto or a provider id")
         if type(self.dry_run) is not bool or type(self.consent) is not bool:
             raise ValueError("dry_run and consent must be booleans")
         exclusions = tuple(self.exclude_conversation_ids)

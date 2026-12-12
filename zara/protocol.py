@@ -1010,11 +1010,10 @@ def _validate_import_envelope(message: ProtocolMessage) -> None:
             provider = body["provider"]
             if not isinstance(provider, str) or not provider:
                 raise ProtocolValidationError("import.run provider must be a non-empty string")
-            if provider != "auto" and (
-                len(provider.encode("utf-8")) > 128
-                or _IMPORT_PROVIDER_RE.fullmatch(provider) is None
-            ):
-                raise ProtocolValidationError("import.run provider must be auto or a provider id")
+            if provider != "auto":
+                _import_bounded_text("provider", provider, max_bytes=128)
+                if _IMPORT_PROVIDER_RE.fullmatch(provider) is None:
+                    raise ProtocolValidationError("import.run provider must be auto or a provider id")
             _import_upload_id(body["upload_id"])
             return
         if message.type == "import.forget":
@@ -1032,7 +1031,6 @@ def _validate_import_envelope(message: ProtocolMessage) -> None:
                     max_bytes=IMPORT_CHANNEL_ID_MAX_BYTES,
                 )
             return
-        return
 
     if message.type in IMPORT_SERVER_MESSAGE_TYPES:
         if message.session_id is None or message.reply_to is None:
