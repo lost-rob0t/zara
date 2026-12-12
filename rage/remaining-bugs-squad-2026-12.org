@@ -110,3 +110,28 @@
   round 1 (reviewer ALLOW_MERGE)". done/3 appended for mem_split_brain,
   memory_timestamps, remote_chat_visibility. Forgejo #569 deliberately
   stays open for the Android mirror + Kotlin codecs obligation.
+
+** W3 round 2 + merge (2026-12-12)
+- Fix round e8d257a77: aux_question_split/3 general walk (skip fillers,
+  stop on auxiliaries — covers filler-led modals), do/does scoped to
+  preceding subject pronoun (cut-safe), +6 corpus cases, +6 fixtures,
+  +5 router pins, changelog made true.
+- Reviewer round 2 (same session, executed): full probe table verified
+  against the production engine — filler-led did-family restored to ask,
+  hey could you open youtube asks, imperative do restored (do a search
+  for cats -> search[cats], do a barrel roll falls through), do you have
+  my todos recalls, aux-first emission byte-identical to round 1,
+  imperatives byte-identical to base, bare-aux misfire gone. Gates
+  re-executed: #495 gate 158, test-intents.sh exit 0 (regen exactly 6
+  new lines), #518 gate 23, 362 routing-neighbor tests across 11 files.
+  VERDICT: ALLOW_MERGE. Non-blocking: `do it` now ask[do,it] (same
+  downstream outcome, cosmetic follow-up pin); Kotlin #518 verification
+  stays CI-deferred to nightly.
+- Merge: 4c0acf6c6 "merge: W3 UI/resolver queue — #518 #495 + review
+  round 1 fixes (reviewer ALLOW_MERGE after round 2 re-verification)";
+  CHANGELOG conflict resolved keeping all five entries (Added: #569,
+  #568; Fixed: #495, #518, #565). Gates re-observed at the merged head
+  via prolog-verify: #518 gate 23 passed, #495 gate 158 passed.
+- done/3 appended for chat_viewport_clip and resolver_aux_questions.
+  Ledger: 5/8 tasks done; OPEN = plugin_catalog_gateway, copilot_ui_atoms
+  (W2), squad_close.
