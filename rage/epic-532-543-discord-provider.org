@@ -301,3 +301,52 @@ provider module, 32-test file, 5 synthetic fixtures, this log).
   accepted and detected; (c) cross-provider detection safety: chatgpt
   conversations.json and generic claude-ish JSON score 0.0 (tested).
 
+* Iteration 2 — Review round (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+Reviewer-543: APPROVED with 3 MINORs. Bounded fix round: findings 1 and 3a
+fixed; findings 2 and 3b skipped per orchestrator instruction.
+
+** Finding 1 (fixed) — copy-paste residue
+
+=-test_cross_format_pages_merge_into_one_channel_record= lines 703-710
+re-built a "mixed" dir and repeated the corrupt-JSON-skip assertion owned by
+=test_corrupt_json_files_in_a_directory_are_skipped=. Deleted. The owning
+test still covers the behavior (and strictly more: wrong-header CSV +
+notes.txt in the same dir) — both tests green in the post-fix run.
+
+** Finding 3a (fixed, mutation-verified TDD) — undated-sink order assertion
+
+=test_partially_dated_pages_anchor_confidence= now asserts the actual gist
+turn SEQUENCE: dated turn first, then undated turns in stable file order
+(undated opening, corrupt-timestamp) — pinning undated-sink-last explicitly.
+Mutation proof: =_sorted_messages= broken to identity → focused run red
+with exactly this assertion failing
+(=At index 0 diff: 'Synthetic undated opening placeholder.' !=
+'Synthetic dated reply placeholder.'=) → restored → green. Production diff
+zero at the pushed head.
+
+** Findings 2 and 3b — skipped per orchestrator instruction.
+
+** Gate tails at fix tip (2026-12-11)
+
+- =nix develop -c python -m pytest -q t/test_chat_import_discord.py= →
+  **32 passed** (test count unchanged: finding 1 deleted lines inside an
+  existing test; 3a added assertions, not tests).
+- Coverage re-run: **100% statements, 100% branches, 0 partial** (test-only
+  changes; production module identical to c76352001).
+- =nix develop -c python -m pytest -q t/test_chat_import_chatgpt.py
+  t/test_chat_import_provider.py t/test_chat_import_fixtures.py= →
+  **65 passed**.
+- =t/test_chat_import_claude.py= does NOT exist at this tip: the slice
+  branch is based on 6b7701c11, which predates the #544 claude slice
+  integration; that neighbor gate belongs to the epic integration head.
+  Not fabricated, not rebased.
+- No battery re-run per orchestrator: test-only changes, production diff
+  zero — battery evidence at c76352001 stands.
+- Push: sanctioned override, structural trio green at hook time; new head
+  recorded below.
+
+

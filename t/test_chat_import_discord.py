@@ -558,6 +558,15 @@ def test_partially_dated_pages_anchor_confidence(tmp_path):
     assert record.updated == record.created
     assert record.confidence == 1.0
     assert "Synthetic corrupt timestamp placeholder." in record.gist
+    assert [
+        line.split(": ", 1)[1]
+        for line in record.gist.split("\n")
+        if line.startswith("You: ")
+    ] == [
+        "Synthetic dated reply placeholder.",
+        "Synthetic undated opening placeholder.",
+        "Synthetic corrupt timestamp placeholder.",
+    ]
 
 
 def test_naive_timestamps_are_treated_as_undated(tmp_path):
@@ -700,14 +709,6 @@ def test_cross_format_pages_merge_into_one_channel_record(tmp_path):
     assert dict(record.msg_counts) == {"You": 2}
     assert record.created == datetime(2025, 4, 1, 12, 0, tzinfo=UTC)
     assert record.updated == datetime(2025, 4, 2, 8, 0, tzinfo=UTC)
-    export_dir = tmp_path / "mixed"
-    export_dir.mkdir()
-    shutil.copy(GENERAL_CSV, export_dir / "synthetic-general.csv")
-    corrupt = export_dir / "corrupt.json"
-    corrupt.write_text("{not valid json", encoding="utf-8")
-
-    records = records_of(owned_provider(), str(export_dir))
-    assert [record.conversation_id for record in records] == ["synthetic-general"]
 
 
 def test_mixed_directory_merges_csv_and_json_sources():
