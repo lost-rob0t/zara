@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from zara.agent import AgentManager
-from zara.memory import MemoryManager
+from zara.memory import MemoryManager, memory_entry_date_suffix
 from zara.agent.tools.memory_tools import build_memory_list_tool, build_recall_tool
 
 
@@ -48,9 +48,12 @@ class ScriptedCollection:
 class ScriptedClient:
     def __init__(self, collection):
         self.collection = collection
+        self.other_collections = {}
 
-    def get_or_create_collection(self, **_kwargs):
-        return self.collection
+    def get_or_create_collection(self, *, name="zara_memory", **_kwargs):
+        if name == "zara_memory":
+            return self.collection
+        return self.other_collections.setdefault(name, ScriptedCollection())
 
 
 def install_chroma(monkeypatch, collection):
@@ -608,6 +611,39 @@ def test_store_session_summary_defaults_updated_to_created(monkeypatch):
     assert metadata["created_at"] == "2024-02-02T10:00:00+00:00"
     assert metadata["updated_at"] == "2024-02-02T10:00:00+00:00"
     assert metadata["effective_time"] == "2024-02-02T10:00:00+00:00"
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {
+            "text": "Corrupt top-level stamp",
+            "metadata": {"kind": "fact"},
+            "effective_time": "not-a-tim",
+        },
+        {
+            "text": "Corrupt fallback stamp",
+            "metadata": {"kind": "fact"},
+            "created": "garbage-timestamp",
+        },
+        {
+            "text": "Corrupt metadata stamp",
+            "metadata": {"kind": "fact", "effective_time": "2024-13-99"},
+        },
+    ],
+)
+def test_memory_entry_date_suffix_renders_nothing_for_unparseable_stamps(entry):
+    assert memory_entry_date_suffix(entry) == ""
+    assert memory_entry_date_suffix(entry) != f" ({str(entry.get('effective_time') or entry.get('created'))[:10]})"
+
+
+def test_memory_entry_date_suffix_still_renders_parseable_stamps():
+    entry = {
+        "text": "Dated memory",
+        "metadata": {"kind": "fact"},
+        "effective_time": "2024-05-03T08:55:00+00:00",
+    }
+    assert memory_entry_date_suffix(entry) == " (2024-05-03)"
 
 
 def test_memory_context_renders_dates_when_present():

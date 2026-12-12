@@ -71,6 +71,14 @@ MemoryManager call contract:
 - =retrieve(query, k)=, plus optional keyword-only =time_start=,
   =time_end= (inclusive =effective_time= bounds) and =sort_by_time=
   (newest-first ordering with undated records last);
+- =store_imported_memory(text, *, source, kind, conversation_id=None,
+  export_sha=None, title=None, confidence=None, tags=None, created=None,
+  updated=None, effective_time=None)= — the only import write surface; the
+  built-in manager lands imported records in a separate per-principal
+  imported-history collection and never touches live memories (external
+  providers implement the equivalent for their storage);
+- =rebuild_imported_source(source)= — wipe one imported source so the caller
+  can re-derive it; live memories are untouched;
 - =list_memories(limit, kind)=;
 - =forget(...)=, matching the existing forget tool;
 - =start_session()=;
@@ -84,6 +92,70 @@ Similarity remains the primary ranking signal: time bounds filter dated
 records, undated records are kept with damped confidence and are never
 assigned a fabricated date. Records from collections created before this
 contract (only =created_at= metadata) surface =created= but stay =dated=False=.
+
+* Multi-source memory (imported backfill)
+
+The built-in manager keeps two record families per principal:
+
+- live memories: collection =zara_memory[_<principal-digest>]=, written by
+  =remember_fact=/=store_session_summary= (kinds =fact=, =summary=,
+  =transcript=, source =agent=/=wake=);
+- imported backfill: collection =zara_ai_history[_<principal-digest>]=,
+  written only by =store_imported_memory=, created lazily on first import.
+
+Imported records carry the provenance schema =(source, conversation_id,
+export_sha, created, updated, kind, confidence, title)= where =source= is
+the provider name ("chatgpt" now, later "claude" and others coexist as
+additional =source= values inside the same history collection), =kind= is
+=imported-chat-gist= or =imported-memory=, and =confidence= (0–1) is the
+provider's own cross-chat fact confidence passed through unchanged. The
+conversation's real time window is stored verbatim; an import without a
+conversation timestamp stays undated and damped — ingest time is never
+fabricated as conversation time.
+
+=store_imported_memory= is the only sanctioned import write path (the chat
+import plugin and backfill call it; no chromadb access below MemoryManager).
+Imported records are not exact-duplicate-suppressed: the same gist recurs
+across conversations and each occurrence is evidence tied to its
+=conversation_id=. Rebuild = wipe =rebuild_imported_source(source)=
+deletes one source's records (in the history collection only) and the caller
+re-derives them with a new =export_sha=. =clear_principal_state= destroys
+imported records as well; =forget()= stays scoped to live memories (the
+separate purge slice owns =delete_by_source=).
+
+* Source weighting
+
+=retrieve()= queries both collections and merges with configurable per-source
+rank weights. Weight =w= worsens a record's similarity per score path
+(chroma distances divide by =w=; local negative-overlap scores multiply by
+=w=), so live memories outrank imported backfill at equal similarity with
+the defaults: live 1.0, imported 0.7. An undated imported record is damped
+twice (import penalty, then the undated damping) and is never assigned a
+date. Weights are configured under =[memory]=:
+
+#+begin_src toml
+[memory]
+imported_sources = ["chatgpt"]   # declared backfill sources
+live_rank_weight = 1.0
+imported_rank_weight = 0.7
+
+[memory.source_rank_weights]
+chatgpt = 0.8   # exact-source override (wins over the origin default)
+claude = 0.6
+#+end_src
+
+=imported_sources= doubles as the loud-degradation declaration: when the
+manager cannot persist (memory disabled, ChromaDB unavailable, or Chroma
+setup failed) while backfill sources are declared, startup logs a warning
+naming every affected source instead of silently dropping imports into
+volatile memory. Weights must be finite numbers above zero. The default
+=include_kinds= for =retrieve()= is =("fact", "summary",
+"imported-chat-gist", "imported-memory")=, so backfilled history ranks into
+injection below live memories; callers can narrow with =include_kinds=.
+Entry dicts expose =origin= ("live"/"imported"), =source=,
+=conversation_id=, =export_sha=, =title= and =confidence= at the top level.
+Cross-collection distance comparability assumes both collections share the
+manager's single embedding function (true for the built-in manager).
 
 Principal binding runs with the configured plugin lifecycle timeout. The plugin owns the
 provider resources and must clean them in its normal stop
