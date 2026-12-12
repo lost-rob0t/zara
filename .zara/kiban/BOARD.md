@@ -2,7 +2,7 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-12T21:19:17Z — 290 issues (150 open, 140 closed)
+synced: forgejo nsaspy/zara 2026-12-12T23:49:00Z — 290 issues (149 open, 141 closed)
 
 Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in kb/plugin_catalog.pl load as variables — wire receipt/validator/decoder facts match anything (follow-up of #520) [p1, rank 45, bug]
 > bug: three unquoted capitalized identifiers in kb/plugin_catalog.pl match anything + consult-time syntax error at line 46 (follow-up of #520)
@@ -55,7 +55,6 @@ Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in k
 | 42 | #544 | chat-import: Claude provider (claude.ai data export) | - | chat-import: Claude provider (claude.ai data export) |
 | 43 | #545 | chat-import: opencode provider (local session DB, read-only) | - | chat-import: opencode provider (local session DB, read-only) |
 | 44 | #546 | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only | - | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only |
-| 45 | #547 | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) | - | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) |
 
 ## update issues (`update`)
 
@@ -129,6 +128,7 @@ Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in k
 | 43 | #321 | [EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes | - | EPIC container: Android UI/UX overhaul (children #316-#320 carded above) |
 | 44 | #399 | [EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement | - | EPIC container: daemon/ZMQ/multi-user/voice (older twin #127) |
 | 45 | #570 | bug: three more unquoted capitalized identifiers in kb/plugin_catalog.pl load as variables — wire receipt/validator/decoder facts match anything (follow-up of #520) | bug | bug: three unquoted capitalized identifiers in kb/plugin_catalog.pl match anything + consult-time syntax error at line 46 (follow-up of #520) |
+| 46 | #547 | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) | bug | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556 |
 
 ## P2 backlog (`p2`)
 
@@ -178,8 +178,7 @@ Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in k
 | 42 | #452 | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) | - | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) |
 | 43 | #458 | Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist | - | enhancement: Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist |
 | 44 | #499 | Redesign the zara.starintel.actor hub site | - | Redesign the zara.starintel.actor hub site (infra/web work; no release gate) |
-| 45 | #569 | bug: no remote chat visibility — when connected to a phone/remote daemon the desktop cannot see the remote's chats (and vice versa) | bug | bug: no remote chat visibility — desktop cannot see the chats of a connected phone/remote daemon (and vice versa); builds on the #486 record seam |
-| 46 | #566 | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention | - | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention — owned by fleet_signing_split_2026_12 (#567), closes with that PR |
+| 45 | #566 | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention | - | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention — owned by fleet_signing_split_2026_12 (#567), closes with that PR |
 
 ## Working on now (`working`)
 
@@ -201,11 +200,11 @@ Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in k
 
 | column | cards |
 |--------|-------|
-| triage | 45 |
+| triage | 44 |
 | update | 5 |
 | p0 | 8 |
-| p1 | 45 |
-| p2 | 46 |
+| p1 | 46 |
+| p2 | 45 |
 | working | 0 |
 | validate | 1 |
 | finished | 0 |

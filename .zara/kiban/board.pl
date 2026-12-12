@@ -845,3 +845,22 @@ kiban_move('2026-12-12T21:18:13Z', 518, triage, finished, 'fixed: narrow-window 
 kiban_move('2026-12-12T21:18:13Z', 495, triage, finished, 'fixed: auxiliary-question recall incl. filler-led forms + imperative do scoping — merge 4c0acf6c6 after reviewer round 2; ledger resolver_aux_questions').
 kiban_move('2026-12-12T21:18:13Z', 530, triage, finished, 'fixed: plugin.catalog authorized SESSION_BASIC + capability drift guard — merge 9356ecfd1 (W2 queue, reviewer ALLOW_MERGE); ledger plugin_catalog_gateway').
 kiban_move('2026-12-12T21:18:13Z', 520, triage, finished, 'fixed: desktop_copilot_ui.pl atoms + singleton scan guard in the planner phase — merge 9356ecfd1; ledger copilot_ui_atoms').
+
+% ---- #569 close-out 2026-12-12 ------------------------------------------------
+% Closed COMPLETE on Forgejo after remote_chats_completion_2026_12 (population
+% + Android mirror merged at 2396c6616, battery ALL 13 PHASES PASSED at
+% 4a3e471eb, prolog-verify check passed). Authored card removed, #566
+% renumbered for p2 contiguity.
+:- retractall(kiban_card(569, _, _, _)).
+:- retractall(kiban_card(566, p2, 46, _)).
+kiban_card(566, p2, 45, 'release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention — owned by fleet_signing_split_2026_12 (#567), closes with that PR').
+kiban_move('2026-12-12T22:20:00Z', 569, p2, finished, 'fixed COMPLETE (operator override on the desktop-half deferral): chat record population on daemon + embedded hosts, Kotlin chats codecs + Compose browse surface + local Android unit suite green — merges 8d0a66bb0 + 2396c6616 (remote_chats_completion_2026_12, reviewer ALLOW_MERGE after round 2); ledger chats_population + android_remote_chats; Forgejo closed with the full evidence comment').
+
+% Bug-pool triage 2026-12-12: the squad closed every open bug, draining the
+% bug-first pool to #570 alone. #547 is the remaining known defect seam —
+% provider profiles are None for glm/z.AI/ollama/anthropic, which breaks the
+% model-limit seam (the defect class behind the closed budget bugs #529/
+% #550/#556) — so it is triaged into the p1 bug pool by content.
+:- retractall(kiban_card(547, triage, 45, _)).
+kiban_card(547, p1, 46, 'context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556').
+kiban_card_labels(547, [bug]).
