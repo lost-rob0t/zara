@@ -13,7 +13,7 @@ signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
 # ~/.config/starinfra/zara/zara-android-debug.keystore). The pre-mint
 # GitHub-era key (a4d8d02c...) is lost and must never come back as a pin.
 case "$channel" in
-  release) expected_cert="154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a5ac8" ;;
+  release) expected_cert="154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a05ac8" ;;
   debug)   expected_cert="4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9" ;;
   *)
     echo "Unknown signing channel: $channel (expected release or debug)" >&2

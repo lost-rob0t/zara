@@ -56,7 +56,7 @@ aapt2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
 # Channel certificate pins (rage/566). The release key is the product
 # identity; the debug key is the update-compatible rolling-channel key.
 # The lost pre-mint GitHub-era key (a4d8d02c...) never ships again.
-release_cert="154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a5ac8"
+release_cert="154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a05ac8"
 debug_cert="4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9"
 
 dist="$DIST_OUT/dist"
