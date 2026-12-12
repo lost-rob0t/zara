@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Fixed
+
+- Desktop chat: message rows no longer clip out of the viewport in narrow windows — bubble and actions-row widths were pinned while the widget was still parentless at Qt's default 640px and acted as hard minimums, so the conversation stayed ~658px wide and the trailing fork icon fell off-screen; widths now act as ceilings and the conversation tracks the window on resize. The fork affordance now also appears on every user message on Android (it previously hid while a turn was in flight) and both surfaces share the same "Fork conversation" label (#518).
+
 ## 0.5.1 - 2026-12-11
 
 ### Added

@@ -90,6 +90,15 @@ class ChatLayoutParityTest {
         assertTrue(chatSurface.contains("onForkTurn"))
     }
 
+    @Test fun `fork rides beside the user bubble on every turn like desktop`() {
+        val row = chatSurface.substringAfter("is ChatListItem.Turn ->")
+            .substringBefore("is ChatListItem.Activity")
+        assertTrue(row.contains("horizontalArrangement = Arrangement.End"))
+        assertTrue(row.indexOf("UserMessage(turn.userText)") < row.indexOf("IconButton("))
+        val beforeFork = row.substringBefore("IconButton(")
+        assertFalse(beforeFork.contains("turn.success"))
+    }
+
     @Test fun `fork affordance is wired from the activity through the app`() {
         assertTrue(zaraApp.contains("onForkConversation"))
         assertTrue(mainActivity.contains("onForkConversation = "))

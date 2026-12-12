@@ -1433,18 +1433,16 @@ private fun ChatSurface(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 UserMessage(turn.userText)
-                                if (turn.success != null) {
-                                    IconButton(
-                                        onClick = { onForkTurn(item.turnIndex) },
-                                        modifier = Modifier.size(30.dp),
-                                    ) {
-                                        Icon(
-                                            CallSplitIcon,
-                                            contentDescription = "Fork conversation",
-                                            tint = tokens.textMuted,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
+                                IconButton(
+                                    onClick = { onForkTurn(item.turnIndex) },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        CallSplitIcon,
+                                        contentDescription = "Fork conversation",
+                                        tint = tokens.textMuted,
+                                        modifier = Modifier.size(16.dp),
+                                    )
                                 }
                             }
                             when {
