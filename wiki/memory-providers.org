@@ -72,6 +72,12 @@ MemoryManager call contract:
 - =add_message(session_id, role, text)=;
 - =summarise_session(session_id)=.
 
+The forget tool probes the provider's =forget= signature once: implementations
+that accept =return_records= (including a =**kwargs= catch-all) receive
+deletion-receipt requests and closed signatures get plain count calls, so a
+provider never sees an argument it does not declare and a mid-call failure is
+never retried into a second execution.
+
 Principal binding runs with the configured plugin lifecycle timeout. The plugin owns the
 provider resources and must clean them in its normal stop
 lifecycle. The binding is startup/restart work, not a public arbitrary provider
@@ -89,6 +95,10 @@ bound implementation. Existing tool toggles remain effective, unrelated tools
 remain registered, and an existing plugin-owned memory-tool name is not silently
 overwritten. Session persistence and transient memory retrieval use that same
 bound implementation. Tools still use the existing approval/cancellation path.
+=remember= returns the stored record's id so later turns can address it, and
+=forget= echoes every deleted record as a receipt (id, kind, bounded text —
+first ten records, then an overflow count) while carrying the approval marker,
+so permanent deletion waits for the canonical approval decision.
 
 * Failure and recovery
 

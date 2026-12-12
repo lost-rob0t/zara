@@ -140,6 +140,13 @@ transport exception marks only that server actor failed. Zara reconnects it for
 future operations and never automatically replays the failed tool call, because
 the call may have had side effects.
 
+A tool result the server flags =is_error= is data, not a session failure: the
+session stays usable and the error reaches the model as a failed tool call —
+an error =ToolMessage= carrying the server's payload (content blocks and
+structured content) — while the runtime publishes =ToolFailed= with a
+redacted and bounded reason. The payload itself is preserved for the model;
+only the published event reason is redacted and bounded.
+
 Modern MCP list-change subscriptions are used when the negotiated server
 advertises them. A conservative periodic refresh remains as a fallback for
 older servers or unavailable subscriptions.
