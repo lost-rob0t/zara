@@ -6,8 +6,8 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Added
 
+- The agent's Prolog knowledge base now owns a model catalog (`kb/models.pl`), seeded from the existing desktop, agent, and Android model presets, with a validated, idempotent runtime registration API (`model_register`/`model_unregister` plus a provider-kind registry) that later slices use for live catalog fetching, scoring, and runtime model selection. This slice changes no default model resolution or behavior anywhere.
 - Desktop and Android steering queue rows gain a send-now (➤) button after the remove button: it submits that queued message immediately instead of waiting for the in-flight reply to finish. When a reply is generating, send-now stops the in-flight turn through the same stop mechanism and delivers the chosen entry first; the rest of the queue keeps its order (#531).
-
 ### Fixed
 
 - A finished turn is no longer thrown away with "assistant failed" when its committed history exceeds twice the context budget: long tool-heavy turns kept every step's full-size tool output in the committed history, so the commit-time limit rejected the entire completed turn and the final reply the user was about to see was discarded. The commit now degrades the way the mid-turn path already does — the oldest tool outputs are clipped to a short `[truncated]` preview and, if still over, the oldest complete turns are dropped — while the conversation summary and the turn's final assistant response always survive, with the degradation recorded in the context audit. Only when even the summary plus the final reply cannot fit does the turn still fail (#556).

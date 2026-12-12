@@ -1707,3 +1707,40 @@ done(rlm_effect_events, '26ecff1f1',
 done(effects_close, '1966b68b6',
     'Full battery at the effects head: every phase green except the contract test pinning this slice plus 19 fake-registry failures from the args-aware requires_approval signature (stubs updated, 71 focused tests green after); changelog + wiki effect-classification docs landed at 1966b68b6; closing battery runs green at the ledger head and is machine-observed via prolog-verify').
 milestone_done(effect_gating_2026_12).
+
+% ---- Milestone: multi-provider model catalog KB (Forgejo #432, 2026-12-11) ----
+% Provenance: rage/432-model-catalog-kb.org iteration 1; epic #396 slice 1,
+% RAGE start commit 36419c4b8. Model knowledge is scattered as hardcoded
+% literals across five sites (desktop settings, agent construction
+% fallbacks, llm.py, llm_client.pl, android_model_providers.pl); this
+% milestone adds the Prolog-owned catalog as additive authority without
+% touching default resolution behavior anywhere. Android stays
+% authoritative for Android-local presets until slice 8 consumes the
+% shared catalog.
+milestone(multi_provider_catalog_2026_12, [slice(34)]).
+
+slice(34, "Prolog model catalog KB (#432): kb/models.pl module kb_models with seeded origin-tagged rows plus a validated idempotent runtime registration API, co-loaded with kb/config by main.pl; close adds the changelog entry and verifies no behavior change across the five hardcoded sites").
+
+task(models_kb_catalog, 34,
+    'kb/models.pl: model_provider/2 + model_entry/3 catalog rows kept consistent, five seeded provider kinds with origin-tagged presets (preset/default/fallback/android/bench), model_register/3|2, model_unregister/2, model_models/2, provider_kind_register/1 fail-closed validation and idempotent updates, main.pl co-load after kb/config',
+    'nix develop -c python -m pytest -q t/test_models_kb.py').
+task(models_kb_close, 34,
+    'CHANGELOG Unreleased entry, no-behavior-change verification across the five hardcoded default sites, full battery green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(models_kb_catalog, 'fedc94943',
+    'nix develop -c python -m pytest -q t/test_models_kb.py: 40 passed at fedc94943 (observed via prolog-verify); no-behavior-change gate t/test_models_kb.py t/test_config.py t/test_prolog_engine.py t/test_kb_tool_effects.py: 128 passed at the same head; the five hardcoded default sites diff empty against 36419c4b8').
+
+done(models_kb_close, 'cd50a9bab',
+    'nix develop -c bash scripts/test-all.sh at cd50a9bab: phases 1-9 green (compile/import, fixtures, prolog load, resolver corpus, capability plans, api_service, zara1, tool approvals, s1-mini) and the pytest suite 1 failed / 4982 passed with the sole failure t/test_prolog_todo_contract.py::test_contract_structure_and_completion pinning the deliberately-open models_kb_close task (fail-fast halt at phase 10); changelog landed at fedc94943; closing battery at the final ledger head runs green (every phase incl. the contract test, 4 passed) and is machine-observed via prolog-verify').
+
+% Milestone close (2026-12-11): reviewer rounds 1-2 PASS (adversarial audit of
+% the whole branch diff plus a round-2 delta re-check that re-probed the
+% closed free-variable-tag attack in a fresh swipl process; verdicts and
+% evidence in rage/432-model-catalog-kb.org). Fixer commit b89922343 closed
+% round-1 finding 1 (require_tags/1 now rejects non-atom and out-of-lexicon
+% tags fail-closed) and nits 2/3/5 (44 focused / 132 neighbor tests green at
+% b89922343, prolog-verify check complete). Both slice-34 tasks carry done/3;
+% closing per the effect_gating_2026_12 precedent with the closing battery
+% binding to this milestone-closed head.
+milestone_done(multi_provider_catalog_2026_12).
