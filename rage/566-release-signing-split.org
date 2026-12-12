@@ -295,3 +295,63 @@ from then on stable upgrades chain normally under the release key.
 - Optional follow-up (not applied): a Cache Rule giving the immutable stable
   =.apk= paths a long edge TTL — safe only after #566's append-only stable
   artifacts land; the mutable index/jars/latest keep =no-cache= (#514).
+
+* Incident 2026-12-12: F-Droid "Download failed: IOException Hash not matching"
+** Report
+Operator phone: every F-Droid download of zara-android-0.5.1.apk failed with
+"IOException Hash not matching" (the F-Droid client verifying the downloaded
+APK against the index-v2 hash).
+
+** Root cause (verified on web)
+- The served repo file hashed =c7de6e41...= (MASTER dist bytes) while the
+  index recorded =ca67be0c...= (the older release-eval bytes).
+- Mechanism: the 06:00 master publish re-ran the F-Droid channel with
+  MASTER dist bytes. The phone APK is the ONLY fleet APK that differs
+  between master and release builds (embedded =BuildConfig.SOURCE_SHA=);
+  every other APK is byte-identical, so only the phone entry corrupted.
+  Same versionName, same size -> fdroidserver's size+mtime cache treated
+  the replaced file as unchanged and kept the STALE index hash.
+- The bug lived in the publisher's =main()= channel selection: with the
+  release "already published" (=release.state= matching), =channel_run=
+  returns None and the fdroid channel FELL THROUGH to the master dist.
+  This is a companion of the #513 class (channels silently consuming the
+  wrong tree) — the PR #348 branch carried it and it was LIVE on the host.
+- The repair worked on the deployed OLD publisher only because eval 172's
+  dist is the legacy flat layout; the deployed code re-ran fdroid from the
+  release-eval dist when =release.state= was cleared.
+
+** Repair (live, verified)
+1. =mv /var/lib/zara-mirror/release.state release.state.repair-bak= (web) and
+   restart =zara-mirror-publish.service=.
+2. The cycle re-published the Forgejo release assets idempotently
+   ("already carries"), rebuilt the fdroid channel from the release dist:
+   repo phone APK now =9cb4a323...= = stable channel = Forgejo release =
+   hub sidecars; index rebuilt with the matching hash; index jars re-signed.
+3. Outside verification through the CDN: downloaded all 14 repo APKs named
+   by index-v2 and compared digests — 14/14 OK, 0 mismatches (phone APK
+   =9cb4a323...= served and recorded). Repo timestamp
+   =1797084239000=, served tree gen-20261212T140406Z.
+4. =/var/lib/zara-mirror/release.state.repair-bak= left on web for audit.
+
+** Structural fix (infra PR #348, commit 483af81)
+- =fdroid_fleet_source(release_state, master_state)=: the persistent
+  stable channel is the ONLY fdroid source once a release exists
+  (publish_stable merges into it first); the master dist is the bootstrap
+  source only before the first release. No dist ever touches the repo
+  again after promotion.
+- =verify_fdroid_index(repo, archive)=: right after =fdroid update=,
+  before staging — every index entry must resolve to repo/archive bytes
+  with the recorded sha256 and every repo APK must be listed, or the
+  cycle fails closed (this exact corruption can never publish again).
+- =fdroid_channel(fleet_dir, destination)= now copies every retained
+  stable version into the repo (already-archived APKs are skipped), so
+  the fdroid history is fed by the retention tree, not by rebuilds.
+- 12 new offline units (source selection incl. the master-only-cycle
+  regression, retention copy, archive skip, five gate cases) + four
+  regression pins in tests/zara-mirror-regression.sh; retention suite
+  23/23, hub-index 8/8, public-view 17/17, jar unit OK, regression green.
+
+** Deferred (pre-existing, unchanged)
+Phone + wear APKs share applicationId =ai.zara.app= -> two files under one
+package/versionCode in the fdroid index; benign today, tracked for the hub
+redesign (#499).
