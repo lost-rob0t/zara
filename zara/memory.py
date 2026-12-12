@@ -11,7 +11,7 @@ import urllib.request
 import urllib.error
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
 
 logger = logging.getLogger(__name__)
 
@@ -366,8 +366,13 @@ class MemoryManager:
         all_memories: bool = False,
         include_kinds: Optional[Iterable[str]] = None,
         tags: Optional[List[str]] = None,
-    ) -> int:
-        """Permanently delete memories selected by one explicit scope."""
+        return_records: bool = False,
+    ) -> Union[int, List[Dict[str, Any]]]:
+        """Permanently delete memories selected by one explicit scope.
+
+        With ``return_records=True`` the return value is one receipt dict
+        (id, kind, bounded text) per deleted record instead of the count.
+        """
         selectors = sum(
             bool(value)
             for value in (memory_id, (query or "").strip(), session_id, all_memories)
@@ -381,6 +386,7 @@ class MemoryManager:
         tag_list = self._normalize_tags(tags)
         records = self._all_records(require_persistent=True)
         selected_ids = []
+        receipts = []
         for record in records:
             metadata = record.get("metadata", {})
             if not self._matches_filters(metadata, kinds, tag_list):
@@ -392,6 +398,14 @@ class MemoryManager:
             if query and not self._text_matches_query(record.get("text", ""), query):
                 continue
             selected_ids.append(record.get("id"))
+            if return_records:
+                receipts.append(
+                    {
+                        "id": record.get("id"),
+                        "kind": metadata.get("kind", ""),
+                        "text": record.get("text", "")[:120],
+                    }
+                )
 
         selected_ids = [memory_id for memory_id in selected_ids if memory_id]
         if self._collection is not None and selected_ids:
@@ -413,6 +427,8 @@ class MemoryManager:
         if all_memories:
             self.sessions.clear()
             self.current_session_id = None
+        if return_records:
+            return receipts
         return len(selected_ids)
 
     def clear_principal_state(self) -> None:

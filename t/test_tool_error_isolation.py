@@ -35,15 +35,21 @@ def boom_long() -> str:
     raise ValueError(f"driver exploded {LONG_PAYLOAD} api_key=sk-trailing-secret")
 
 
+@tool
+def long_ok() -> str:
+    """Succeeds with an oversized payload that history bounding must clip."""
+    return "z" * 16500
+
+
 class ExplodingRegistry:
     def to_langchain_tools(self):
-        return [boom, fine, boom_long]
+        return [boom, fine, boom_long, long_ok]
 
     def requires_approval(self, name, conversation_id=None, args=None):
         return False
 
     def get_tool(self, name):
-        return {"boom": boom, "fine": fine, "boom_long": boom_long}.get(name)
+        return {"boom": boom, "fine": fine, "boom_long": boom_long, "long_ok": long_ok}.get(name)
 
 
 class ApprovingRegistry(ExplodingRegistry):
@@ -162,6 +168,30 @@ async def test_tool_produced_results_are_bounded_for_history():
 
     for message in output["messages"]:
         assert len(message.content) <= MODEL_HISTORY_TOOL_RESULT_CHARS
+
+
+@pytest.mark.asyncio
+async def test_clipped_tool_results_carry_truncation_metadata():
+    from zara.agent.graph import MODEL_HISTORY_TOOL_RESULT_CHARS
+
+    node = create_tools_node(ExplodingRegistry(), publisher=lambda event: None)
+    output = await node(_state([_call("long_ok", "call-1")]), _tool_node_config())
+
+    clipped = output["messages"][0]
+    assert clipped.additional_kwargs["zara_truncated"] == {
+        "shown": MODEL_HISTORY_TOOL_RESULT_CHARS,
+        "total": 16500,
+    }
+    assert clipped.content.endswith("...")
+
+
+@pytest.mark.asyncio
+async def test_unclipped_tool_results_carry_no_truncation_metadata():
+    node = create_tools_node(ExplodingRegistry(), publisher=lambda event: None)
+    output = await node(_state([_call("fine", "call-1")]), _tool_node_config())
+
+    message = output["messages"][0]
+    assert "zara_truncated" not in message.additional_kwargs
 
 
 @pytest.mark.asyncio

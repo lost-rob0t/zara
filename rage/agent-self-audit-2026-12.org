@@ -1,0 +1,432 @@
+* Agent self-audit RAGE iteration (2026-12-11/12)
+- Start commit (master): b06e2537e — merge of PR #549 (desktop+android
+  steering queue). Branch: agent-self-audit-2026-12 (worktree
+  zarathushtra-agent-self-audit-2026-12).
+- Consumed issues (Forgejo nsaspy/zara, filed 2026-12-11 from Zara's
+  self-audit of its most recent chat; each issue body carries the
+  sanitized evidence and cross-references the pre-existing threads
+  #338 / #490 / #491 / #344 / #536 — no transcript content anywhere):
+  - #550 (bug, triage rank 32): mid-turn budget trim clips tool
+    results to a 40-char floor — the model acts on shredded evidence
+    with no error signal.
+  - #551 (bug, rank 33): memory tools return unobservable outcomes —
+    remember stores with no id, forget deletes with no echo of what it
+    destroyed.
+  - #552 (bug, rank 34): destructive memory tools are not
+    approval-gated — forget permanently deletes with no
+    zara_requires_approval and no bundling/sequencing guard.
+  - #553 (bug, rank 35): agent narrates fabricated search findings and
+    writes ungrounded priors into permanent memory when tool evidence
+    is unreadable.
+  - #554 (enhancement, rank 36): tool-loop discipline — retries change
+    one variable, diagnostics first on anomaly, bounded opening reads,
+    stated assumptions before writes.
+  - #555 (bug, rank 37): MCP tool is_error never reaches
+    ToolMessage.status or ToolFailed — error payloads reach the model
+    as success.
+  (Ranks are the post-2026-12-12 compaction values after the fresh
+  mirror confirmed #513 closed and the triage column renumbered for
+  contiguity; the cards were authored one rank lower, 33-38.)
+- Research: lives in the tracker issue bodies (sanitized) at
+  https://git.starintel.actor/nsaspy/zara #550-#555. The bodies carry
+  the observed failure behavior, the code surfaces implicated, and the
+  evidence cross-references; this log does not duplicate them.
+- Ledger: milestone agent_self_audit_2026_12 in
+  .prolog/kb/slice_contract.pl — slices 34-38, six tasks, no done/3
+  facts at open time (the contract test
+  t/test_prolog_todo_contract.py is deliberately red until slice 38
+  closes the milestone).
+
+** Iteration plan (slices -> issues)
+- Slice 34 -> #551 + #552: memory tool observability + approval
+  gating. remember returns the stored record's id (+ kind/source);
+  forget echoes every deleted record (id + bounded text) as its
+  receipt; destructive memory tools declare zara_requires_approval
+  like the todo/kiban write tools. Gates:
+  t/test_memory.py.
+- Slice 35 -> #555: MCP is_error mapping. is_error=true payloads reach
+  the model as ToolMessage(status=error) and publish ToolFailed with
+  the payload preserved as content; truncation becomes message-level
+  metadata. Gates: t/test_mcp_agent_integration.py,
+  t/test_mcp_session.py.
+- Slice 36 -> #550: trim seam. Fresh-turn tool results keep a usable
+  floor (no more 40-char shred); any trim states what was cut (chars
+  shown/total) so degraded evidence is visible to the model. Gates:
+  t/test_context_model_budget.py, t/test_agent_leg_context_recovery.py,
+  t/test_context_management.py.
+- Slice 37 -> #553 + #554: grounding + loop discipline prompt policy.
+  Grounding-integrity rules (never present content as a search finding
+  unless it appeared in a tool result, explicit negative results,
+  never remember untraceable content as verified fact, no self-seeded
+  recall corroboration, degraded-evidence-channel disclosure) and
+  loop-discipline rules (each retry changes one stated variable with
+  an identical-shape cap, diagnostics-first on the first anomalous
+  result, bounded-by-default reads, destructive/write assumptions
+  stated before executing). Gate: t/test_prompt_contract.py.
+- Slice 38 -> close: kiban cards advance on merge, Forgejo issues
+  #550-#555 closed with evidence, changelog + wiki updated,
+  adversarial review findings fixed, scripts/test-all.sh green at the
+  final head.
+
+** Bookkeeping commits
+- 3c709b6aa: kiban mirror refresh (284 issues; #529/#531/#513 closed
+  upstream) + cards for #550-#555 and the pre-existing uncarded mirror
+  backlog (526, 530, 532-547) + re-rendered BOARD.md;
+  t/test_kiban_board.py 24/24 green (prolog-verify observed). The
+  fresh mirror also confirmed #513 closed, so its authored card was
+  retired per the squash-shift board-sync convention and the triage
+  column compacted by one rank for contiguity (append-only).
+- Ledger open commit: milestone agent_self_audit_2026_12 (slices
+  34-38) + this log. The contract test is expected red from here
+  until the milestone closes.
+
+** Iteration status
+- Slice 34 (memory observability + approval gating, #551 + #552): DONE
+  at b6e2f3b8d. Red proof: t/test_memory.py 10 failed / 19 passed
+  (3x TypeError return_records kwarg, 7x assertion on missing stored
+  id / receipts / metadata). Green at the commit head
+  (prolog-verify observed): t/test_memory.py 29 passed;
+  t/test_memory_provider_bridge.py + t/test_principal_memory_isolation.py
+  46 passed; t/test_runtime_tool_approval.py + t/test_tool_approval_policy.py
+  79 passed; t/test_todo_tool_gating.py + t/test_chat_tools.py 28 passed.
+  remember returns "Stored memory (id: <uuid>)."; forget echoes
+  "- (id: X) [kind] bounded-text" receipts (first 10 + overflow count)
+  on both storage paths via forget(return_records=True) with the
+  default count return unchanged; forget carries
+  zara_requires_approval metadata while the three read/append tools
+  stay ungated. Changelog entries under Unreleased/Fixed. Ledger:
+  done(memory_outcomes, 'b6e2f3b8d', ...) and
+  done(memory_approval_gate, 'b6e2f3b8d', ...) recorded at c0a0fabe0.
+- Slice 35 (MCP is_error mapping, #555): DONE at 037870503. Red proof:
+  t/test_mcp_session.py + t/test_mcp_agent_integration.py 2 failed /
+  9 passed (binding returned the is_error dict instead of raising
+  ToolException; integration run saw ToolMessage status=success +
+  ToolCompleted instead of error + ToolFailed); truncation red:
+  t/test_tool_error_isolation.py KeyError 'zara_truncated'. Green at
+  the commit head (prolog-verify observed): ledger gate
+  t/test_mcp_agent_integration.py + t/test_mcp_session.py 11 passed;
+  t/test_tool_error_isolation.py 12 passed; t/test_zmq_tool_result_payload.py
+  14 passed; graph neighbors (mcp_e2e, toolcall_metadata_degradation,
+  host_effect_callback, runtime_events, agent_leg_context_recovery,
+  context_management, context_model_budget) 75 passed. Mechanism
+  correction found during research: this langgraph's default tool-error
+  handler re-raises every exception except ToolInvocationError, so a
+  raised ToolException would have hit the generic fail_tool path
+  (400-char redacted summary) and shredded the payload — the graph
+  instead gains a dedicated ToolException branch that preserves the
+  payload as the error ToolMessage content and publishes ToolFailed
+  through the shared clip/status tail; call_tool keeps its
+  error-is-data contract. Truncation metadata: clipped results carry
+  additional_kwargs zara_truncated {shown, total}; suffix kept (its
+  only consumers are test pins, no production parser). Changelog entry
+  under Unreleased/Fixed. Ledger:
+  done(mcp_iserror_mapping, '037870503', ...) recorded at f9715f056.
+** Round 3 (2026-12-12): slice 34 review hardening + slice 36 trim seam
+- Reviewer verdict on slices 34/35: ALLOW; findings F1-F3 MINOR on slice
+  34, all addressed in f6d5cbce6 (no ledger changes — review-fix work).
+  - F1: count-only provider degradation pinned — bridge stub returning 3
+    renders "Permanently deleted 3 memories." (t/test_memory_provider_bridge.py::
+    test_count_only_provider_forget_renders_the_count_message, green pin).
+  - F2: registry-level gating pinned — real built memory tools registered
+    through ToolRegistry; requires_approval("forget", chat) is True while
+    remember/recall/memory_list are False
+    (t/test_memory.py::test_registry_gates_forget_but_not_memory_reads).
+  - F3: closed-signature provider tolerance — the forget tool probes with
+    return_records=True and retries the plain call on TypeError
+    (red proof: "Memory deletion failed: ... unexpected keyword argument
+    'return_records'" from a closed-signature stub; green at the commit head).
+    zara/agent/__init__.py:171-190 carries no provider-signature docstring,
+    so no doc update existed to make.
+  - Hardening gate: t/test_memory.py + t/test_memory_provider_bridge.py +
+    t/test_principal_memory_isolation.py 78 passed at f6d5cbce6
+    (prolog-verify observed).
+- Slice 36 (trim seam, #550): DONE at 3d9591204. Red proof: 4 failed /
+  20 passed — t/test_context_model_budget.py::test_trim_fails_loudly_when_the_fresh_floor_cannot_fit
+  literally showed the shred (12000-char fresh tool result returned as a
+  ~79-char z-fragment + [truncated] instead of None),
+  test_trim_keeps_fresh_results_at_or_above_the_fresh_floor and
+  t/test_agent_leg_context_recovery.py::test_trimmed_leg_tool_results_carry_truncation_metadata
+  failed on missing zara_truncated metadata, and the updated
+  test_recovery_drops_transient_context_before_giving_up pin failed on the
+  452-char shred. Green at the commit head (prolog-verify observed):
+  t/test_context_model_budget.py + t/test_agent_leg_context_recovery.py +
+  t/test_context_management.py 37 passed; t/test_agent_context_integration.py
+  1 passed; t/test_context_agent_limits.py + t/test_context_recovery.py
+  17 passed. Two-tier floor: trailing in-flight group keeps
+  _LEG_TOOL_FRESH_FLOOR=4000, older results keep tool_floor=40; unfittable
+  fresh overflow returns None (loud failure, existing contract); clipped
+  results carry zara_truncated {shown, total} (slice 35's key, reused)
+  merged non-destructively beside the [truncated] suffix; the trailing
+  group survives whole (pairing invariant) and check_provider_context is
+  untouched. Three pre-existing shred pins updated to the new contract as
+  behavior-change upgrades (leg-guard budget, mid-turn recovery seeded
+  older group, transient-drop budget). Changelog entry under
+  Unreleased/Fixed. Ledger: done(trim_seam, '3d9591204', ...) recorded at
+  6bd249745.
+** Round 4 (2026-12-12): slice 35 hardening + slice 37 prompt policy
+- Slice 35 review hardening (F1 + F2, tests only) at 6c6feb985:
+  - F1: secret-free reason pin — the fixture gained a leak() tool whose
+    is_error payload embeds api_key=sk-fixture-secret-000 (a shape
+    zara's _SECRET_PATTERN redactor matches, verified by reading
+    graph.py first); the published ToolFailed.reason is pinned
+    credential-free and <=400 chars
+    (t/test_mcp_agent_integration.py::test_mcp_error_reason_is_secret_free_and_bounded,
+    green pin — _bounded_error_text redacts before bounding on the
+    ToolException path).
+  - F2: batch continuation pin — one assistant batch of [echo success,
+    fail is_error] returns both ToolMessages in order, exactly 1
+    ToolCompleted + 1 ToolFailed, and the loop proceeds to the answer
+    (test_mcp_error_in_batch_continues_the_turn; one harness iteration:
+    the first draft asserted the LLM answer on the batch INPUT message
+    instead of the final response).
+  - Item A gate: t/test_mcp_agent_integration.py 4 passed at 6c6feb985
+    (prolog-verify observed); t/test_tool_error_isolation.py 12 passed.
+- Slice 37 (grounding + loop discipline prompt policy, #553 + #554):
+  DONE at a9db20ac1. Red proof: t/test_prompt_contract.py 3 failed /
+  5 passed (grounding anchors, custom-override survival, reply-format
+  composition missing from the built prompt). Green at the commit head
+  (prolog-verify observed): t/test_prompt_contract.py 8 passed;
+  t/test_config.py 64 passed; prompt-sensitive neighbors (org_reply_format,
+  llm, task_turn_context, agent_turn_integrity, agent_turn_failure_history,
+  agent_loop_backend_registry, context_transactions) 99 passed.
+  Mechanism: build_agent_system_prompt appends a fixed
+  _AGENT_POLICY_GUIDANCE block unconditionally after
+  base_agent_system_prompt(config), so the policy survives any
+  [agent].system_prompt override exactly like the existing
+  reply-guidance appends; agent_mode_hooks' personality fingerprint
+  keeps using base_agent_system_prompt and is untouched. Grounding
+  rules: no fabricated findings/citations (evidence must have appeared
+  in a tool result), explicit negative results, no untraceable
+  memories-as-fact, no self-seeded recall corroboration,
+  zara_truncated degraded-evidence disclosure. Loop rules: one stated
+  variable per retry (identical-shape cap two), diagnostics-first on
+  the first anomalous result, bounded reads by default, stated reading
+  before destructive writes. Changelog entry under Unreleased/Fixed.
+  Ledger: done(grounding_loop_policy, 'a9db20ac1', ...) recorded at
+  651344581.
+- Slice 38 close, part 1 (round-3 review fixes):
+  - F1 (76ebec00c): the forget tool's blind `except TypeError` retry is
+    replaced by one-shot signature capability detection
+    (_forget_accepts_return_records: True for **kwargs / explicit kwarg,
+    False for closed signatures, None when inspection fails) — closed
+    providers get the count-only call with no exception dance, a provider
+    that accepts the kwarg but raises TypeError mid-execution surfaces
+    "Memory deletion failed: ..." with NO retry, and only the
+    inspection-failed fallback retries, narrowed to kwarg-rejection
+    messages. Red proof: a receipts-accepting provider raising
+    TypeError("boom") after side effects ran its forget TWICE under the
+    old retry (assert 2 == 1); green at the commit head:
+    t/test_memory.py + t/test_memory_provider_bridge.py +
+    t/test_principal_memory_isolation.py 79 passed (prolog-verify
+    observed).
+  - F2 + F5 (53e882f3f): trim_provider_context drops the unreachable
+    older-tier clip branch (the group-drop loop always reduces to one
+    group before clipping fires) and the dead tool_floor parameter —
+    the clip applies the fresh floor to the surviving trailing group
+    only, docstring now states the actual semantics (older groups drop
+    wholesale); _LEG_TOOL_FLOOR stays for the separate turn-start
+    clipper. zara_truncated "shown" harmonized with graph.py:
+    final-content length including the suffix (trim previously counted
+    the pre-suffix keep — red proof: {'shown': 4082} vs expected 4094).
+    Changelog slice-36 sentence rescoped truthfully ("older completed
+    turns drop wholesale"). Green at the commit head:
+    t/test_context_model_budget.py + t/test_agent_leg_context_recovery.py +
+    t/test_context_management.py + t/test_agent_context_integration.py
+    38 passed (prolog-verify observed).
+- Slice 38 (close): part 2 pending — wiki, full battery, Forgejo closes,
+  ledger close after the round-4 review verdict.
+
+** Slice 38 close, part 2 (2026-12-12)
+- Reviewer round-4 verdict: ALLOW, findings were notes only — close
+  authorized.
+- Close part 1 (round-3 review fixes): F1 at 76ebec00c (signature-based
+  receipt-support detection replaces the blind TypeError retry; red
+  proof was the provider's forget executing twice under the old retry),
+  F2+F5 at 53e882f3f (unreachable older-tier clip branch removed,
+  zara_truncated "shown" harmonized to final-content-length across the
+  trim and tools-node surfaces). Gates: memory trio 79 passed,
+  context quartet 38 passed (prolog-verify observed).
+- Wiki (477f4912e): memory-providers.org (receipts + approval gate +
+  signature-based receipt detection), tool-approvals.org (forget
+  gated), mcp.org (is_error surfaced as failed tool call, payload
+  preserved, redacted+bounded reason), context-management.org (leg
+  trim floors + zara_truncated on both surfaces). No wiki page exists
+  for the system-prompt policy block (customization.org does not cover
+  [agent].system_prompt) — recorded here instead of creating a page,
+  per the close instruction.
+- Changelog reconciliation: four accurate newest-first Unreleased
+  entries cover #550-#555; no duplicates; no concurrent master entries
+  (branch is off the latest master). No edits needed.
+- Coverage ratchet: scripts/test-coverage.sh and coverage-baseline.json
+  DO NOT EXIST on this branch or master — the harness is open work
+  tracked as kiban card #414 (p1: "AGENTS.md promises the coverage
+  harness; build scripts/test-coverage.sh + baseline"). No coverage
+  delta is computable; no baseline was fabricated in the close slice.
+  Substitute regression evidence: the full battery green (below) plus
+  the slice test additions (roughly +90 focused tests across the six
+  task surfaces).
+- Ledger close (d66284404): done(self_audit_close, '477f4912e', ...)
+  + milestone_done(agent_self_audit_2026_12) appended (git add -f,
+  append-only); contract_satisfied/0 resolves true; all six tasks
+  carry done/3 with machine-observed gates.
+- Authoritative battery at the ledger head d66284404
+  (nix develop -c bash scripts/test-all.sh, prolog-verify observed):
+  Phases run: 13 — Phases passed: 13 — Phases failed: 0 — ALL PHASES
+  PASSED. Key phases: Pytest suite "4982 passed, 234 warnings, 8
+  subtests passed in 698.66s"; runtime tool approvals 44 passed;
+  security scripts (config/process/file-tool/replies/memory/llm/
+  streaming/server-lifecycle batches) all green; latency budgets and
+  packaging/Nix PASS. Explicit flip proof at the same head:
+  t/test_prolog_todo_contract.py "4 passed" (1 failed at milestone
+  open — the deliberate enforcement is now satisfied) and
+  t/test_kiban_board.py "24 passed".
+- Post-merge checklist (executes after the PR merges; tracked here as
+  the close record — deliberately NOT done pre-merge):
+  1. Forgejo closes for #550-#555 with evidence comments
+     (git.starintel.actor/nsaspy/zara via tea), citing the merge SHA.
+     #553's comment additionally carries the agent-mode hook-surface
+     scope boundary note (the invariant policy block composes through
+     build_agent_system_prompt for the chat path; agent_mode_hooks'
+     personality fingerprint intentionally keeps hashing
+     base_agent_system_prompt alone, so hook-stage context is outside
+     the policy surface). #550's comment additionally carries the
+     build-time _clip_tool_overflow small-floor follow-up note (the
+     turn-start clipper at context-management build time still clips
+     toward _LEG_TOOL_FLOOR=40 without zara_truncated metadata; the
+     harmonized shown-arithmetic applies to the leg trim and tools-node
+     clip surfaces).
+  2. Kiban advance: append kiban_move records triage->finished for the
+     six cards (#550-#555) citing the merge SHA, per the cards-advance-
+     on-merge convention; no authored-card rewrites.
+  3. Mirror regen + BOARD render on master: import_issues.py --source
+     forgejo, then swipl render.pl > .zara/kiban/BOARD.md, commit the
+     pair if drifted.
+- Final worktree state: branch agent-self-audit-2026-12, clean tree,
+  ledger closed, milestone agent_self_audit_2026_12 done. Awaiting the
+  final reviewer pass, then push/PR.
+
+** Rebase onto master d8b6d9c7b (2026-12-12)
+- Old head 965187133 -> new head after rebase (see git log; the push
+  below carries it). Master moved by the merge of PR #558: commit
+  17216d943 "fix(context): degrade commit-time history overflow instead
+  of discarding completed turns (#556)".
+- Upstream surface studied before rebasing: commit-time degradation in
+  ContextManager (commit_result -> _bound_committed_history: clip the
+  oldest tool outputs via _clip_tool_overflow toward _LEG_TOOL_FLOOR,
+  then drop oldest turn groups, then keep only the protected tail —
+  summary plus final assistant reply; ContextAudit gains
+  clipped_tool_results and reason commit_degrade), _clip_tool_overflow
+  signature now returns (messages, clipped_ids), and a new upstream
+  test file t/test_commit_turn_degrade.py. The upstream degrade path
+  emits no zara_truncated metadata and does NOT touch
+  trim_provider_context — no semantic contradiction with our leg-trim
+  semantics; the two intents compose on disjoint code paths in one
+  file.
+- Conflict resolutions:
+  - CHANGELOG.md (the only real conflict, at the slice-34 commit):
+    kept upstream's #556 entry AND our five slice entries, our newer
+    branch work on top of the master-landed #556 entry, newest-first
+    ordering preserved.
+  - zara/agent/context.py auto-merged (disjoint regions); verified
+    post-rebase that both intents survive verbatim — upstream's
+    _COMMIT_DEGRADE_REASON / ContextAudit.clipped_tool_results /
+    build_messages unpack / commit_result audit / _bound_committed_history /
+    _protected_turn_tail / tuple _clip_tool_overflow, and our
+    trim_provider_context with the fresh floor, loud None, and
+    shown = keep + suffix_length (final content length).
+  - wiki/context-management.org auto-merged (both documentations
+    present); applied the reviewer F3 factual fix while in there — the
+    leg trim and the turn-start/commit-time clippers append a visible
+    =[truncated]= marker, while the tools-node history clip appends a
+    short =...= suffix.
+- Gate results at the rebased head (prolog-verify observed):
+  t/test_context_model_budget.py + t/test_agent_leg_context_recovery.py +
+  t/test_context_management.py + t/test_agent_context_integration.py:
+  38 passed. Upstream t/test_commit_turn_degrade.py: 8 passed.
+  t/test_prolog_todo_contract.py + t/test_kiban_board.py: 28 passed
+  (ledger untouched — its done/3 facts cite PRE-REBASE SHAs as
+  historical observed evidence, append-only; the FINAL battery evidence
+  lands at the pushed rebased head via the pre-push hook).
+  t/test_memory.py + t/test_mcp_agent_integration.py + t/test_prompt_contract.py:
+  44 passed.
+
+** Rebase round 2 onto master 0ee9fde28 (2026-12-12)
+- Old head 44d914a91 -> new head after rebase + repair (see git log).
+  Master moved by the merge of PR #559: model catalog KB #432
+  (0ee9fde28; its branch merged master mid-flight and closed its own
+  milestone multi_provider_catalog_2026_12 in the shared ledger).
+- Overlap was exactly two append-only ledgers; both resolved append-both:
+  - .prolog/kb/slice_contract.pl: their closed
+    multi_provider_catalog_2026_12 block (slice 34, tasks
+    models_kb_catalog/models_kb_close, done facts, milestone_done)
+    stays first, our agent_self_audit_2026_12 block lands after theirs
+    — pure concatenation of two append-only sections, rebase order,
+    no fact edited or dropped. Both milestones use the slice(34)
+    ordinal under distinct milestone names; both milestones are
+    milestone_done, so the contract has no active milestone and no
+    fact ambiguity.
+  - CHANGELOG.md auto-merged (no conflict): their model-catalog
+    Unreleased Added bullet + our five slice Fixed entries + upstream
+    #556 + master's remainder, newest-first preserved.
+- Repair during this round (recorded honestly): the first splice of
+  the ledger conflict removed three of the four diff3 markers but left
+  the `||||||| parent of 0f1210604 ...` line plus its empty
+  parent-section line between the two blocks; the stray `|` opens an
+  unclosed quoted atom, so swipl failed with
+  end_of_file_in_quasi_quotation at EOF and the rebase carried the
+  broken file forward. Fix d13ba7c55 deletes exactly that stray marker
+  line (a non-parseable artifact, not a fact); after the fix the
+  ledger parses with both milestones, all done/3 facts, and both
+  milestone_done/1 present.
+- No other file changed: git diff origin/master...HEAD --stat lists
+  only this branch's 25 files (upstream's kb/models.pl, main.pl,
+  t/test_models_kb.py and their rage log are now part of the base).
+- Gate results at the rebased head (prolog-verify observed):
+  t/test_prolog_todo_contract.py + t/test_kiban_board.py: 28 passed
+  (both milestones closed; the ledger's done/3 facts still cite
+  pre-rebase SHAs as historical observed evidence, append-only — the
+  SHA note is unchanged; final battery evidence binds to the pushed
+  rebased head via the pre-push hook). Combined focused batch
+  t/test_memory.py t/test_context_model_budget.py
+  t/test_agent_leg_context_recovery.py t/test_context_management.py
+  t/test_mcp_agent_integration.py t/test_prompt_contract.py: 81 passed.
+
+** Rebase round 3 onto master e84696237 (2026-12-12)
+- Old head cbf8752f9 -> new head after rebase + kiban sync (see git log).
+  Master moved by the merge of PR #562: 7f84d4820 "kiban: sync board for
+  #432 close — card retired, triage renumbered, mirror 285 issues".
+- Upstream surface read in full before resolving: master's sync retired
+  the closed #432 multi-provider card set (retractall + triage
+  renumber), retired #513 (closed upstream; tail renumbered, finished
+  move), reopened #495 (authored triage card at rank 31 + finished->triage
+  replay move), and — the decisive finding — INDEPENDENTLY CARDED the
+  same 24 issues our branch carded (#526, #530, #532-#547, #550-#555)
+  at triage ranks 32-55 in ascending issue order, with card texts
+  verbatim identical to ours. Their sync emits no truncation metadata
+  overlap and touches nothing outside the three kiban files.
+- Resolution:
+  - board.pl: kept master's side verbatim (the #432 retire block, the
+    #513 retire/renumber, the #495 reopen, and the 24 cards at ranks
+    32-55) and dropped our 217 superseded lines (the provenance
+    comment, our bug-first 24-card batch at 32-55, and our #513
+    compaction block). Re-appending ours would have duplicated all 24
+    cards (test_cards_unique red); the parent's re-author principle
+    assumed master had NOT carded them — master had, so the
+    one-card-per-issue invariant decides: their sync is canonical, our
+    rank ordering (bugs-first) is superseded by their ascending-issue
+    order with severity triage left to the operator. No earlier
+    session's facts touched.
+  - issues.pl: not hand-merged — regenerated from the tracker
+    (import_issues.py --source forgejo): 285 issues (157 open, 128
+    closed), stamp 2026-12-12T04:40:05Z; the regen diff vs master's
+    mirror is only the stamp line.
+  - BOARD.md: re-rendered with host swipl (banner-free), byte-matching
+    the committed view.
+- Gate results at the rebased head (prolog-verify observed unless
+  noted): t/test_kiban_board.py 24 passed — triage coverage complete
+  against the fresh mirror, NO new uncarded open issues surfaced (the
+  stop rule did not trigger); t/test_prolog_todo_contract.py 4 passed;
+  combined focused batch (memory/context/mcp/prompt files) 81 passed.
+- The pre-push hook battery at the pushed head is the final-merge
+  evidence; ledger done/3 facts still cite pre-rebase SHAs as
+  historical observed evidence (append-only, SHA note unchanged).

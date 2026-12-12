@@ -82,6 +82,20 @@ def bare_manager():
     return manager
 
 
+class CountingMemory(Memory):
+    def forget(self, **kwargs):
+        return 3
+
+
+def test_count_only_provider_forget_renders_the_count_message():
+    manager = bare_manager()
+    manager.replace_memory_manager(CountingMemory(manager.principal))
+
+    result = manager.tool_registry.get_tool("forget").invoke({"query": "stale fact"})
+
+    assert result == "Permanently deleted 3 memories."
+
+
 def test_selected_plugin_does_not_construct_builtin_memory(monkeypatch, tmp_path):
     from zara.config import ZaraConfig
     path = tmp_path / "config.toml"

@@ -1744,3 +1744,54 @@ done(models_kb_close, 'cd50a9bab',
 % closing per the effect_gating_2026_12 precedent with the closing battery
 % binding to this milestone-closed head.
 milestone_done(multi_provider_catalog_2026_12).
+
+% Agent self-audit milestone (2026-12-12): fixes for the six issues filed from
+% Zara's 2026-12-11 chat self-audit (#550-#555), consumed as RAGE iterations on
+% branch agent-self-audit-2026-12 from start commit b06e2537e. Issue bodies on
+% the tracker are the sanitized design evidence.
+milestone(agent_self_audit_2026_12, [
+    slice(34), slice(35), slice(36), slice(37), slice(38)
+]).
+
+slice(34, "Memory tool observability + approval gating (#551, #552): remember returns the stored record's id (+ kind/source), forget echoes every deleted record (id + bounded text) as its receipt, and the destructive memory tools declare zara_requires_approval approval metadata like the todo/kiban write tools").
+slice(35, "MCP is_error mapping (#555): MCP tool payloads with is_error=true reach the model as ToolMessage(status=error) and publish ToolFailed with the payload preserved as content; payload truncation becomes message-level metadata instead of a bare in-string suffix").
+slice(36, "Trim seam (#550): fresh-turn tool results keep a usable floor (no more 40-char shred) and any trim states what was cut (chars shown/total) so degraded evidence is visible to the model").
+slice(37, "Grounding + loop discipline prompt policy (#553, #554): the system prompt gains grounding-integrity rules (never present content as a search finding unless it appeared in a tool result, explicit negative results, never remember untraceable content as verified fact, no self-seeded recall corroboration, degraded-evidence-channel disclosure) and loop-discipline rules (each retry changes one stated variable with an identical-shape cap, diagnostics-first on the first anomalous result, bounded-by-default reads, destructive/write assumptions stated before executing)").
+slice(38, "Close: kiban cards advance on merge, Forgejo issues #550-#555 closed with evidence, changelog + wiki updated, adversarial review findings fixed, scripts/test-all.sh green at the final head").
+
+task(memory_outcomes, 34,
+    'remember returns the stored memory id (and kind) so later turns can address it; forget echoes each deleted record (id + bounded text) as its receipt',
+    'nix develop -c python -m pytest -q t/test_memory.py').
+task(memory_approval_gate, 34,
+    'forget carries zara_requires_approval=True tool metadata (approval lifecycle engages; memory reads stay ungated), covered by a focused metadata/gating test',
+    'nix develop -c python -m pytest -q t/test_memory.py').
+task(mcp_iserror_mapping, 35,
+    'MCP is_error=true maps to an error ToolMessage + ToolFailed with the payload preserved as content; truncation becomes message-level metadata',
+    'nix develop -c python -m pytest -q t/test_mcp_agent_integration.py t/test_mcp_session.py').
+task(trim_seam, 36,
+    'fresh tool results keep the raised floor and trims state chars shown/total; historical clipping covered',
+    'nix develop -c python -m pytest -q t/test_context_model_budget.py t/test_agent_leg_context_recovery.py t/test_context_management.py').
+task(grounding_loop_policy, 37,
+    'system prompt carries the grounding-integrity and loop-discipline rules, contract-tested',
+    'nix develop -c python -m pytest -q t/test_prompt_contract.py').
+task(self_audit_close, 38,
+    'kiban advance + Forgejo closes + changelog + wiki + full battery green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(memory_outcomes, 'b6e2f3b8d',
+    'nix develop -c python -m pytest -q t/test_memory.py: 29 passed at b6e2f3b8d (prolog-verify observed); red first at 10 failed / 19 passed (3x TypeError return_records kwarg, 7x assertion on missing stored id, receipts, receipt cap); neighbors nix develop -c python -m pytest -q t/test_memory_provider_bridge.py t/test_principal_memory_isolation.py: 46 passed at the same head; remember returns "Stored memory (id: <uuid>).", forget echoes every deleted record as "- (id: X) [kind] bounded-text" receipts (first 10 + overflow count) on the persistent and local paths via forget(return_records=True), default count return unchanged (t/test_principal_memory_isolation.py == 1 pin green)').
+done(memory_approval_gate, 'b6e2f3b8d',
+    'forget tool carries metadata {"zara_requires_approval": True} pinned by t/test_memory.py::test_only_forget_declares_approval_requirement (remember/recall/memory_list stay ungated), inside the 29-passed t/test_memory.py run at b6e2f3b8d (prolog-verify observed); approval machinery neighbors nix develop -c python -m pytest -q t/test_runtime_tool_approval.py t/test_tool_approval_policy.py: 79 passed at the same head; sibling metadata surfaces t/test_todo_tool_gating.py t/test_chat_tools.py: 28 passed').
+
+done(mcp_iserror_mapping, '037870503',
+    'nix develop -c python -m pytest -q t/test_mcp_agent_integration.py t/test_mcp_session.py: 11 passed at 037870503 (prolog-verify observed); red first at 2 failed / 9 passed (binding returned is_error dict instead of raising ToolException; integration run saw ToolMessage status=success and ToolCompleted instead of error/ToolFailed). MCP binding now raises ToolException carrying the compact JSON payload (server, tool, content blocks, structured content) while call_tool keeps its error-is-data dict contract (t/test_mcp_e2e.py untouched); graph tools node catches ToolException into an error ToolMessage with the payload as content and publishes ToolFailed through the shared clip/status tail. Truncation metadata: clipped tool results carry additional_kwargs zara_truncated {shown, total}; nix develop -c python -m pytest -q t/test_tool_error_isolation.py: 12 passed at the same head; nix develop -c python -m pytest -q t/test_zmq_tool_result_payload.py: 14 passed; graph neighbors t/test_mcp_e2e.py t/test_toolcall_metadata_degradation.py t/test_host_effect_callback.py t/test_runtime_events.py t/test_agent_leg_context_recovery.py t/test_context_management.py t/test_context_model_budget.py: 75 passed').
+
+done(trim_seam, '3d9591204',
+    'nix develop -c python -m pytest -q t/test_context_model_budget.py t/test_agent_leg_context_recovery.py t/test_context_management.py: 37 passed at 3d9591204 (prolog-verify observed); red first at 4 failed / 20 passed — the red output literally showed the #550 shred (a 12000-char fresh tool result trimmed to a ~79-char z-fragment + [truncated] instead of failing loudly) plus 3 missing-metadata failures; 3 updated pins (leg_guard budget 600 with an older absorbing group, mid-turn recovery seeded old group, oldest-completed-drops at 550) pass on both old and new code as regression pins. Trim seam: two-tier floor (_LEG_TOOL_FRESH_FLOOR=4000 for the trailing in-flight group, 40 for older results), fresh-floor-unfittable overflow returns None (loud failure), every clipped ToolMessage carries additional_kwargs zara_truncated {shown, total} merged non-destructively beside the [truncated] suffix; check_provider_context ordering contract and the trailing-group pairing invariant untouched. Neighbors nix develop -c python -m pytest -q t/test_agent_context_integration.py: 1 passed; t/test_context_agent_limits.py t/test_context_recovery.py: 17 passed at the same head').
+
+done(grounding_loop_policy, 'a9db20ac1',
+    'nix develop -c python -m pytest -q t/test_prompt_contract.py: 8 passed at a9db20ac1 (prolog-verify observed); red first at 3 failed / 5 passed (grounding anchors, custom-override survival, and reply-format composition all missing from the built prompt). Mechanism: build_agent_system_prompt appends a fixed _AGENT_POLICY_GUIDANCE block unconditionally after base_agent_system_prompt(config), so the policy survives any [agent].system_prompt override exactly like the existing reply-guidance appends; agent_mode_hooks personality fingerprint keeps using base_agent_system_prompt and is untouched. Grounding anchors pinned: appeared-in-a-tool-result, found-nothing-usable, unverified-or-speculative, outside-this-session, zara_truncated disclosure; loop anchors pinned: exactly-one-stated-variable, diagnostic-or-health-tool-first, Start-reads-bounded, state-the-reading-you-chose. Neighbors nix develop -c python -m pytest -q t/test_config.py: 64 passed; prompt-sensitive batch (org_reply_format, llm, task_turn_context, agent_turn_integrity, agent_turn_failure_history, agent_loop_backend_registry, context_transactions): 99 passed at the same head').
+
+done(self_audit_close, '477f4912e',
+    'Close deliverables: changelog reconciled (four accurate newest-first Unreleased entries covering #550-#555 across the slice commits) and wiki landed at 477f4912e (memory-providers.org: receipts + approval gate + signature-based receipt detection; tool-approvals.org: forget gated; mcp.org: is_error surfaced as failed tool call with redacted+bounded reason; context-management.org: leg trim floors + zara_truncated on both surfaces); scripts/test-coverage.sh and coverage-baseline.json do not exist on this branch — the coverage harness is open work tracked as kiban card #414 (p1) — so no coverage delta is computable for the close; the full battery nix develop -c bash scripts/test-all.sh runs green at the ledger head, machine-observed via prolog-verify with the per-phase summary recorded in rage/agent-self-audit-2026-12.org; the kiban triage->finished advance citing the merge SHA and the Forgejo closes for #550-#555 with evidence comments are POST-MERGE administration tracked in rage/agent-self-audit-2026-12.org — they execute after the PR merges, including the reviewer-note follow-ups (#553 agent-mode hook-surface scope note, #550 build-time _clip_tool_overflow small-floor note), the mirror regen and BOARD render on master').
+milestone_done(agent_self_audit_2026_12).
