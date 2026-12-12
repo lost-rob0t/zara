@@ -254,3 +254,30 @@ issue is #543 — noted for the closing comment.
   do not loosen the refusal.
 - Ledger: done(forget_purge, ...) appended at this head.
 - worker-536 dispatched next: #546 social corpus (memory track frees).
+
+** 2026-12-12 — slice 40 (#546) integrated (after SEND-BACK + fix round)
+- Reviewer-546 SEND-BACK: MAJOR coverage-adjudication falsification (782
+  blank-text guard uncovered; by-line-TEXT diff collided on generic
+  return None lines) + 3 MINORs. Fix round (tests + rage only, production
+  diff zero): blank-text guard test (provably discriminates), purge-recovery
+  test (social delete explodes first, second run completes), defect count
+  corrected, fail-closed-default test; bonus honest restoration of
+  dedup-skip coverage lost by the fixture fix. Final miss list enumerated by
+  NUMBER (the methodological correction): 1166 stmts / 76 miss / 93%, no
+  new-code function in the list.
+- Re-review (reviewer-546b): APPROVE merge-ready — battery independently
+  reproduced (1 designed red + 5251 passed), all four fixes discriminating,
+  #537 API contract confirmed byte-identical.
+- Integration: no-ff merge of slice/546-social-corpus (tip ef7c7a8fc)
+  → epic/chat-import-532 = 68fe6fdaf.
+- Gates re-observed at 68fe6fdaf (clean HEAD, prolog-verify observed):
+  social 74 passed; memory neighbors 175 passed; consumers 33 passed;
+  provider suites 148 passed; structural contract 3 passed.
+- Queued hardening (non-blocking, epic-close pass): the restored
+  dedup-skip test should add assert memory_id not in {"f-1","s-1"} to become
+  mutant-killing (reviewer-546b finding 1); rage miss-list bracket touch-ups
+  (1624-1635, 1679-1695) at next rage edit.
+- Ledger: done(social_corpus, ...) appended at this head.
+- Next dispatch: worker-537 (chat-import plugin — the memory surface is
+  complete: apply_imported_records, apply_social_records, delete_by_source,
+  import_source_summaries, retrieve_social).
