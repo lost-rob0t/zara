@@ -56,3 +56,45 @@
   c392bea2e); queue #518 -> #495; gates: t/test_copilot_layout.py +
   t/test_desktop_mobile_parity.py, t/test_semantic_corpus.py +
   t/test_daemon_intent_router.py.
+
+** W1 round 1 outcome (2026-12-12)
+- W1 queue complete: #565 DONE at 524c90f57 (pinned gate 73 passed),
+  #568 DONE at ee7745da9 (pinned gate 6 passed), #569 DONE at 5604a662a
+  (pinned gate 24 passed, documented vertical slice).
+- Adversarial review (review/w1-memory worktree): all three pinned gates
+  reproduced by execution (73/6/24); ChatRecordStore adversarially
+  exercised (traversal, cross-principal, corrupt records, ambiguous reads
+  all rejected; bounds validated); parity ruling = deferral ACCEPTED with
+  conditions — the parity battery does not pin tray/chat-browsing surfaces,
+  the issue text is desktop-first, and the remainder (Android mirror +
+  Kotlin codecs, #486 population) is disclosed in changelog + wiki.
+- VERDICT: ALLOW_MERGE, zero blocking findings; non-blocking notes 1-3
+  (e2e capability-denial test, scoped-listing per-record ownership check,
+  #569 changelog accuracy) sent back to W1 as a review-fix round; notes
+  4-8 (direct-seam convention, truncated off-by-one, dead require_turn
+  param, unbounded conversation count) deferred to the #486/#569 follow-up
+  epic.
+- Merge hold: squad/w1-memory merges after the review-fix round lands.
+
+** W3 round 1 outcome (2026-12-12)
+- W3 queue complete: #518 DONE at 3e090e071 (pinned gate 23 passed;
+  reviewer re-executed: base archive repro 658>430, offscreen overflow
+  probes clean at 480px), #495 DONE at a5f5f2d36 (pinned gate 141 passed;
+  reviewer re-executed base red: 7/7 new fixtures fail at base,
+  test-intents.sh regen byte-identical).
+- Adversarial review verdict: #518 PASS (Kotlin verification CI-deferred
+  to nightly — desktop source assertions hold the contract meanwhile);
+  #495 FAIL with two executed-verified regressions:
+  F1 filler-led past-tense questions lost recall routing
+  (hey/please did you open youtube -> open[youtube] re-execution; just
+  did you see the news -> None) — the core-head aux probe was deleted
+  instead of extended (intent_resolver.pl:26,75-77; intent_frames.pl:55,
+  78-81);
+  F2 imperative do-family flipped to recall untested (do a search for
+  cats: search -> ask) contradicting the changelog (kb/intents.pl:148).
+- VERDICT: BLOCK. Fix round sent to W3: aux probe at the first
+  non-filler token (or dual raw/core probes) + filler-led fixtures +
+  narrow do/does to precede-subject-pronoun + truthful changelog.
+- Non-blocking follow-ups recorded for the epic: Android fork
+  affordance-vs-outcome parity (desktop silently forks in-flight pivots,
+  Android store refuses), Kotlin parity test runs nightly-only.
