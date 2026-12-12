@@ -204,3 +204,27 @@ Sources: local real 2026 export zip
   t/test_principal_memory_isolation.py= → 98 passed (#535 suites green
   untouched; worker-533 memory tests green at this head).
 
+** Full battery (prolog-verify observed at the code-identical head ae25d2ba3)
+- Command: =nix develop -c bash scripts/test-all.sh= (log:
+  /tmp/opencode/slice538_battery.log).
+- Phases 1-9 (compile, fixtures, prolog load, resolver corpus, capability
+  plans, api_service, zara1, approvals, s1-mini): passed.
+- Phase 10 (Pytest suite): =1 failed, 4986 passed, 230 warnings, 8 subtests
+  passed in 648.51s= — the ONE failure is exactly
+  =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  (open-milestone completion pin; red BY DESIGN per AGENTS.md while
+  chat_import_epic_532 has open tasks). No other failure. Gate aborts
+  fail-fast at phase 10.
+- Phases 11-13 (fail-fast skip completed as the same commands the phases
+  run, prolog-verify observed, log:
+  /tmp/opencode/slice538_battery_rest.log): all 22 security scripts +
+  =test-latency-metrics.sh= + =test-packaging.sh= +
+  =test-canonical-paths.sh= + =test-entrypoints.sh= →
+  =remaining-phases-exit:0=.
+- First battery attempt was killed mid-run by the shell harness timeout
+  transition (prolog-verify recorded "observation in progress", no result);
+  re-run to completion is the evidence above. A runner mistake (running the
+  remaining-phase scripts outside =nix develop -c=, numpy missing) was
+  caught and corrected before recording.
+
+

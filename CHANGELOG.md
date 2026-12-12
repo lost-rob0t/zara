@@ -4,6 +4,10 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ## Unreleased
 
+### Added
+
+- ChatGPT export parsing is the chat importer's first provider: point Zara at a ChatGPT data export — the 2024 monolithic zip, the 2026 sharded zip, or an extracted directory — and it is detected by shape and parsed lazily into normalized conversation records without ever extracting the archive (detection reads only the zip central directory; parsing streams only the conversation shards — on a real 5.2 GB export that is about 2% of the bytes). Voice-message transcripts, tool turns, and dangling unanswered final turns are preserved; conversations flagged "do not remember" are parsed as marked records carrying their memory scope so downstream consent and exclusion handling can honor them instead of the importer silently deciding; per-conversation summaries become candidate gists with their confidence preserved (undated ones rank lower, and no dates are ever fabricated); model era and per-role message counts are derived per conversation; and every record is traceable to the exact archive bytes through a streamed blake2b digest. No UI or memory writes are wired yet — this is the parsing seam the import tooling and memory backfill build on (#538).
+
 ### Fixed
 
 - Desktop chat: the fork button now sits beside your message instead of floating above the reply, matching the Android layout — user messages render as one row with the bubble and its fork icon trailing at the right edge, and the below-bubble actions row is assistant-only (copy, regenerate).
