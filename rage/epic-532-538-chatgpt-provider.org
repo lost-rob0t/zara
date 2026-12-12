@@ -257,5 +257,81 @@ Sources: local real 2026 export zip
 ** Gates at the fix tip (observed)
 (append-only tails below)
 
+* Gate-driven fix round (2026-12-12) — memory_scope normalization
+:PROPERTIES:
+:AUTHOR: worker-538@opencode
+:END:
+
+** Defect (epic real-export gate)
+- The epic #532 gate probe imported the REAL 2026 export through
+  ChatGPTProvider into MemoryManager.apply_imported_records and EVERY
+  record was refused: =ValueError: refusing to import 'global_enabled'-
+  scoped conversation ... into personal memory=.
+- Root cause: the export's per-conversation =memory_scope=
+  ("global_enabled") is ChatGPT's ACCOUNT-level memory setting, not a
+  Zara memory class. The provider passed it through as
+  ChatRecord.memory_scope; the memory layer correctly refuses any
+  non-"personal" scope into personal memory → the real import flow
+  would store nothing.
+
+** Fix (TDD, zara/chat_import/providers/chatgpt.py only)
+- Mapping decision: ChatGPT conversations are personal-class by
+  definition (the user's own AI history). ChatRecord.memory_scope is
+  now ALWAYS "personal" for ChatGPT records; the raw export value
+  survives as =provenance["chatgpt_memory_scope"]= when the export
+  carries one (absent field → no provenance key, nothing fabricated).
+  =is_do_not_remember= interplay unchanged — flags stay as-is.
+- Documented in the module docstring (Memory scope bullet) and here.
+- RED: new test
+  =test_chatgpt_memory_scope_normalizes_to_personal_with_raw_in_
+  provenance= (uses the slice-34 fixture conversation 00000000-...-0022
+  carrying =memory_scope: "global_enabled"=) plus the two updated
+  pass-through assertions → observed red:
+  =AssertionError: assert 'global_enabled' == 'personal'= (3 failures,
+  all the same root).
+- GREEN: smallest change in =_conversation_record=; focused → 32 passed,
+  =zara/chat_import/providers/chatgpt.py= still 100% line + 100%
+  branch (307/132; the new mapping branch covered by present-raw and
+  absent-raw fixtures).
+
+** Gates at code head c2c508426 (observed)
+- Focused: 32 passed (100%/100% coverage held).
+- Neighbors: =t/test_chat_import_claude.py t/test_chat_import_discord.py
+  t/test_chat_import_opencode.py t/test_chat_import_provider.py
+  t/test_chat_import_fixtures.py t/test_chat_import_plugin.py= →
+  114 passed, 15 skipped (skips are pre-existing environmental: plugin
+  source lives in the separate zara-plugins repo).
+- Full battery: phases 1-9 green; phase 10 =1 failed, 5536 passed,
+  16 skipped= — the ONE failure is exactly
+  =t/test_prolog_todo_contract.py::test_contract_structure_and_
+  completion= (designed red, open milestone). Fail-fast stops at
+  phase 10.
+
+** Phases 11-13 completion — process errors recorded honestly
+- Completion attempt 1 (flawed): the runner executed the phase-11
+  scripts WITHOUT the battery's TEST_ROOT HOME/XDG isolation.
+  scripts/test-memory.sh failed 2/18 under the live user environment
+  (real desktop Zara app was actively writing ~/.local/share/
+  zarathushtra/zara.db at the same minute); NOT reproducible after:
+  test-memory.sh passes 18/18 standalone isolated, standalone with real
+  HOME, after the 17-script phase-11 prefix isolated, and after a full
+  phase-10 suite run in the same TEST_ROOT (four reproductions tried).
+  Production code and worker-533's tests are not involved; the transient
+  failure was live-state sensitivity of a non-isolated run.
+- Completion attempt 2 (flawed): isolated runner exported the battery's
+  HOME/XDG but not NIX_CONFIG from the ambient nix.conf (phases.sh
+  exports it BEFORE redirecting HOME exactly for this), so a script's
+  nested =nix= call lost experimental features. Runner corrected to
+  replicate phases.sh lines 28-30.
+- Completion attempt 3 (evidence): full phase-11 sequence + latency +
+  packaging under proper TEST_ROOT isolation at c2c508426 →
+  =remaining-phases-exit:0=. This is the phases 11-13 evidence for this
+  round; phase 10 evidence stands from the real battery.
+- Side-effect note for the orchestrator: attempt 1 ran self-isolating
+  scripts (todos/timers/dictation mktemp their own roots) and pytest
+  suites whose MemoryManagers are fake/disabled; no write path to live
+  user memory state was found.
+
+
 
 
