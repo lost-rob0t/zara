@@ -12,7 +12,7 @@ object AppNavigationContract {
         ))
         check(routesFor(AppMenu.Settings) == listOf(
             AppRoute.Settings, AppRoute.Runtime, AppRoute.Connection, AppRoute.Permissions,
-            AppRoute.Appearance, AppRoute.Plugins, AppRoute.RemoteChats, AppRoute.Updates,
+            AppRoute.Appearance, AppRoute.Plugins, AppRoute.ChatImport, AppRoute.RemoteChats, AppRoute.Updates,
             AppRoute.Diagnostics, AppRoute.About,
         ))
         check(AppMenu.entries.flatMap(::routesFor).toSet() == AppRoute.entries.toSet())

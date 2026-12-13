@@ -1,0 +1,128 @@
+[
+  {
+    "conversation_id": "00000000-0000-4000-8000-000000000036",
+    "id": "00000000-0000-4000-8000-000000000036",
+    "title": "Synthetic memory opt-out session",
+    "create_time": 1735694100.0,
+    "update_time": 1735694160.0,
+    "is_archived": false,
+    "is_read_only": false,
+    "is_do_not_remember": true,
+    "memory_scope": "global_enabled",
+    "default_model_slug": "synthetic-model",
+    "mapping": {
+      "00000000-0000-4000-8000-000000000037": {
+        "id": "00000000-0000-4000-8000-000000000037",
+        "message": null,
+        "parent": null
+      },
+      "00000000-0000-4000-8000-000000000034": {
+        "id": "00000000-0000-4000-8000-000000000034",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000034",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735694100.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic request about placeholder memory scopes."
+            ]
+          },
+          "metadata": {
+            "parent_id": "00000000-0000-4000-8000-000000000037"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000037"
+      },
+      "00000000-0000-4000-8000-000000000035": {
+        "id": "00000000-0000-4000-8000-000000000035",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000035",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735694160.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic reply about the placeholder memory scope."
+            ]
+          },
+          "metadata": {
+            "model_slug": "synthetic-model",
+            "parent_id": "00000000-0000-4000-8000-000000000034"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000034"
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-000000000035"
+  },
+  {
+    "conversation_id": "00000000-0000-4000-8000-000000000040",
+    "id": "00000000-0000-4000-8000-000000000040",
+    "title": "Synthetic undated conversation",
+    "create_time": null,
+    "update_time": null,
+    "is_archived": false,
+    "is_read_only": false,
+    "is_do_not_remember": false,
+    "memory_scope": "global_enabled",
+    "default_model_slug": "synthetic-model",
+    "mapping": {
+      "00000000-0000-4000-8000-000000000041": {
+        "id": "00000000-0000-4000-8000-000000000041",
+        "message": null,
+        "parent": null
+      },
+      "00000000-0000-4000-8000-000000000038": {
+        "id": "00000000-0000-4000-8000-000000000038",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000038",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic undated placeholder question."
+            ]
+          },
+          "metadata": {
+            "parent_id": "00000000-0000-4000-8000-000000000041"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000041"
+      },
+      "00000000-0000-4000-8000-000000000039": {
+        "id": "00000000-0000-4000-8000-000000000039",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000039",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": null,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic undated placeholder answer."
+            ]
+          },
+          "metadata": {
+            "model_slug": "synthetic-model",
+            "parent_id": "00000000-0000-4000-8000-000000000038"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000038"
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-000000000039"
+  }
+]

@@ -1,0 +1,352 @@
+[
+  {
+    "title": "Synthetic wake word tuning",
+    "create_time": 1735689600.0,
+    "update_time": 1735693200.0,
+    "conversation_id": "00000000-0000-4000-8000-000000000005",
+    "is_read_only": false,
+    "mapping": {
+      "00000000-0000-4000-8000-000000000006": {
+        "id": "00000000-0000-4000-8000-000000000006",
+        "message": null,
+        "parent": null,
+        "children": [
+          "00000000-0000-4000-8000-000000000001"
+        ]
+      },
+      "00000000-0000-4000-8000-000000000001": {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000001",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735689600.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic question about tuning a placeholder wake word."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-000000000006",
+        "children": [
+          "00000000-0000-4000-8000-000000000002"
+        ]
+      },
+      "00000000-0000-4000-8000-000000000002": {
+        "id": "00000000-0000-4000-8000-000000000002",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000002",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735689601.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic answer: the placeholder wake word has two syllables."
+            ]
+          },
+          "metadata": {
+            "model_slug": "synthetic-model"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000001",
+        "children": [
+          "00000000-0000-4000-8000-000000000003"
+        ]
+      },
+      "00000000-0000-4000-8000-000000000003": {
+        "id": "00000000-0000-4000-8000-000000000003",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000003",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735689660.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic follow-up asking to shorten the placeholder phrase."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-000000000002",
+        "children": [
+          "00000000-0000-4000-8000-000000000004"
+        ]
+      },
+      "00000000-0000-4000-8000-000000000004": {
+        "id": "00000000-0000-4000-8000-000000000004",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000004",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735693200.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic confirmation that the placeholder phrase is shorter."
+            ]
+          },
+          "metadata": {
+            "model_slug": "synthetic-model"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000003",
+        "children": []
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-000000000004"
+  },
+  {
+    "title": "Synthetic empty conversation",
+    "create_time": 1735693260.0,
+    "update_time": 1735693260.0,
+    "conversation_id": "00000000-0000-4000-8000-000000000007",
+    "is_read_only": false,
+    "mapping": {
+      "00000000-0000-4000-8000-000000000008": {
+        "id": "00000000-0000-4000-8000-000000000008",
+        "message": null,
+        "parent": null,
+        "children": []
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-000000000008"
+  },
+  {
+    "title": "Synthetic unanswered question",
+    "create_time": 1735693320.0,
+    "update_time": 1735693320.0,
+    "conversation_id": "00000000-0000-4000-8000-000000000010",
+    "is_read_only": false,
+    "mapping": {
+      "00000000-0000-4000-8000-000000000011": {
+        "id": "00000000-0000-4000-8000-000000000011",
+        "message": null,
+        "parent": null,
+        "children": [
+          "00000000-0000-4000-8000-000000000009"
+        ]
+      },
+      "00000000-0000-4000-8000-000000000009": {
+        "id": "00000000-0000-4000-8000-000000000009",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000009",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735693320.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic question that was never answered."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-000000000011",
+        "children": []
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-000000000009"
+  },
+  {
+    "title": "Synthetic voice memo conversation",
+    "create_time": 1735693380.0,
+    "update_time": 1735693440.0,
+    "conversation_id": "00000000-0000-4000-8000-000000000014",
+    "is_read_only": false,
+    "mapping": {
+      "00000000-0000-4000-8000-000000000015": {
+        "id": "00000000-0000-4000-8000-000000000015",
+        "message": null,
+        "parent": null,
+        "children": [
+          "00000000-0000-4000-8000-000000000012"
+        ]
+      },
+      "00000000-0000-4000-8000-000000000012": {
+        "id": "00000000-0000-4000-8000-000000000012",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000012",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735693380.0,
+          "content": {
+            "content_type": "real_time_user_audio_transcript",
+            "parts": [
+              "Synthetic transcript of a placeholder voice memo."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-000000000015",
+        "children": [
+          "00000000-0000-4000-8000-000000000013"
+        ]
+      },
+      "00000000-0000-4000-8000-000000000013": {
+        "id": "00000000-0000-4000-8000-000000000013",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000013",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735693440.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic reply to the placeholder voice memo transcript."
+            ]
+          },
+          "metadata": {
+            "model_slug": "synthetic-model"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000012",
+        "children": []
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-000000000013"
+  },
+  {
+    "title": "Synthetic archived announcement",
+    "create_time": 1735693500.0,
+    "update_time": 1735693560.0,
+    "conversation_id": "00000000-0000-4000-8000-000000000018",
+    "is_read_only": true,
+    "mapping": {
+      "00000000-0000-4000-8000-000000000019": {
+        "id": "00000000-0000-4000-8000-000000000019",
+        "message": null,
+        "parent": null,
+        "children": [
+          "00000000-0000-4000-8000-000000000016"
+        ]
+      },
+      "00000000-0000-4000-8000-000000000016": {
+        "id": "00000000-0000-4000-8000-000000000016",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000016",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735693500.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic request to read the placeholder announcement."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-000000000019",
+        "children": [
+          "00000000-0000-4000-8000-000000000017"
+        ]
+      },
+      "00000000-0000-4000-8000-000000000017": {
+        "id": "00000000-0000-4000-8000-000000000017",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000017",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735693560.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic placeholder announcement text."
+            ]
+          },
+          "metadata": {
+            "model_slug": "synthetic-model"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000016",
+        "children": []
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-000000000017"
+  },
+  {
+    "title": "Synthetic memory opt-out conversation",
+    "create_time": 1735693620.0,
+    "update_time": 1735693680.0,
+    "conversation_id": "00000000-0000-4000-8000-000000000022",
+    "is_read_only": false,
+    "mapping": {
+      "00000000-0000-4000-8000-000000000023": {
+        "id": "00000000-0000-4000-8000-000000000023",
+        "message": null,
+        "parent": null,
+        "children": [
+          "00000000-0000-4000-8000-000000000020"
+        ]
+      },
+      "00000000-0000-4000-8000-000000000020": {
+        "id": "00000000-0000-4000-8000-000000000020",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000020",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735693620.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic request to exercise placeholder memory preferences."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-000000000023",
+        "children": [
+          "00000000-0000-4000-8000-000000000021"
+        ]
+      },
+      "00000000-0000-4000-8000-000000000021": {
+        "id": "00000000-0000-4000-8000-000000000021",
+        "message": {
+          "id": "00000000-0000-4000-8000-000000000021",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735693680.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic reply honoring the placeholder opt-out."
+            ]
+          },
+          "metadata": {
+            "model_slug": "synthetic-model"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-000000000020",
+        "children": []
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-000000000021",
+    "memory_scope": "global_enabled",
+    "is_do_not_remember": true
+  }
+]

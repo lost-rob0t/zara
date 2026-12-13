@@ -43,6 +43,17 @@ from .commands import (
     FetchChatApprovalPolicy,
     FetchFileAccess,
     FileAccessReceipt,
+    ImportForget,
+    ImportResultReceipt,
+    ImportRun,
+    ImportUploadAcceptedReceipt,
+    ImportUploadBegin,
+    ImportUploadCancelledReceipt,
+    ImportUploadCancel,
+    ImportUploadChunkAcceptedReceipt,
+    ImportUploadChunk,
+    ImportUploadCommit,
+    ImportUploadCommittedReceipt,
     ListPeerChats,
     MuteSpeech,
     PluginCatalogReceipt,
@@ -1023,6 +1034,62 @@ class RuntimeHost:
                 )
             if isinstance(command, RequestPluginCatalog):
                 return self._plugin_catalog_receipt(command)
+            if isinstance(command, ImportUploadBegin):
+                chunk_size = self._require_backend().import_upload_begin(
+                    command.upload_id, command.name, command.size_bytes
+                )
+                return ImportUploadAcceptedReceipt(
+                    request_id=command.request_id,
+                    upload_id=command.upload_id,
+                    chunk_size=chunk_size,
+                )
+            if isinstance(command, ImportUploadChunk):
+                received_bytes = self._require_backend().import_upload_chunk(
+                    command.upload_id, command.seq, command.payload
+                )
+                return ImportUploadChunkAcceptedReceipt(
+                    request_id=command.request_id,
+                    upload_id=command.upload_id,
+                    seq=command.seq,
+                    received_bytes=received_bytes,
+                )
+            if isinstance(command, ImportUploadCommit):
+                received_bytes, verified = self._require_backend().import_upload_commit(
+                    command.upload_id, command.sha256
+                )
+                return ImportUploadCommittedReceipt(
+                    request_id=command.request_id,
+                    upload_id=command.upload_id,
+                    received_bytes=received_bytes,
+                    sha256_verified=verified,
+                )
+            if isinstance(command, ImportUploadCancel):
+                self._require_backend().import_upload_cancel(command.upload_id)
+                return ImportUploadCancelledReceipt(
+                    request_id=command.request_id, upload_id=command.upload_id
+                )
+            if isinstance(command, ImportRun):
+                result = await self._require_backend().run_import(
+                    command.upload_id,
+                    command.provider,
+                    command.dry_run,
+                    command.consent,
+                    command.exclude_conversation_ids,
+                )
+                return ImportResultReceipt(
+                    request_id=command.request_id,
+                    detail=str(result.get("status", "completed")),
+                    result=result,
+                )
+            if isinstance(command, ImportForget):
+                result = await self._require_backend().run_forget(
+                    command.source, command.channel_id, consent=command.consent
+                )
+                return ImportResultReceipt(
+                    request_id=command.request_id,
+                    detail=str(result.get("status", "completed")),
+                    result=result,
+                )
             if isinstance(command, ListPeerChats):
                 return self._chat_list_receipt(command)
             if isinstance(command, ReadPeerChat):

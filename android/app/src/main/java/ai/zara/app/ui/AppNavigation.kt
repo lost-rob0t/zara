@@ -19,6 +19,7 @@ enum class AppRoute(val menu: AppMenu, val label: String) {
     Permissions(AppMenu.Settings, "Permissions"),
     Appearance(AppMenu.Settings, "Appearance"),
     Plugins(AppMenu.Settings, "Plugins"),
+    ChatImport(AppMenu.Settings, "Chat import"),
     RemoteChats(AppMenu.Settings, "Remote chats"),
     Updates(AppMenu.Settings, "Updates"),
     Diagnostics(AppMenu.Settings, "Diagnostics"),

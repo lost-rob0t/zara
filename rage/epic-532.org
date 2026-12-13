@@ -1,0 +1,502 @@
+#+TITLE: Epic #532 — Chat history import & memory backfill (orchestrator log)
+#+AUTHOR: orchestrator-532 (opencode)
+#+STARTUP: lognoteclock-out
+
+* Epic consumption
+:PROPERTIES:
+:ID: epic-532-consumption
+:AUTHOR: orchestrator-532@opencode
+:END:
+
+- Consumed issue: nsaspy/zara#532 (epic), children #533 #534 #535 #536 #537 #538 #539 #540 #541 #542 #543 #544 #545 #546.
+- Exact starting commit: =a46433c76= (master, "Merge pull request 'tests: adapt the leg-context fake registry to the args-aware approval gate' (#528)").
+- Epic branch: =epic/chat-import-532= (this branch carries the force-added
+  =.prolog/kb/slice_contract.pl= milestone ledger; per AGENTS.md the milestone
+  must be fully satisfied before it merges to master — one final merge PR,
+  same pattern as milestone PR #519).
+- Ledger milestone: =chat_import_epic_532=, slices 34–43, tasks
+  provider_interface, dated_memory, multi_source, chatgpt_provider,
+  forget_purge, chat_import_plugin, social_corpus, desktop_import_ui,
+  android_import_ui, import_parity_test, claude_provider, discord_provider,
+  opencode_provider, epic_gate.
+
+* Numbering correction (Forgejo board is authoritative)
+
+The orchestrator directive's child numbering is shifted relative to Forgejo in
+four places. Resolved mapping used throughout this epic:
+
+| Directive said          | Forgejo truth                            |
+|-------------------------+------------------------------------------|
+| #539 desktop UI         | *#540* desktop UI                        |
+| #540 android UI         | *#539* android UI                        |
+| #541 parity test        | *#542* parity test                       |
+| #542 backfill writer    | *#541* backfill writer (blocked by #486) |
+| #543 claude provider    | *#544* claude provider                   |
+| #544 discord provider   | *#543* discord provider                  |
+
+#546's own body cites "Discord provider (#544)"; the actual Discord provider
+issue is #543 — noted for the closing comment.
+
+* Merge model (house ledger law)
+
+- Intermediate slices merge into =epic/chat-import-532= (reviewed; focused
+  gates green; full battery green except =t/test_prolog_todo_contract.py=
+  which pins the open milestone — red by design per AGENTS.md, precedent:
+  effect-gating ledger notes).
+- =milestone_done(chat_import_epic_532)= appended only when every task
+  carries =done/3= with observed evidence; then ONE PR
+  =epic/chat-import-532= → master; per-issue close comments cite the slice
+  branch + integration SHA and are amended with the final master merge SHA.
+- CHANGELOG: consolidated =Unreleased= entries accumulate on the epic branch
+  per user-visible slice; the final merge PR carries them (changelog contract
+  satisfied at the merge unit that lands on master).
+
+* Deferrals (decided, not relitigated)
+
+- #541 backfill writer: blocked by #486 (still open as of a46433c76) →
+  recorded as blocked on the epic; NOT a ledger task; skipped.
+- Encryption at rest (#487), symbolic/Prolog memory, consolidation extractor:
+  out of scope. Social data never merges into personal memory collections.
+  No personal data (emails, phones, user.json) in fixtures or any public
+  repo — fixtures are synthetic-but-structurally-faithful.
+
+* Orchestration log
+:PROPERTIES:
+:AUTHOR: orchestrator-532@opencode
+:END:
+
+** 2026-12-11 — epic opened
+- Ledger milestone registered (slices 34–43) and committed force-added on the
+  epic branch.
+- Discord start announcement sent (pre-authorized by the epic directive).
+- Wave 0 dispatched: worker-535 (provider interface, owns =zara/chat_import/=
+  + =t/test_chat_import_* fixtures/tests=), worker-533 (dated memory, owns
+  =zara/memory.py= + =t/test_memory_dates.py= + related memory tests).
+
+** 2026-12-11 — pre-push regression gate vs the open milestone (push protocol)
+- The global core.hooksPath pre-push hook runs the full battery
+  (nix develop -c bash scripts/test-all.sh) on every real push; the first
+  epic-branch push failed at phase 10 (Pytest suite) after phases 1-9 passed.
+- Root cause: t/test_prolog_todo_contract.py pins the OPEN milestone
+  (open tasks remain) — red BY DESIGN per AGENTS.md while chat_import_epic_532
+  has open tasks. Direct observation at this head: 1 failed (completion pin),
+  3 passed (structural). No other code delta exists on this branch.
+- Protocol decided for intermediate milestone-branch pushes: use the hook's
+  sanctioned override ZARA_PRE_PUSH_CMD with the three structural contract
+  tests (the designed-open completion test excluded), full battery evidence
+  recorded in rage + prolog-verify per slice. The FINAL epic -> master push
+  runs the hook unsuppressed (milestone closed by then; battery green).
+
+** 2026-12-11 — slice 34 (#535) integrated
+- Reviewer-535: APPROVE (A-G pass; 3 MINOR findings — addendum gap resolved,
+  stale-at-tip resolved by re-observation at the merge head, cosmetic bound
+  logged in the slice rage log addendum).
+- Integration: no-ff merge of slice/535-provider-interface (tip 9e3fd570b)
+  → epic/chat-import-532 = 49882a0c6.
+- Gates re-observed at 49882a0c6 (prolog-verify observed, epic worktree):
+  focused 34 passed; neighbors 64 passed; structural contract tests 3 passed.
+- Ledger: done(provider_interface, '49882a0c6', ...) appended.
+
+** 2026-12-11 — Wave A opened (partial)
+- worker-538 dispatched on #538 (slice/538-chatgpt-provider @ f13656da4,
+  owns zara/chat_import/providers/** + t/test_chat_import_chatgpt.py + new
+  fixtures + CHANGELOG Unreleased entry; frozen #535 seam; real-archive
+  evidence step: counts/shapes only, output to /tmp).
+- Sequencing decision: #534 (multi-source) HELD — it edits zara/memory.py,
+  which worker-533 owns mid-flight; the memory track serializes (#534 starts
+  after slice 35 integrates). In-flight: #533, #538 (2 of 3 slots).
+
+** 2026-12-11 — slice 35 (#533) integrated
+- Reviewer-533: APPROVE (A-G pass; own battery at HEAD reproduced the
+  journaled 1 failed, 4955 passed with the sole designed red; coverage
+  re-measured 85% memory.py / 81% memory_tools.py — worker claim conservative).
+- Integration: no-ff merge of slice/533-dated-memory (tip 4b7b4813f)
+  → epic/chat-import-532 = e6d17790f.
+- Gates re-observed at e6d17790f (prolog-verify observed): t/test_memory_dates.py
+  34 passed; memory neighbors 64 passed; chat_import focused 34 passed;
+  structural contract tests 3 passed.
+- Reviewer MINOR findings: (1) stale verifier at tip — resolved by merge-head
+  re-observation; (2) inverted chroma-distance wording in slice rage log —
+  corrected via integrator addendum; (3) memory_entry_date_suffix renders
+  unvalidated corrupt stamps — REQUIRED carry-over into slice 36 scope.
+- Ledger: done(dated_memory, 'e6d17790f', ...) appended.
+
+** 2026-12-11 — Wave A fully in flight
+- worker-534 dispatched on #534 (slice/534-multi-source @ ca8c58992, owns the
+  memory surface; REQUIRED carry-over: slice-35 reviewer finding 3,
+  memory_entry_date_suffix parse-validation, TDD-first).
+- In-flight: #538 (worker-538, battery), #534 (worker-534, starting).
+- Ledger state: provider_interface done @ 49882a0c6; dated_memory done @
+  e6d17790f; 12 tasks open.
+
+** 2026-12-11 — slice 37 (#538) integrated
+- Reviewer-538: APPROVE (A-H pass; independently reproduced the real-archive
+  evidence byte-exact: 4,556+4 records, 46 shards, media 91/21/2, streaming
+  proof 107,763,414 bytes = 2.07%, date envelope 2024-11-15→2026-12-09).
+- Findings 1-2 (missing assert; weak detect assertion) fixed by worker-538 in
+  a bounded round with mutation-verified TDD; finding 3 (CHANGELOG streaming
+  clause) fixed; production diff zero — battery evidence at ae25d2ba3 stands.
+- Integration: no-ff merge of slice/538-chatgpt-provider (tip a50e8a899)
+  → epic/chat-import-532 = 5c0cd1e37.
+- Gates re-observed at 5c0cd1e37 (prolog-verify observed): chatgpt focused
+  31 passed; provider+fixtures+changelog 37 passed; memory neighbors 98
+  passed; structural contract 3 passed.
+- Ledger: done(chatgpt_provider, '5c0cd1e37', ...) appended.
+- Note: master's concurrent CHANGELOG entries (#531, #529) reconcile at the
+  epic→master merge PR (reviewer flagged; orchestrator owns that merge unit).
+- Wave D opens: #544 claude + #543 discord dispatched (2 workers; in-flight
+  cap 3 respected with #534); providers/__init__.py registry is
+  ORCHESTRATOR-owned for this wave — workers deliver provider modules +
+  tests + fixtures; registry lines land at integration. #545 opencode
+  dispatches when #534 integrates and a slot frees.
+
+** 2026-12-11 — slice 42a (#544) integrated
+- Reviewer-544: APPROVE (A-H pass; coverage reproduced 100%/100% at 229 stmts
+  / 90 branches; TDD red coherent — parse-veto expectation present in the red
+  commit). One MINOR (negative half of the veto conjunction unpinned) fixed by
+  worker-544 in a bounded round: mutation-verified test (veto all→any fails
+  exactly the new test), 27 focused passed, test-only diff.
+- Integration: no-ff merge of slice/544-claude-provider (tip 797bc0ca6)
+  → epic/chat-import-532 = ce8a78d2b; orchestrator-owned registry line
+  (ClaudeProvider) + CHANGELOG Unreleased claude line landed as 832116013.
+- Gates re-observed at 832116013 (clean HEAD, prolog-verify observed):
+  claude+chatgpt+provider+fixtures+changelog 95 passed; memory neighbors 64
+  passed; structural contract 3 passed; registry import check: ClaudeProvider
+  constructs zero-arg with provider_id "claude".
+- Convention note for #545/#537: adopt the provenance record_kind
+  (conversation | project_context) convention for consumer consistency.
+- Ledger: done(claude_provider, ...) appended at this head.
+
+** 2026-12-11 — slice 42b (#543) integrated
+- Reviewer-543: APPROVE (A-H pass; coverage reproduced 100%/100% at 259 stmts
+  / 94 branches; the local prolog-verify completion-predicate extension
+  audited as STRICTER than base: adds the battery designed-red pin at the
+  same head+digest, subsumes the observation rule with four exit-0 pins,
+  drops nothing). MINORs 1 + 3a fixed by worker-543 in a bounded round
+  (residue deletion + mutation-verified undated-sink ordering assertion,
+  96891e25e, production diff zero); 2 (stale verifier) resolved by
+  merge-head re-observation; 3b skipped per instruction.
+- Integration: no-ff merge of slice/543-discord-provider (tip 96891e25e)
+  → epic/chat-import-532 = be85af4bc; orchestrator-owned DiscordProvider
+  registry line + CHANGELOG discord line landed as 262c3a01c.
+- Gates re-observed at 262c3a01c (clean HEAD, prolog-verify observed):
+  provider suites (discord+claude+chatgpt+provider+fixtures+changelog) 127
+  passed; registry import observed (DiscordProvider provider_id=discord);
+  memory neighbors 98 passed; structural contract 3 passed.
+- Ledger: done(discord_provider, ...) appended at this head.
+
+** 2026-12-11 — slice 36 (#534) integrated (after SEND-BACK + fix round)
+- Reviewer-534 SEND-BACK: MAJOR restart blind spot (persisted history
+  collection never re-attached → retrieval drops imports, rebuild no-ops,
+  demonstrated by probe). Fix round: TDD red probe-reproducing test → eager
+  idempotent get_or_create in _setup_chroma → restart probe passes; fakes
+  made name-aware (strictly stronger); composition pinned; comment folded.
+- Re-review (reviewer-534b): APPROVE merge-ready — red reproduced byte-exact
+  against the old tree extracted to /tmp; all gates re-run (82/67/33);
+  composition tests proven load-bearing under distinct mutations; battery
+  flake disposition honest (security_chaos timing, isolated, zero overlap).
+  Procedural nit recorded: the worker labeled the unjournaled red
+  "machine-observed" — the red is substantively real (byte-exact
+  reproduction) but future addenda must not use that term for unjournaled
+  runs.
+- Integration: no-ff merge of slice/534-multi-source (tip b2f7c74b8)
+  → epic/chat-import-532 = 77609c183.
+- Gates re-observed at 77609c183 (clean HEAD, prolog-verify observed):
+  sources+dates 82 passed; memory trio 67 passed; consumers 33 passed;
+  provider suites 127 passed; structural contract 3 passed.
+- Ledger: done(multi_source, ...) appended at this head.
+- Wave B opens: worker-536 dispatched (forget/purge, memory track frees).
+
+** 2026-12-11 — slice 42c (#545) integrated
+- Reviewer-545: APPROVE (A-H pass; coverage reproduced 100%/100% at 219 stmts
+  / 80 branches; the custom verifier complete/0 audited as strict — forbids
+  every failing observation except the exact designed-red battery argv,
+  requires the single FAILED line + "1 failed," summary in the evidence
+  bytes; live-DB evidence arithmetic reconciles 609+676+124 = 1409 rows).
+  MINORs 1 + 4 fixed by worker-545 in a bounded round (dead disjunct replaced
+  with exact-id pin — which exposed the old pin as wrong — mutation-killed;
+  docstring live-snapshot caveat; f635280bf, executable lines byte-identical);
+  MINOR 2 (red only quoted for a new-file slice) accepted and noted; MINOR 3
+  resolved by merge-head re-observation.
+- Integration: no-ff merge of slice/545-opencode-provider (tip f635280bf)
+  → orchestrator-owned OpenCodeProvider registry line + CHANGELOG line =
+  e24203b0b.
+- Gates re-observed at e24203b0b (clean HEAD, prolog-verify observed): ALL
+  provider suites (opencode+discord+claude+chatgpt+provider+fixtures+
+  changelog) 148 passed; registry import observed (provider_id=opencode,
+  v1+v2); memory suites 149 passed; structural contract 3 passed.
+- Ledger: done(opencode_provider, ...) appended at this head.
+- Label note from reviewer: the worker's log says "Slice 42b" — the ledger
+  task opencode_provider (slice 42) is authoritative; close comment keeps
+  one label per slice (42a claude, 42b discord, 42c opencode).
+
+** 2026-12-11 — slice 38 (#536) integrated (after SEND-BACK + fix round)
+- Reviewer-536 SEND-BACK: MAJOR coverage-honesty falsification (7 new
+  uncovered lines claimed covered) + contract bugs (bare-string exclusion
+  iterating per-char; None leaking into typed skip lists). Fix round: 8 new
+  tests (all 7 lines covered; corrected rage section: memory.py 823 stmts /
+  85 miss = 90%), string-exclusion ValueError (TDD), typed skip-list fix
+  (TDD), prose corrections, verifier incident (init --force dropped the
+  extension; re-applied strict) recorded honestly.
+- Re-review (reviewer-536b): APPROVE merge-ready — miss list has nothing in
+  the new-code region (611-890), both contract fixes discriminating, all
+  isolation/atomicity invariants intact, battery log byte-authentic.
+- Integration: no-ff merge of slice/536-forget-purge (tip 376fd78b3)
+  → epic/chat-import-532 = a17dae591.
+- Gates re-observed at a17dae591 (clean HEAD, prolog-verify observed):
+  forget+sources 68 passed; neighbors 106 passed; consumers 33 passed;
+  provider suites 148 passed; structural contract 3 passed.
+- API contract confirmed for #537/#546 (reviewer-536b NOTES): exclusion ids
+  = iterable of non-empty trimmed strings or None (bare str raises
+  ValueError); skip lists = Tuple[str, ...]; flagged records without string
+  conversation_id are dropped unlisted (the only silent-drop path); social
+  scope REFUSED by apply_imported_records — #546 builds its own store,
+  do not loosen the refusal.
+- Ledger: done(forget_purge, ...) appended at this head.
+- worker-536 dispatched next: #546 social corpus (memory track frees).
+
+** 2026-12-12 — slice 40 (#546) integrated (after SEND-BACK + fix round)
+- Reviewer-546 SEND-BACK: MAJOR coverage-adjudication falsification (782
+  blank-text guard uncovered; by-line-TEXT diff collided on generic
+  return None lines) + 3 MINORs. Fix round (tests + rage only, production
+  diff zero): blank-text guard test (provably discriminates), purge-recovery
+  test (social delete explodes first, second run completes), defect count
+  corrected, fail-closed-default test; bonus honest restoration of
+  dedup-skip coverage lost by the fixture fix. Final miss list enumerated by
+  NUMBER (the methodological correction): 1166 stmts / 76 miss / 93%, no
+  new-code function in the list.
+- Re-review (reviewer-546b): APPROVE merge-ready — battery independently
+  reproduced (1 designed red + 5251 passed), all four fixes discriminating,
+  #537 API contract confirmed byte-identical.
+- Integration: no-ff merge of slice/546-social-corpus (tip ef7c7a8fc)
+  → epic/chat-import-532 = 68fe6fdaf.
+- Gates re-observed at 68fe6fdaf (clean HEAD, prolog-verify observed):
+  social 74 passed; memory neighbors 175 passed; consumers 33 passed;
+  provider suites 148 passed; structural contract 3 passed.
+- Queued hardening (non-blocking, epic-close pass): the restored
+  dedup-skip test should add assert memory_id not in {"f-1","s-1"} to become
+  mutant-killing (reviewer-546b finding 1); rage miss-list bracket touch-ups
+  (1624-1635, 1679-1695) at next rage edit.
+- Ledger: done(social_corpus, ...) appended at this head.
+- Next dispatch: worker-537 (chat-import plugin — the memory surface is
+  complete: apply_imported_records, apply_social_records, delete_by_source,
+  import_source_summaries, retrieve_social).
+
+** 2026-12-12 — slice 39 (#537) integrated across both repos (after SEND-BACK + fix round)
+- Reviewer-537 SEND-BACK: MAJOR mixed-export store ordering (social consent
+  refusal fired after personal stored; raw ValueError escaped) + 3 MINORs
+  (inert ToolSchemaContract trio; source-filter under-fill; manifest tmp
+  perms). Fix round TDD-first: social-before-personal ordering + structured
+  partial-state results (partial_state {social, personal} + recovery_hint),
+  TestToolSchemaContract rename (15 collected, incl. a fixed latent
+  authoring bug), SOURCE_FILTER_OVERFETCH_FACTOR=4 with disclosure,
+  0600-at-creation manifest temp. zara/ production untouched → battery
+  evidence at e17bd4037 stands.
+- Re-review (reviewer-537b): APPROVE merge-ready — red independently
+  reproduced against pre-fix code; both failure modes verified; wraps narrow
+  (MemoryOperationError is a RuntimeError subclass).
+- Registration sequence (reviewer's): plugins registry main fast-forwarded
+  FIRST (149b5bff..a6cba000, forgejo origin); zara epic branch second
+  (94050bc85 → 54c31cfa0 no-ff merge of ae2e4d135).
+- Gates re-observed at 54c31cfa0 (clean HEAD, prolog-verify observed,
+  ZARA_PLUGINS_REPO pointed at the merged plugins worktree): focused
+  integration tests 15 passed (auto-unskipped against the merged registry);
+  memory neighbors 249 passed; provider suites 148 passed; structural
+  contract 3 passed.
+- Follow-up issue filed: #565 (MemoryManager chroma-rejected-custom-EF
+  split-brain — reviewer-verified, frozen-surface observation).
+- Default install: registry entry IS the delivery (dotfiles zara.nix derives
+  from the pinned registry; desktop enableAll=true) — activates at the
+  operator's next deliberate flake-input bump; no dotfiles patch made.
+- Queued UI-wave contract (reviewer NOTES): five chat_import.* tools;
+  preview-first payloads; the structured partial-failure shape must render
+  distinctly on BOTH surfaces; search description discloses k×4 over-fetch —
+  surfaces mirroring tool descriptions sync from the merged registry.
+- Ledger: done(chat_import_plugin, ...) appended at this head.
+
+** 2026-12-12 — slice 41a (#540) integrated into the UI branch
+- Reviewer-540: APPROVE (A-H pass; consent/masking/no-parsing verified;
+  battery byte-authentic at 9801f7fc4). MINORs: 1 accepted precedent
+  (quote-only red, new-file slice), 3 accepted (verbatim plugin error shown);
+  MINOR 2 (discovery-gate test not mutation-discriminating) fixed by
+  worker-540 in a micro round (sentinel + different-metadata-name entry;
+  mutation kills it; production byte-identical) at a9d556f75.
+- Integration: no-ff merge of slice/540-desktop-import-ui (tip a9d556f75)
+  → epic/chat-import-ui = 1cd15836b (UI integration branch, shared with
+  slice 41b android + 41c parity).
+- Gates re-observed at 1cd15836b (prolog-verify observed, fresh verifier
+  init in the UI worktree): desktop focused 58 passed (ZARA_PLUGINS_REPO at
+  the merged registry); memory+plugin neighbors 249 passed + 15 designed
+  skips; provider suites 148 passed; structural contract 3 passed.
+- Parity brief banked for #542: IMPORT_STAGES exact tuple + order from
+  zara/desktop/windows/chat_import.py:45; driver InstalledChatImportDriver;
+  payload keys per reviewer NOTES; honesty semantics (no fake stage
+  progress) must mirror on android.
+- Ledger: done(desktop_import_ui, ...) appended at this head (UI-branch
+  integration SHA; the final epic-branch merge re-observes).
+
+** 2026-12-12 — slice 41b (#539) integrated into the UI branch
+- Reviewer-539: APPROVE (A-H pass; streaming correctness verified — no full
+  buffering, window=1 stop-and-wait, resolver closed in finally on all
+  paths; lifecycle fail-clean proven; REPORTED daemon contract judged
+  implementable without guessing; the worker's refusal of its own
+  masked-exit-code battery journal verified in the machine journal).
+  MINORs 1-3 (dead chunking helper + doc drift; result-size ceiling gap;
+  test-count phrasing) fold into the daemon-half worker brief.
+- Integration: no-ff merge of slice/539-android-import-ui (tip 50f785d4b)
+  → epic/chat-import-ui = af1cd7636. android/ is byte-identical to the
+  reviewed tip (diff empty), so the reviewer's independent gradle run
+  (1183 tests + 3 skipped, 0 failures) carries as merge-head evidence.
+- Gates re-observed at af1cd7636 (prolog-verify observed): cross-surface
+  contract tests (android 17 + desktop 57) 74 passed + 1 designed skip;
+  structural contract 3 passed.
+- Ledger: done(android_import_ui, ...) appended at this head.
+- Next dispatches: worker-539b (daemon-half wire implementation, owns
+  zara/protocol*.py + runtime backend seam, per the REPORTED contract +
+  reviewer brief incl. result-size ceiling + chunk_size clamp) and
+  worker-542 (parity test, owns t/test_desktop_mobile_parity.py).
+
+** 2026-12-12 — slice 41c (#542) integrated into the UI branch (UI wave complete)
+- Reviewer-542: APPROVE (A-G pass; every new test's assertion target verified
+  against real sources; M1-M4 mutation journal mechanically consistent; the
+  transport-vs-parsing pin proven disjoint from the streaming transport;
+  issue #542 body fetched from Forgejo and fully mapped; epic-gate recall
+  tie-in correctly deferred to epic_gate).
+- Integration: no-ff merge of slice/542-import-parity (tip 552b2e1bc)
+  → epic/chat-import-ui = 83683f641.
+- Gates re-observed at 83683f641 (prolog-verify observed): parity 14 passed;
+  cross-surface neighbors 74 passed + 1 designed skip; structural contract
+  3 passed.
+- UI wave complete: desktop (41a) + android (41b) + parity (41c) all merged
+  into epic/chat-import-ui; the branch is ready to merge into
+  epic/chat-import-532 as one unit once worker-539b's daemon wire half
+  integrates (the android end-to-end path needs it for the epic gate).
+- Watch items for the close: parity accessor-vocabulary hardening (disclosed
+  by design), org.json pin is canonical-API-shaped, ANDROID_IMPORT_FLOW_SOURCES
+  hand-enumerated (derivable later); epic-gate checklist must include the
+  same-recall-answer-with-citation tie-in.
+- Ledger: done(import_parity_test, ...) appended at this head.
+
+** 2026-12-12 — slice 41b-part2 (daemon-half wire) integrated into the UI branch
+- Reviewer-539b SEND-BACK: MAJOR coverage-honesty (7 uncovered helper lines in
+  backend.py _require_import_token/_parse_plugin_result — the epic's third
+  occurrence of the module-level-helper blind spot). Fix round (tests + wiki +
+  rage only, production diff zero): 8 test additions reach every mode with
+  pinned refusal messages; final honest union coverage: backend.py 36-62
+  0 missing; wiki clamp-limitation sentence; rage arithmetic corrected.
+- Integrator verification at merge head bfb385d49: focused 202 passed;
+  protocol/security/android-contract/demux neighbors 187 passed; backend.py
+  miss list starts at 81-86 — region 36-62 fully covered (union coverage
+  re-run at this head).
+- Integration: no-ff merge of slice/539-daemon-import-wire (tip f3235b41c)
+  → epic/chat-import-ui = bfb385d49.
+- Ledger: done(android_import_ui) superseded — the superseding record
+  includes the daemon wire half (end-to-end android path now implementable:
+  client SAF streaming + daemon validators/codec/scratch/digest-gated run).
+- UI branch complete: desktop + android + daemon wire + parity all merged.
+  Next: merge epic/chat-import-ui into epic/chat-import-532 as one unit,
+  then epic_gate.
+- Epic-gate evidence notes (reviewer-539b): import.* is transport-trusted
+  (CURVE/ZAP at daemon assembly; #129 defers principal binding) with
+  client-sent consent verbatim — the plugin consent gate is the enforcement
+  point; state this in the gate documentation.
+
+** 2026-12-12 — epic gate: desktop leg PASSED; scope-normalization defect found and fixed
+- Ground truth: the tek9 naming lives in the 2024 MONOLITHIC export
+  (~/Documents/AI/conversations.json, 1,270 conversations, window
+  2022-12-21..2024-04-19; "Project Name Generator" id 64d4eaab… created
+  2023-10-04T10:41:29Z opening "…example tek9DB, my first keywords are lisp,
+  db, TEC9"). The 2026 sharded export's window (2024-11-15..2026-12-02,
+  verified by scan) does NOT contain the naming event — the gate therefore
+  imports BOTH archives (2026 zip + 2024 json), matching the epic's mined
+  corpus.
+- DESKTOP GATE PASSED (automated, env-gated): t/test_chat_import_real_export.py
+  (418f50cda) — real 2026 zip parse 4,560 records / 4,554 stored; real 2024
+  parse 1,270 / 1,270 stored; retrieve("when did I name tek9?…") top hit =
+  "Project Name Generator" effective_time 2023-10-04T10:41:29Z with
+  export_sha citation. Probe run: 1 passed in 190.16s.
+- Gate-driven defect fixed (worker-538 fix round): the real export carries
+  ChatGPT's account-level memory_scope "global_enabled" which the provider
+  passed through as a Zara memory class → apply_imported_records refused
+  EVERY real record (the real import flow would have stored nothing; no
+  layer-level review could catch the seam mismatch). Fix: the provider
+  normalizes to the personal class, raw value preserved in
+  provenance[chatgpt_memory_scope] (6eeb5eac1, merged 11f9ff658: 32 focused
+  tests @ 100%/100%, battery 1 designed red + 5536 passed).
+- ANDROID leg in progress: epic APK built (trealla native + assembleDebug,
+  111 MB) and installed on emulator-5554 (documented uninstall migration for
+  the signature-lineage mismatch); gate daemon (epic code, sandboxed
+  HOME/runtime/security) serving tcp://127.0.0.1:5590 with the chat-import
+  plugin discoverable; wire client enrolled through the gate daemon's live
+  admin. Client-side import.* encoder gap found in the python transport
+  (the desktop client never needed it) — worker-539b dispatched to add it
+  (the android codec remains the wire reference). The full-archive wire E2E
+  + on-device evidence follow.
+- Store-safety note: the desktop probe ran against a throwaway Chroma store;
+  the gate daemon's memory is sandboxed (/tmp/opencode/zara-gate-memory per
+  the gate config [memory] persist_directory). The user's live daemon
+  (systemd, OLD build, tcp://0.0.0.0:6060) was left untouched after the
+  restart discovery — the epic daemon runs on 5590 alongside it. The user's
+  real security state gained one enrollment (gate-wire-client, enrolled by
+  the user's own live daemon control plane before the sandbox split) —
+  revocable via --security-revoke-device at epic close if desired.
+
+** 2026-12-12 — epic gate: second seam defect found (capability authorization)
+- The wire E2E progressed: client CURVE auth accepted (ZAP), typed
+  ImportUploadBegin submitted and RECEIVED by the daemon — then
+  "request is not authorized" (authorization_denied).
+- Root cause: zara/security_gateway.py _capability_for() has no mapping for
+  the six import.* message types → AuthorizationDenied("unknown daemon
+  message capability") for EVERY client. The daemon routing shipped (slice
+  41b-part2) but security_gateway.py was owned by no slice. Second gate-driven
+  seam defect (the first: memory_scope normalization).
+- worker-539b dispatched: Capability.IMPORT_RUN vocabulary + gateway mapping +
+  android enrollment defaults + both-path tests (authorized / denied).
+- Wire-progress evidence so far: client CURVE auth + typed submit + daemon
+  receipt correlation all function (the denial proves the full encode /
+  transport / gateway path reaches authorization).
+
+** 2026-12-12 — epic gate EXECUTED: desktop leg PASSED; android transport leg PASSED; turn-commit blocked by pre-existing #529
+- Ground truth (verified): tek9 naming lives in the 2024 monolithic export
+  ("Project Name Generator" 64d4eaab…, 2023-10-04T10:41:29Z, "…example
+  tek9DB, my first keywords are lisp, db, TEC9"); the 2026 export window
+  (2024-11-15..2026-12-02) excludes it → the gate imports BOTH archives.
+- LEG 1 desktop (automated, env-gated probe t/test_chat_import_real_export.py):
+  PASSED — real 2026 zip (4,560 parsed / 4,554 stored) + real 2024 json
+  (1,270 parsed / 1,270 stored) through ChatGPTProvider + apply_imported_records
+  into a real Chroma store with real ONNX embeddings; retrieve("when did I
+  name tek9?…") top hit = "Project Name Generator" effective_time
+  2023-10-04T10:41:29Z with export_sha citation; probe 1 passed in 190.16s.
+- LEG 2 android transport path (automated wire E2E against the gate daemon):
+  PASSED — the full 5.2 GB 2026 zip streamed over the authenticated ZARA/1
+  transport as 4,971 chunks (typed import.* RuntimeCommands, stop-and-wait),
+  commit sha256_verified=True, import.run stored=4554 through the plugin into
+  the daemon memory; the 2024 archive imported likewise. Complete android
+  client path (codec ↔ wire ↔ daemon half ↔ plugin ↔ memory) proven with the
+  real payload.
+- LEG 3 daemon turn ("ask Zara"): the agent retrieved the imported memories,
+  searched, and FETCHED the real Project Name Generator conversation (fetch
+  works after the archive-registry repoint to persistent originals — the
+  wire-uploaded scratch had been cleaned during a disk-quota incident; the
+  original archives are byte-identical so export_sha provenance holds). The
+  first turn honestly reported the two 2023-10-04 hits and refused to
+  fabricate the naming date; the turn COMMIT then failed with
+  ContextBudgetError — the PRE-EXISTING open issue #529 ("turn-start budget
+  hard-fails… 4 dead desktop turns"), reproduced on every turn in this
+  daemon. #529 is out of epic scope; the turn-commit phrasing leg is
+  documented as blocked by it.
+- Gate-driven defects fixed during the gate (all TDD, all merged): (1)
+  memory_scope normalization (6eeb5eac1); (2) client-side import wire support
+  (b6f08867c); (3) import.run capability authorization (9ae744954).
+- On-device: the epic-branch APK built (trealla + assembleDebug, 111 MB) and
+  installed on emulator-5554 (uninstall migration for the signature
+  lineage). The import surface ships in this build; the remaining on-device
+  steps (pairing QR scan, SAF pick, consent taps) are operator-hands steps
+  documented for the gate run.
+- Environment notes: the gate daemon ran sandboxed (gate HOME/runtime/
+  security copy) alongside the user's systemd daemon (OLD build, port 6060,
+  untouched); import.* is transport-trusted with the plugin consent gate as
+  enforcement (reviewer-539b, stated for the record); the user's real
+  security state carries one enrollment (gate-wire-client, active) —
+  revocable via --security-revoke-device; archive registry repointed to
+  persistent originals (manifest path_note recorded).

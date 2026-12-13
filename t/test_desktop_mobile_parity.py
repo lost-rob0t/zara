@@ -268,6 +268,239 @@ def test_adaptive_copilot_uses_mobile_first_header_hierarchy(tmp_path) -> None:
         qt_app.processEvents()
 
 
+DESKTOP_CHAT_IMPORT_SOURCE = REPO_ROOT / "zara/desktop/windows/chat_import.py"
+ANDROID_CHAT_IMPORT_DIR = REPO_ROOT / "android/app/src/main/java/ai/zara/app"
+ANDROID_IMPORT_FLOW_SOURCES = (
+    "chatimport/ChatImportModels.kt",
+    "chatimport/ChatImportStages.kt",
+    "chatimport/SafArchiveStream.kt",
+    "chatimport/ChatImportUploader.kt",
+    "chatimport/ChatImportRunJournal.kt",
+    "ui/ChatImportSurface.kt",
+    "runtime/ZaraImportWire.kt",
+    "AndroidAppSession.kt",
+    "MainActivity.kt",
+)
+CHAT_IMPORT_STAGES = (
+    "detect",
+    "preview",
+    "consent",
+    "exclusions",
+    "progress",
+    "report",
+    "forget",
+)
+CHAT_IMPORT_SHARED_PAYLOAD_KEYS = frozenset(
+    {
+        "account_email_masked",
+        "consent_hint",
+        "conversation_count",
+        "conversation_id",
+        "conversations",
+        "date_window",
+        "deleted",
+        "do_not_remember",
+        "earliest",
+        "error",
+        "export_sha",
+        "forget_hint",
+        "is_do_not_remember",
+        "latest",
+        "memory_scope",
+        "model_eras",
+        "partial_state",
+        "path",
+        "personal",
+        "provider",
+        "records",
+        "recovery_hint",
+        "scopes",
+        "skipped_do_not_remember",
+        "skipped_excluded",
+        "social",
+        "source",
+        "status",
+        "stored",
+        "title",
+        "undated",
+        "would_purge",
+    }
+)
+DESKTOP_ONLY_PAYLOAD_KEYS = frozenset({"error_kind", "sources"})
+ANDROID_ONLY_PAYLOAD_KEYS = frozenset(
+    {"conversations_truncated", "dated", "excluded", "msg_counts"}
+)
+DESKTOP_PAYLOAD_KEYS = CHAT_IMPORT_SHARED_PAYLOAD_KEYS | DESKTOP_ONLY_PAYLOAD_KEYS
+ANDROID_PAYLOAD_KEYS = CHAT_IMPORT_SHARED_PAYLOAD_KEYS | ANDROID_ONLY_PAYLOAD_KEYS
+
+
+def _desktop_chat_import_source() -> str:
+    return DESKTOP_CHAT_IMPORT_SOURCE.read_text(encoding="utf-8")
+
+
+def _android_chat_import_source(*parts: str) -> str:
+    return ANDROID_CHAT_IMPORT_DIR.joinpath(*parts).read_text(encoding="utf-8")
+
+
+def _desktop_import_stages(source: str) -> tuple[str, ...]:
+    match = re.search(r"IMPORT_STAGES = \((.*?)\)", source, re.DOTALL)
+    assert match is not None
+    return tuple(re.findall(r'"([a-z_]+)"', match.group(1)))
+
+
+def _android_import_stages(source: str) -> tuple[str, ...]:
+    match = re.search(r"enum class ChatImportStage\(val wire: String\) \{(.*?)\n\}", source, re.DOTALL)
+    assert match is not None
+    return tuple(re.findall(r'\w+\("([a-z_]+)"\)', match.group(1)))
+
+
+def _android_stage_labels(surface: str) -> list[tuple[str, str]]:
+    match = re.search(
+        r"internal fun stageLabel\(stage: ChatImportStage\): String = when \(stage\) \{(.*?)\n\}",
+        surface,
+        re.DOTALL,
+    )
+    assert match is not None
+    return re.findall(r"ChatImportStage\.(\w+) -> \"([a-z_]+)\"", match.group(1))
+
+
+def _desktop_stage_pages(source: str) -> set[str]:
+    match = re.search(r"_STAGE_PAGE = \{(.*?)\}", source, re.DOTALL)
+    assert match is not None
+    return set(re.findall(r'"([a-z_]+)":', match.group(1)))
+
+
+def _wire_type(command: str) -> str:
+    return '\\"type\\":\\"' + command + '\\"'
+
+
+def _desktop_payload_keys(source: str) -> set[str]:
+    region = source[source.index("def classify_payload"):]
+    return set(re.findall(r'\.get\(["\']([a-z_]+)["\']', region))
+
+
+def _android_payload_keys(source: str) -> set[str]:
+    return set(
+        re.findall(
+            r'(?:opt(?:String|JSONObject|JSONArray|Int|Boolean|Long)\("|optionalText\(body, ")([a-z_]+)"',
+            source,
+        )
+    )
+
+
+def test_chat_import_stage_inventory_is_identical_on_both_surfaces() -> None:
+    desktop = _desktop_import_stages(_desktop_chat_import_source())
+    stages_source = _android_chat_import_source("chatimport/ChatImportStages.kt")
+    surface = _android_chat_import_source("ui/ChatImportSurface.kt")
+    assert desktop == CHAT_IMPORT_STAGES, f"desktop: {desktop}"
+    assert _android_import_stages(stages_source) == CHAT_IMPORT_STAGES
+    labels = _android_stage_labels(surface)
+    assert [label for _, label in labels] == list(CHAT_IMPORT_STAGES), f"labels: {labels}"
+    for constant, wire in labels:
+        assert f'{constant}("{wire}")' in stages_source, constant
+
+
+def test_chat_import_stages_render_exhaustively_on_both_surfaces() -> None:
+    desktop = _desktop_chat_import_source()
+    surface = _android_chat_import_source("ui/ChatImportSurface.kt")
+    assert _desktop_stage_pages(desktop) == set(CHAT_IMPORT_STAGES)
+    assert 'testTag("zara.chatimport.stage.${stageLabel(stage)}")' in surface
+    assert "for stage in IMPORT_STAGES" in desktop
+
+
+def test_masked_preview_email_rule_is_shared_and_has_no_unmasked_path() -> None:
+    desktop = _desktop_chat_import_source()
+    models = _android_chat_import_source("chatimport/ChatImportModels.kt")
+    surface = _android_chat_import_source("ui/ChatImportSurface.kt")
+    assert re.findall(r'"(account_email[a-z_]*)"', desktop) == ["account_email_masked"], desktop
+    assert re.findall(r'"(account_email[a-z_]*)"', models) == ["account_email_masked"]
+    assert 'email = payload.get("account_email_masked")' in desktop
+    assert "maskedEmail" in surface
+    assert 'KeyValueRow("account", it)' in surface
+    for source in (desktop, models, surface):
+        assert "unmask" not in source.lower(), "the raw address must never be reconstructed"
+
+
+def test_both_surfaces_drive_the_plugin_without_parsing_internals() -> None:
+    desktop = _desktop_chat_import_source()
+    assert "class InstalledChatImportDriver" in desktop
+    for tool in ("chat_import.import", "chat_import.status", "chat_import.forget"):
+        assert f'"{tool}"' in desktop, tool
+    assert "zara.chat_import" not in desktop, "no surface-local import of parsing internals"
+    wire = _android_chat_import_source("runtime/ZaraImportWire.kt")
+    for command in (
+        "import.run",
+        "import.forget",
+        "import.upload.begin",
+        "import.upload.chunk",
+        "import.upload.commit",
+        "import.upload.cancel",
+    ):
+        assert _wire_type(command) in wire, command
+    for name in ANDROID_IMPORT_FLOW_SOURCES:
+        source = _android_chat_import_source(name)
+        for marker in ("java.util.zip", "ZipInputStream", "ZipFile", "GZIPInputStream", "readBytes()", "readAllBytes"):
+            assert marker not in source, (name, marker)
+
+
+def test_streaming_transport_is_transport_only_and_parsing_stays_daemon_side() -> None:
+    stream = _android_chat_import_source("chatimport/SafArchiveStream.kt")
+    session = _android_chat_import_source("AndroidAppSession.kt")
+    models = _android_chat_import_source("chatimport/ChatImportModels.kt")
+    surface = _android_chat_import_source("ui/ChatImportSurface.kt")
+    assert "MessageDigest.getInstance" in stream
+    assert "sink.sendChunk(sequence, chunk.copyOf(filled))" in stream
+    assert "contentResolver.openInputStream" in session
+    assert "JSONObject" in models, "the plugin-result decode is the one allowed parse site"
+    assert "JSONObject" not in surface
+    assert "org.json" not in surface
+
+
+def test_consent_gate_is_dual_flag_on_both_surfaces() -> None:
+    desktop = _desktop_chat_import_source()
+    stages = _android_chat_import_source("chatimport/ChatImportStages.kt")
+    session = _android_chat_import_source("AndroidAppSession.kt")
+    wire = _android_chat_import_source("runtime/ZaraImportWire.kt")
+    assert "self.dry_run_checkbox" in desktop
+    assert "self.consent_checkbox" in desktop
+    assert "if not (self._dry_run_confirmed and self._consent_confirmed):" in desktop
+    assert "Real import requires BOTH confirmations" in desktop
+    assert "stage == ChatImportStage.Exclusions && consentAcknowledged && !busy" in stages
+    assert 'body\\":{\\"consent\\":' in wire
+    assert '\\"dry_run\\":' in wire
+    assert "dryRun = false," in session
+    assert "consent = true," in session
+
+
+def test_partial_failure_and_forget_render_distinctly_with_affordances() -> None:
+    desktop = _desktop_chat_import_source()
+    models = _android_chat_import_source("chatimport/ChatImportModels.kt")
+    surface = _android_chat_import_source("ui/ChatImportSurface.kt")
+    assert 'if isinstance(payload.get("partial_state"), dict):' in desktop
+    assert "def _render_partial_failure" in desktop
+    assert "recovery_hint" in desktop
+    assert "forget_partial_button" in desktop
+    assert "def _render_forget_preview" in desktop
+    assert "def _render_purged" in desktop
+    assert '"partial_state"' in models
+    assert '"recovery_hint"' in models
+    assert "is ChatImportReport.Partial" in surface
+    assert 'testTag("zara.chatimport.partial")' in surface
+    assert 'testTag("zara.chatimport.forget")' in surface
+    assert "recoveryHint" in surface
+
+
+def test_payload_consumer_sets_match_the_pinned_contract_inventory() -> None:
+    desktop = _desktop_payload_keys(_desktop_chat_import_source())
+    android = _android_payload_keys(_android_chat_import_source("chatimport/ChatImportModels.kt"))
+    assert CHAT_IMPORT_SHARED_PAYLOAD_KEYS <= desktop, sorted(CHAT_IMPORT_SHARED_PAYLOAD_KEYS - desktop)
+    assert CHAT_IMPORT_SHARED_PAYLOAD_KEYS <= android, sorted(CHAT_IMPORT_SHARED_PAYLOAD_KEYS - android)
+    assert desktop == DESKTOP_PAYLOAD_KEYS, sorted(desktop ^ DESKTOP_PAYLOAD_KEYS)
+    assert android == ANDROID_PAYLOAD_KEYS, sorted(android ^ ANDROID_PAYLOAD_KEYS)
+    assert desktop - android == DESKTOP_ONLY_PAYLOAD_KEYS
+    assert android - desktop == ANDROID_ONLY_PAYLOAD_KEYS
+
+
 # --- remote chats parity (#569): Kotlin chats codecs + Compose browse surface --
 
 ANDROID_APP_ROOT = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "ai" / "zara" / "app"

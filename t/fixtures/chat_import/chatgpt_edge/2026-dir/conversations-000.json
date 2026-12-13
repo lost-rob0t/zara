@@ -1,0 +1,433 @@
+[
+  {
+    "conversation_id": "00000000-0000-4000-8000-0000000000b0",
+    "id": "00000000-0000-4000-8000-0000000000b0",
+    "title": "Synthetic tool usage conversation",
+    "create_time": 1735718400.0,
+    "update_time": 1735718460.0,
+    "is_archived": false,
+    "is_read_only": false,
+    "is_do_not_remember": false,
+    "memory_scope": "global_enabled",
+    "default_model_slug": "gpt-5-6-thinking",
+    "mapping": {
+      "00000000-0000-4000-8000-0000000000b1": {
+        "id": "00000000-0000-4000-8000-0000000000b1",
+        "message": null,
+        "parent": null
+      },
+      "00000000-0000-4000-8000-0000000000b2": {
+        "id": "00000000-0000-4000-8000-0000000000b2",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000b2",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735718400.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic question that needs a placeholder tool."
+            ]
+          },
+          "metadata": {
+            "parent_id": "00000000-0000-4000-8000-0000000000b1"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-0000000000b1"
+      },
+      "00000000-0000-4000-8000-0000000000b3": {
+        "id": "00000000-0000-4000-8000-0000000000b3",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000b3",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735718410.0,
+          "content": {
+            "content_type": "thoughts",
+            "parts": [
+              "Synthetic internal reasoning placeholder thoughts."
+            ]
+          },
+          "metadata": {
+            "parent_id": "00000000-0000-4000-8000-0000000000b2"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-0000000000b2"
+      },
+      "00000000-0000-4000-8000-0000000000b4": {
+        "id": "00000000-0000-4000-8000-0000000000b4",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000b4",
+          "author": {
+            "role": "tool",
+            "name": null
+          },
+          "create_time": 1735718420.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic tool output placeholder."
+            ]
+          },
+          "metadata": {
+            "parent_id": "00000000-0000-4000-8000-0000000000b3"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-0000000000b3"
+      },
+      "00000000-0000-4000-8000-0000000000b5": {
+        "id": "00000000-0000-4000-8000-0000000000b5",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000b5",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735718460.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic answer using the placeholder tool output."
+            ]
+          },
+          "metadata": {
+            "model_slug": "gpt-5-6-thinking",
+            "parent_id": "00000000-0000-4000-8000-0000000000b4"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-0000000000b4"
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-0000000000b5"
+  },
+  {
+    "conversation_id": "00000000-0000-4000-8000-0000000000b8",
+    "id": "00000000-0000-4000-8000-0000000000b8",
+    "title": "Synthetic dangling pointer conversation",
+    "create_time": 1735722000.0,
+    "update_time": 1735722000.0,
+    "is_archived": false,
+    "is_read_only": false,
+    "is_do_not_remember": false,
+    "memory_scope": "global_enabled",
+    "default_model_slug": "auto",
+    "mapping": {
+      "00000000-0000-4000-8000-0000000000c1": {
+        "id": "00000000-0000-4000-8000-0000000000c1",
+        "message": null,
+        "parent": null
+      },
+      "00000000-0000-4000-8000-0000000000c2": {
+        "id": "00000000-0000-4000-8000-0000000000c2",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000c2",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735722000.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic dangling pointer question placeholder."
+            ]
+          },
+          "metadata": {
+            "parent_id": "00000000-0000-4000-8000-0000000000c1"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-0000000000c1"
+      },
+      "00000000-0000-4000-8000-0000000000c3": {
+        "id": "00000000-0000-4000-8000-0000000000c3",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000c3",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735722000.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic dangling pointer answer placeholder."
+            ]
+          },
+          "metadata": {
+            "parent_id": "00000000-0000-4000-8000-0000000000c2"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-0000000000c2"
+      }
+    },
+    "current_node": "ffffffff-0000-4000-8000-0000000000ff"
+  },
+  {
+    "conversation_id": "00000000-0000-4000-8000-0000000000bc",
+    "id": "00000000-0000-4000-8000-0000000000bc",
+    "title": "   ",
+    "create_time": 1735725600.0,
+    "update_time": 1735725600.0,
+    "is_archived": false,
+    "is_read_only": false,
+    "is_do_not_remember": false,
+    "memory_scope": "global_enabled",
+    "mapping": {
+      "00000000-0000-4000-8000-0000000000d1": {
+        "id": "00000000-0000-4000-8000-0000000000d1",
+        "message": null,
+        "parent": null
+      },
+      "00000000-0000-4000-8000-0000000000d2": {
+        "id": "00000000-0000-4000-8000-0000000000d2",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000d2",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735725600.0,
+          "content": {
+            "content_type": "multimodal_text",
+            "parts": [
+              "Synthetic multimodal placeholder text.",
+              {
+                "synthetic_attachment": "placeholder.bin"
+              }
+            ]
+          },
+          "metadata": {
+            "parent_id": "00000000-0000-4000-8000-0000000000d1"
+          }
+        },
+        "parent": "00000000-0000-4000-8000-0000000000d1"
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-0000000000d2"
+  },
+  {
+    "conversation_id": "00000000-0000-4000-8000-0000000000e0",
+    "id": "00000000-0000-4000-8000-0000000000e0",
+    "title": "Synthetic summary target",
+    "create_time": 1735729200.0,
+    "update_time": 1735729200.0,
+    "is_archived": false,
+    "is_read_only": false,
+    "is_do_not_remember": false,
+    "memory_scope": "global_enabled",
+    "mapping": {
+      "00000000-0000-4000-8000-0000000000e1": {
+        "id": "00000000-0000-4000-8000-0000000000e1",
+        "message": null,
+        "parent": null
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-0000000000e1"
+  },
+  {
+    "conversation_id": "00000000-0000-4000-8000-0000000000e4",
+    "id": "00000000-0000-4000-8000-0000000000e4",
+    "title": "Synthetic malformed message conversation",
+    "create_time": 1735732800.0,
+    "update_time": 1735732800.0,
+    "is_archived": false,
+    "is_read_only": false,
+    "is_do_not_remember": false,
+    "memory_scope": "global_enabled",
+    "default_model_slug": "gpt-4o",
+    "mapping": {
+      "00000000-0000-4000-8000-0000000000ea": {
+        "id": "00000000-0000-4000-8000-0000000000ea",
+        "message": null,
+        "parent": null
+      },
+      "00000000-0000-4000-8000-0000000000eb": {
+        "id": "00000000-0000-4000-8000-0000000000eb",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000eb",
+          "author": {
+            "role": "system",
+            "name": null
+          },
+          "create_time": 1735732800.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic system instruction placeholder."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-0000000000ea"
+      },
+      "00000000-0000-4000-8000-0000000000ec": {
+        "id": "00000000-0000-4000-8000-0000000000ec",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000ec",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735732800.0,
+          "content": {
+            "content_type": "text",
+            "parts": "not-a-list"
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-0000000000eb"
+      },
+      "00000000-0000-4000-8000-0000000000ed": {
+        "id": "00000000-0000-4000-8000-0000000000ed",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000ed",
+          "author": {
+            "role": "tool",
+            "name": null
+          },
+          "create_time": 1735732800.0,
+          "content": "",
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-0000000000ec"
+      },
+      "00000000-0000-4000-8000-0000000000ee": {
+        "id": "00000000-0000-4000-8000-0000000000ee",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000ee",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735732800.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic malformed answer placeholder."
+            ]
+          }
+        },
+        "parent": "00000000-0000-4000-8000-0000000000ed"
+      },
+      "00000000-0000-4000-8000-0000000000ef": {
+        "id": "00000000-0000-4000-8000-0000000000ef",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000ef",
+          "author": {
+            "name": null
+          },
+          "create_time": 1735732800.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic authorless placeholder."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-0000000000ee"
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-0000000000ef"
+  },
+  {
+    "conversation_id": "00000000-0000-4000-8000-0000000000f2",
+    "id": "00000000-0000-4000-8000-0000000000f2",
+    "title": "Synthetic broken chain conversation",
+    "create_time": 1735736400.0,
+    "update_time": 1735736400.0,
+    "is_archived": false,
+    "is_read_only": false,
+    "is_do_not_remember": false,
+    "memory_scope": "global_enabled",
+    "mapping": {
+      "00000000-0000-4000-8000-0000000000f3": {
+        "id": "00000000-0000-4000-8000-0000000000f3",
+        "message": null,
+        "parent": null
+      },
+      "00000000-0000-4000-8000-0000000000f4": {
+        "id": "00000000-0000-4000-8000-0000000000f4",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000f4",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735736400.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic broken chain question placeholder."
+            ]
+          }
+        },
+        "parent": "00000000-0000-4000-8000-0000000000f3"
+      },
+      "00000000-0000-4000-8000-0000000000f5": null
+    },
+    "current_node": "00000000-0000-4000-8000-0000000000f5"
+  },
+  {
+    "conversation_id": "00000000-0000-4000-8000-0000000000f8",
+    "id": "00000000-0000-4000-8000-0000000000f8",
+    "title": "Synthetic cyclic chain conversation",
+    "create_time": 1735740000.0,
+    "update_time": 1735740000.0,
+    "is_archived": false,
+    "is_read_only": false,
+    "is_do_not_remember": false,
+    "memory_scope": "global_enabled",
+    "mapping": {
+      "00000000-0000-4000-8000-0000000000f9": {
+        "id": "00000000-0000-4000-8000-0000000000f9",
+        "message": null,
+        "parent": "00000000-0000-4000-8000-0000000000fa"
+      },
+      "00000000-0000-4000-8000-0000000000fa": {
+        "id": "00000000-0000-4000-8000-0000000000fa",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000fa",
+          "author": {
+            "role": "user",
+            "name": null
+          },
+          "create_time": 1735740000.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic cyclic chain question placeholder."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-0000000000f9"
+      },
+      "00000000-0000-4000-8000-0000000000fb": {
+        "id": "00000000-0000-4000-8000-0000000000fb",
+        "message": {
+          "id": "00000000-0000-4000-8000-0000000000fb",
+          "author": {
+            "role": "assistant",
+            "name": null
+          },
+          "create_time": 1735740000.0,
+          "content": {
+            "content_type": "text",
+            "parts": [
+              "Synthetic cyclic chain answer placeholder."
+            ]
+          },
+          "metadata": {}
+        },
+        "parent": "00000000-0000-4000-8000-0000000000fa"
+      }
+    },
+    "current_node": "00000000-0000-4000-8000-0000000000fb"
+  },
+  {}
+]
