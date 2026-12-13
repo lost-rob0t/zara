@@ -9,6 +9,15 @@ ExclusiveArch:  x86_64
 # EL/openSUSE derivatives call it swi-prolog.
 Requires:       (swi-prolog or pl)
 
+# The payload vendors prebuilt binaries (python-build-standalone carries a
+# build-prefix RPATH inside its bundled libtcl); the distro rpath gate is
+# meaningless for a self-contained /opt tree. Shebang mangling and
+# byte-compilation likewise must not rewrite the vendored interpreter.
+%undefine __brp_check_rpaths
+%undefine __brp_mangle_shebangs
+%undefine __brp_python_bytecompile
+%undefine source_date_epoch_from_changelog
+
 %description
 Zara is a local-first voice agent: a Python runtime with a SWI-Prolog
 knowledge base, wake-word listening, dictation, desktop chat, and an
