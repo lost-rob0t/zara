@@ -103,13 +103,18 @@ def test_runtime_backend_exposes_manager_customization_diagnostics():
 
 
 def test_runtime_host_exposes_backend_customization_diagnostics():
+    # Generous-but-bounded budgets (#383): under the loaded Forgejo runner
+    # the host start/shutdown waits raced past their 5s budgets (run 800
+    # shard 2 timed out at start), the same slow-runner timing-window family
+    # already widened for the chat-list, supervisor and task-host tests.
+    # 30s stays bounded and generous; assertions untouched.
     manager = _manager()
     backend = LangGraphRuntimeBackend(lambda: manager)
     host = RuntimeHost(backend_factory=lambda: backend)
 
-    host.start().result(timeout=5)
+    host.start().result(timeout=30)
     try:
         assert host.customization_diagnostics() == manager.customization_diagnostics()
     finally:
-        host.shutdown().result(timeout=5)
-        host.join(timeout=5)
+        host.shutdown().result(timeout=30)
+        host.join(timeout=30)
