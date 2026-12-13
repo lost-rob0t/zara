@@ -928,13 +928,18 @@ def test_chat_list_truncation_flag_is_accurate_at_the_limit(tmp_path: Path):
 
     host = RuntimeHost(_stub_backend(), chat_records=seam, conversations=store)
     try:
-        host.start().result(timeout=5.0)
-        exact = host.submit(ListPeerChats(request_id="exact-list")).result(timeout=5.0)
+        # Generous-but-bounded budgets (#383): under the loaded 2-GiB
+        # Forgejo runner the real async host occasionally exceeds 5s at
+        # these wait points (three consecutive shard-2 failures, the last
+        # at the first submit); every assertion passes once the budget
+        # holds. Cleanup is already 30s via _stop_host.
+        host.start().result(timeout=30.0)
+        exact = host.submit(ListPeerChats(request_id="exact-list")).result(timeout=30.0)
         assert len(exact.chats) == 200
         assert exact.truncated is False
 
         service.create_conversation("Chat 200")
-        overflowing = host.submit(ListPeerChats(request_id="over-list")).result(timeout=5.0)
+        overflowing = host.submit(ListPeerChats(request_id="over-list")).result(timeout=30.0)
         assert len(overflowing.chats) == 200
         assert overflowing.truncated is True
     finally:
