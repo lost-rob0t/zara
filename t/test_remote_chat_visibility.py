@@ -799,8 +799,12 @@ def _stop_host(host) -> None:
         RuntimeHostState.STOPPED,
         RuntimeHostState.FAILED,
     }:
-        host.shutdown("test cleanup").result(timeout=5.0)
-    host.join(timeout=5.0)
+        # Cleanup-only budget: on the 2-GiB Forgejo runners this shutdown
+        # raced past 5s under load (CI runs 17791 + rerun, issue #383 slow
+        # runner class) while every assertion had already passed. 30s stays
+        # bounded and generous; RuntimeHost shutdown semantics untouched.
+        host.shutdown("test cleanup").result(timeout=30.0)
+    host.join(timeout=30.0)
 
 
 def test_in_process_host_serves_live_conversations_after_exchange(tmp_path: Path):

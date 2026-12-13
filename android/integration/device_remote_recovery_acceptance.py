@@ -259,6 +259,16 @@ def assert_user_message_above_assistant(device: Device, user_text: str) -> None:
     device.capture("recovery-message-order")
 
 
+def assert_server_fail_typed_failure(device: Device) -> None:
+    # A clean failed turn renders the typed ASSISTANT ERROR card and keeps the
+    # session up — it is the daemon's normal failure shape, not a wire error,
+    # and must not force a reconnect.
+    if device.find_contains("Remote protocol failed") is not None:
+        raise AssertionError("Clean server-fail turn misclassified as a wire error card")
+    if not any("CONNECTED" in t for t in visible_device_text(device)):
+        raise AssertionError("Clean server-fail turn tore the session down")
+
+
 def assert_first_thread_history_intact(device: Device) -> None:
     # Switching back must render the first conversation's OWN history: the
     # older turn pair above (the first ping, which the second thread never
@@ -303,6 +313,13 @@ def exercise_recovery(device: Device, fixture: dict[str, str]) -> dict[str, obje
     select_conversation_from_drawer(device, "recovery device ping")
     assert_first_thread_history_intact(device)
     evidence["first_thread_history_intact"] = True
+
+    arm_fixture(fixture, "SERVER_FAIL")
+    new_chat_from_drawer(device)
+    send_chat_turn(device, "trigger server fail", "ASSISTANT ERROR")
+    assert_server_fail_typed_failure(device)
+    evidence["server_fail_typed_failure"] = True
+    device.capture("recovery-server-fail")
 
     complete_voice_turn(device, "stock voice transcript")
     evidence["voice_turn_completed"] = True

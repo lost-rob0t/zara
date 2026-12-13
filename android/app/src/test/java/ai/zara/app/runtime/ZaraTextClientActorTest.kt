@@ -233,6 +233,77 @@ class ZaraTextClientActorTest {
         client.close()
     }
 
+    @Test fun `failed turn with no assistant frames maps to a typed failed result`() {
+        val dealer = ScriptedTextDealer(
+            responses = listOf(
+                helloOk("hello-ok", "req-1", "session-1", 2),
+                capabilityAck("caps-ok", "req-caps", "session-1", 3),
+                turnAccepted("accepted-1", "req-2", "conversation-1", "turn-1"),
+                turnFrame("tool.started", "tool-1", "conversation-1", "turn-1", 1, "{\"tool_name\":\"web_search\",\"tool_run_id\":\"run-a\"}"),
+                turnFrame("tool.completed", "tool-2", "conversation-1", "turn-1", 2, "{\"success\":false,\"tool_name\":\"web_search\",\"tool_run_id\":\"run-a\"}"),
+                turnFrame("turn.completed", "turn-done-1", "conversation-1", "turn-1", 3, "{\"success\":false}"),
+            )
+        )
+        val client = clientOver(dealer, "req-1", "req-caps", "req-2")
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), generation = 4).get()
+
+        val result = client.submitText(4, "session-1", "conversation-1", "hello").get()
+        assertEquals(
+            TextTurnResult(
+                "conversation-1",
+                "turn-1",
+                "",
+                false,
+                activity = listOf(
+                    TurnActivityBlock(0, TurnActivityBlock.Kind.Command("run-a", "web_search", TurnActivityBlock.CommandState.Failed)),
+                ),
+            ),
+            result,
+        )
+        client.close()
+    }
+
+    @Test fun `successful turn with no assistant frames completes empty`() {
+        val dealer = ScriptedTextDealer(
+            responses = listOf(
+                helloOk("hello-ok", "req-1", "session-1", 2),
+                capabilityAck("caps-ok", "req-caps", "session-1", 3),
+                turnAccepted("accepted-1", "req-2", "conversation-1", "turn-1"),
+                turnFrame("turn.completed", "turn-done-1", "conversation-1", "turn-1", 1, "{\"success\":true}"),
+            )
+        )
+        val client = clientOver(dealer, "req-1", "req-caps", "req-2")
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), generation = 4).get()
+
+        assertEquals(
+            TextTurnResult("conversation-1", "turn-1", "", true),
+            client.submitText(4, "session-1", "conversation-1", "hello").get(),
+        )
+        client.close()
+    }
+
+    @Test fun `multi-leg completions accumulate per-leg text like the desktop transcript`() {
+        val dealer = ScriptedTextDealer(
+            responses = listOf(
+                helloOk("hello-ok", "req-1", "session-1", 2),
+                capabilityAck("caps-ok", "req-caps", "session-1", 3),
+                turnAccepted("accepted-1", "req-2", "conversation-1", "turn-1"),
+                turnFrame("assistant.completed", "done-1", "conversation-1", "turn-1", 1, "{\"success\":true,\"text\":\"Found the\"}"),
+                turnFrame("tool.started", "tool-1", "conversation-1", "turn-1", 2, "{\"tool_name\":\"web_search\",\"tool_run_id\":\"run-a\"}"),
+                turnFrame("tool.completed", "tool-2", "conversation-1", "turn-1", 3, "{\"success\":true,\"tool_name\":\"web_search\",\"tool_run_id\":\"run-a\"}"),
+                turnFrame("assistant.completed", "done-2", "conversation-1", "turn-1", 4, "{\"success\":true,\"text\":\"Found the answer\"}"),
+                turnFrame("assistant.completed", "done-3", "conversation-1", "turn-1", 5, "{\"success\":true,\"text\":\" Found the answer\"}"),
+                turnFrame("turn.completed", "turn-done-1", "conversation-1", "turn-1", 6, "{\"success\":true}"),
+            )
+        )
+        val client = clientOver(dealer, "req-1", "req-caps", "req-2")
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), generation = 4).get()
+
+        val result = client.submitText(4, "session-1", "conversation-1", "hello").get()
+        assertEquals("Found the answer Found the answer", result.text)
+        client.close()
+    }
+
     private fun clientOver(dealer: ScriptedTextDealer, vararg requestIds: String, turns: Int = 1): ZaraTextClientActor =
         ZaraTextClientActor(
             dealerFactory = TextDealerFactory { dealer },

@@ -56,7 +56,7 @@ def _write_fixture(path: Path, values: dict[str, str]) -> None:
         os.fsync(output.fileno())
 
 
-VALID_MODES = {"MALFORMED", "VERSION_MISMATCH", "OUT_OF_ORDER", "CLOSE", "STALE", "LATE_CATALOG"}
+VALID_MODES = {"MALFORMED", "VERSION_MISMATCH", "OUT_OF_ORDER", "CLOSE", "STALE", "LATE_CATALOG", "SERVER_FAIL"}
 
 
 class _SessionState:
@@ -394,6 +394,40 @@ class RecoveryFixture:
         if mode == "MALFORMED":
             _trace("inject", "malformed")
             self.socket.send_multipart([identity, MARKER, b'{"type":"assistant.delta","trunc'])
+            return
+        if mode == "SERVER_FAIL":
+            # The daemon's normal failure shape: backend failures publish
+            # AgentFailed only, commit-time failures the same, and empty
+            # responses gate the response frames — so the client legitimately
+            # sees a terminal with no assistant frames at all.
+            _trace("inject", "server_fail")
+            self._send(
+                identity,
+                self._message(
+                    "tool.completed",
+                    session=state.session_id,
+                    turn=turn_id,
+                    conversation=conversation,
+                    seq=state.next_seq(),
+                    body={
+                        "success": False,
+                        "tool_name": "web.search",
+                        "tool_run_id": f"recovery-run-{state.turn_count}-fail",
+                    },
+                ),
+            )
+            self._send(
+                identity,
+                self._message(
+                    "turn.completed",
+                    session=state.session_id,
+                    turn=turn_id,
+                    conversation=conversation,
+                    seq=state.next_seq(),
+                    body={"success": False},
+                ),
+            )
+            _trace("turn", "server_fail_terminal", turn=turn_id)
             return
         self._send(
             identity,

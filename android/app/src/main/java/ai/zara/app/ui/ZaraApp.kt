@@ -2073,7 +2073,10 @@ private val PermissionsIcon: ImageVector = ImageVector.Builder(
 @Composable
 private fun UserMessage(text: String) {
     val tokens = LocalZaraTokens.current
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+    // Wrap-content row: the caller (the chat turn's fork row) owns the
+    // fillMaxWidth and end arrangement; a nested fillMaxWidth here would
+    // starve the trailing fork icon to zero width.
+    Row(horizontalArrangement = Arrangement.End) {
         Surface(
             color = tokens.surfaceElevated,
             border = BorderStroke(1.dp, tokens.borderActive),
