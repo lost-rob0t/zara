@@ -76,7 +76,7 @@ GATE = REPO_ROOT / "scripts" / "test-android.sh"
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "android-latest.yml"
 
 _PHASE = re.compile(
-    r'export GRADLE_OPTS="(?P<opts>[^"]+)"\n(?: {2})?if ! gradle --no-daemon \\\n(?P<body>.*?)\n(?: {2})?fi\n',
+    r'export GRADLE_OPTS="(?P<opts>[^"]+)"\n(?: {2})?if ! (?:env -u ZARA_FLEET_ID_SUFFIX )?gradle --no-daemon \\\n(?P<body>.*?)\n(?: {2})?fi\n',
     re.S,
 )
 
@@ -330,15 +330,22 @@ def test_channel_fleet_phases_are_guarded_and_sized_like_the_debug_gate() -> Non
 
 def test_android_gate_scopes_fixture_lifetime_around_the_interop_phases() -> None:
     script = GATE.read_text(encoding="utf-8")
-    marker = "if ! gradle --no-daemon \\"
+    # Channel release phases strip the fleet suffix per invocation, so the
+    # gate carries both invocation forms; position order is what matters.
+    markers = (
+        "if ! gradle --no-daemon \\",
+        "if ! env -u ZARA_FLEET_ID_SUFFIX gradle --no-daemon \\",
+    )
     positions = []
-    search_from = 0
-    while True:
-        found = script.find(marker, search_from)
-        if found == -1:
-            break
-        positions.append(found)
-        search_from = found + len(marker)
+    for marker in markers:
+        search_from = 0
+        while True:
+            found = script.find(marker, search_from)
+            if found == -1:
+                break
+            positions.append(found)
+            search_from = found + len(marker)
+    positions.sort()
     (
         compile_at,
         app_at,

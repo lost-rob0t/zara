@@ -439,3 +439,13 @@ redesign (#499).
   into test_fleet_suffix_applies_only_to_the_rolling_fleet_and_dist.
   Verified with the release keystore: unsuffixed :org-timer:assembleRelease
   badges canonical and passes the installability check.
+
+* Defect 2026-12-13 (continued): the gate's rolling block needs the suffix at start, the release block must strip it
+- Fifth hit, closing the loop: with the suffix no longer derivation-wide,
+  scripts/test-android.sh's rolling block skipped entirely ("ZARA_FLEET_ID_SUFFIX
+  is unset") because its guard reads the env at script start - the block only
+  re-exports it for child gradle runs. The dist assembly then verified
+  canonical debug APKs against .debug expectations. Fix: the flake buildPhase
+  invokes the gate WITH the suffix (rolling block runs; early phases go
+  suffixed), and the release-fleet section strips the variable per invocation
+  (env -u) so release builds stay canonical. Contract pin added.
