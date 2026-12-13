@@ -7,6 +7,7 @@ arch=('x86_64')
 url='https://github.com/lost-rob0t/zara'
 license=('MIT')
 depends=('swi-prolog')
+options=('!debug')
 # payload.tgz is staged by packaging/arch/build-arch.sh from the shared
 # packaging payload (relocatable Python + zara wheel + dependency tree +
 # Prolog KB); makepkg -i installs it under /opt/zara with /usr/bin links.

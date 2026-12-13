@@ -17,8 +17,12 @@ docker run --rm \
     archlinux:base-devel \
     bash -ec '
         set -e
-        makepkg -i --noconfirm --asroot --skipinteg
-        test -e zara-*.pkg.tar.zst
+        pacman -Sy --noconfirm >/dev/null
+        useradd -m builder
+        echo "builder ALL=(ALL) NOPASSWD: /usr/bin/pacman" > /etc/sudoers.d/builder
+        chown -R builder:builder /build
+        su builder -c "cd /build && makepkg -i --noconfirm --skipinteg"
+        test -e zara-[0-9]*.pkg.tar.zst
         pacman -Qi zara
         test -x /opt/zara/bin/zara
         test -L /usr/bin/zara

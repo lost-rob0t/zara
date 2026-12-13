@@ -20,7 +20,7 @@ if [ -z "${ZARA_IN_CONTAINER:-}" ]; then
     rm -rf "$ARCH_STAGE"
     mkdir -p "$ARCH_STAGE"
 
-    tar -C "$PAYLOAD" -czf "$ARCH_STAGE/payload.tgz" .
+    tar -C "$DIST" -czf "$ARCH_STAGE/payload.tgz" payload
     sed -e "s/^pkgver=.*/pkgver=$VERSION/" \
         "$(dirname "$0")/PKGBUILD" > "$ARCH_STAGE/PKGBUILD"
     chown "$(id -u):$(id -g)" "$ARCH_STAGE/payload.tgz" "$ARCH_STAGE/PKGBUILD"
@@ -38,7 +38,14 @@ if [ -z "${ZARA_IN_CONTAINER:-}" ]; then
 fi
 
 echo "== makepkg (archlinux)"
-makepkg --asroot --force --noconfirm --skipinteg
+# pacman 7 forbids running makepkg as root; use a builder user whose
+# pacman access is scoped to NOPASSWD via sudo (needed by -i only, but
+# harmless for a plain build).
+pacman -Sy --noconfirm swi-prolog >/dev/null
+useradd -m builder
+echo "builder ALL=(ALL) NOPASSWD: /usr/bin/pacman" > /etc/sudoers.d/builder
+chown -R builder:builder /staging
+su builder -c "cd /staging && makepkg --force --noconfirm --skipinteg"
 
 hand_back_dist
 log_artifact /staging/zara-*.pkg.tar.zst

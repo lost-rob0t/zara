@@ -18,6 +18,12 @@ Requires:       (swi-prolog or pl)
 %undefine __brp_python_bytecompile
 %undefine source_date_epoch_from_changelog
 
+# The vendored tree carries its own shared libraries (PySide6's Qt, torch,
+# onnxruntime); rpm's automatic dependency generator must not turn their
+# SONAMEs into distro Requires/Provides.
+%global __requires_exclude_from ^/opt/zara/.*$
+%global __provides_exclude_from ^/opt/zara/.*$
+
 %description
 Zara is a local-first voice agent: a Python runtime with a SWI-Prolog
 knowledge base, wake-word listening, dictation, desktop chat, and an
