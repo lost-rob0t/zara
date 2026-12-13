@@ -32,6 +32,15 @@ logic_workspace_surfaces("query echo + bounded solutions + honest notices; per-s
 % Verified gates at head ce40e79a (prolog-verify observed).
 ui_refresh_gate_evidence("944 unit tests; scripts/test-android.sh full gate ok (16 APKs); pytest contract+changelog+parity green").
 
+% Activity chip expansion (2026-12-12, emulator tap-path evidence): the
+% collapsed "n thoughts · m commands ran" chip toggled a plain Boolean, so
+% tapping never recomposed and the thought/tool rows stayed hidden — the JVM
+% state test could not catch non-reactive UI state; only the on-device tap
+% path did. Presentation toggles shown by recomposition must be
+% mutableStateOf-backed.
+activity_chip_expansion(toggle_requires_mutableStateOf).
+activity_chip_expansion(jvm_state_test_blind_spot, on_device_tap_path_covers_it).
+
 % CI state at merge time (2026-11-29): Forgejo git.starintel.actor test job is
 % red platform-wide (v17.0.2, actions log APIs absent; ~85% of recent runs
 % failed/cancelled across pushes AND PRs). Master head 7a81bbef itself failed
