@@ -1713,6 +1713,27 @@ done(effects_close, '1966b68b6',
     'Full battery at the effects head: every phase green except the contract test pinning this slice plus 19 fake-registry failures from the args-aware requires_approval signature (stubs updated, 71 focused tests green after); changelog + wiki effect-classification docs landed at 1966b68b6; closing battery runs green at the ledger head and is machine-observed via prolog-verify').
 milestone_done(effect_gating_2026_12).
 
+% ---- Milestone: desktop conversation resize wedge (2026-12-11) ----
+% Provenance: operator bug report (widen-then-shrink clips user messages,
+% stray scrollbar on scroll) + Forgejo issue #518 documenting the same
+% _fit_bubble_width setFixedWidth wedge with offscreen measurements.
+% Fix at 2f9972762 on fix/desktop-resize-cutoff; adversarial reviewer
+% reproduced 6/7 regression tests red on master d8b6d9c7b (fork right
+% edge 1198 vs viewport-14=444; container minimum 701 vs viewport 320).
+milestone(desktop_resize_cutoff_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Bubble widths stop wedging the conversation container: preferred-width sizeHint with zero minimum and maximum-only caps replaces setFixedWidth, widths re-fit from the ancestor scroll viewport, message bodies grow uncapped with scrollbars AlwaysOff, conversation horizontal scrolling disabled on chat and quick/copilot hosts, regression tests at the window minimum").
+
+task(desktop_resize_wedge, 1,
+    'MessageWidget bubbles re-fit to the real viewport after any widen/shrink sequence without clipping (fork row fully inside the viewport at the window minimum, #518 acceptance); message bodies grow to document height with all scrollbar policies AlwaysOff; conversation viewport horizontal scrolling off in windows/chat.py and windows/quick.py',
+    'nix develop -c pytest -q t/test_message_body_refit.py t/test_copilot_layout.py').
+
+done(desktop_resize_wedge, '2f9972762',
+    'nix develop -c pytest -q t/test_message_body_refit.py t/test_copilot_layout.py: 18 passed at the post-nit tree (observed via prolog-verify in the worktree and re-run after the quick.py policy nit); red-on-master independently reproduced by the reviewer from the primary checkout: 6 failed with symptom-exact assertions (zaraConversationViewport horizontal ScrollBarAsNeeded, fork_right 1198 vs 444, widen-shrink clip, clamp, extreme-narrow, oscillation); adjacent 104 desktop/chat tests green; closing battery runs green at the ledger head and is machine-observed via prolog-verify').
+milestone_done(desktop_resize_cutoff_2026_12).
+
 % Epic #532 — chat history import & memory backfill (orchestrator: opencode-532).
 % Mapping note: the Forgejo board is authoritative for child numbering
 % (540 desktop UI, 539 android UI, 542 parity test, 541 backfill writer,

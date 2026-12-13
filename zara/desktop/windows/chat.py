@@ -196,6 +196,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport):
         self.message_scroll.setObjectName("zaraConversationViewport")
         self.message_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.message_scroll.setWidgetResizable(True)
+        self.message_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.message_scroll.setWidget(self.message_container)
         self._bottom_pin = BottomPinScroller(self.message_scroll)
 

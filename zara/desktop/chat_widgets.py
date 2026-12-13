@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QPlainTextEdit,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QStyle,
     QTextBrowser,
@@ -43,49 +44,19 @@ from zara.desktop.theme import refresh_dynamic_style
 _FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
 
 
-class _BubbleFrame(QFrame):
-    """Bubble frame whose preferred width is set by the message row.
+class _MessageBody(QTextBrowser):
+    """Rich message text that never scrolls and never clips.
 
-    A text body does not produce a meaningful width hint, so the row
-    computes the preferred bubble width from font metrics. The width is
-    a preference, never a floor: ``minimumSizeHint`` stays zero-width so
-    the bubble can shrink with a narrow viewport instead of pinning the
-    conversation container at whatever width it measured while
-    parentless.
+    The body always grows to its document height: scrollbars are removed
+    entirely and the fixed height tracks the document, so long messages
+    overflow the conversation viewport (which scrolls vertically) instead
+    of being cut off behind an inner scrollbar.
     """
 
     def __init__(self) -> None:
         super().__init__()
-        self._preferred_width = 0
-
-    def set_preferred_width(self, width: int) -> None:
-        if width == self._preferred_width:
-            return
-        self._preferred_width = width
-        self.updateGeometry()
-
-    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
-        fallback = super().sizeHint()
-        return QSize(max(self._preferred_width, fallback.width()), fallback.height())
-
-    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API
-        return QSize(0, super().minimumSizeHint().height())
-
-
-class _MessageBody(QTextBrowser):
-    """Rich message text that follows document height instead of filling the viewport.
-
-    A ``maximum_height`` clamp embeds inner scrolling for bubble classes;
-    ``None`` (assistant column bodies) removes the clamp and the scrollbars
-    entirely: the body always grows to its document height.
-    """
-
-    def __init__(self, *, maximum_height: Optional[int] = 280) -> None:
-        super().__init__()
-        self._maximum_body_height = maximum_height
-        if maximum_height is None:
-            self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._fit_timer = QTimer(self)
         self._fit_timer.setSingleShot(True)
         self._fit_timer.timeout.connect(self._fit_document)
@@ -103,13 +74,10 @@ class _MessageBody(QTextBrowser):
 
     def _fit_document(self) -> None:
         viewport_width = self.viewport().width()
-        if viewport_width > 0:
+        if viewport_width > 0 and self.document().textWidth() != viewport_width:
             self.document().setTextWidth(viewport_width)
         target = math.ceil(self.document().size().height()) + self.frameWidth() * 2 + 4
-        if self._maximum_body_height is None:
-            self.setFixedHeight(max(32, target))
-        else:
-            self.setFixedHeight(max(32, min(self._maximum_body_height, target)))
+        self.setFixedHeight(max(32, target))
 
 
 class _CodeBody(QTextBrowser):
@@ -137,7 +105,7 @@ class _CodeBody(QTextBrowser):
 
     def _fit_height(self) -> None:
         viewport_width = self.viewport().width()
-        if viewport_width > 0:
+        if viewport_width > 0 and self.document().textWidth() != viewport_width:
             self.document().setTextWidth(viewport_width)
         target = math.ceil(self.document().size().height()) + self.frameWidth() * 2 + 10
         self.setFixedHeight(max(40, target))
@@ -868,6 +836,40 @@ class ComposerActionButton(QPushButton):
         refresh_dynamic_style(self)
 
 
+class _BubbleFrame(QFrame):
+    """Bubble frame whose preferred width carries the fitted bubble width.
+
+    The layout hint holds the desired width so the bubble packs at its
+    heuristic target when space allows; the minimum hint stays small and
+    the maximum width is capped, so the message row can always shrink
+    back below the hint. A hard minimum (``setFixedWidth``) wedges the
+    conversation viewport instead: the container could never shrink below
+    the widest bubble ever fitted, so resize events stopped firing and
+    wide messages stayed clipped after the window narrowed.
+    """
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self._preferred_width = 0
+
+    def set_preferred_width(self, width: int) -> None:
+        if width == self._preferred_width:
+            return
+        self._preferred_width = width
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        hint = super().sizeHint()
+        if self._preferred_width > 0:
+            hint.setWidth(self._preferred_width)
+        return hint
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        hint = super().minimumSizeHint()
+        hint.setWidth(0)
+        return hint
+
+
 class MessageWidget(QFrame):
     """Render one message without requiring WebEngine or rebuilding its siblings."""
 
@@ -1119,7 +1121,7 @@ class MessageWidget(QFrame):
             self._render_reply_markup(content or "...")
             return
 
-        text = _MessageBody(maximum_height=220)
+        text = _MessageBody()
         if message.role is MessageRole.USER:
             text.setPlainText(content)
         else:
@@ -1139,8 +1141,8 @@ class MessageWidget(QFrame):
         self._render_markdown_with_code(content)
 
     def _reply_body(self) -> _MessageBody:
-        """Assistant reply text bodies: uncapped for the column policy."""
-        return _MessageBody(maximum_height=None if self._width_policy() == "column" else 280)
+        """Assistant reply text bodies: uncapped and never scrolling."""
+        return _MessageBody()
 
     def _add_html(self, html_text: str) -> None:
         view = self._reply_body()
@@ -1202,8 +1204,20 @@ class MessageWidget(QFrame):
         layout.addWidget(editor)
         self.content_layout.addWidget(container)
 
+    def _viewport_width_limit(self) -> Optional[int]:
+        """Visible width of the nearest ancestor scroll viewport, if nested."""
+        parent = self.parentWidget()
+        while parent is not None:
+            if isinstance(parent, QScrollArea):
+                return parent.viewport().width()
+            parent = parent.parentWidget()
+        return None
+
     def _fit_bubble_width(self) -> None:
         available = max(220, self.width() - 8)
+        viewport_limit = self._viewport_width_limit()
+        if viewport_limit is not None and viewport_limit > 0:
+            available = min(available, viewport_limit)
         if self._width_policy() == "column":
             self._apply_row_widths(available)
             return
