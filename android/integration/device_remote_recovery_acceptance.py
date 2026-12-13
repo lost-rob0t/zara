@@ -242,6 +242,23 @@ def select_conversation_from_drawer(device: Device, title: str) -> None:
     device.await_drawer_state(False)
 
 
+def assert_user_message_above_assistant(device: Device, user_text: str) -> None:
+    # Chat semantics: within one turn the user's bubble renders above the
+    # assistant reply card. The uiautomator hierarchy gives real layout
+    # bounds, so the order is asserted from the screen, not the emit order.
+    user = device.find(user_text)
+    assistant = device.find("ASSISTANT")
+    if user is None or assistant is None:
+        raise AssertionError("Message-order probe did not find the turn's user and assistant nodes")
+    user_top = device.bounds(user)[1]
+    assistant_top = device.bounds(assistant)[1]
+    if user_top >= assistant_top:
+        raise AssertionError(
+            f"Assistant reply rendered above the user message (user_top={user_top}, assistant_top={assistant_top})"
+        )
+    device.capture("recovery-message-order")
+
+
 def assert_first_thread_history_intact(device: Device) -> None:
     # Switching back must render the first conversation's OWN history: the
     # older turn pair above (the first ping, which the second thread never
@@ -279,6 +296,8 @@ def exercise_recovery(device: Device, fixture: dict[str, str]) -> dict[str, obje
     new_chat_from_drawer(device)
     send_chat_turn(device, "second thread ping", "stock server response")
     evidence["second_thread_turn_completed"] = True
+    assert_user_message_above_assistant(device, "second thread ping")
+    evidence["user_message_above_assistant"] = True
     device.capture("recovery-second-thread")
 
     select_conversation_from_drawer(device, "recovery device ping")

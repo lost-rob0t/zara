@@ -2,7 +2,7 @@
 # Recovery acceptance driver (focused): same-session second turn, faked tool
 # calls, and the second chat thread against the recovery fixture on emulator-5554.
 set -euo pipefail
-repo_root="$(cd "$(dirname "$0")" && pwd)"
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 serial="emulator-5554"
 evidence="$repo_root/android/app/build/reports/device"
 mkdir -p "$evidence"
@@ -71,7 +71,9 @@ device.capture("recovery-text-turn")
 
 recovery.new_chat_from_drawer(device)
 recovery.send_chat_turn(device, "second thread ping", "stock server response")
+recovery.assert_user_message_above_assistant(device, "second thread ping")
 evidence["second_thread_turn_completed"] = True
+evidence["user_message_above_assistant"] = True
 device.capture("recovery-second-thread")
 
 recovery.select_conversation_from_drawer(device, "recovery device ping")

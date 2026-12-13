@@ -307,6 +307,7 @@ required = (
     "second_text_turn_same_session",
     "tool_calls_rendered",
     "second_thread_turn_completed",
+    "user_message_above_assistant",
     "first_thread_history_intact",
     "voice_turn_completed",
     "malformed_typed_error",
