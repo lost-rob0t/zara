@@ -115,7 +115,7 @@ class Recorder:
             self.events.append(event)
         return event
 
-    def wait_for_event(self, event_type, timeout=5.0):
+    def wait_for_event(self, event_type, timeout=30.0):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             with self._lock:
@@ -129,7 +129,12 @@ class Recorder:
             return [event for event in self.events if isinstance(event, event_type)]
 
 
-def wait_until(predicate, timeout=5.0, message="condition not met"):
+# Generous-but-bounded budgets (#383): under the loaded Forgejo runner these
+# host-start/run_coroutine waits raced past their 5s budgets (run 798 shard 1
+# timed out at create_task), the same slow-runner timing-window family already
+# widened for the chat-list and supervisor tests. 30s stays bounded and
+# generous; every behavior assertion is untouched.
+def wait_until(predicate, timeout=30.0, message="condition not met"):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         if predicate():
@@ -194,17 +199,17 @@ def build_environment(
 def stop_host(host):
     if host.state not in {"new", "stopped", "failed"}:
         try:
-            host.shutdown("test cleanup").result(timeout=10)
+            host.shutdown("test cleanup").result(timeout=30)
         except Exception:
             pass
-    host.join(timeout=10)
+    host.join(timeout=30)
 
 
 class TestWiring:
     def test_host_starts_task_runner_and_registers_tools(self, monkeypatch, tmp_path):
         host, store, recorder, llm, effects = build_environment(monkeypatch, tmp_path)
         try:
-            host.start().result(timeout=5)
+            host.start().result(timeout=30)
             assert host.task_runner is not None
             assert host.task_runner.get_task("task-none") is None
         finally:
@@ -217,7 +222,7 @@ class TestWiring:
             monkeypatch, tmp_path, tasks_enabled=False
         )
         try:
-            host.start().result(timeout=5)
+            host.start().result(timeout=30)
             assert host.task_runner is None
         finally:
             stop_host(host)
@@ -239,10 +244,10 @@ class TestEndToEnd:
             "TASK_COMPLETE: report delivered",
         ]
         try:
-            host.start().result(timeout=5)
+            host.start().result(timeout=30)
             task = host.run_coroutine(
                 host.task_runner.create_task(goal=GOAL)
-            ).result(timeout=5)
+            ).result(timeout=30)
 
             try:
                 wait_until(
@@ -285,10 +290,10 @@ class TestEndToEnd:
             "TASK_COMPLETE: approved path done",
         ]
         try:
-            host.start().result(timeout=5)
+            host.start().result(timeout=30)
             task = host.run_coroutine(
                 host.task_runner.create_task(goal=GOAL)
-            ).result(timeout=5)
+            ).result(timeout=30)
 
             assert recorder.wait_for_event(events.ToolWaitingForUser), recorder.events
             wait_until(
@@ -300,7 +305,7 @@ class TestEndToEnd:
             )
             assert effects == []
 
-            host.submit(ApproveTool(tool_run_id="call-1")).result(timeout=5)
+            host.submit(ApproveTool(tool_run_id="call-1")).result(timeout=30)
 
             wait_until(
                 lambda: (
@@ -326,10 +331,10 @@ class TestEndToEnd:
         )
         llm.script = [("scripted_effect", {"value": "parked"})]
         try:
-            host.start().result(timeout=5)
+            host.start().result(timeout=30)
             task = host.run_coroutine(
                 host.task_runner.create_task(goal=GOAL)
-            ).result(timeout=5)
+            ).result(timeout=30)
             task_id = task.task_id
 
             wait_until(
@@ -352,10 +357,10 @@ class TestEndToEnd:
             monkeypatch, tmp_path, store=shared_store, llm=resumed_llm
         )
         try:
-            host2.start().result(timeout=5)
+            host2.start().result(timeout=30)
             host2.run_coroutine(
                 host2.task_runner.resume_task(task_id=task_id)
-            ).result(timeout=5)
+            ).result(timeout=30)
             wait_until(
                 lambda: (
                     store2.get_task(task_id, principal_id="test:task-owner").status
