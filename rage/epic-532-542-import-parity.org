@@ -31,9 +31,9 @@
 
 * Research (sources read at 56d236b60)
 
-- rage/epic-532.org (merge model, parity brief banked at slice 41a), 
+- rage/epic-532.org (merge model, parity brief banked at slice 41a),
   rage/epic-532-540-desktop-import-ui.org (UX-contract section: IMPORT_STAGES
-  tuple, payload keys per stage, consent/masking semantics), 
+  tuple, payload keys per stage, consent/masking semantics),
   rage/epic-532-539-android-import-ui.org (wire contract REPORTED: six
   command/reply pairs, dual-flag gate, stage strings, SAF streaming).
 - Desktop: zara/desktop/windows/chat_import.py — IMPORT_STAGES tuple (line
@@ -223,5 +223,3 @@
 - Android gradle suite NOT re-run here (android/ untouched, byte-identical
   to the reviewed slice-41b tip; the neighbors' t/test_android_chat_import_contract.py
   covers the python-side source pins at this head).
-
-

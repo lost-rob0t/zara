@@ -254,7 +254,3 @@ Mutation-verified TDD round at the tip:
   re-run: =229 stmts, 90 branches — 100% lines, 100% branches=.
 - Neighbors → =65 passed=. No battery re-run: test-only change, battery
   evidence at 468c70bc1 stands.
-
-
-
-

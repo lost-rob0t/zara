@@ -287,7 +287,7 @@ def build_v2_db(path: Path) -> Path:
         {"text": "", "type": "user"}, created=T0_MS + 1_000_000,
     )
     assistant_message(
-        connection, "ses_long", "msg_la", 2, [], 
+        connection, "ses_long", "msg_la", 2, [],
     )
     connection.execute(
         "UPDATE session_message SET data = ? WHERE id = 'msg_la'",

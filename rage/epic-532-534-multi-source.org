@@ -22,7 +22,7 @@
   =wiki/memory-providers.org=, this log. Does NOT touch =zara/chat_import/**=
   (frozen seam + worker-538's live providers), =t/test_chat_import_chatgpt.py=,
   =t/fixtures/**=, =CHANGELOG.md= (skipped by directive: internal memory
-  layering becomes user-visible with the plugin slice #537), 
+  layering becomes user-visible with the plugin slice #537),
   =.prolog/kb/slice_contract.pl=, =zara/desktop/=, =android/=.
 - Ledger cross-check (read-only grep of =.prolog/kb/slice_contract.pl=):
   =slice(36, "#534 memory: multi-source collections — imported-history

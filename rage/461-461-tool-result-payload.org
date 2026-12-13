@@ -21,7 +21,7 @@
   path carries no payload either.
 - =zara/agent/graph.py:816-826= :: =run_agent_graph= already assembles
   turn-level =tool_results= dicts ={"tool", "success", "result"}= from every
-  =ToolMessage=; =zara/agent/__init__.py:424= relays them; 
+  =ToolMessage=; =zara/agent/__init__.py:424= relays them;
   =zara/runtime/backend.py:427= receives them in =submit_turn= as
   =raw_tool_results=. *Nobody consumes =RuntimeTurnResult.tool_results=*
   downstream — it is the only post-turn payload source reachable without
@@ -139,4 +139,3 @@ flow through the stream path this slice.
   unchanged (the field is simply not serialized) and decode constructs events
   with the default empty payload.
 - Android (#458).
-

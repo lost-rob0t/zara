@@ -667,7 +667,7 @@ and the Capability enum carries ten values with no import entry).
 
 *** TDD evidence
 
-RED (journaled, expected reasons): 
+RED (journaled, expected reasons):
 - test_import_capability_authorizes_the_chat_import_wire →
   =AttributeError: type object 'Capability' has no attribute
   'IMPORT_RUN'= (vocabulary absent);

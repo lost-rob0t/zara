@@ -329,7 +329,3 @@ Gates at this fix tip:
   provider's executable lines are byte-identical to =db218c37a= (the
   mutation was applied and fully reverted), so the battery evidence at
   =db218c37a= stands per protocol.
-
-
-
-
