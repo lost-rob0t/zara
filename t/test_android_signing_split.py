@@ -156,6 +156,14 @@ def test_local_ai_permission_is_fleet_suffixed_not_shared() -> None:
     assert '<uses-permission android:name="${zaraLocalAiPermission}" />' in llm
 
 
+def test_android_gate_expects_the_suffixed_local_ai_permission() -> None:
+    # The gate reads real aapt2 output, so under ZARA_FLEET_ID_SUFFIX=.debug
+    # the served permission name is ai.zara.app.debug.permission.LOCAL_AI.
+    gate = (ROOT / "scripts/test-android.sh").read_text()
+    assert 'grep -Fq "ai.zara.app${suffix}.permission.LOCAL_AI" <<<"$llm_serve_permissions"' in gate
+    assert 'grep -Fq "ai.zara.app${suffix}.permission.LOCAL_AI" <<<"$adversary_permissions"' in gate
+
+
 def test_fleet_identity_constants_are_generated_and_consumed() -> None:
     app_build = gradle("app")
     assert "GenerateFleetIdentity" in app_build

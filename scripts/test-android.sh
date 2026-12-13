@@ -469,12 +469,12 @@ if ! grep -Fq "android.permission.INTERNET" <<<"$llm_serve_permissions"; then
   echo "LLM Serve permission gate FAILED: loopback HTTP service requires INTERNET" >&2
   exit 1
 fi
-if ! grep -Fq "ai.zara.app.permission.LOCAL_AI" <<<"$llm_serve_permissions"; then
-  echo "LLM Serve permission gate FAILED: canonical LOCAL_AI permission missing" >&2
+if ! grep -Fq "ai.zara.app${suffix}.permission.LOCAL_AI" <<<"$llm_serve_permissions"; then
+  echo "LLM Serve permission gate FAILED: fleet LOCAL_AI permission missing" >&2
   exit 1
 fi
 adversary_permissions="$($aapt2 dump permissions "$llm_serve_adversary_apk")"
-if ! grep -Fq "ai.zara.app.permission.LOCAL_AI" <<<"$adversary_permissions"; then
+if ! grep -Fq "ai.zara.app${suffix}.permission.LOCAL_AI" <<<"$adversary_permissions"; then
   echo "LLM Serve adversary gate FAILED: probe must request LOCAL_AI before Android can deny it" >&2
   exit 1
 fi
