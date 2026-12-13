@@ -138,6 +138,7 @@ def test_real_desktop_surface_runs_symbolic_greeting_without_runtime_errors(tmp_
         state = service.get_state(conversation_id)
         assert [message.content for message in state.messages] == [
             "hello",
+            "zara-interpret: complete, conversation:greet",
             "Hey — what can I help with?",
         ]
         assert state.active_turn_id is None
@@ -224,8 +225,10 @@ def test_real_desktop_surface_preserves_symbolic_clarification_context(tmp_path)
         state = service.get_state(conversation_id)
         assert [message.content for message in state.messages] == [
             "timer",
+            "zara-interpret: missing, device:timer.set, missing=duration",
             "How long should I set the timer for?",
             "5 minutes",
+            "zara-interpret: complete, device:timer.set, duration=300s",
             "That action needs capability-checked execution before I can report success.",
         ]
         assert state.active_turn_id is None

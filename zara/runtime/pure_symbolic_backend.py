@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional, Protocol
@@ -18,12 +20,18 @@ from typing import Any, Callable, Optional, Protocol
 from zara.latency import LatencyTrace
 from zara.prolog_engine import PrologEngine, locate_main_pl
 
+from . import events
 from .backend import RuntimeBackend, RuntimeTurnResult, UnsupportedRuntimeCommand
+from .frame_summary import format_frame_summary
+from .frames import IntentFrame
+
+LOGGER = logging.getLogger(__name__)
 
 PURE_SYMBOLIC_RENDERER = "symbolic-dcg/v1"
 PURE_SYMBOLIC_RENDER_ERROR = (
     "I couldn't render that symbolic response. No model or provider was used."
 )
+INTERPRET_TOOL_NAME = "zara-interpret"
 _MAX_CONTEXT_TERM_CHARS = 8192
 _MAX_RESPONSE_ACT_TERM_CHARS = 8192
 _MAX_EXPERT_EVIDENCE_CHARS = 128
@@ -69,6 +77,8 @@ class PureSymbolicTurn:
     renderer: str = PURE_SYMBOLIC_RENDERER
     provider_calls: int = 0
     model_calls: int = 0
+    frames: Optional[tuple[IntentFrame, ...]] = None
+    frame_error: Optional[str] = None
 
 
 def _as_text(value: Any) -> str:
@@ -233,7 +243,7 @@ def _resolve_turn(
         " Context0 = partial_frame(frame(_, _, _), Open), is_list(Open) ; "
         " Context0 = completed_frame(frame(_, _, _))), "
         "symbolic_dialogue_turn:dialogue_turn("
-        f"{text_term}, conversation, Context0, turn(_Frames, Act, Context)), "
+        f"{text_term}, conversation, Context0, turn(Frames, Act, Context)), "
         "symbolic_dialogue:render_response(Act, Response), "
         "term_string(Act, ActTerm, [quoted(true)]), "
         "term_string(Context, ContextTerm, [quoted(true)]), "
@@ -248,6 +258,17 @@ def _resolve_turn(
             response=PURE_SYMBOLIC_RENDER_ERROR,
             act_term="error(renderer_unavailable)",
             context_term="[]",
+            frame_error="frame resolution unavailable",
+        )
+    frames = _turn_frames(engine, goal)
+    if frames is None:
+        raw_evidence = _as_text(row.get("EvidenceRef", ""))
+        return PureSymbolicTurn(
+            response=_as_text(row["Response"]),
+            act_term=_as_text(row["ActTerm"]),
+            context_term=_bounded_context_term(_as_text(row["ContextTerm"])),
+            expert_evidence_ref=raw_evidence or None,
+            frame_error="frame summary unavailable",
         )
     raw_evidence = _as_text(row.get("EvidenceRef", ""))
     return PureSymbolicTurn(
@@ -255,7 +276,26 @@ def _resolve_turn(
         act_term=_as_text(row["ActTerm"]),
         context_term=_bounded_context_term(_as_text(row["ContextTerm"])),
         expert_evidence_ref=raw_evidence or None,
+        frames=frames,
     )
+
+
+def _turn_frames(
+    engine: PrologEngine,
+    goal: str,
+) -> Optional[tuple[IntentFrame, ...]]:
+    frames_from_goal = getattr(engine, "frames_from_goal", None)
+    if not callable(frames_from_goal):
+        return None
+    try:
+        return tuple(frames_from_goal(goal))
+    except Exception as error:
+        LOGGER.warning(
+            "[PureSymbolic] frame projection failed: %s: %s",
+            type(error).__name__,
+            error,
+        )
+        return None
 
 
 def _is_exact_zero(value: Any) -> bool:
@@ -278,7 +318,11 @@ class PureSymbolicRuntimeBackend(RuntimeBackend):
         self._turn_resolver = turn_resolver or _resolve_turn
         self._uses_default_turn_resolver = turn_resolver is None
         self._projection_adapter = projection_adapter
+        self._publisher = None
         self._engine: Any = None
+
+    def bind_event_publisher(self, publisher) -> None:
+        self._publisher = publisher
 
     async def start(self) -> None:
         if self._engine is not None:
@@ -318,6 +362,44 @@ class PureSymbolicRuntimeBackend(RuntimeBackend):
 
         return _bounded_context_term(context), previous_act, generation
 
+    def _publish_interpret_surface(
+        self,
+        symbolic: PureSymbolicTurn,
+        *,
+        text: str,
+        turn_id: str,
+        conversation_id: Optional[str],
+    ) -> None:
+        publisher = self._publisher
+        if publisher is None:
+            return
+        if symbolic.frames is None and symbolic.frame_error is None:
+            return
+        LOGGER.info(
+            "[PureSymbolic] zara-interpret turn_id=%s utterance=%r",
+            turn_id,
+            text,
+        )
+        tool_run_id = f"{INTERPRET_TOOL_NAME}-{uuid.uuid4().hex}"
+        common = {
+            "turn_id": turn_id,
+            "conversation_id": conversation_id,
+            "label": INTERPRET_TOOL_NAME,
+            "tool_run_id": tool_run_id,
+            "tool_name": INTERPRET_TOOL_NAME,
+        }
+        publisher(events.ToolStarted(**common))
+        reason = symbolic.frame_error
+        if reason is None:
+            try:
+                summary = format_frame_summary(symbolic.frames or ())
+            except Exception as error:
+                reason = f"frame summary failed: {type(error).__name__}"
+            else:
+                publisher(events.ToolCompleted(success=True, result=summary, **common))
+                return
+        publisher(events.ToolFailed(reason=reason, **common))
+
     async def submit_turn(
         self,
         text: str,
@@ -330,7 +412,7 @@ class PureSymbolicRuntimeBackend(RuntimeBackend):
         latency_trace: Optional[LatencyTrace] = None,
         regenerate_of_turn: Optional[str] = None,
     ) -> RuntimeTurnResult:
-        del turn_id, latency_trace, regenerate_of_turn
+        del latency_trace, regenerate_of_turn
         if self._engine is None:
             raise RuntimeError("runtime backend is not started")
         if context_ids:
@@ -366,6 +448,12 @@ class PureSymbolicRuntimeBackend(RuntimeBackend):
         dialogue_act, expert_evidence_ref = _dialogue_envelope(
             symbolic.act_term,
             symbolic.expert_evidence_ref,
+        )
+        self._publish_interpret_surface(
+            symbolic,
+            text=text,
+            turn_id=turn_id,
+            conversation_id=conversation_id,
         )
         metadata = {
             "route": "pure_symbolic",
@@ -446,6 +534,7 @@ class PureSymbolicRuntimeBackend(RuntimeBackend):
 
 
 __all__ = [
+    "INTERPRET_TOOL_NAME",
     "PURE_SYMBOLIC_RENDERER",
     "PureSymbolicRuntimeBackend",
     "PureSymbolicTurn",
