@@ -3,10 +3,10 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <permission
-        android:name="ai.zara.app.permission.LOCAL_AI"
+        android:name="${zaraLocalAiPermission}"
         android:protectionLevel="signature" />
 
-    <uses-permission android:name="ai.zara.app.permission.LOCAL_AI" />
+    <uses-permission android:name="${zaraLocalAiPermission}" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
@@ -28,7 +28,7 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
 
     <queries>
-        <package android:name="ai.zara.llmserve" />
+        <package android:name="${zaraCompanionApplicationId}" />
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE" />
         </intent>
@@ -47,7 +47,7 @@
     <application
         android:name=".ZaraApplication"
         android:icon="@mipmap/ic_launcher"
-        android:label="Zara"
+        android:label="${zaraApplicationLabel}"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:allowBackup="false">
@@ -133,13 +133,13 @@
         <service
             android:name=".localai.LocalAiService"
             android:exported="true"
-            android:permission="ai.zara.app.permission.LOCAL_AI"
+            android:permission="${zaraLocalAiPermission}"
             android:process=":voice" />
 
         <service
             android:name=".assistant.ZaraVoiceInteractionService"
             android:exported="true"
-            android:label="Zara"
+            android:label="${zaraApplicationLabel}"
             android:permission="android.permission.BIND_VOICE_INTERACTION"
             android:process=":voice">
             <intent-filter>

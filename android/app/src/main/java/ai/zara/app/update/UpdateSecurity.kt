@@ -32,10 +32,13 @@ object UpdateSecurity {
     private val sha = Regex("[0-9a-f]{40}")
     private val digest = Regex("[0-9a-f]{64}")
     private val version = Regex("^v?(\\d+)\\.(\\d+)\\.(\\d+)(?:-([0-9A-Za-z.-]+))?$")
+    // The distribution surfaces Zara actually ships through (rage/566):
+    // versioned releases and their assets live on the Forgejo instance, the
+    // rolling manifest and the mirror fleet on the hub. GitHub stopped
+    // receiving update assets at the hydra handover and is no longer trusted.
     private val trustedUpdateHosts = setOf(
-        "api.github.com",
-        "github.com",
-        "release-assets.githubusercontent.com",
+        "git.starintel.actor",
+        "zara.starintel.actor",
     )
 
     fun validate(release: UpdateRelease): Result<UpdateRelease> = runCatching {

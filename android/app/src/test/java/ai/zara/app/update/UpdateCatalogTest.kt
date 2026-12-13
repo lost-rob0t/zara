@@ -8,7 +8,7 @@ import org.junit.Test
 class UpdateCatalogTest {
     private val source = "a".repeat(40)
     private val checksum = "b".repeat(64)
-    private val base = "https://github.com/lost-rob0t/zara/releases/download/v0.4.0-alpha"
+    private val base = "https://git.starintel.actor/nsaspy/zara/releases/download/v0.4.0-alpha"
 
     @Test fun phoneManifestWinsOverCompanionOrderingAndBranchTarget() {
         val json = release()
@@ -53,11 +53,35 @@ class UpdateCatalogTest {
     }
 
     @Test fun masterManifestKeepsActualVersionAndRejectsDowngrade() {
-        val text = "schema=1\nchannel=android-latest\nmutable=true\nsource_sha=$source\nversion_name=0.3.1-alpha\nversion_code=6\nphone_apk=zara-latest.apk\nphone_sha256=$checksum"
-        val result = UpdateCatalog.master(text, "https://github.com/lost-rob0t/zara/releases/download/android-latest/zara-latest.manifest.txt")
+        // The hub aggregate manifest (rage/566): asset names only; the phone
+        // checksum arrives from the adjacent sidecar via the reader.
+        val text = "schema=1\nchannel=android-latest\nmutable=true\nsource_sha=$source\nversion_name=0.3.1-alpha\nversion_code=6\n" +
+            "assets=zara-latest.apk zara-code-editor-latest.apk zara-llm-serve-latest.apk"
+        val manifestUrl = "https://zara.starintel.actor/apk/latest/zara-latest.manifest.txt"
+        val requested = mutableListOf<String>()
+        val result = UpdateCatalog.master(text, manifestUrl) { url ->
+            requested.add(url)
+            "$checksum  zara-latest.apk"
+        }
         assertEquals("0.3.1-alpha", result.productVersion)
+        assertEquals("https://zara.starintel.actor/apk/latest/zara-latest.apk", result.apkUrl)
+        assertEquals(checksum, result.sha256)
+        assertEquals(listOf("https://zara.starintel.actor/apk/latest/zara-latest.apk.sha256"), requested)
         assertFalse(UpdateSecurity.isInstallCandidate(result, "0.4.0-alpha", "c".repeat(40), 7))
         assertTrue(UpdateSecurity.isInstallCandidate(result, "0.3.1-alpha", "c".repeat(40), 6))
+    }
+
+    @Test fun masterManifestWithoutThePhoneAssetOrChecksumIsRejected() {
+        val manifestUrl = "https://zara.starintel.actor/apk/latest/zara-latest.manifest.txt"
+        val text = "schema=1\nchannel=android-latest\nmutable=true\nsource_sha=$source\nversion_name=0.3.1-alpha\nversion_code=6\n" +
+            "assets=zara-code-editor-latest.apk"
+        assertThrows(IllegalArgumentException::class.java) {
+            UpdateCatalog.master(text, manifestUrl) { error("must not fetch") }
+        }
+        val withPhone = text.replace("assets=zara-code-editor-latest.apk", "assets=zara-latest.apk")
+        assertThrows(IllegalArgumentException::class.java) {
+            UpdateCatalog.master(withPhone, manifestUrl) { "" }
+        }
     }
 
     private fun manifest() = "schema=1\nsource_sha=$source\nversion_name=0.4.0-alpha\nversion_code=7\napk=zara-android-0.4.0-alpha.apk\napk_sha256=$checksum"

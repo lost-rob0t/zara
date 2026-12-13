@@ -33,6 +33,28 @@ class UpdateManagerContractTest {
     }
 
     @Test
+    fun `each fleet variant is offered only the channels it can install`() {
+        val source = File(
+            "src/main/java/ai/zara/app/update/AndroidUpdateManager.kt"
+        ).readText()
+
+        // Fleet identity gating (rage/566): the suffixed debug fleet rolls
+        // master; the release fleet takes versioned releases. A cross-variant
+        // pick would die inside PackageInstaller.
+        assertTrue(source.contains("installableChannels()"))
+        assertTrue(source.contains("FleetIdentity.IS_DEBUG_FLEET"))
+        assertTrue(source.contains("listOf(UpdateChannel.Master)"))
+        assertTrue(source.contains("listOf(UpdateChannel.Versioned)"))
+        val channelSelect = source.substringAfter("fun selectChannel(").substringBefore("fun select(")
+        assertTrue(channelSelect.contains("check(channel in installableChannels())"))
+        // The offered channel list travels in the state the UI renders.
+        assertTrue(source.contains("val channels: List<UpdateChannel>"))
+        val ui = File("src/main/java/ai/zara/app/ui/ZaraApp.kt").readText()
+        assertTrue(ui.contains("updateState.channels.forEach"))
+        assertFalse(ui.contains("UpdateChannel.entries.forEach"))
+    }
+
+    @Test
     fun `install request queues package copy on updater worker`() {
         val source = File(
             "src/main/java/ai/zara/app/update/AndroidUpdateManager.kt"

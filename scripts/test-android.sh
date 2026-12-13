@@ -508,4 +508,213 @@ mkdir -p "$(dirname "$signature_evidence")"
   printf 'adversary_distinct=true\n'
 } > "$signature_evidence"
 
+# ---------------------------------------------------------------------------
+# Channel fleets (rage/566). Both are hydra-only: the keystore-less CI path
+# skips them by design, which keeps the nightly/PR evidence battery green
+# without any signing secret.
+#
+# Release fleet: the release build type signed with the dedicated release
+# key (stable channel + F-Droid; canonical application ids). Uses the same
+# per-fleet daemon doctrine measured against the 2 GiB runner budget, so
+# the phases stay portable to constrained hosts.
+# ---------------------------------------------------------------------------
+if [[ -n "${ZARA_ANDROID_RELEASE_KEYSTORE:-}" ]]; then
+  gradle_log="$(mktemp)"
+  export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx768m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+  if ! gradle --no-daemon \
+    :app:assembleRelease 2>&1 | tee "$gradle_log"; then
+    tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-release-failure-tail.log
+    echo "android release phone APK assembly gate failed" >&2
+    exit 1
+  fi
+  rm -f "$gradle_log"
+
+  gradle_log="$(mktemp)"
+  export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+  if ! gradle --no-daemon \
+    :code-editor:assembleRelease \
+    :termux-bridge:assembleRelease 2>&1 | tee "$gradle_log"; then
+    tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-release-failure-tail.log
+    echo "android release code/termux APK assembly gate failed" >&2
+    exit 1
+  fi
+  rm -f "$gradle_log"
+
+  gradle_log="$(mktemp)"
+  export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+  if ! gradle --no-daemon \
+    :org-app:assembleRelease \
+    :org-editor:assembleRelease \
+    :org-todo:assembleRelease \
+    :org-reminder:assembleRelease 2>&1 | tee "$gradle_log"; then
+    tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-release-failure-tail.log
+    echo "android release org fleet (first half) APK assembly gate failed" >&2
+    exit 1
+  fi
+  rm -f "$gradle_log"
+
+  gradle_log="$(mktemp)"
+  export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+  if ! gradle --no-daemon \
+    :org-timer:assembleRelease \
+    :org-roam:assembleRelease \
+    :org-graph:assembleRelease \
+    :org-home:assembleRelease 2>&1 | tee "$gradle_log"; then
+    tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-release-failure-tail.log
+    echo "android release org fleet (second half) APK assembly gate failed" >&2
+    exit 1
+  fi
+  rm -f "$gradle_log"
+
+  gradle_log="$(mktemp)"
+  export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+  if ! gradle --no-daemon \
+    :wear-app:assembleRelease \
+    :wear-voice:assembleRelease 2>&1 | tee "$gradle_log"; then
+    tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-release-failure-tail.log
+    echo "android release wear APK assembly gate failed" >&2
+    exit 1
+  fi
+  rm -f "$gradle_log"
+
+  gradle_log="$(mktemp)"
+  export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+  if ! gradle --no-daemon \
+    :llm-serve:assembleRelease 2>&1 | tee "$gradle_log"; then
+    tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-release-failure-tail.log
+    echo "android release llm-serve APK assembly gate failed" >&2
+    exit 1
+  fi
+  rm -f "$gradle_log"
+
+  release_apks=(
+    "app/build/outputs/apk/release/app-release.apk|ai.zara.app"
+    "code-editor/build/outputs/apk/release/code-editor-release.apk|ai.zara.code.editor"
+    "termux-bridge/build/outputs/apk/release/termux-bridge-release.apk|ai.zara.termux.bridge"
+    "llm-serve/build/outputs/apk/release/llm-serve-release.apk|ai.zara.llmserve"
+    "org-app/build/outputs/apk/release/org-app-release.apk|ai.zara.org.app"
+    "org-editor/build/outputs/apk/release/org-editor-release.apk|ai.zara.org.editor"
+    "org-todo/build/outputs/apk/release/org-todo-release.apk|ai.zara.org.todo"
+    "org-reminder/build/outputs/apk/release/org-reminder-release.apk|ai.zara.org.reminder"
+    "org-timer/build/outputs/apk/release/org-timer-release.apk|ai.zara.org.timer"
+    "org-roam/build/outputs/apk/release/org-roam-release.apk|ai.zara.org.roam"
+    "org-graph/build/outputs/apk/release/org-graph-release.apk|ai.zara.org.graph"
+    "org-home/build/outputs/apk/release/org-home-release.apk|ai.zara.org.home"
+    "wear-app/build/outputs/apk/release/wear-app-release.apk|ai.zara.app"
+    "wear-voice/build/outputs/apk/release/wear-voice-release.apk|ai.zara.wear.voice"
+  )
+  for release_entry in "${release_apks[@]}"; do
+    IFS='|' read -r release_apk_path release_id <<<"$release_entry"
+    test -f "$release_apk_path"
+    bash "$repo_root/scripts/check-android-apk-installable.sh" "$release_apk_path" "$release_id"
+    bash "$repo_root/scripts/check-android-apk-signer.sh" release "$repo_root/android/$release_apk_path"
+  done
+  echo "release fleet gate ok (signed with the Zara release key)"
+else
+  echo "release fleet assembly skipped: ZARA_ANDROID_RELEASE_KEYSTORE is unset (keystore-less CI evidence build)"
+fi
+
+# ---------------------------------------------------------------------------
+# Rolling fleet: the debug build type signed with the update-compatible
+# debug key, built with the .debug fleet id suffix so master builds install
+# side-by-side with the mainlined release app as "Zara Debug". Hydra-only:
+# ZARA_FLEET_ID_SUFFIX is unset in CI.
+# ---------------------------------------------------------------------------
+if [[ -n "${ZARA_FLEET_ID_SUFFIX:-}" ]]; then
+  export ZARA_FLEET_ID_SUFFIX
+  gradle_log="$(mktemp)"
+  export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx768m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+  if ! gradle --no-daemon \
+    :app:assembleDebug 2>&1 | tee "$gradle_log"; then
+    tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-rolling-failure-tail.log
+    echo "android rolling phone APK assembly gate failed" >&2
+    exit 1
+  fi
+  rm -f "$gradle_log"
+
+  gradle_log="$(mktemp)"
+  export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+  if ! gradle --no-daemon \
+    :code-editor:assembleDebug \
+    :termux-bridge:assembleDebug 2>&1 | tee "$gradle_log"; then
+    tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-rolling-failure-tail.log
+    echo "android rolling code/termux APK assembly gate failed" >&2
+    exit 1
+  fi
+  rm -f "$gradle_log"
+
+  gradle_log="$(mktemp)"
+  export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+  if ! gradle --no-daemon \
+    :org-app:assembleDebug \
+    :org-editor:assembleDebug \
+    :org-todo:assembleDebug \
+    :org-reminder:assembleDebug 2>&1 | tee "$gradle_log"; then
+    tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-rolling-failure-tail.log
+    echo "android rolling org fleet (first half) APK assembly gate failed" >&2
+    exit 1
+  fi
+  rm -f "$gradle_log"
+
+  gradle_log="$(mktemp)"
+  export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+  if ! gradle --no-daemon \
+    :org-timer:assembleDebug \
+    :org-roam:assembleDebug \
+    :org-graph:assembleDebug \
+    :org-home:assembleDebug 2>&1 | tee "$gradle_log"; then
+    tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-rolling-failure-tail.log
+    echo "android rolling org fleet (second half) APK assembly gate failed" >&2
+    exit 1
+  fi
+  rm -f "$gradle_log"
+
+  gradle_log="$(mktemp)"
+  export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+  if ! gradle --no-daemon \
+    :wear-app:assembleDebug \
+    :wear-voice:assembleDebug 2>&1 | tee "$gradle_log"; then
+    tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-rolling-failure-tail.log
+    echo "android rolling wear APK assembly gate failed" >&2
+    exit 1
+  fi
+  rm -f "$gradle_log"
+
+  gradle_log="$(mktemp)"
+  export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
+  if ! gradle --no-daemon \
+    :llm-serve:assembleDebug 2>&1 | tee "$gradle_log"; then
+    tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-rolling-failure-tail.log
+    echo "android rolling llm-serve APK assembly gate failed" >&2
+    exit 1
+  fi
+  rm -f "$gradle_log"
+
+  rolling_apks=(
+    "app/build/outputs/apk/debug/app-debug.apk|ai.zara.app"
+    "code-editor/build/outputs/apk/debug/code-editor-debug.apk|ai.zara.code.editor"
+    "termux-bridge/build/outputs/apk/debug/termux-bridge-debug.apk|ai.zara.termux.bridge"
+    "llm-serve/build/outputs/apk/debug/llm-serve-debug.apk|ai.zara.llmserve"
+    "org-app/build/outputs/apk/debug/org-app-debug.apk|ai.zara.org.app"
+    "org-editor/build/outputs/apk/debug/org-editor-debug.apk|ai.zara.org.editor"
+    "org-todo/build/outputs/apk/debug/org-todo-debug.apk|ai.zara.org.todo"
+    "org-reminder/build/outputs/apk/debug/org-reminder-debug.apk|ai.zara.org.reminder"
+    "org-timer/build/outputs/apk/debug/org-timer-debug.apk|ai.zara.org.timer"
+    "org-roam/build/outputs/apk/debug/org-roam-debug.apk|ai.zara.org.roam"
+    "org-graph/build/outputs/apk/debug/org-graph-debug.apk|ai.zara.org.graph"
+    "org-home/build/outputs/apk/debug/org-home-debug.apk|ai.zara.org.home"
+    "wear-app/build/outputs/apk/debug/wear-app-debug.apk|ai.zara.app"
+    "wear-voice/build/outputs/apk/debug/wear-voice-debug.apk|ai.zara.wear.voice"
+  )
+  for rolling_entry in "${rolling_apks[@]}"; do
+    IFS='|' read -r rolling_apk_path rolling_base_id <<<"$rolling_entry"
+    test -f "$rolling_apk_path"
+    bash "$repo_root/scripts/check-android-apk-installable.sh" "$rolling_apk_path" "${rolling_base_id}${ZARA_FLEET_ID_SUFFIX}"
+    bash "$repo_root/scripts/check-android-apk-signer.sh" debug "$repo_root/android/$rolling_apk_path"
+  done
+  echo "rolling fleet gate ok (debug-signed ${ZARA_FLEET_ID_SUFFIX} fleet, side-by-side Zara Debug)"
+else
+  echo "rolling fleet assembly skipped: ZARA_FLEET_ID_SUFFIX is unset (canonical CI evidence build)"
+fi
+
 echo "android/wear/code/termux/llm-serve/org-fleet gate ok: $phone_apk $code_apk $termux_bridge_apk $llm_serve_apk $llm_serve_adversary_apk $org_org_app_apk $org_org_editor_apk $org_org_todo_apk $org_org_reminder_apk $org_org_timer_apk $org_org_roam_apk $org_org_graph_apk $org_org_home_apk $wear_apk $voice_apk"

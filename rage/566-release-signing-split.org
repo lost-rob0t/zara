@@ -1,0 +1,357 @@
+* Run identity
+- Consumed issue :: #566 (Forgejo; operator directive — day-2 mainlining of his own app)
+- Companion, not consumed :: #513 (stable artifact immutability, closed), #514 (edge cache, closed); infra work lands in starintel-labs/starintel-infra
+- Branch :: =feat/release-signing-split= (zara, off master 4ac2e1b17)
+- RAGE start commit :: =4ac2e1b176fbe741593dc650dc5c9554f262d881= (origin/master at start)
+- Operator decisions (2026-12-12) :: releases/stable/F-Droid are signed with a real, long-lived release key; the rolling master channel stays debug-signed but ships side-by-side as "Zara Debug" (=.debug= applicationId suffix); F-Droid retains older versions; 0.5.2 is the first release-signed stable.
+
+* Problem statement
+
+The operator installs Zara on his own phone every day. Today every
+distribution channel (stable releases, the F-Droid repository, the
+rolling android-latest channel) ships the same update-compatible
+debug-signed canonical-id fleet. Consequences observed live:
+
+1. A manual install from the v0.5.1 release page failed with a package
+   error — the installed app lineage and the published APK lineage do
+   not reliably match (pre-mint GitHub-era installs vs the 4dd2af2a
+   debug key), and Android rejects cross-signature upgrades.
+2. The F-Droid repository lists only the newest version: the publisher
+   deletes every old APK before each =fdroid update= and wipes
+   =apk/stable/<version>/= on each promotion, so 0.5.0 vanished the
+   moment 0.5.1 was promoted (#513's in-place replacement was its
+   companion hazard).
+3. The rolling channel cannot be used day-to-day alongside a mainlined
+   app: master builds replace the installed release app (same
+   applicationId) instead of coexisting.
+
+* Research (2026-12-11 .. 2026-12-12)
+
+| Observation | Evidence | Conclusion |
+|-------------+----------+------------|
+| All published APKs carry one debug cert | live index-v2 =signer.sha256=4dd2af2a…= for every fleet app; =scripts/check-android-apk-signer.sh= pins it | there is no release identity at all; "debug-signed release" is the whole delivery model |
+| The debug keystore is a lost-key recovery, not a product key | =rage/hydra-pkg-mirror.org=: the pinned 4dd2af2a key was minted 2026-12-01 after the GitHub-era key (a4d8d02c) was lost; the operator's device may still carry the older lineage → release-page installs fail with signature mismatch | a fresh, deliberately managed release key is required; cross-signature upgrade to it is impossible by Android design, so one reinstall is inherent to the switch |
+| F-Droid keeps only the newest version | web host: =fdroid_channel= unlinks every old =*.apk= before =fdroid update=; =assemble_served_tree= rmtree's all but the newest =apk/stable/<version>=; apkcache.json retains only 0.5.1-era entries for zara-android | retention must be implemented publisher-side (archive repo), plus a stable-tree immutability check (#513's own suggested fix) |
+| The publisher's fdroid cache would mis-serve restored files | fdroidserver 2.4.3 =process_apks= uses cache iff size matches AND =mtime < apkcache.json mtime=; repo files carry Nix mtime 1; =scan_repo_files= rescans on hash mismatch | restoring 0.5.0 bytes re-scans and re-indexes cleanly; no cache surgery needed |
+| The rolling channel fights the installed app | wear-app applicationId = =ai.zara.app= (same as phone); org manifests query =ai.zara.org.sync.home=; phone↔llm-serve bind on =ai.zara.app.permission.LOCAL_AI= (signature permission declared by the phone app) | a side-by-side debug fleet needs suffix-aware applicationIds AND suffix-aware permission/authority/companion strings, or the debug pair breaks the LOCAL_AI binding and the debug org apps collide with release authorities |
+| The in-app updater is already dead post-hydra | =AndroidUpdateManager= reads =api.github.com/repos/lost-rob0t/zara/releases= (no APK assets attached since the hydra handover) and =UpdateCatalog.master= requires =phone_apk=/=phone_sha256= keys the hub's =zara-latest.manifest.txt= does not carry; =WearApkRepository= points at the stale GitHub android-latest release | updater + watch installer must be re-pointed at Forgejo releases and the hub, with the manifest parser matching the publisher's aggregate format |
+| Chromium-era memory | wiki/watch docs: phone and wear share =ai.zara.app= deliberately for Wear Data Layer identity | debug fleet keeps shared capability names; duplication across coexisting variants is benign (node-level messaging), documented as accepted |
+| Hydra is the only APK builder | =t/test_hydra_distribution_contract.py=: CI builds no APKs; =zara-android-apks= derivation is =__noChroot= impure reading keystores from =/var/lib/zara-android/= | new keys ride the existing host-secret path; nightly/PR evidence builds stay keystore-less debug-canonical and must not regress |
+
+** Live state at design time
+- Stable channel: =apk/stable/0.5.1/= only (0.5.0 wiped); F-Droid index
+  lists 0.5.1 across 13 fleet apps, preferred signer 4dd2af2a; old
+  generations on disk still hold a complete 0.5.0 tree for restore.
+- web disk 57G/63G used (96%): 36 publisher generations are the bulk;
+  retention work must include generation pruning or the archive repo
+  fills the disk.
+- Publisher cycles green (117-file public-view sweeps every 10 min).
+
+* Design
+
+** Signing identities
+
+| identity | keystore | cert digest | used by |
+|----------+----------+-------------+---------|
+| release | =/var/lib/zara-android/zara-android-release.keystore= (PKCS12, RSA-4096, 30y, alias =zara-release=, password via =zara-android-release.env=) | =154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a05ac8= | stable channel, F-Droid, Forgejo v* release pages: =release= build type, canonical ids, label "Zara" |
+| debug | existing update-compatible keystore (minted 2026-12-01) | =4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9= | rolling android-latest channel, nightly/PR evidence: =debug= build type |
+| adversary | ephemeral per-gate fixture | (unpinned by design) | llm-serve adversary probe only |
+
+Neither product keystore enters git or the Nix store. The release key
+is provisioned to source-build alongside the debug key (0440 group
+nixbld) and lives in the operator secret dir on the workstation. The
+pre-mint GitHub-era digest (a4d8d02c…) stays forbidden in pins.
+
+** Fleet identity (the .debug suffix)
+
+One gradle property, =zaraFleetIdSuffix= (also readable from
+=ZARA_FLEET_ID_SUFFIX=; default empty = canonical), read at configure
+time by every app module:
+
+- =applicationId = base + suffix= for all 14 app modules (phone, wear,
+  wear-voice, code-editor, llm-serve, termux-bridge, 8 org apps);
+- application =android:label==${zaraApplicationLabel}= ("Zara" vs
+  "Zara Debug");
+- a generated source file =FleetIdentity.kt= (package =ai.zara.fleet=,
+  produced per module by a small gradle task — the established
+  generated-source pattern) carries: =PHONE_APPLICATION_ID=,
+  =LOCAL_AI_PERMISSION= (phone id + ".permission.LOCAL_AI"),
+  =COMPANION_APPLICATION_ID= (llm-serve id), =ORG_HOME_AUTHORITY=,
+  =ORG_HOME_PERMISSION=, =IS_DEBUG_FLEET=;
+- =LocalAiRemoteProtocol=, =MainActivity= (companion check), =OrgHome=,
+  the phone manifest permission declaration/use, and the llm-serve/org
+  =<queries>= entries become placeholder/identity driven;
+- Wear Data Layer capability names stay shared across variants
+  (accepted duplication, node-level messaging; the watch runs one
+  variant in practice).
+
+The canonical build (suffix empty) is bit-for-bit the identity fleet we
+ship today, so CI evidence builds, device acceptance scripts, and the
+existing JVM contract tests keep their literals.
+
+** Build gates and dist layout
+
+=scripts/test-android.sh= keeps its eleven budget-sized phases for the
+debug-canonical gate (tests + evidence) and adds release-fleet assembly
+phases (per-fleet daemons, same measured sizing doctrine) and
+rolling-fleet assembly phases (suffix property set, debug build type),
+all conditional on their keystore/env being present so the keystore-less
+CI path skips them; the hydra derivation sets both, so hydra builds all
+three fleets. =scripts/build-android-apks.sh= then assembles:
+
+#+begin_example
+dist/release/  14 versioned APKs + sha256 + manifest   (release-signed)
+dist/rolling/  14 -latest.apk + sha256 + manifest      (debug-signed, .debug)
+bundle.manifest.txt: source_sha, version_name, version_code,
+                     signer_release=<digest>, signer_rolling=<digest>,
+                     assets=<release set>, rolling_assets=<rolling set>
+#+end_example
+
+Every artifact is signer-verified against its channel pin inside the
+assembly script (fail closed); =scripts/check-android-apk-signer.sh=
+takes a channel argument and pins both digests.
+
+** Distribution contract
+
+- Stable channel + F-Droid consume =dist/release=; android-latest
+  consumes =dist/rolling= (infra publisher aligns in the companion PR).
+- The publisher additionally writes =apk/stable/current.manifest.txt=
+  (version name/code/source sha) so the release-variant watch installer
+  can resolve the current versioned wear APK without an API client.
+- The updater: versioned channel reads the Forgejo release API
+  (=https://git.starintel.actor/api/v1/repos/nsaspy/zara/releases=),
+  rolling channel reads
+  =https://zara.starintel.actor/apk/latest/zara-latest.manifest.txt= +
+  the phone APK's =.sha256= sidecar; trusted hosts become exactly
+  =git.starintel.actor= and =zara.starintel.actor=. Each variant sees
+  only the channels it can install: the debug app (=.debug= id) gets
+  Master only, the release app gets Versioned only — a cross-variant
+  pick would otherwise die inside PackageInstaller.
+- The watch installer: release phone → stable =zara-wear-<version>.apk=
+  via the current-manifest pointer; debug phone → rolling
+  =zara-wear-latest.apk=.
+
+** F-Droid retention (infra)
+
+Publisher stops deleting: stable =apk/stable/<version>/= trees become
+append-only (re-publishing a version with different bytes fails the
+cycle — #513's invariant, finally enforced), the fdroid repo keeps all
+APKs with =archive_older: true= moving superseded versions into
+=archive/= (index lists them; clients can fetch old versions), and
+publisher generations are pruned to keep the 96%-full disk healthy. The
+still-on-disk 0.5.0 stable tree is restored on the next cycle.
+
+** Version
+
+0.5.2 / versionCode 10 rides this candidate (=release.target= promoted
+in the same change), so its merge mints v0.5.2 → hydra zara-release →
+publisher attaches the release-signed fleet to the Forgejo release and
+the F-Droid index. Devices on the old debug lineage reinstall once;
+from then on stable upgrades chain normally under the release key.
+
+* Rejected alternatives
+
+- Release-signed rolling channel (upgrade-in-place master): rejected —
+  the operator explicitly wants to mainline day-to-day next to the
+  release app; in-place master would make every master push a device
+  update and re-introduce "master bytes replaced the stable install".
+- Different release key per channel or per app: one release identity is
+  the product; per-app keys break the LOCAL_AI signature-permission
+  binding and Wear Data Layer identity for no benefit.
+- Suffixing Wear capability names: duplication is benign (node-level),
+  and suffixing risks stranding provisioned watches on variant switches.
+- Keeping GitHub as an updater host: assets stopped flowing there at
+  the hydra handover; a host that can never serve a valid update is
+  only an attack/mistake surface.
+- Client-side partial-download recovery for F-Droid (#513's symptom):
+  the client cannot be patched; making replaced-in-place bytes
+  impossible is the publisher's job.
+- Two separate flake derivations (release fleet vs rolling fleet): one
+  derivation already runs the full gate; splitting would duplicate the
+  gate cost per hydra eval for no isolation gain.
+
+* Adversarial review (2026-12-12)
+
+| Challenge | Result |
+|-----------+--------|
+| Mixed signers inside one F-Droid app entry (0.5.0/0.5.1 debug, 0.5.2+ release) will wedge clients | Accepted, bounded: F-Droid lists versions per signer; a client refusing the cross-signature jump offers reinstall, which is exactly the accepted one-time cost. 0.5.2+ chains cleanly forever after. |
+| The suffixed fleet breaks the LOCAL_AI binding silently | The binding is identity-derived by design after this change (permission name from the phone id); the unit gate pins the placeholder plumbing and the LOCAL_AI IPC emulator acceptance exercises the canonical pair. A suffixed pair binds to the suffixed permission; a mixed release/debug pair degrades to "incompatible signing certificate" — visible, not silent. |
+| Signature-permission name collision: release and debug phone both declare =ai.zara.app.permission.LOCAL_AI= (unsuffixed) while ids differ | Real hazard found in review: two packages declaring one custom permission name → first installer wins, second declaration dropped (Android 12+ enforces stricter). Fix adopted: the permission name is suffixed with the fleet id (=…permission.LOCAL_AI.debug= for the debug fleet), so each variant declares its own permission. |
+| The org sync-home authority collides when release and debug org apps coexist | The second install with the same provider authority is rejected (INSTALL_FAILED_CONFLICTING_PROVIDER). Fix adopted: authority is FleetIdentity-derived (suffixed per fleet), and the debug org apps degrade to the documented SAF fallback when no suffixed provider exists. |
+| Release fleet build phases blow the 2 GiB CI cgroup | They cannot: CI never has the release keystore, and the phases are skipped there by design; only hydra (48 GB host, trusted noChroot) runs them. Contract test pins the skip. |
+| Restored 0.5.0 bytes ≠ the apkcache's remembered 0.5.0 (in-place replacement history) | fdroidserver rescans on hash mismatch (measured in fdroidserver 2.4.3 source); the restored entry re-indexes with the last-served bytes. Documented; no cache surgery attempted. |
+| The archive repo grows without bound on a 96%-full disk | Generation pruning lands with retention; stable trees are ~460 MB/version — years of releases fit after pruning reclaims ~30 GB. Watched by the infra doctor. |
+| The updater's PackageInstaller would happily try a cross-variant install | Variant gating prevents offering it; a stale cached choice is re-validated against the running variant before download. |
+| Cherry-picking "one-time reinstall" hides data loss (allowBackup=false) | True and accepted by the operator's directive; noted in the changelog and the issue. A data-migration export path is future work, not silently assumed. |
+| Gradle-property suffix leaks into the evidence builds | The property defaults to empty and CI never sets it; contract tests assert the canonical literals still hold and that the suffix, when set, is a valid single DNS label. |
+
+* Decision record (Auto-RAGE decision gate)
+
+- Decision :: =ACCEPT REALIZATION= of the design: release key for
+  stable/F-Droid, suffixed debug fleet for the rolling channel, F-Droid
+  retention via archive, updater/watch realignment, 0.5.2 cut.
+- Rejected with it :: release-signed rolling channel; per-app release
+  keys; capability suffixing; GitHub updater hosts; two derivations.
+- Decided :: 2026-12-12, after the live probes above and the operator's
+  explicit channel decisions.
+- Left for others :: hub site redesign (#499); Browser Cache TTL zone
+  setting (design non-goal of #514); a device data-export path for the
+  one-time reinstall.
+
+* Implementation log (append-only)
+- 2026-12-12: run opened; mirror refreshed (#565/#566 carded); release
+  keystore minted (RSA-4096, PKCS12, 30y) and provisioned to
+  source-build =/var/lib/zara-android/= (0440 nixbld) beside the debug
+  keystore; contract-test RED baselines recorded in the run journal.
+
+* Implementation log (append-only), continued
+- 2026-12-12, slice 1 (commit 4074058ce): release signing identity. All 14
+  app modules sign =buildTypes.release= with =ZARA_ANDROID_RELEASE_KEYSTORE=
+  (+ password env), config created only when the key is present so the
+  keystore-less CI path stays green; =check-android-apk-signer.sh= takes a
+  channel argument with both pins; =build-android-apks.sh= lays out
+  =dist/release= + =dist/rolling= with per-channel signer/badging/zipalign
+  verification and a bundle manifest carrying =signer_release=/=signer_rolling=/
+  =rolling_assets=; the flake derivation provisions the release keystore path,
+  sources its password env file, and sets =ZARA_FLEET_ID_SUFFIX=.debug=;
+  =test-android.sh= gains the release + rolling fleet phases (guarded,
+  hydra-only, measured per-fleet daemon doctrine); memory/release contracts
+  moved to the 23-phase reality. Contracts: =t/test_android_signing_split.py=
+  5/5 slice-1 green, memory 24/24, release contract suite green.
+- 2026-12-12, slice 2 (7d9e10dce): fleet identity. =zaraFleetIdSuffix=
+  (env fallback) drives applicationId, per-module "X Debug" labels, and
+  manifest placeholders; generated =FleetIdentity.kt= (package =ai.zara.fleet=,
+  a =Property=-injected task after the first draft captured script state and
+  gradle rejected it as a non-static inner class) carries the phone id, the
+  fleet-suffixed LOCAL_AI permission, the companion id, and the fleet-suffixed
+  org sync-home authority/permission; =LocalAiRemoteProtocol=, =MainActivity=,
+  =OrgHome= consume it; =WearApkRepository= is fleet-matched onto the hub.
+  Gradle JVM suites for :app (update), :llm-serve, :org-storage, :org-app green.
+- 2026-12-12, slice 3 (602ecf505 + f178ddf30): updater + docs + 0.5.2.
+  Trusted hosts = {git.starintel.actor, zara.starintel.actor}; versioned
+  channel reads the Forgejo release API; rolling channel reads the hub
+  aggregate manifest + resolves the phone checksum from the adjacent
+  =zara-latest.apk.sha256= sidecar (the old =phone_apk=/=phone_sha256= keys
+  no longer exist in the publisher format — the channel was dead); variant
+  gating via =installableChannels()= with the offered list traveling in
+  =UpdateState=; watch installer fleet-matched. =version.properties= 0.5.2/10
+  promoted; CHANGELOG, wiki (channels, security model, watch install),
+  =android/docs/tutorial.md=, release skill, release.yml notes updated.
+- 2026-12-12, slice 4 (infra 03ed0d0, PR #348): publisher two-tree dist,
+  stable-channel retention with the #513 immutability check, the
+  =current.manifest.txt= pointer, fdroid =archive_older= retention + archive
+  jar re-sign, =prune_generations(keep=2)=, release keystore deploy entries;
+  regression pins extended; 11 new retention units registered in the
+  =zara-mirror-publisher-unit= check.
+
+* Live build proofs (append-only)
+- Release fleet spot proof: =gradle :app:assembleRelease= with the release
+  keystore produced =app-release.apk= badging =ai.zara.app= / versionCode 10 /
+  versionName 0.5.2; signer digest matches the release pin; the channel
+  checker accepts it and rejects the debug-signed APK under the release
+  channel (fail closed).
+- Rolling fleet spot proof: suffixed =assembleDebug= (=ZARA_FLEET_ID_SUFFIX=.debug=)
+  produced =ai.zara.app.debug= / 10 / 0.5.2 signed with the debug pin;
+  cross-sign and unknown-channel checks reject.
+- Defect found by the proofs: the release cert digest pin had been
+  transcribed missing a 0 (keytool =...30:A0:5A:C8=); the verified actual
+  digest exposed it and every pin was corrected. Pins are copied from tool
+  output from now on, never retyped.
+- Defect found by the first release build: =lintVitalRelease= rejected the
+  =registerForActivityResult= usages against the ancient transitive fragment
+  1.1.0; fixed with an explicit =androidx.fragment:fragment-ktx= 1.6.2
+  dependency (debug builds never run lintVital, so this stayed latent).
+
+* Ops (append-only)
+- Release keystore minted 2026-12-12: PKCS12, RSA-4096, 30-year validity,
+  alias =zara-release=; operator copy at
+  =~/.config/starinfra/zara/zara-android-release.keystore= (0600) with the
+  password env file beside it; provisioned to source-build
+  =/var/lib/zara-android/= (0440 nixbld) ahead of the deploy.
+- Web host prepared for retention: =/var/lib/zara-mirror/stable-channel=
+  seeded with the surviving 0.5.0 tree (from the newest generation holding
+  it, digest-verified) and the served 0.5.1 tree; 34 stale generations
+  pruned (disk 98% -> 40%).
+- Sequencing: infra PR #348 merges and deploys before zara's next master
+  evaluation produces the first two-tree dist; the 0.5.2 promotion (merge of
+  the zara PR) then publishes the first release-signed stable and the F-Droid
+  index regains 0.5.0/0.5.1/0.5.2 with retained history.
+
+* Ops, continued (2026-12-12): CDN download throughput
+- Operator report: F-Droid APK downloads ~500 KB/s. Measured from the
+  workstation: warm edge body ~20 MiB/s (REVALIDATED, cached at the POP),
+  cold origin pulls 1.5-4.5 MiB/s — the home-tunnel uplink ceiling; every
+  cold POP pulled the origin directly.
+- Fix applied to the zone (operator token, verified live): Tiered Cache
+  =argo/tiered_caching= =on= and Smart Topology
+  =cache/tiered_cache_smart_topology_enable= =on= for =starintel.actor=.
+  Cold POPs now resolve through the smart upper tier (one uplink fill per
+  object) instead of pulling home individually; repeat downloads of a
+  retained version are CDN speed everywhere.
+- Persisting slowness on repeat downloads would be client-side (e.g.
+  cellular); the first download of each NEW version stays uplink-bound once
+  (upper-tier fill) — the structural escape is distribution from a fat pipe
+  (R2 or the edge host), left for the hub redesign (#499).
+- Optional follow-up (not applied): a Cache Rule giving the immutable stable
+  =.apk= paths a long edge TTL — safe only after #566's append-only stable
+  artifacts land; the mutable index/jars/latest keep =no-cache= (#514).
+
+* Incident 2026-12-12: F-Droid "Download failed: IOException Hash not matching"
+** Report
+Operator phone: every F-Droid download of zara-android-0.5.1.apk failed with
+"IOException Hash not matching" (the F-Droid client verifying the downloaded
+APK against the index-v2 hash).
+
+** Root cause (verified on web)
+- The served repo file hashed =c7de6e41...= (MASTER dist bytes) while the
+  index recorded =ca67be0c...= (the older release-eval bytes).
+- Mechanism: the 06:00 master publish re-ran the F-Droid channel with
+  MASTER dist bytes. The phone APK is the ONLY fleet APK that differs
+  between master and release builds (embedded =BuildConfig.SOURCE_SHA=);
+  every other APK is byte-identical, so only the phone entry corrupted.
+  Same versionName, same size -> fdroidserver's size+mtime cache treated
+  the replaced file as unchanged and kept the STALE index hash.
+- The bug lived in the publisher's =main()= channel selection: with the
+  release "already published" (=release.state= matching), =channel_run=
+  returns None and the fdroid channel FELL THROUGH to the master dist.
+  This is a companion of the #513 class (channels silently consuming the
+  wrong tree) — the PR #348 branch carried it and it was LIVE on the host.
+- The repair worked on the deployed OLD publisher only because eval 172's
+  dist is the legacy flat layout; the deployed code re-ran fdroid from the
+  release-eval dist when =release.state= was cleared.
+
+** Repair (live, verified)
+1. =mv /var/lib/zara-mirror/release.state release.state.repair-bak= (web) and
+   restart =zara-mirror-publish.service=.
+2. The cycle re-published the Forgejo release assets idempotently
+   ("already carries"), rebuilt the fdroid channel from the release dist:
+   repo phone APK now =9cb4a323...= = stable channel = Forgejo release =
+   hub sidecars; index rebuilt with the matching hash; index jars re-signed.
+3. Outside verification through the CDN: downloaded all 14 repo APKs named
+   by index-v2 and compared digests — 14/14 OK, 0 mismatches (phone APK
+   =9cb4a323...= served and recorded). Repo timestamp
+   =1797084239000=, served tree gen-20261212T140406Z.
+4. =/var/lib/zara-mirror/release.state.repair-bak= left on web for audit.
+
+** Structural fix (infra PR #348, commit 483af81)
+- =fdroid_fleet_source(release_state, master_state)=: the persistent
+  stable channel is the ONLY fdroid source once a release exists
+  (publish_stable merges into it first); the master dist is the bootstrap
+  source only before the first release. No dist ever touches the repo
+  again after promotion.
+- =verify_fdroid_index(repo, archive)=: right after =fdroid update=,
+  before staging — every index entry must resolve to repo/archive bytes
+  with the recorded sha256 and every repo APK must be listed, or the
+  cycle fails closed (this exact corruption can never publish again).
+- =fdroid_channel(fleet_dir, destination)= now copies every retained
+  stable version into the repo (already-archived APKs are skipped), so
+  the fdroid history is fed by the retention tree, not by rebuilds.
+- 12 new offline units (source selection incl. the master-only-cycle
+  regression, retention copy, archive skip, five gate cases) + four
+  regression pins in tests/zara-mirror-regression.sh; retention suite
+  23/23, hub-index 8/8, public-view 17/17, jar unit OK, regression green.
+
+** Deferred (pre-existing, unchanged)
+Phone + wear APKs share applicationId =ai.zara.app= -> two files under one
+package/versionCode in the fdroid index; benign today, tracked for the hub
+redesign (#499).

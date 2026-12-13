@@ -4,9 +4,12 @@ import android.os.Bundle
 
 object LocalAiRemoteProtocol {
     const val ACTION_BIND = "ai.zara.app.localai.BIND_REMOTE"
-    const val HOST_PACKAGE = "ai.zara.app"
+
+    // Fleet identity (rage/566): the canonical fleet binds the canonical
+    // phone package; the suffixed debug fleet binds its own pair.
+    val HOST_PACKAGE = ai.zara.fleet.FleetIdentity.PHONE_APPLICATION_ID
     const val HOST_SERVICE = "ai.zara.app.localai.LocalAiService"
-    const val PERMISSION = "ai.zara.app.permission.LOCAL_AI"
+    val PERMISSION = ai.zara.fleet.FleetIdentity.LOCAL_AI_PERMISSION
 
     const val MSG_STATE = 1
     const val MSG_MODELS = 2

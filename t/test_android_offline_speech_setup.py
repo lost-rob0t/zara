@@ -38,9 +38,10 @@ def test_runtime_settings_have_speech_setup_test_stop_and_refresh_actions():
 
 def test_companion_launch_requires_matching_signature_and_visible_package():
     manifest = ET.parse(APP / "AndroidManifest.xml").getroot()
-    assert "ai.zara.llmserve" in [p.get(ANDROID + "name") for p in manifest.findall("./queries/package")]
+    assert "${zaraCompanionApplicationId}" in [p.get(ANDROID + "name") for p in manifest.findall("./queries/package")]
     activity = (APP / "java/ai/zara/app/MainActivity.kt").read_text()
     assert "packageManager.checkSignatures(packageName, LOCAL_COMPANION_PACKAGE)" in activity
+    assert "FleetIdentity.COMPANION_APPLICATION_ID" in activity
     assert "PackageManager.SIGNATURE_MATCH" in activity
 
 

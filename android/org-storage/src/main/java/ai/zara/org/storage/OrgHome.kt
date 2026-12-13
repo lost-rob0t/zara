@@ -45,8 +45,11 @@ data class OrgDailyConfiguration(
 }
 
 object SharedOrgHomeContract {
-    const val AUTHORITY = "ai.zara.org.sync.home"
-    const val PERMISSION = "ai.zara.org.permission.ORG_HOME"
+    // Fleet identity (rage/566): the shared workspace authority and
+    // permission are fleet-suffixed so the side-by-side debug org apps never
+    // collide with the release provider authority.
+    val AUTHORITY = ai.zara.fleet.FleetIdentity.ORG_HOME_AUTHORITY
+    val PERMISSION = ai.zara.fleet.FleetIdentity.ORG_HOME_PERMISSION
     const val COLUMN_PATH = "path"
     const val COLUMN_NAME = "name"
     const val COLUMN_URI = "uri"
