@@ -23,7 +23,7 @@ docker run --rm \
         set -e
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq
-        apt-get install -y -qq --no-install-recommends flatpak >/dev/null
+        apt-get install -y -qq --no-install-recommends ca-certificates flatpak >/dev/null
         flatpak remote-add --user --if-not-exists flathub \
             https://flathub.org/repo/flathub.flatpakrepo
         flatpak install --user -y flathub org.freedesktop.Platform//24.08
