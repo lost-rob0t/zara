@@ -92,3 +92,10 @@ emulator_boot_recipe([
 % composition with NoSuchMethodError (VoiceOrb-Z4HSEVQ vs VoiceOrb-noubbzI).
 % Unit tests cannot catch it; it only detonates on device/emulator composition.
 compose_compiler_invariant("every library module with @Composable sources consumed cross-module must alias libs.plugins.kotlin.compose; guarded by ComposeCompilerContractTest").
+% - Suffix-mode gate coverage gap (2026-12-13): scripts/test-android.sh runs
+%   with ZARA_FLEET_ID_SUFFIX unset in the local battery (canonical CI
+%   evidence build) and with .debug on hydra only, so suffix-mode regressions
+%   surface on hydra first. To exercise the rolling-fleet gate path locally:
+%   ZARA_FLEET_ID_SUFFIX=.debug nix develop -c bash scripts/test-android.sh.
+%   The :app native layer needs the pinned Trealla source from the android
+%   flake shell; a bare gradle :app:assembleDebug without it fails CMake.

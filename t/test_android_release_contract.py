@@ -80,7 +80,7 @@ def test_code_editor_release_uses_update_compatible_signing_key():
 def test_android_gate_validates_code_editor_apk_structure_and_signature():
     gate = (ROOT / "scripts/test-android.sh").read_text()
 
-    assert 'check-android-apk-installable.sh" "$code_apk" "ai.zara.code.editor"' in gate
+    assert 'check-android-apk-installable.sh" "$code_apk" "ai.zara.code.editor${suffix}"' in gate
 
 
 def test_ci_installs_and_launches_code_editor_on_emulator():
@@ -215,7 +215,7 @@ def test_android_gate_validates_llm_serve_apk_structure():
 
     assert ':llm-serve:testDebugUnitTest' in gate
     assert ':llm-serve:assembleDebug' in gate
-    assert 'check-android-apk-installable.sh" "$llm_serve_apk" "ai.zara.llmserve"' in gate
+    assert 'check-android-apk-installable.sh" "$llm_serve_apk" "ai.zara.llmserve${suffix}"' in gate
 
 
 def test_android_latest_verifies_llm_serve_stable_signer_before_publish():

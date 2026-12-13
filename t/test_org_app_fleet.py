@@ -95,7 +95,7 @@ def test_android_gate_builds_and_tests_every_fleet_app():
     for module, application_id in FLEET.items():
         var = module.replace("-", "_")
         assert (
-            f'check-android-apk-installable.sh" "$org_{var}_apk" "{application_id}"' in gate
+            f'check-android-apk-installable.sh" "$org_{var}_apk" "{application_id}${{suffix}}"' in gate
         ), module
 
 
