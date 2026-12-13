@@ -1,0 +1,44 @@
+
+% ---- Milestone: symbolic parity — zara-interpret + SSH boxes (2026-12-13) ----
+% Provenance: operator directive (conversation, 2026-12-13): Android emits
+% intent/prolog frames as raw Prolog terms; make symbolic resolution present
+% as a "zara-interpret" tool call on both platforms; mirror the symbolic
+% tool surface; easy remote SSH boxes on desktop and mobile. Research basis:
+% explorer survey 2026-12-13 — frames are discarded at
+% zara/runtime/pure_symbolic_backend.py:229-244 (_Frames), the
+% IntentResolved/PrologQueryCompleted event types are dead
+% (zara/runtime/events.py:192-204; protocol_runtime.py:545 rejects them),
+% Android dumps raw terms (PureSymbolicConversationController.kt:107-115)
+% beside an unused TurnActivity tool-block pipeline, there is zero SSH
+% substrate in the product, and both clients hold a single endpoint.
+% Approvals: JSch fork for the Android tunnel, managed system ssh for the
+% desktop tunnel (operator, 2026-12-13).
+milestone(symbolic_parity_2026_12, [
+    slice(1), slice(2), slice(3), slice(4), slice(5), slice(6)
+]).
+
+slice(1, "zara-interpret core: pure-symbolic backend surfaces resolved frames as zara-interpret tool events; desktop transcript renders them through the existing TOOL role; the wire carries them via the existing tool.* codec").
+slice(2, "Canonical zara-interpret frame-summary contract: contract-doc section plus a shared fixture pinning the Python and Kotlin summaries identical").
+slice(3, "Android zara-interpret blocks: the frame-resolver route renders TurnActivityBlock.Command('zara-interpret') with the canonical summary; raw terms remain only for explicit ?- console queries; desktop-mobile parity test").
+slice(4, "SSH boxes desktop: zara box CLI (add/list/remove/connect) over a managed system ssh -L tunnel, Boxes settings page; CURVE stays end-to-end over the forward").
+slice(5, "SSH boxes mobile: multi-box ServerProfile inventory, JSch local port-forward tunnel, connection UI box picker; JSch gradle dependency approved by operator").
+slice(6, "Close: full battery, changelog, wiki, prolog-verify observation at the final head, milestone_done").
+
+task(zara_interpret_emit, 1,
+    'PureSymbolicBackend publishes ToolStarted/ToolCompleted/ToolFailed named zara-interpret carrying the utterance and the structured frame summary; frames stop being discarded; the desktop transcript shows the zara-interpret activity entry',
+    'nix develop -c python -m pytest -q t/test_zara_interpret_surface.py').
+task(frame_summary_contract, 2,
+    'docs/intentframe-contract.md gains the zara-interpret summary grammar; a shared fixture pins the canonical summaries; the Python formatter consumes it',
+    'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py').
+task(android_zara_interpret_blocks, 3,
+    'PureSymbolicConversationController frame-resolver route emits zara-interpret TurnActivityBlocks with the canonical summary instead of raw terms; the ?- console stays raw; the parity test asserts both surfaces',
+    'nix develop -c bash scripts/test-android.sh').
+task(desktop_ssh_boxes, 4,
+    'zara box add/list/remove/connect CLI over a managed system ssh -L process with supervised lifecycle; Boxes settings page switches the daemon endpoint; tests cover add/list/connect/failure paths',
+    'nix develop -c python -m pytest -q t/test_zara_box.py t/test_daemon_client_config.py').
+task(android_ssh_boxes, 5,
+    'Multi-box profile store plus JSch local forward tunnel plus connection UI box picker; wire behavior unchanged (tcp://127.0.0.1:<local> with end-to-end CURVE)',
+    'cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.*"').
+task(full_symbolic_parity_gate, 6,
+    'Full battery green at the final head with prolog-verify observation; changelog and wiki updated; ledger closed',
+    'nix develop -c bash scripts/test-all.sh').
