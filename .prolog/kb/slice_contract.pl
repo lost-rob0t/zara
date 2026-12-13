@@ -832,7 +832,7 @@ done(repo_full_gate, 'b74898b25',
 done(repo_full_gate, '3c723791c',
     'stage-2 exact-head full battery at the closure head: ALL 13 PHASES PASSED (4174 pytest tests incl. the now-green contract test, security scripts, latency budgets, packaging/nix)').
 done(android_full_gate, '3c723791c',
-    'nix develop ./android -c bash scripts/test-android.sh re-run at the closure head: exit 0, final fleet gate ok across all 15 APKs')..
+    'nix develop ./android -c bash scripts/test-android.sh re-run at the closure head: exit 0, final fleet gate ok across all 15 APKs').
 
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(android_second_turn_terminal_2026_12).
