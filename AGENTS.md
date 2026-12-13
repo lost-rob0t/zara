@@ -96,6 +96,25 @@ Python coverage is a monotonic repository contract with statement and branch cov
 - Re-fetch current `master` before editing the changelog, preserve concurrent entries, and deduplicate semantically equivalent notes rather than overwriting another worker's entry.
 - Desktop and Android surface the matching version section on first launch after a version changes; breaking the changelog parser or omitting the current release section is a release regression.
 
+## Release Stability Labels
+
+Release maturity (alpha / beta / stable) is the **operator's claim about
+confidence**, never a machine-invented label. Forgejo renders a green
+"Stable" badge on every release that is not a draft or a prerelease and has
+no separate maturity field, so the badge means nothing unless we make it
+mean the operator's claim.
+
+- Only the operator declares a stability level. Agents and automation never
+  invent, infer, or assign one, and no workflow may clear the prerelease
+  flag. Releases are minted with `prerelease: true` and stay that way until
+  the operator explicitly declares that one version stable; only then may an
+  agent flip that release (`PATCH prerelease: false`) and record the
+  operator's statement (issue/chat provenance) in the rage log.
+- Declared levels (2026-12-13): **alpha** is the current state; **beta**
+  means the operator daily-drives Zara every day; **stable** means the
+  operator is confident that chatting does not break itself.
+- Never relabel past releases without an explicit operator instruction.
+
 ## CI/CD Test Gate
 - Always run the focused red/green TDD cycle before the full test suite for behavior changes.
 - Always run the full test suite after any code, configuration, test, or documentation change.

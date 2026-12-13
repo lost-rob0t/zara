@@ -31,6 +31,8 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- Releases stop claiming "Stable": Forgejo stamps its green Stable label on every non-prerelease release by default and minting never set the flag, so automation invented a maturity claim. Versioned releases are now minted as prereleases and stay that way until the operator explicitly declares a version stable; the existing v0.5.0 / v0.5.1 / v0.5.3 releases are relabeled to prerelease to match the operator's declared alpha (#585).
+
 - Real ChatGPT exports import again: the export's account-level memory flag (`memory_scope: "global_enabled"`) is ChatGPT metadata, not a Zara memory class — the provider now maps ChatGPT conversations to the personal class (raw flag preserved in provenance) instead of tripping the personal-memory scope refusal on every record of a real export. Found by the epic #532 real-export gate (#538).
 
 - Past-tense and modal capability questions no longer resolve to the captured action's intent: "could/would you open youtube?" re-projected the open action because those words vanished as normalizer fillers, filler-led forms ("hey did you open youtube") lost the question framing entirely, and was/were/do/does openers missed the recall path. The auxiliary-question probe now watches the raw words (past filler openers, so "hey could you …" recalls too), and do/does count as question auxiliaries only before a subject pronoun — imperative "do" forms ("do a search for cats", "do a barrel roll") and all other imperative forms ("open youtube", "list todos", timers) resolve exactly as before, on the desktop resolver and the Android-portable frame resolver alike (#495).

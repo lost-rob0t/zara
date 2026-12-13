@@ -1,0 +1,75 @@
+#+title: 585 — release stability labels + Linux packaging epic
+#+date: [2026-12-13]
+#+property: header-args :results output
+
+* Iteration 1 — release-stability slice + packaging sub-delegation
+
+- Consumed issue: Forgejo nsaspy/zara #585 ("GLM falsely labeled all releases
+  as stable") — GitHub-era id: none (native Forgejo issue).
+- RAGE start commit (master at consumption): =3431fb7d4e48=.
+- Master at packaging sub-delegation: =75b86bff0810= (includes PR #584 merge).
+
+** Operator directives (provenance: chat, 2026-12-13; issue #585)
+
+1. Stability labels are claims only the operator may state. Never invent,
+   infer, or default them. Added to =AGENTS.md= as the Release Stability
+   Labels section.
+2. Declared level: =alpha= now. =beta= = operator daily-drives Zara every day.
+   =stable= = operator is confident chatting does not break itself.
+3. Issue #585 also demands: APKs downloadable from the Forge again, and
+   Linux packaging targets =.deb=, =dnf/.rpm=, =PKGBUILD=, =AppImage=,
+   =Flatpak= (with sandbox config-location docs).
+4. Delegation structure (operator chat): exactly 2 subagents — one worker,
+   one reviewer — plus a final council vote (worker, reviewer, integrator)
+   before packaging lands.
+
+** Root cause of the false "Stable" labels
+
+Forgejo v17 =templates/repo/release/list.tmpl= renders
+=<span class="ui green label">Stable</span>= for every release that is
+neither draft nor prerelease; the v1 release API carries no maturity field.
+Our mint (=.github/workflows/release.yml=) never set =prerelease=, so every
+releaseForgejo minted carried the default green badge. The badge is a claim,
+and claims belong to the operator.
+
+** Slice 1 — release stability (TDD evidence)
+
+- Red: =t/test_release_stability_contract.py= — 2 failed, 1 passed, exactly
+  the expected asserts (mint payload lacks =prerelease: True=; AGENTS.md
+  policy section absent).
+- Green: 17 passed (=test_release_stability_contract.py= +
+  =test_android_release_contract.py=) after:
+  - =release.yml= mint payload gains ="prerelease": True= (commit =c1d2cf18d=).
+  - =AGENTS.md= gains "## Release Stability Labels" (operator-only claims;
+    mint-as-prerelease; flip =prerelease:false= only on an explicit operator
+    declaration for one version, recorded here with provenance).
+  - =CHANGELOG.md= Unreleased/Fixed entry.
+- Production correction (operator-delegated, issue states labels incorrect):
+  =PATCH /releases/{id} {"prerelease": true}= for 179 =v0.5.0=, 180
+  =v0.5.1=, 183 =v0.5.3=; before all =False=, after all =True= (verified by
+  re-GET). Releases page now renders orange "Pre-release" on every versioned
+  release; green "Stable" count on the page: 0.
+- Going forward: =v0.5.3= will re-mint as a prerelease (see slice 3).
+
+** Slice 2 — Linux packaging epic (in flight)
+
+- Worker subagent =ses_d8eb7ee94ffeqKBoGDJ4dwMNPE= owns worktree
+  =/home/unseen/git/worktrees/zarathushtra-feat-packaging-linux= (branch
+  =feat/packaging-linux= from =75b86bff0810=): deb/rpm/PKGBUILD/AppImage/
+  Flatpak + docker install tests (debian:12, fedora:41, archlinux:base-devel,
+  ubuntu:24.04 ×2) + =t/test_packaging_contract.py=. Gate per format: install
+  in a fresh container + =zara --help= exit 0.
+- Reviewer subagent launches after the worker reports (2nd of the 2 allowed).
+- Council vote (worker / reviewer / integrator) recorded here before landing.
+
+** Slice 3 — v0.5.3 APK restoration (pending fleet)
+
+- Discovery: release id 183 =v0.5.3= already exists, minted 2026-12-13T15:34Z
+  at tag =2216c29e5= (pre-#581–#584 master) with 1 asset (the CI manifest
+  only). Its fleet build cannot ever pass at that SHA (suffix defect fixed in
+  #581–#584). Plan, once the fleet build is green on the approved master:
+  delete release 183 + tag =v0.5.3= (never installable — nothing burned),
+  re-tag at the approved SHA; the release workflow then mints fresh with
+  =prerelease: true=, promotes =refs/heads/release=, hydra zara-release
+  cache-hits the fleet, and the publisher attaches the signed APK fleet +
+  updates the F-Droid index. APK downloads from the Forge work again.
