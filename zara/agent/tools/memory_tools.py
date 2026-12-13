@@ -4,10 +4,13 @@ Builders return ``None`` when no memory manager is bound, so the composition
 root omits the tools instead of registering dead surfaces.
 """
 
+import inspect
 from typing import List, Literal, Optional
 
 from langchain_core.tools import StructuredTool, tool
 from pydantic import BaseModel, Field
+
+from ...memory import format_memory_stamp
 
 
 class RememberArgs(BaseModel):
@@ -60,6 +63,21 @@ class MemoryListArgs(BaseModel):
     kind: Optional[Literal["fact", "summary", "transcript"]] = None
 
 
+def _forget_accepts_return_records(memory_manager) -> Optional[bool]:
+    try:
+        signature = inspect.signature(getattr(memory_manager, "forget"))
+    except (TypeError, ValueError):
+        return None
+    if any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        for parameter in signature.parameters.values()
+    ):
+        return True
+    if "return_records" in signature.parameters:
+        return True
+    return False
+
+
 def build_remember_tool(memory_manager) -> Optional[StructuredTool]:
     if memory_manager is None:
         return None
@@ -74,7 +92,7 @@ def build_remember_tool(memory_manager) -> Optional[StructuredTool]:
             source="agent",
         )
         if memory_id:
-            return "Stored memory."
+            return f"Stored memory (id: {memory_id})."
         return "No memory stored."
 
     return remember
@@ -103,7 +121,9 @@ def build_recall_tool(memory_manager) -> Optional[StructuredTool]:
             prefix = f"[{kind}] " if kind else ""
             memory_id = entry.get("id", "") if isinstance(entry, dict) else ""
             identifier = f"(id: {memory_id}) " if memory_id else ""
-            lines.append(f"- {identifier}{prefix}{text}")
+            stamp = format_memory_stamp(metadata)
+            suffix = f" {stamp}" if stamp else ""
+            lines.append(f"- {identifier}{prefix}{text}{suffix}")
 
         if not lines:
             return "No relevant memories found."
@@ -130,11 +150,15 @@ def build_memory_list_tool(memory_manager) -> Optional[StructuredTool]:
             return f"Memory listing failed: {error}"
         if not memories:
             return "No memories stored."
-        return "\n".join(
-            f"- (id: {entry.get('id', '')}) "
-            f"[{entry.get('metadata', {}).get('kind', '')}] {entry.get('text', '')}"
-            for entry in memories
-        )
+        lines = []
+        for entry in memories:
+            metadata = entry.get("metadata", {})
+            kind = metadata.get("kind", "") if isinstance(metadata, dict) else ""
+            text = entry.get("text", "")
+            stamp = format_memory_stamp(metadata)
+            suffix = f" {stamp}" if stamp else ""
+            lines.append(f"- (id: {entry.get('id', '')}) [{kind}] {text}{suffix}")
+        return "\n".join(lines)
 
     return memory_list
 
@@ -168,14 +192,42 @@ def build_forget_tool(memory_manager) -> Optional[StructuredTool]:
                 return "There is no current memory session to forget."
 
         try:
-            deleted = memory_manager.forget(
-                memory_id=memory_id,
-                query=query,
-                session_id=session_id,
-                all_memories=all_memories,
-            )
+            accepts_receipts = _forget_accepts_return_records(memory_manager)
+            if accepts_receipts is False:
+                result = memory_manager.forget(
+                    memory_id=memory_id,
+                    query=query,
+                    session_id=session_id,
+                    all_memories=all_memories,
+                )
+            else:
+                result = memory_manager.forget(
+                    memory_id=memory_id,
+                    query=query,
+                    session_id=session_id,
+                    all_memories=all_memories,
+                    return_records=True,
+                )
+        except TypeError as error:
+            if accepts_receipts is True or "return_records" not in str(error):
+                return f"Memory deletion failed: {error}"
+            try:
+                result = memory_manager.forget(
+                    memory_id=memory_id,
+                    query=query,
+                    session_id=session_id,
+                    all_memories=all_memories,
+                )
+            except Exception as retry_error:
+                return f"Memory deletion failed: {retry_error}"
         except Exception as error:
             return f"Memory deletion failed: {error}"
+        if isinstance(result, list):
+            receipts = result
+            deleted = len(result)
+        else:
+            receipts = []
+            deleted = result
         if deleted == 0:
             if current_session:
                 return "Current memory session cleared."
@@ -183,6 +235,16 @@ def build_forget_tool(memory_manager) -> Optional[StructuredTool]:
                 return "All memory sessions cleared; no stored memories matched."
             return "No matching memories found."
         noun = "memory" if deleted == 1 else "memories"
-        return f"Permanently deleted {deleted} {noun}."
+        lines = [f"Permanently deleted {deleted} {noun}."]
+        for receipt in receipts[:10]:
+            kind = receipt.get("kind") or ""
+            prefix = f" [{kind}]" if kind else ""
+            lines.append(
+                f"- (id: {receipt.get('id', '')}){prefix} {receipt.get('text', '')}"
+            )
+        if len(receipts) > 10:
+            lines.append(f"... and {len(receipts) - 10} more deleted.")
+        return "\n".join(lines)
 
+    forget.metadata = {"zara_requires_approval": True}
     return forget

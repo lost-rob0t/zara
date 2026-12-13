@@ -54,6 +54,31 @@ ledger_close_order([
     step(4, rerun_contract_test_at_final_head)
 ]).
 
+% Verified 2026-12-12 during Forgejo #432 (PR #559), probe evidence in
+% rage/432-model-catalog-kb.org and re-reproduced on /tmp ledger copies
+% (window.pl / open.pl under /tmp/opencode/probe) from the master ledger
+% at 0ee9fde28: the contract gate (t/test_prolog_todo_contract.py
+% querying .prolog/kb/slice_contract.pl via swipl -g) only accepts a
+% fully CLOSED ledger. While an active milestone has every task carrying
+% done/3 but no milestone_done/1, open_task/3 and slice_open/1 fail while
+% active_milestone/1 succeeds; the structure program has no "active +
+% complete + unclosed" branch, so the whole -g goal fails and swipl
+% exits 1 SILENTLY (no diagnostic message). Observed exit codes on the
+% three ledger states: open task -> rc 6 "open tasks remain";
+% active+complete+unclosed -> rc 1 silent; milestone_done appended -> rc 0.
+% Consequence: a fully green single-command battery is structurally
+% impossible before the close record (the battery runs the contract gate
+% against the working-tree ledger), so the close choreography is:
+% adversarial reviewer PASS -> append milestone_done/1 -> battery green
+% at that milestone-closed head. Precedents: effect_gating_2026_12,
+% multi_provider_catalog_2026_12. Exit 1 is overloaded - halts 1 for
+% duplicate_task_ids AND goal-fails 1 in the window.
+slice_ledger_window(active_complete_unclosed, rc_exit_1_silent).
+slice_ledger_window_overload(exit_1, [duplicate_task_ids_halt, unclosed_window_goal_fail]).
+slice_ledger_close_order(reviewer_pass_then_milestone_done_then_battery).
+slice_ledger_green_battery(binds_to_milestone_closed_head,
+    'no fully green battery exists before milestone_done/1; close after reviewer PASS').
+
 % prolog-verify observe is broken inside the flake env (GLIBC/libswipl
 % mismatch, per .prolog/handoff.pl 2026-12-01); the accepted evidence
 % fallback is exact command + exit code recorded in done/3 evidence text.

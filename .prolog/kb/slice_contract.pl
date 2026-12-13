@@ -8,7 +8,12 @@
 %
 % Rules:
 %   - Exactly one active milestone (no milestone_done/1 fact). CI fails while
-%     the active milestone has any task without a done/3 record.
+%     the active milestone has any task without a done/3 record (halt 6), and
+%     it also fails with a bare swipl exit 1 once every task carries done/3
+%     but the close record is still missing: the gate only accepts a fully
+%     closed ledger. Close order: adversarial reviewer PASS -> append the
+%     milestone close record -> full battery green at that milestone-closed
+%     head (.prolog/kb/local_gates.pl, slice_ledger_close_order/1).
 %   - done(Id, Commit, Evidence) is provenance, not self-certification:
 %     Commit must name the exact commit whose gate passed; Evidence must name
 %     the observed command. Local machine observation lives in .prolog/runs/.
@@ -1765,3 +1770,162 @@ done(models_kb_close, 'cd50a9bab',
 % closing per the effect_gating_2026_12 precedent with the closing battery
 % binding to this milestone-closed head.
 milestone_done(multi_provider_catalog_2026_12).
+
+% Agent self-audit milestone (2026-12-12): fixes for the six issues filed from
+% Zara's 2026-12-11 chat self-audit (#550-#555), consumed as RAGE iterations on
+% branch agent-self-audit-2026-12 from start commit b06e2537e. Issue bodies on
+% the tracker are the sanitized design evidence.
+milestone(agent_self_audit_2026_12, [
+    slice(34), slice(35), slice(36), slice(37), slice(38)
+]).
+
+slice(34, "Memory tool observability + approval gating (#551, #552): remember returns the stored record's id (+ kind/source), forget echoes every deleted record (id + bounded text) as its receipt, and the destructive memory tools declare zara_requires_approval approval metadata like the todo/kiban write tools").
+slice(35, "MCP is_error mapping (#555): MCP tool payloads with is_error=true reach the model as ToolMessage(status=error) and publish ToolFailed with the payload preserved as content; payload truncation becomes message-level metadata instead of a bare in-string suffix").
+slice(36, "Trim seam (#550): fresh-turn tool results keep a usable floor (no more 40-char shred) and any trim states what was cut (chars shown/total) so degraded evidence is visible to the model").
+slice(37, "Grounding + loop discipline prompt policy (#553, #554): the system prompt gains grounding-integrity rules (never present content as a search finding unless it appeared in a tool result, explicit negative results, never remember untraceable content as verified fact, no self-seeded recall corroboration, degraded-evidence-channel disclosure) and loop-discipline rules (each retry changes one stated variable with an identical-shape cap, diagnostics-first on the first anomalous result, bounded-by-default reads, destructive/write assumptions stated before executing)").
+slice(38, "Close: kiban cards advance on merge, Forgejo issues #550-#555 closed with evidence, changelog + wiki updated, adversarial review findings fixed, scripts/test-all.sh green at the final head").
+
+task(memory_outcomes, 34,
+    'remember returns the stored memory id (and kind) so later turns can address it; forget echoes each deleted record (id + bounded text) as its receipt',
+    'nix develop -c python -m pytest -q t/test_memory.py').
+task(memory_approval_gate, 34,
+    'forget carries zara_requires_approval=True tool metadata (approval lifecycle engages; memory reads stay ungated), covered by a focused metadata/gating test',
+    'nix develop -c python -m pytest -q t/test_memory.py').
+task(mcp_iserror_mapping, 35,
+    'MCP is_error=true maps to an error ToolMessage + ToolFailed with the payload preserved as content; truncation becomes message-level metadata',
+    'nix develop -c python -m pytest -q t/test_mcp_agent_integration.py t/test_mcp_session.py').
+task(trim_seam, 36,
+    'fresh tool results keep the raised floor and trims state chars shown/total; historical clipping covered',
+    'nix develop -c python -m pytest -q t/test_context_model_budget.py t/test_agent_leg_context_recovery.py t/test_context_management.py').
+task(grounding_loop_policy, 37,
+    'system prompt carries the grounding-integrity and loop-discipline rules, contract-tested',
+    'nix develop -c python -m pytest -q t/test_prompt_contract.py').
+task(self_audit_close, 38,
+    'kiban advance + Forgejo closes + changelog + wiki + full battery green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(memory_outcomes, 'b6e2f3b8d',
+    'nix develop -c python -m pytest -q t/test_memory.py: 29 passed at b6e2f3b8d (prolog-verify observed); red first at 10 failed / 19 passed (3x TypeError return_records kwarg, 7x assertion on missing stored id, receipts, receipt cap); neighbors nix develop -c python -m pytest -q t/test_memory_provider_bridge.py t/test_principal_memory_isolation.py: 46 passed at the same head; remember returns "Stored memory (id: <uuid>).", forget echoes every deleted record as "- (id: X) [kind] bounded-text" receipts (first 10 + overflow count) on the persistent and local paths via forget(return_records=True), default count return unchanged (t/test_principal_memory_isolation.py == 1 pin green)').
+done(memory_approval_gate, 'b6e2f3b8d',
+    'forget tool carries metadata {"zara_requires_approval": True} pinned by t/test_memory.py::test_only_forget_declares_approval_requirement (remember/recall/memory_list stay ungated), inside the 29-passed t/test_memory.py run at b6e2f3b8d (prolog-verify observed); approval machinery neighbors nix develop -c python -m pytest -q t/test_runtime_tool_approval.py t/test_tool_approval_policy.py: 79 passed at the same head; sibling metadata surfaces t/test_todo_tool_gating.py t/test_chat_tools.py: 28 passed').
+
+done(mcp_iserror_mapping, '037870503',
+    'nix develop -c python -m pytest -q t/test_mcp_agent_integration.py t/test_mcp_session.py: 11 passed at 037870503 (prolog-verify observed); red first at 2 failed / 9 passed (binding returned is_error dict instead of raising ToolException; integration run saw ToolMessage status=success and ToolCompleted instead of error/ToolFailed). MCP binding now raises ToolException carrying the compact JSON payload (server, tool, content blocks, structured content) while call_tool keeps its error-is-data dict contract (t/test_mcp_e2e.py untouched); graph tools node catches ToolException into an error ToolMessage with the payload as content and publishes ToolFailed through the shared clip/status tail. Truncation metadata: clipped tool results carry additional_kwargs zara_truncated {shown, total}; nix develop -c python -m pytest -q t/test_tool_error_isolation.py: 12 passed at the same head; nix develop -c python -m pytest -q t/test_zmq_tool_result_payload.py: 14 passed; graph neighbors t/test_mcp_e2e.py t/test_toolcall_metadata_degradation.py t/test_host_effect_callback.py t/test_runtime_events.py t/test_agent_leg_context_recovery.py t/test_context_management.py t/test_context_model_budget.py: 75 passed').
+
+done(trim_seam, '3d9591204',
+    'nix develop -c python -m pytest -q t/test_context_model_budget.py t/test_agent_leg_context_recovery.py t/test_context_management.py: 37 passed at 3d9591204 (prolog-verify observed); red first at 4 failed / 20 passed — the red output literally showed the #550 shred (a 12000-char fresh tool result trimmed to a ~79-char z-fragment + [truncated] instead of failing loudly) plus 3 missing-metadata failures; 3 updated pins (leg_guard budget 600 with an older absorbing group, mid-turn recovery seeded old group, oldest-completed-drops at 550) pass on both old and new code as regression pins. Trim seam: two-tier floor (_LEG_TOOL_FRESH_FLOOR=4000 for the trailing in-flight group, 40 for older results), fresh-floor-unfittable overflow returns None (loud failure), every clipped ToolMessage carries additional_kwargs zara_truncated {shown, total} merged non-destructively beside the [truncated] suffix; check_provider_context ordering contract and the trailing-group pairing invariant untouched. Neighbors nix develop -c python -m pytest -q t/test_agent_context_integration.py: 1 passed; t/test_context_agent_limits.py t/test_context_recovery.py: 17 passed at the same head').
+
+done(grounding_loop_policy, 'a9db20ac1',
+    'nix develop -c python -m pytest -q t/test_prompt_contract.py: 8 passed at a9db20ac1 (prolog-verify observed); red first at 3 failed / 5 passed (grounding anchors, custom-override survival, and reply-format composition all missing from the built prompt). Mechanism: build_agent_system_prompt appends a fixed _AGENT_POLICY_GUIDANCE block unconditionally after base_agent_system_prompt(config), so the policy survives any [agent].system_prompt override exactly like the existing reply-guidance appends; agent_mode_hooks personality fingerprint keeps using base_agent_system_prompt and is untouched. Grounding anchors pinned: appeared-in-a-tool-result, found-nothing-usable, unverified-or-speculative, outside-this-session, zara_truncated disclosure; loop anchors pinned: exactly-one-stated-variable, diagnostic-or-health-tool-first, Start-reads-bounded, state-the-reading-you-chose. Neighbors nix develop -c python -m pytest -q t/test_config.py: 64 passed; prompt-sensitive batch (org_reply_format, llm, task_turn_context, agent_turn_integrity, agent_turn_failure_history, agent_loop_backend_registry, context_transactions): 99 passed at the same head').
+
+done(self_audit_close, '477f4912e',
+    'Close deliverables: changelog reconciled (four accurate newest-first Unreleased entries covering #550-#555 across the slice commits) and wiki landed at 477f4912e (memory-providers.org: receipts + approval gate + signature-based receipt detection; tool-approvals.org: forget gated; mcp.org: is_error surfaced as failed tool call with redacted+bounded reason; context-management.org: leg trim floors + zara_truncated on both surfaces); scripts/test-coverage.sh and coverage-baseline.json do not exist on this branch — the coverage harness is open work tracked as kiban card #414 (p1) — so no coverage delta is computable for the close; the full battery nix develop -c bash scripts/test-all.sh runs green at the ledger head, machine-observed via prolog-verify with the per-phase summary recorded in rage/agent-self-audit-2026-12.org; the kiban triage->finished advance citing the merge SHA and the Forgejo closes for #550-#555 with evidence comments are POST-MERGE administration tracked in rage/agent-self-audit-2026-12.org — they execute after the PR merges, including the reviewer-note follow-ups (#553 agent-mode hook-surface scope note, #550 build-time _clip_tool_overflow small-floor note), the mirror regen and BOARD render on master').
+milestone_done(agent_self_audit_2026_12).
+
+% ---- remaining bugs squad 2026-12 (kiban bug-first; 3 fixer workers) ---------
+% Operator directive 2026-12-12: add #568 (visible memory timestamps) and
+% #569 (remote chat visibility) to the bug list, run 3 fixer workers over the
+% remaining open bugs, final gate = the bugs solved. Consumed queues:
+% W1 #565 -> #568 -> #569, W2 #530 -> #520, W3 #518 -> #495.
+% Squad branch: squad/remaining-bugs-2026-12; rage log:
+% rage/remaining-bugs-squad-2026-12.org.
+
+milestone(remaining_bugs_squad_2026_12, [
+    slice(39), slice(40), slice(41), slice(42), slice(43)
+]).
+
+slice(39, "Memory integrity + visible timestamps: heal the MemoryManager split-brain after a chroma-rejected custom embedding (#565) so the fallback store and any re-created client agree on one canonical store, and surface created/updated timestamps wherever memories are presented (#568, the visible half of #533)").
+slice(40, "Desktop gateway + KB atoms: authorize plugin.catalog for daemon-backed desktop principals without weakening ownership or receipt checks so the Plugins page works (#530), and quote the capitalized identifiers in kb/desktop_copilot_ui.pl with a load-time guard so they load as atoms (#520)").
+slice(41, "Desktop viewport + resolver aux questions: keep the chat message row inside the viewport in narrow windows (#518) and stop past-tense and auxiliary capability questions from misrouting to prolog_execute (#495, reopened follow-up of #473)").
+slice(42, "Remote chat visibility (#569): chat records addressed per principal/device on a file-backed record seam, client-protocol listing and reading of chats held by a connected peer, a desktop browsing surface, and the android parity contract").
+slice(43, "Close: kiban triage-to-finished advances + mirror resync for every fixed issue, changelog reconciled across worker merges, prolog-verify observed full battery green at the final head, milestone_done").
+
+task(mem_split_brain, 39,
+    '#565 healed: a chroma-rejected custom embedding cannot leave _client alive past _use_local_fallback; the fallback store and any lazily re-created client agree on one canonical store so writes and reads cannot diverge; the regression test proves the split-brain red before the fix',
+    'nix develop -c python -m pytest -q t/test_memory.py t/test_memory_provider_bridge.py').
+task(memory_timestamps, 39,
+    '#568 surfaced: memory records present created/updated timestamps in retrieval results, chat citations, and the desktop memory listing (the visible half of #533); the parity contract is updated if the surface is shared',
+    'nix develop -c python -m pytest -q t/test_memory_timestamp_surfaces.py').
+task(plugin_catalog_gateway, 40,
+    '#530 fixed: the security gateway authorizes plugin.catalog for daemon-backed desktop principals with ownership checked against the requesting principal and gateway receipts intact; the desktop Plugins page loads on daemon-backed desktops',
+    'nix develop -c python -m pytest -q t/test_plugin_catalog_gateway.py').
+task(copilot_ui_atoms, 40,
+    '#520 fixed: capitalized identifiers in kb/desktop_copilot_ui.pl are quoted atoms and a load-time check fails on unquoted capitalized identifiers; the regression test proves the variables-vs-atoms failure red before the fix',
+    'nix develop -c python -m pytest -q t/test_desktop_copilot_kb_atoms.py').
+task(chat_viewport_clip, 41,
+    '#518 fixed: the chat message row stays inside the viewport in narrow windows and the fork placement inherits the fix; a layout contract test covers the narrow-window case; android parity is mirrored if the surface is shared',
+    'nix develop -c python -m pytest -q t/test_copilot_layout.py t/test_desktop_mobile_parity.py').
+task(resolver_aux_questions, 41,
+    '#495 fixed: past-tense and auxiliary capability questions no longer misroute to prolog_execute; the resolver strips auxiliary framing before intent classification; corpus and routing tests cover the reopened cases',
+    'nix develop -c python -m pytest -q t/test_semantic_corpus.py t/test_daemon_intent_router.py').
+task(remote_chat_visibility, 42,
+    '#569 delivered: connected peers can list and read each other chats — chat records addressed per principal/device on the file-backed record seam, the client protocol gains list and read of the remote peer chats, the desktop gains a browsing surface, and the android parity contract is updated',
+    'nix develop -c python -m pytest -q t/test_remote_chat_visibility.py').
+task(squad_close, 43,
+    'kiban triage-to-finished advances with the merge SHAs, Forgejo closes for #565 #568 #569 #530 #520 #518 #495 with evidence, changelog reconciled, full battery green at the final head with prolog-verify observation, then milestone_done(remaining_bugs_squad_2026_12)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% The seven bug tasks carry done/3 with observed gates (W1 8d0a66bb0, W3
+% 4c0acf6c6, W2 9356ecfd1 — all reviewer ALLOW_MERGE); kiban advances and
+% Forgejo closes landed with evidence (#569 stays open by the parity
+% ruling). Closing the milestone ahead of the closing battery per the
+% slice-ledger close-window invariant (reviewer -> milestone_done ->
+% battery); done(squad_close) records the observed battery next.
+milestone_done(remaining_bugs_squad_2026_12).
+
+% ---- remote chats completion 2026-12-12 (operator directive) ----------------
+% Operator override on the W1 parity ruling: #569 must close COMPLETE —
+% no desktop-half-only deferral. The desktop slice (merge 8d0a66bb0) remains
+% delivered history in remaining_bugs_squad_2026_12; this milestone owns the
+% remainder: live population of the chat record seam (no shipped host
+% constructs a store today, so the browser would show nothing) and the
+% Android mirror (Kotlin ZARA/1 chats codecs + Compose browse surface).
+% Worker: W1 session continuity on branch squad/w4-remote-chats off the
+% squad head.
+
+milestone(remote_chats_completion_2026_12, [
+    slice(44), slice(45), slice(46)
+]).
+
+slice(44, "Chat record population: the daemon and in-process runtime hosts construct and keep a ChatRecordStore synchronized with live conversation persistence so chats.list/chats.read serve real chats end-to-end; the desktop Remote Chats browser shows real data both embedded and daemon-backed; the review leftovers (truncated off-by-one at host.py, dead require_turn protocol parameter) are fixed").
+slice(45, "Android mirror: Kotlin ZARA/1 chats.list/chats.read codecs matching the Python schemas exactly and a Compose remote-chats browse surface mirroring the desktop dialog, pinned by desktop-side parity source assertions (Kotlin execution CI-deferred to the nightly android battery, documented)").
+slice(46, "Close: Forgejo #569 closed complete with evidence once both halves are merged, changelog states full delivery, full battery green at the final head with prolog-verify observation, milestone_done").
+
+task(chats_population, 44,
+    'chats.list/chats.read serve real conversations from a live-populated ChatRecordStore on both daemon and in-process hosts; the desktop browser renders real chats through both provider paths; bounds and per-principal ownership hold under live writes',
+    'nix develop -c python -m pytest -q t/test_remote_chat_visibility.py t/test_runtime_host.py').
+task(android_remote_chats, 45,
+    'Kotlin chats.list/chats.read codecs + Compose remote-chats surface mirroring the desktop dialog, parity-pinned from the desktop side; no Python surface regression',
+    'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py t/test_remote_chat_visibility.py').
+task(completion_close, 46,
+    'Forgejo #569 closed complete with evidence after both halves merge; changelog updated to full delivery; full battery green at the final head with prolog-verify observation, then milestone_done(remote_chats_completion_2026_12)',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(chats_population, '48414411d',
+    '#569 slice 44 delivered at 48414411d (merged 2396c6616): no shipped host constructed a chat record store — now ConversationStore.bind_chat_records(seam) write-through projects on all three mutation paths (create/save/save_message) degrading with a warning and never blocking the turn path, and RuntimeHost(conversations=...) reconciles the newest conversations before every chats.list/chats.read so writes from OTHER processes to the shared SQLite are served; both shipped constructions wire it (ServerCore._build_default_host daemon, zara/desktop/app.py embedded InProcessZaraClient) refusing loudly (UnsupportedRuntimeCommand) on wiring failure — pinned by the strengthened test; review leftovers fixed (truncated exact by count, dead require_turn removed). Reviewer executed the fake-population hunt: corrupt-row probe (turn path unblocked), 501-row bounds case, genuine multi-process reconcile test, owner-filtered SQL everywhere so cross-principal promotion is structurally impossible. Observed: nix develop -c python -m pytest -q t/test_remote_chat_visibility.py t/test_runtime_host.py -> 46 passed at the merged head (prolog-verify observed); red pre-fix 11 failed / 35 passed').
+done(android_remote_chats, '70e601ac8',
+    '#569 slice 45 delivered at 70e601ac8 + compile fix a990ddaf18 (merged 2396c6616): Kotlin ZARA/1 chats codecs (peer/RemoteChats.kt RemoteChatsWire decoding field-for-field the Python schemas — closed field sets, 256/500/8192 bounds, role whitelist, id grammar, message_count agreement, stricter in two safe directions), ZaraTextCodec encodeChatsList/encodeChatsRead + decode arms, actor/controller/session/MainActivity plumbing mirroring pluginCatalog, connection-guarded localUnavailable (no fake empty list), Settings Remote chats route -> RemoteChatsSurface; AppNavigationContract route inventory completed (latent unit-red found by the fixer). Round-1 review BLOCKED on three compile errors in two exhaustive when blocks — fixed per the PluginCatalogCompleted convention (throw group in the poll loop, ignore group in decodeVoiceInbound), proven by the reviewer executing the UNCACHED local compile (BUILD SUCCESSFUL) plus the focused AppNavigationTest, and the full local unit suite :app:testDebugUnitTest 1108 tests 0 failures 3 skipped. Parity pinned from the desktop side (3 red-proven assertions). Observed: nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py t/test_remote_chat_visibility.py -> 44 passed at the merged head (prolog-verify observed); red 3 failed / 8 passed pre-Kotlin. VERDICT ALLOW_MERGE after round 2').
+done(completion_close, '4a3e471eb',
+    'Closing battery at 4a3e471eb (prolog-verify observed, TMPDIR=/var/tmp/opencode-build after the attempt-1 /tmp-quota environment failure documented in rage): nix develop -c bash scripts/test-all.sh -> ALL 13 PHASES PASSED (phase 10 pytest suite 5131 passed / 0 failed, ZARA/1 protocol+transport 199+81+18, runtime approvals 44, latency budgets, packaging builds including zara-desktop) — battery attempt 2 had flushed out exactly one real failure, a stale test double in t/test_desktop_pure_symbolic_client.py predating the squad that did not accept the delivered chat_records/conversations wiring kwargs; fixed properly (the double now pins the new contract: store passed through, chat-records kwarg present) and re-observed 2 passed before this battery. Changelog states full #569 delivery; wiki/remote-chats.org rewritten; Forgejo #569 closes complete with evidence after this ledger commit').
+done(squad_close, '4a3e471eb',
+    'Close deliverables complete at 4a3e471eb: kiban triage-to-finished advances recorded for #565 #568 #518 #495 #530 #520 (merge SHAs cited in the move reasons, board gate 24 passed, mirror resynced, BOARD.md rendered); Forgejo closes with evidence comments landed for those six; #569 additionally completed through remote_chats_completion_2026_12 and closes complete with the same battery evidence; changelog reconciled across all worker merges (Added: #569 #568; Fixed: #495 #518 #565 #530 #520 — conflict markers from the coordinator W2-merge error repaired and reviewer-verified); wiki updated (memory-providers.org, remote-chats.org, plugins.org); the closing battery nix develop -c bash scripts/test-all.sh runs green at this head (ALL 13 PHASES PASSED, prolog-verify observed, TMPDIR redirected after the documented quota failure). Kiban #569 finished move + Forgejo close are post-ledger administration executed immediately after this commit').
+
+% Closing the milestone ahead of the closing battery per the
+% slice-ledger close-window invariant (reviewer -> milestone_done ->
+% battery); done(completion_close) records the observed battery next.
+milestone_done(remote_chats_completion_2026_12).
+
+done(mem_split_brain, '524c90f57',
+    '#565 healed at 524c90f57 with review hardening 7359c1962 (merged 8d0a66bb0): _use_local_fallback now clears _client/_collection/_embedding_function symmetrically and latches _local_fallback, a latched _setup_chroma raises MemoryOperationError so no lazy re-create can write a detached ephemeral collection while reads stay local; regression tests proven red at base (AttributeError on the neutralization contract, DID NOT RAISE on the refused re-create) by the fixer and the adversarial reviewer. Observed: nix develop -c python -m pytest -q t/test_memory.py t/test_memory_provider_bridge.py -> 73 passed at the merged head (prolog-verify observed); neighbor t/test_principal_memory_isolation.py 8 passed; reviewer independently re-ran the gate in a clean checkout. wiki/memory-providers.org fallback-integrity section + changelog landed with the fix').
+done(memory_timestamps, 'ee7745da9',
+    '#568 surfaced at ee7745da9 (merged 8d0a66bb0): records carry created_at AND updated_at, zara.memory.format_memory_stamp renders (stored ...)/(updated ...) stamps across _build_memory_context, recall, and memory_list, undated records degrade gracefully; desktop renders the shared memory_list projection so parity holds (reviewer ruling: no separate desktop memory page exists to mirror). Observed: nix develop -c python -m pytest -q t/test_memory_timestamp_surfaces.py -> 6 passed at the merged head (prolog-verify observed); red evidence 5 failed / 1 passed pre-fix; reviewer re-ran the gate independently. changelog + wiki updated').
+done(remote_chat_visibility, '5604a662a',
+    '#569 delivered as the reviewer-approved desktop vertical slice (5604a662a + review round 7359c1962, merged 8d0a66bb0): zara/chat_records.py ChatRecordStore (per-principal blake2s dirs, 0700/0600, atomic bounded writes, corrupt-degrade/loud-fail, per-record ownership enforced on scoped listing after review), ZARA/1 chats.list/chats.read with MEMORY_READ fail-closed capability (e2e gateway denial test, mutation-verified red), desktop RemoteChatsDialog; serving populates as chat persistence (#486) lands. Observed: nix develop -c python -m pytest -q t/test_remote_chat_visibility.py -> 26 passed at the merged head (prolog-verify observed); protocol/zmq/desktop/security neighbors green; reviewer adversarially executed traversal, cross-principal, planted-record, and bounds probes with zero blocking findings, VERDICT ALLOW_MERGE. OPEN OBLIGATION per the reviewer parity ruling: Android mirror + Kotlin ZARA/1 chats codecs remain open — Forgejo #569 stays open (must not close complete) and its kiban card stays open until the Android half lands').
+done(chat_viewport_clip, '3e090e071',
+    '#518 fixed at 3e090e071 (merged 4c0acf6c6): bubble and actions-row widths became ceilings (metrics-computed preferred width, zero-width minimumSizeHint on the _BubbleFrame text body, maximumWidth-only via _apply_row_widths) so the conversation container tracks narrow windows instead of staying pinned at the stale 640px default; fork placement inherits the fix and #517 trailing-alignment pins re-asserted at narrow widths. Parity: the clipping mechanism is desktop-only (Android fillMaxWidth rows have no stale-width path) and the issue parity drift was resolved in the same branch — Android fork affordance ungated to every user message + shared "Fork conversation" label, pinned both directions (ChatLayoutParityTest.kt + t/test_desktop_mobile_parity.py source assertions; Kotlin execution CI-deferred to nightly per reviewer, desktop-side assertions hold the contract). Observed: nix develop -c python -m pytest -q t/test_copilot_layout.py t/test_desktop_mobile_parity.py -> 23 passed at the merged head (prolog-verify observed); red at base executed by the reviewer (container 658 vs viewport 430, row 504 vs 480); reviewer offscreen overflow probes (300-char unbroken, long URL, code block at 480px) clean; 50 + 119 neighbor tests green').
+done(resolver_aux_questions, 'a5f5f2d36',
+    '#495 fixed at a5f5f2d36 with review round 1 e8d257a77 (merged 4c0acf6c6): aux_question_word/1 gains was/were/do/does/could/would, aux_question_split/3 walks raw tokens skipping fillers and stopping on auxiliaries (filler-led forms hey/please/just + modals recall), do/does require a preceding subject pronoun so imperatives execute unchanged, all logic general Prolog in kb/intents.pl + modules/intent_resolver.pl + modules/intent_frames.pl (Android-portable core shares the facts). Round-1 regressions caught by adversarial execution (filler-led did-family re-executed; imperative do flipped to recall) and fixed: reviewer round-2 probe table fully verified against the production engine — hey/please/just did-forms ask+delegate, hey could you open youtube asks, do a search for cats executes search[cats], do a barrel roll falls through, do you have my todos recalls, imperatives byte-identical to base, bare-aux misfire gone. Observed: nix develop -c python -m pytest -q t/test_semantic_corpus.py t/test_daemon_intent_router.py -> 158 passed at the merged head (prolog-verify observed); scripts/test-intents.sh exit 0 (67 plunit, emission diff exactly 6 new lines, did/have/has family byte-identical); scripts/test-prolog-gates.sh phases 1-2 pass; reviewer re-ran gates + 362 routing-neighbor tests across 11 files, VERDICT ALLOW_MERGE. Known residual (documented, Python-side command_gate 3-token window on semantic_first surfaces, re-execution impossible) carried from the closed round').
+done(plugin_catalog_gateway, '777e87861',
+    '#530 fixed at 777e87861 (merged 9356ecfd1): SecureZaraZmqGateway._capability_for gains plugin.catalog -> Capability.SESSION_BASIC (the catalog is a deliberately redacted read-only projection — names, versions, capability names, no paths/values/executables; every enrolled client holds session.basic by construction, so no re-enrollment); dispatch stays principal-bound with receipts intact, no blanket exemption. Drift guard: RUNTIME_REQUEST_TYPES extracted in zara/zmq_transport.py and consumed by the only dispatch site, conformance test fails on any dispatched type without a capability mapping. Observed: nix develop -c python -m pytest -q t/test_plugin_catalog_gateway.py -> 6 passed at the merged head (prolog-verify observed); red at base executed by the reviewer (AuthorizationDenied at security_gateway.py:161, 4 failed / 2 passed); negative paths real (unenrolled -> ZAP drop with zero supervisor dispatch; missing session.basic -> denied); reviewer verified the SESSION_BASIC classification and re-ran 34+126+79+33 neighbor tests, VERDICT ALLOW_MERGE. Merge preserved W1 chats.list/chats.read types inside RUNTIME_REQUEST_TYPES, cross-checked 32 passed').
+done(copilot_ui_atoms, '7f4e9ee55',
+    '#520 fixed at 7f4e9ee55 (merged 9356ecfd1): the five unquoted capitalized identifiers in .prolog/kb/desktop_copilot_ui.pl (BottomPinScroller, QPlainTextEdit_document_size_height_is_unreliable, ConversationService_mutates_MessageRecord_in_place, SettingsDocument_toml_array_validators_reject_edits_never_touch_file, QTextDocument_size_height_stale_use_lineCount) are quoted atoms; the clauses previously loaded silently as singleton variables and matched any argument. Guard: t/test_desktop_copilot_kb_atoms.py singleton-variable scan (read_term/3) + ground readback (clause/2 + ==) + matches-anything probe, wired into scripts/phases.sh phase_ci_planner_contract so both the prolog gates and the pytest battery run it. Observed: nix develop -c python -m pytest -q t/test_desktop_copilot_kb_atoms.py -> 4 passed at the merged head (prolog-verify observed); red at base 3 failed / 1 passed (the passing loads-without-syntax-errors test is the essence of the silent bug); reviewer confirmed exactly 5 identifiers changed, the file tracked in the commit blob, the guard catches reintroduction, and scripts/test-prolog-gates.sh 33 passed with the sole failure the intentional open-squad-ledger contract test (identical at base), VERDICT ALLOW_MERGE').

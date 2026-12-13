@@ -121,6 +121,72 @@ def test_tool_result_normalization_preserves_all_content_and_structure():
     assert normalized["meta"] == {"origin": "test"}
 
 
+@pytest.mark.asyncio
+async def test_mcp_binding_raises_tool_exception_with_payload_on_is_error():
+    from langchain_core.tools import ToolException
+
+    from zara.mcp.manager import MCPManager, MCPToolBinding
+
+    async def failing_call_tool(server, tool, arguments):
+        return {
+            "is_error": True,
+            "content": [{"type": "text", "text": "backend refused the query"}],
+            "structured_content": {"detail": "index unavailable"},
+            "meta": None,
+            "mcp_server": server,
+            "tool": tool,
+        }
+
+    manager = MCPManager.__new__(MCPManager)
+    manager.call_tool = failing_call_tool
+    binding = MCPToolBinding(
+        identity="mcp.fixture.fail",
+        model_name="mcp__fixture__fail",
+        server="fixture",
+        remote_name="fail",
+        description="[MCP: fixture] fail",
+        input_schema={"type": "object", "properties": {}},
+    )
+    tool = manager._build_langchain_tool(binding)
+
+    with pytest.raises(ToolException, match="backend refused the query") as raised:
+        await tool.coroutine()
+
+    assert "index unavailable" in str(raised.value)
+    assert "fixture" in str(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_mcp_binding_passes_successful_results_through_unchanged():
+    from zara.mcp.manager import MCPManager, MCPToolBinding
+
+    successful = {
+        "is_error": False,
+        "content": [{"type": "text", "text": "echoed"}],
+        "structured_content": {"echo": "echoed"},
+        "meta": None,
+        "mcp_server": "fixture",
+        "tool": "echo",
+    }
+
+    async def succeeding_call_tool(server, tool, arguments):
+        return successful
+
+    manager = MCPManager.__new__(MCPManager)
+    manager.call_tool = succeeding_call_tool
+    binding = MCPToolBinding(
+        identity="mcp.fixture.echo",
+        model_name="mcp__fixture__echo",
+        server="fixture",
+        remote_name="echo",
+        description="[MCP: fixture] echo",
+        input_schema={"type": "object", "properties": {}},
+    )
+    tool = manager._build_langchain_tool(binding)
+
+    assert await tool.coroutine() == successful
+
+
 def test_stdio_secret_errlog_exposes_real_suppressed_fd(tmp_path):
     stderr_path = tmp_path / "stderr.log"
     with stderr_path.open("w+", encoding="utf-8") as target:

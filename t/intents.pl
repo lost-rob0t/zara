@@ -53,6 +53,27 @@ intent_fixture(passive, "did you see the news?", ask, [did,see,news]).
 intent_fixture(passive, "have you listed my todos?", ask, [have,listed,my,todos]).
 intent_fixture(passive, "what did you just open?", ask, [what,did,open]).
 
+% Issue #495 reopen: the modal/past question family that survived the
+% closed round — could/would as normalizer fillers (the imperative
+% survives stripping), was/were/do/does opening questions.
+intent_fixture(passive, "could you open youtube?", ask, [open,youtube]).
+intent_fixture(passive, "would you open youtube?", ask, [open,youtube]).
+intent_fixture(passive, "were you able to open it?", ask, [were,able,open,it]).
+intent_fixture(passive, "do you have my todos?", ask, [do,have,my,todos]).
+intent_fixture(passive, "was there an error?", ask, [was,there,error]).
+intent_fixture(passive, "does it still work?", ask, [does,it,still,work]).
+intent_fixture(passive, "could you set a timer for 5 minutes?", ask, [set,timer,'5',minutes]).
+
+% Review round 1 (#495): filler-led questions keep the auxiliary probe
+% (the aux may trail greeting openers), and imperative "do" stays an
+% execution verb — only "do/does + subject pronoun" is a question.
+intent_fixture(passive, "hey did you open youtube", ask, [did,open,youtube]).
+intent_fixture(passive, "please did you open youtube", ask, [did,open,youtube]).
+intent_fixture(passive, "just did you see the news", ask, [did,see,news]).
+intent_fixture(passive, "hey could you open youtube", ask, [open,youtube]).
+intent_fixture(passive, "do a search for cats", search, [cats]).
+intent_fixture(passive, "do you have my todos", ask, [do,have,my,todos]).
+
 % Issue #495 regression locks: imperative forms keep resolving.
 intent_fixture(passive, "open youtube", open, [youtube]).
 intent_fixture(passive, "list todos", python(list_todos), [todos]).

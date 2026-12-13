@@ -950,8 +950,8 @@ class MessageWidget(QFrame):
         self.regenerate_button.clicked.connect(self._request_regenerate)
         self.fork_button = QPushButton(self)
         self.fork_button.setObjectName("zaraMessageAction")
-        self.fork_button.setAccessibleName("Fork conversation here")
-        self.fork_button.setToolTip("Fork conversation here")
+        self.fork_button.setAccessibleName("Fork conversation")
+        self.fork_button.setToolTip("Fork conversation")
         make_icon_button(self.fork_button, "fork")
         self.fork_button.clicked.connect(self._request_fork)
         actions_row.addStretch(1)
@@ -1219,9 +1219,7 @@ class MessageWidget(QFrame):
         if viewport_limit is not None and viewport_limit > 0:
             available = min(available, viewport_limit)
         if self._width_policy() == "column":
-            self.bubble.set_preferred_width(available)
-            self.bubble.setMaximumWidth(available)
-            self.reply_actions.setMaximumWidth(available)
+            self._apply_row_widths(available)
             return
         ratio = 0.72 if self._message.role is MessageRole.USER else 0.84
         if self._message.role in {MessageRole.SYSTEM, MessageRole.TOOL}:
@@ -1236,7 +1234,21 @@ class MessageWidget(QFrame):
             + 68
         )
         desired = max(body_width, header_width)
-        width = max(150, min(maximum, desired))
+        self._apply_row_widths(max(150, min(maximum, desired)))
+
+    def _apply_row_widths(self, width: int) -> None:
+        """Cap the bubble and actions row at ``width`` without flooring.
+
+        ``setFixedWidth`` pins minimum and maximum together, so a width
+        computed while the widget was still parentless at Qt's default
+        640px becomes a hard layout minimum: the conversation container
+        can never shrink into a narrower window and the row's trailing
+        edge clips out of the viewport. A ceiling keeps the exact same
+        widths when space allows and lets the row track the real
+        viewport on resize.
+        """
+
+        width = max(1, width)
         self.bubble.set_preferred_width(width)
         self.bubble.setMaximumWidth(width)
         self.reply_actions.setMaximumWidth(width)

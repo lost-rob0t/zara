@@ -50,6 +50,20 @@ persisted history keeps the full evidence. The turn still fails with an
 explicit budget error when even clipping cannot fit (for example a base prompt
 larger than the whole budget), or when the user input itself is the overflow.
 
+The mid-turn leg trim itself (a follow-up leg that grew past the budget
+through tool results) recovers in three steps: completed older turn groups
+drop wholesale, the trailing in-flight group's tool results clip only to a
+fresh floor (never below 4000 characters, so fresh evidence is never shredded
+into a fragment), and per-turn transient context drops before the leg fails
+loudly with the budget error when even the fresh floor cannot fit. Every
+clipped tool result — on this trim and on the tools-node history clip —
+carries machine-readable =zara_truncated= metadata (=$additional_kwargs=
+"shown" = final content length including its marker, "total" = original
+length), so degraded evidence is observable instead of a bare suffix. The
+visible markers differ by surface: this trim and the turn-start/commit-time
+clippers append =[truncated]=, while the tools-node history clip appends a
+short =...= suffix.
+
 The default counter is a conservative, local serialized UTF-8 payload estimate
 including tool arguments and message overhead. It is not a measured provider
 tokenizer count. =ContextManager(token_counter=...)= accepts an explicit local

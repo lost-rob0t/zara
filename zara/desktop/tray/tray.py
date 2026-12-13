@@ -18,6 +18,7 @@ class ZaraTray(QSystemTrayIcon):
     quick_requested = Signal()
     full_chat_requested = Signal()
     settings_requested = Signal()
+    remote_chats_requested = Signal()
     restart_requested = Signal()
     diagnostics_requested = Signal()
     quit_requested = Signal()
@@ -48,6 +49,9 @@ class ZaraTray(QSystemTrayIcon):
         self.settings_action = QAction("Settings", menu)
         self.settings_action.triggered.connect(self.settings_requested.emit)
         menu.addAction(self.settings_action)
+        self.remote_chats_action = QAction("Remote Chats", menu)
+        self.remote_chats_action.triggered.connect(self.remote_chats_requested.emit)
+        menu.addAction(self.remote_chats_action)
         menu.addSeparator()
 
         self.status_action = QAction("Status: starting", menu)

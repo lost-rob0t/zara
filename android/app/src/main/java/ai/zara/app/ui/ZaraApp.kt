@@ -182,6 +182,7 @@ enum class AppSurface(val label: String, val glyph: String, val gatedIssue: Stri
     Remote("Remote", "⇄"),
     Scheduled("Scheduled", "◷", "#654"),
     Plugins("Plugins", "⬡"),
+    RemoteChats("Remote Chats", "✉"),
     Themes("Themes", "◐"),
     Diagnostics("Diagnostics", "⌁"),
     Settings("Settings", "⚙"),
@@ -207,6 +208,7 @@ internal fun AppRoute.icon(): ImageVector = when (this) {
     AppRoute.Permissions -> CheckCircleIcon
     AppRoute.Appearance -> ContrastIcon
     AppRoute.Plugins -> PluginIcon
+    AppRoute.RemoteChats -> ChatBubbleIcon
     AppRoute.Updates -> RefreshIcon
     AppRoute.Diagnostics -> TerminalIcon
     AppRoute.About -> InfoIcon
@@ -279,6 +281,12 @@ fun ZaraApp(
     pluginCatalogState: PluginCatalogState? = null,
     pluginCatalogBusy: Boolean = false,
     onRefreshPluginCatalog: () -> Unit = {},
+    remoteChatsState: ai.zara.app.peer.RemoteChatsState? = null,
+    remoteChatsBusy: Boolean = false,
+    openedRemoteChat: ai.zara.app.peer.RemoteChatRecord? = null,
+    openedRemoteChatError: String? = null,
+    onRefreshRemoteChats: () -> Unit = {},
+    onOpenRemoteChat: (String) -> Unit = {},
     pendingApprovals: List<ApprovalPrompt> = emptyList(),
     approvalInputs: Map<String, String> = emptyMap(),
     expandedApprovalRuns: Set<String> = emptySet(),
@@ -598,6 +606,15 @@ fun ZaraApp(
                                                 onRefresh = onRefreshPluginCatalog,
                                                 padding = padding,
                                             )
+                                            AppSurface.RemoteChats -> RemoteChatsSurface(
+                                                state = remoteChatsState,
+                                                busy = remoteChatsBusy,
+                                                onRefresh = onRefreshRemoteChats,
+                                                onOpenChat = onOpenRemoteChat,
+                                                openedChat = openedRemoteChat,
+                                                openedChatError = openedRemoteChatError,
+                                                padding = padding,
+                                            )
                                             AppSurface.Themes -> ThemesSurface(
                                                 selected = selectedTheme,
                                                 onSelectTheme = onSelectTheme,
@@ -692,6 +709,7 @@ internal fun AppRoute.surface(): AppSurface = when (this) {
     AppRoute.Connection -> AppSurface.Remote
     AppRoute.Appearance -> AppSurface.Themes
     AppRoute.Plugins -> AppSurface.Plugins
+    AppRoute.RemoteChats -> AppSurface.RemoteChats
     AppRoute.Diagnostics -> AppSurface.Diagnostics
     AppRoute.About -> AppSurface.About
     AppRoute.Settings, AppRoute.Runtime, AppRoute.Permissions, AppRoute.Updates -> AppSurface.Settings
@@ -1433,18 +1451,16 @@ private fun ChatSurface(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 UserMessage(turn.userText)
-                                if (turn.success != null) {
-                                    IconButton(
-                                        onClick = { onForkTurn(item.turnIndex) },
-                                        modifier = Modifier.size(30.dp),
-                                    ) {
-                                        Icon(
-                                            CallSplitIcon,
-                                            contentDescription = "Fork conversation",
-                                            tint = tokens.textMuted,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
+                                IconButton(
+                                    onClick = { onForkTurn(item.turnIndex) },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        CallSplitIcon,
+                                        contentDescription = "Fork conversation",
+                                        tint = tokens.textMuted,
+                                        modifier = Modifier.size(16.dp),
+                                    )
                                 }
                             }
                             when {

@@ -58,10 +58,11 @@ def check_provider_context(messages):
 
 
 _LEG_TOOL_FLOOR = 40
+_LEG_TOOL_FRESH_FLOOR = 4000
 _LEG_TOOL_TRUNCATION_SUFFIX = "\n[truncated]"
 
 
-def trim_provider_context(messages, *, tool_floor: int = _LEG_TOOL_FLOOR):
+def trim_provider_context(messages):
     """Build a leg-local message view under the provider budget.
 
     Tool legs append provider-visible messages after the turn was built to
@@ -69,15 +70,21 @@ def trim_provider_context(messages, *, tool_floor: int = _LEG_TOOL_FLOOR):
     Instead of killing the turn, the agent trims its own view with the
     least destructive reduction that fits:
 
-    1. drop oldest completed human-led turn groups (the trailing in-flight
-       group survives whole so tool_call/result pairing stays valid);
-    2. clip oldest tool outputs toward the budget, keeping a bounded floor;
+    1. drop oldest completed human-led turn groups wholesale (the trailing
+       in-flight group survives whole so tool_call/result pairing stays
+       valid);
+    2. clip the surviving trailing group's tool outputs toward the budget,
+       never below the fresh floor (``_LEG_TOOL_FRESH_FLOOR``); every
+       clipped result carries ``zara_truncated`` metadata (final content
+       length shown, original length total) next to its visible
+       ``[truncated]`` suffix;
     3. drop per-turn transient and skill context (base prompt and summary
        survive).
 
-    Returns ``None`` when no reduction can fit; the caller must then fail
-    loudly. The returned view is never persisted: trimming shapes one LLM
-    request, not the conversation history.
+    Returns ``None`` when no reduction can fit — including when even the
+    fresh floor cannot fit; the caller must then fail loudly. The returned
+    view is never persisted: trimming shapes one LLM request, not the
+    conversation history.
     """
     active = _PROVIDER_CONTEXT.get()
     if active is None or not messages:
@@ -114,12 +121,20 @@ def trim_provider_context(messages, *, tool_floor: int = _LEG_TOOL_FLOOR):
                 break
             if not isinstance(message, ToolMessage) or not isinstance(message.content, str):
                 continue
-            if len(message.content) <= tool_floor:
+            if len(message.content) <= _LEG_TOOL_FRESH_FLOOR:
                 continue
-            keep = max(tool_floor, len(message.content) - overflow - suffix_length)
+            keep = max(_LEG_TOOL_FRESH_FLOOR, len(message.content) - overflow - suffix_length)
             overflow -= len(message.content) - keep
+            truncated_kwargs = dict(message.additional_kwargs or {})
+            truncated_kwargs["zara_truncated"] = {
+                "shown": keep + suffix_length,
+                "total": len(message.content),
+            }
             body[index] = message.model_copy(
-                update={"content": message.content[:keep] + _LEG_TOOL_TRUNCATION_SUFFIX}
+                update={
+                    "content": message.content[:keep] + _LEG_TOOL_TRUNCATION_SUFFIX,
+                    "additional_kwargs": truncated_kwargs,
+                }
             )
 
     if count(lead + body) > budget:

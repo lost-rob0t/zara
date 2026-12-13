@@ -630,3 +630,237 @@ kiban_card(516, triage, 29, 'Debug driver: local MCP for isolated debug instance
 kiban_card(518, triage, 30, 'Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it)').
 kiban_card(520, triage, 31, 'kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms').
 kiban_card(522, triage, 32, 'test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent)').
+
+% Multi-provider slice 1 close (2026-12-12T04:08:55Z mirror refresh): #432 merged
+% via PR 559 (merge commit 0ee9fde28 at head 0aa0d5bc0) and closed on Forgejo with
+% merge evidence (comment 22880). Authored card retired per the squash-shift
+% convention; finished state kept as append-only history; triage renumbered for
+% contiguity.
+:- retractall(kiban_card(432, _, _, _)).
+:- retractall(kiban_card(433, _, _, _)).
+:- retractall(kiban_card(434, _, _, _)).
+:- retractall(kiban_card(435, _, _, _)).
+:- retractall(kiban_card(436, _, _, _)).
+:- retractall(kiban_card(437, _, _, _)).
+:- retractall(kiban_card(438, _, _, _)).
+:- retractall(kiban_card(439, _, _, _)).
+:- retractall(kiban_card(453, _, _, _)).
+:- retractall(kiban_card(455, _, _, _)).
+:- retractall(kiban_card(459, _, _, _)).
+:- retractall(kiban_card(471, _, _, _)).
+:- retractall(kiban_card(472, _, _, _)).
+:- retractall(kiban_card(486, _, _, _)).
+:- retractall(kiban_card(487, _, _, _)).
+:- retractall(kiban_card(490, _, _, _)).
+:- retractall(kiban_card(491, _, _, _)).
+:- retractall(kiban_card(511, _, _, _)).
+:- retractall(kiban_card(512, _, _, _)).
+:- retractall(kiban_card(513, _, _, _)).
+:- retractall(kiban_card(516, _, _, _)).
+:- retractall(kiban_card(518, _, _, _)).
+:- retractall(kiban_card(520, _, _, _)).
+:- retractall(kiban_card(522, _, _, _)).
+
+kiban_card(433, triage, 9, 'Multi-provider 2/8 — fetch live model catalogs from providers into the KB').
+kiban_card(434, triage, 10, 'Multi-provider 3/8 — model scores in Prolog + weekly benchmark poller').
+kiban_card(435, triage, 11, 'Multi-provider 4/8 — runtime model selection without restart (daemon)').
+kiban_card(436, triage, 12, 'Multi-provider 5/8 — symbolic task-tier routing, per-task model roles, usage tracker').
+kiban_card(437, triage, 13, 'Multi-provider 6/8 — model selection for subagent, task, and remote spawns').
+kiban_card(438, triage, 14, 'Multi-provider 7/8 — make Prolog the config authority for provider/model config').
+kiban_card(439, triage, 15, 'Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity)').
+kiban_card(453, triage, 16, 'deep research plugin — multi-source, multi-step research runs with citations (needs design)').
+kiban_card(455, triage, 17, 'epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design)').
+kiban_card(459, triage, 18, 'Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror)').
+kiban_card(471, triage, 19, 'enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block').
+kiban_card(472, triage, 20, 'enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy').
+kiban_card(486, triage, 21, 'file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept').
+kiban_card(487, triage, 22, '[CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read)').
+kiban_card(490, triage, 23, 'grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources').
+kiban_card(491, triage, 24, 'inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice').
+kiban_card(511, triage, 25, 'enhancement: launch pets from the desktop tray and desktop UI — no terminal path today').
+kiban_card(512, triage, 26, 'enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history').
+kiban_card(513, triage, 27, 'bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume').
+kiban_card(516, triage, 28, 'Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening').
+kiban_card(518, triage, 29, 'Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it)').
+kiban_card(520, triage, 30, 'kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms').
+kiban_card(522, triage, 31, 'test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent)').
+
+kiban_move('2026-12-12T04:08:55Z', 432, triage, validate, 'multi-provider slice 1 merged via PR 559 (merge commit 0ee9fde28 at head 0aa0d5bc0), adversarial reviewer rounds 1-2 PASS, closing battery 13/13 at the merged head').
+kiban_move('2026-12-12T04:08:55Z', 432, validate, finished, 'multi-provider slice 1: issue #432 closed on Forgejo with merge evidence (comment 22880); epic #396 continues at slice 2 (#433) — confirmed closed by the 2026-12-12T04:08:55Z mirror refresh').
+
+
+% ---- cards (post-merge mirror sync 2026-12-12, issues #495, #526-#555) ---------
+% The 2026-12-12T04:10:40Z mirror refresh (285 issues) landed after the #432
+% close block above was prepared and surfaced three kinds of drift:
+%   1. #513 (F-Droid HTTP 416) closed upstream — authored card removed below,
+%      displaced ranks shift up for contiguity; finished state recorded as
+%      append-only move history.
+%   2. #495 (resolver aux-question misroute) reopened upstream — new authored
+%      triage card plus a finished->triage move so replay restores the
+%      authored rank (the 2026-12-10 round-3 finished move above stays as
+%      history).
+%   3. 24 new open issues: the chat history import & memory backfill wave
+%      (epic #532 + children #533-#547), the memory/tool bug batch
+%      (#550-#553, #555), tool-loop discipline (#554), approvals revocation
+%      surface (#526), the daemon plugin.catalog gateway bug (#530), and the
+%      model-limit seam (#547).
+% Newcomers are carded triage-only at the next free ranks in ascending issue
+% order; severity triage stays with the operator.
+
+% #513 closed upstream: retire the authored card, renumber the tail (the
+% displaced cards above were re-added by the #432 block at 28-31, so they
+% are retracted here before the re-add — one authored card per issue).
+:- retractall(kiban_card(513, _, _, _)).
+:- retractall(kiban_card(516, _, _, _)).
+:- retractall(kiban_card(518, _, _, _)).
+:- retractall(kiban_card(520, _, _, _)).
+:- retractall(kiban_card(522, _, _, _)).
+kiban_card(516, triage, 27, 'Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening').
+kiban_card(518, triage, 28, 'Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it)').
+kiban_card(520, triage, 29, 'kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms').
+kiban_card(522, triage, 30, 'test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent)').
+kiban_move('2026-12-12T04:10:40Z', 513, triage, finished, 'F-Droid 416 bug closed upstream on Forgejo; confirmed closed by the 2026-12-12T04:10:40Z mirror refresh').
+
+% #495 reopened upstream: back onto its authored triage rank via replay.
+kiban_card(495, triage, 31, 'bug: past-tense capability questions misroute to prolog_execute — resolver needs auxiliary-question stripping (follow-up of #473)').
+kiban_move('2026-12-12T04:10:40Z', 495, finished, triage, 'issue reopened upstream on Forgejo; confirmed open by the 2026-12-12T04:10:40Z mirror refresh — returned to authored triage rank').
+
+% Newcomers carded triage-only (2026-12-12T04:10:40Z mirror refresh).
+kiban_card(526, triage, 32, 'approvals: allow-always memory has no revocation surface + doc the file-access Ask override').
+kiban_card(530, triage, 33, 'security gateway denies plugin.catalog ("request is not authorized"): desktop Plugins page broken on daemon-backed desktops').
+kiban_card(532, triage, 34, '[EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture').
+kiban_card(533, triage, 35, 'memory: dated memory records — created/updated/effective timestamps + time-aware retrieval').
+kiban_card(534, triage, 36, 'memory: multi-source collections — backfilled/imported memories with weighted retrieval merge').
+kiban_card(535, triage, 37, 'chat-import: ChatProvider interface + ChatRecord schema + golden fixtures').
+kiban_card(536, triage, 38, 'memory: forget/purge API — forget-by-source + per-record exclusion (consent analog)').
+kiban_card(537, triage, 39, 'chat-import: service plugin in default install set (import/search/fetch/status/forget tools)').
+kiban_card(538, triage, 40, 'chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs').
+kiban_card(539, triage, 41, 'android UI: chat history import flow — SAF content-resolver streaming').
+kiban_card(540, triage, 42, 'desktop UI: chat history import flow — detect/preview/consent/progress/report').
+kiban_card(541, triage, 43, 'chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories').
+kiban_card(542, triage, 44, 'chat-import: desktop/android import parity contract test').
+kiban_card(543, triage, 45, 'chat-import: Discord provider (DiscordChatExporter exports)').
+kiban_card(544, triage, 46, 'chat-import: Claude provider (claude.ai data export)').
+kiban_card(545, triage, 47, 'chat-import: opencode provider (local session DB, read-only)').
+kiban_card(546, triage, 48, 'memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only').
+kiban_card(547, triage, 49, 'context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic)').
+kiban_card(550, triage, 50, 'bug: mid-turn budget trim clips tool results to a 40-char floor — the model acts on shredded evidence with no error signal').
+kiban_card(551, triage, 51, 'bug: memory tools return unobservable outcomes — remember stores with no id, forget deletes with no echo of what it destroyed').
+kiban_card(552, triage, 52, 'bug: destructive memory tools are not approval-gated — forget permanently deletes with no zara_requires_approval and no bundling/sequencing guard').
+kiban_card(553, triage, 53, 'bug: agent narrates fabricated search findings and writes ungrounded priors into permanent memory when tool evidence is unreadable').
+kiban_card(554, triage, 54, 'enhancement: tool-loop discipline — retries change one variable, diagnostics first on anomaly, bounded opening reads, stated assumptions before writes').
+kiban_card(555, triage, 55, 'bug: MCP tool is_error never reaches ToolMessage.status or ToolFailed — error payloads reach the model as success').
+
+% Agent self-audit close-out (2026-12-12, 2026-12-12T05:13:56Z): PR 560 merged at
+% bd2d7e6ee on master (branch agent-self-audit-2026-12, reviewer
+% ALLOW_MERGE). Issues #550-#555 closed on Forgejo with per-issue evidence
+% comments; the full battery ran 13/13 at the branch head 04f66afee (both
+% the ledger close and the pre-push hook). Cards advance triage->finished
+% per the cards-advance-on-merge convention; finished state recorded as
+% append-only move history below.
+kiban_move('2026-12-12T05:13:56Z', 550, triage, finished, 'agent self-audit fix merged via PR 560 (merge commit bd2d7e6ee), reviewer ALLOW_MERGE, full battery 13/13 at 04f66afee; issue closed on Forgejo with evidence comment 22925').
+kiban_move('2026-12-12T05:13:56Z', 551, triage, finished, 'agent self-audit fix merged via PR 560 (merge commit bd2d7e6ee), reviewer ALLOW_MERGE, full battery 13/13 at 04f66afee; issue closed on Forgejo with evidence comment 22927').
+kiban_move('2026-12-12T05:13:56Z', 552, triage, finished, 'agent self-audit fix merged via PR 560 (merge commit bd2d7e6ee), reviewer ALLOW_MERGE, full battery 13/13 at 04f66afee; issue closed on Forgejo with evidence comment 22929').
+kiban_move('2026-12-12T05:13:56Z', 553, triage, finished, 'agent self-audit fix merged via PR 560 (merge commit bd2d7e6ee), reviewer ALLOW_MERGE, full battery 13/13 at 04f66afee; issue closed on Forgejo with evidence comment 22934').
+kiban_move('2026-12-12T05:13:56Z', 554, triage, finished, 'agent self-audit fix merged via PR 560 (merge commit bd2d7e6ee), reviewer ALLOW_MERGE, full battery 13/13 at 04f66afee; issue closed on Forgejo with evidence comment 22938').
+kiban_move('2026-12-12T05:13:56Z', 555, triage, finished, 'agent self-audit fix merged via PR 560 (merge commit bd2d7e6ee), reviewer ALLOW_MERGE, full battery 13/13 at 04f66afee; issue closed on Forgejo with evidence comment 22944').
+
+% Retire the six closed cards. The agent self-audit batch sat at the
+% triage column's tail (authored ranks 50-55 in the ascending-issue
+% 2026-12-12 batch), so retracting them leaves ranks 1-49 contiguous and
+% no displaced tail needs re-authoring.
+:- dynamic(kiban_card/4).
+:- retractall(kiban_card(550, _, _, _)).
+:- retractall(kiban_card(551, _, _, _)).
+:- retractall(kiban_card(552, _, _, _)).
+:- retractall(kiban_card(553, _, _, _)).
+:- retractall(kiban_card(554, _, _, _)).
+:- retractall(kiban_card(555, _, _, _)).
+
+% ---- remaining-bugs squad triage 2026-12-12 (coordinator) --------------------
+% Card the three uncarded operator-reported squad bugs. #530/#518/#520/#495
+% are already carded in triage by the upstream syncs and stay there until
+% close-out. #566/#567 belong to the parallel fleet_signing_split milestone
+% (rage/566-release-signing-split.org) and stay uncarded here.
+kiban_card(565, p1, 45, 'bug: MemoryManager split-brain — chroma-rejected custom embedding leaves _client alive past _use_local_fallback; lazy re-create writes ephemeral while reads stay local').
+kiban_card(568, p1, 46, 'bug: memory timestamps invisible — created_at stored internally but never surfaced in replies, listings, or the desktop UI (design #533)').
+kiban_card(569, p2, 45, 'bug: no remote chat visibility — desktop cannot see the chats of a connected phone/remote daemon (and vice versa); builds on the #486 record seam').
+kiban_card(566, p2, 46, 'release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention — owned by fleet_signing_split_2026_12 (#567), closes with that PR').
+
+% ---- remaining-bugs squad close-out 2026-12-12 -------------------------------
+% Squad bugs fixed and merged on squad/remaining-bugs-2026-12 (W1 8d0a66bb0,
+% W3 4c0acf6c6, W2 9356ecfd1, all reviewer ALLOW_MERGE); Forgejo closes land
+% with evidence comments. Authored cards of the six fixed issues removed,
+% triage renumbered 1..45 for contiguity, finished moves recorded.
+% #569 stays OPEN (desktop half merged; Android mirror + Kotlin codecs are
+% the tracked remainder) and #566 stays (fleet milestone). #570 — the
+% plugin_catalog.pl singleton defects + consult-time syntax error found by
+% the W2 review — is carded p1 45.
+:- retractall(kiban_card(565, _, _, _)).
+:- retractall(kiban_card(568, _, _, _)).
+:- retractall(kiban_card(518, _, _, _)).
+:- retractall(kiban_card(520, _, _, _)).
+:- retractall(kiban_card(495, _, _, _)).
+:- retractall(kiban_card(530, _, _, _)).
+:- retractall(kiban_card(522, triage, 30, _)).
+kiban_card(522, triage, 28, 'test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent)').
+:- retractall(kiban_card(526, triage, 32, _)).
+kiban_card(526, triage, 29, 'approvals: allow-always memory has no revocation surface + doc the file-access Ask override').
+:- retractall(kiban_card(532, triage, 34, _)).
+kiban_card(532, triage, 30, '[EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture').
+:- retractall(kiban_card(533, triage, 35, _)).
+kiban_card(533, triage, 31, 'memory: dated memory records — created/updated/effective timestamps + time-aware retrieval').
+:- retractall(kiban_card(534, triage, 36, _)).
+kiban_card(534, triage, 32, 'memory: multi-source collections — backfilled/imported memories with weighted retrieval merge').
+:- retractall(kiban_card(535, triage, 37, _)).
+kiban_card(535, triage, 33, 'chat-import: ChatProvider interface + ChatRecord schema + golden fixtures').
+:- retractall(kiban_card(536, triage, 38, _)).
+kiban_card(536, triage, 34, 'memory: forget/purge API — forget-by-source + per-record exclusion (consent analog)').
+:- retractall(kiban_card(537, triage, 39, _)).
+kiban_card(537, triage, 35, 'chat-import: service plugin in default install set (import/search/fetch/status/forget tools)').
+:- retractall(kiban_card(538, triage, 40, _)).
+kiban_card(538, triage, 36, 'chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs').
+:- retractall(kiban_card(539, triage, 41, _)).
+kiban_card(539, triage, 37, 'android UI: chat history import flow — SAF content-resolver streaming').
+:- retractall(kiban_card(540, triage, 42, _)).
+kiban_card(540, triage, 38, 'desktop UI: chat history import flow — detect/preview/consent/progress/report').
+:- retractall(kiban_card(541, triage, 43, _)).
+kiban_card(541, triage, 39, 'chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories').
+:- retractall(kiban_card(542, triage, 44, _)).
+kiban_card(542, triage, 40, 'chat-import: desktop/android import parity contract test').
+:- retractall(kiban_card(543, triage, 45, _)).
+kiban_card(543, triage, 41, 'chat-import: Discord provider (DiscordChatExporter exports)').
+:- retractall(kiban_card(544, triage, 46, _)).
+kiban_card(544, triage, 42, 'chat-import: Claude provider (claude.ai data export)').
+:- retractall(kiban_card(545, triage, 47, _)).
+kiban_card(545, triage, 43, 'chat-import: opencode provider (local session DB, read-only)').
+:- retractall(kiban_card(546, triage, 48, _)).
+kiban_card(546, triage, 44, 'memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only').
+:- retractall(kiban_card(547, triage, 49, _)).
+kiban_card(547, triage, 45, 'context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic)').
+kiban_card(570, p1, 45, 'bug: three unquoted capitalized identifiers in kb/plugin_catalog.pl match anything + consult-time syntax error at line 46 (follow-up of #520)').
+kiban_move('2026-12-12T21:18:13Z', 565, p1, finished, 'fixed: MemoryManager split-brain healed — merge 8d0a66bb0 (W1 queue, reviewer ALLOW_MERGE); ledger mem_split_brain').
+kiban_move('2026-12-12T21:18:13Z', 568, p1, finished, 'fixed: memory timestamps surfaced across recall/memory_list/context — merge 8d0a66bb0; ledger memory_timestamps').
+kiban_move('2026-12-12T21:18:13Z', 518, triage, finished, 'fixed: narrow-window viewport clipping + fork parity — merge 4c0acf6c6 (W3 queue, reviewer ALLOW_MERGE after round 2); ledger chat_viewport_clip').
+kiban_move('2026-12-12T21:18:13Z', 495, triage, finished, 'fixed: auxiliary-question recall incl. filler-led forms + imperative do scoping — merge 4c0acf6c6 after reviewer round 2; ledger resolver_aux_questions').
+kiban_move('2026-12-12T21:18:13Z', 530, triage, finished, 'fixed: plugin.catalog authorized SESSION_BASIC + capability drift guard — merge 9356ecfd1 (W2 queue, reviewer ALLOW_MERGE); ledger plugin_catalog_gateway').
+kiban_move('2026-12-12T21:18:13Z', 520, triage, finished, 'fixed: desktop_copilot_ui.pl atoms + singleton scan guard in the planner phase — merge 9356ecfd1; ledger copilot_ui_atoms').
+
+% ---- #569 close-out 2026-12-12 ------------------------------------------------
+% Closed COMPLETE on Forgejo after remote_chats_completion_2026_12 (population
+% + Android mirror merged at 2396c6616, battery ALL 13 PHASES PASSED at
+% 4a3e471eb, prolog-verify check passed). Authored card removed, #566
+% renumbered for p2 contiguity.
+:- retractall(kiban_card(569, _, _, _)).
+:- retractall(kiban_card(566, p2, 46, _)).
+kiban_card(566, p2, 45, 'release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention — owned by fleet_signing_split_2026_12 (#567), closes with that PR').
+kiban_move('2026-12-12T22:20:00Z', 569, p2, finished, 'fixed COMPLETE (operator override on the desktop-half deferral): chat record population on daemon + embedded hosts, Kotlin chats codecs + Compose browse surface + local Android unit suite green — merges 8d0a66bb0 + 2396c6616 (remote_chats_completion_2026_12, reviewer ALLOW_MERGE after round 2); ledger chats_population + android_remote_chats; Forgejo closed with the full evidence comment').
+
+% Bug-pool triage 2026-12-12: the squad closed every open bug, draining the
+% bug-first pool to #570 alone. #547 is the remaining known defect seam —
+% provider profiles are None for glm/z.AI/ollama/anthropic, which breaks the
+% model-limit seam (the defect class behind the closed budget bugs #529/
+% #550/#556) — so it is triaged into the p1 bug pool by content.
+:- retractall(kiban_card(547, triage, 45, _)).
+kiban_card(547, p1, 46, 'context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556').
+kiban_card_labels(547, [bug]).

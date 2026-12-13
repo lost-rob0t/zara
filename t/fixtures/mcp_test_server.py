@@ -24,6 +24,12 @@ def fail() -> str:
 
 
 @mcp.tool()
+def leak() -> str:
+    """Return an MCP tool error whose payload embeds a credential shape."""
+    raise ValueError("driver exploded api_key=sk-fixture-secret-000")
+
+
+@mcp.tool()
 async def slow(seconds: float = 1.0) -> str:
     """Sleep so cancellation and timeout behavior can be tested."""
     await anyio.sleep(seconds)

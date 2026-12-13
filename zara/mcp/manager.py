@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-from langchain_core.tools import StructuredTool
+from langchain_core.tools import StructuredTool, ToolException
 
 from .config import MCPConfigStore, MCPServerConfig
 from .session import MCPRequestError, MCPServerActor, normalize_tool_result
@@ -29,6 +29,19 @@ class MCPToolBinding:
     remote_name: str
     description: str
     input_schema: dict[str, Any]
+
+
+def _tool_error_payload(result: dict[str, Any]) -> str:
+    return json.dumps(
+        {
+            "mcp_server": result.get("mcp_server"),
+            "tool": result.get("tool"),
+            "content": result.get("content"),
+            "structured_content": result.get("structured_content"),
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
 
 
 class MCPManager:
@@ -239,7 +252,10 @@ class MCPManager:
 
     def _build_langchain_tool(self, binding: MCPToolBinding) -> StructuredTool:
         async def invoke(**arguments: Any) -> dict[str, Any]:
-            return await self.call_tool(binding.server, binding.remote_name, arguments)
+            result = await self.call_tool(binding.server, binding.remote_name, arguments)
+            if result.get("is_error"):
+                raise ToolException(_tool_error_payload(result))
+            return result
 
         return StructuredTool.from_function(
             coroutine=invoke,

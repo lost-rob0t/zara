@@ -14,15 +14,28 @@ from dataclasses import replace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import Qt
+import pytest
+from PySide6.QtCore import QObject, QPoint, QRect, Qt, Signal
 from PySide6.QtWidgets import QApplication
 
+from zara.database import DatabaseManager
 from zara.desktop.chat_widgets import MessageWidget, _MessageBody
-from zara.desktop.conversation import MessageRecord, MessageRole, MessageStatus
+from zara.desktop.conversation import (
+    ConversationService,
+    ConversationStore,
+    MessageRecord,
+    MessageRole,
+    MessageStatus,
+)
 from zara.desktop.theme import desktop_stylesheet
+from zara.desktop.windows import QuickCopilotWindow
+from zara.runtime import events
+from zara.runtime.commands import CommandReceipt
 
 
 TALL_ORG = "* Heading\n" + "\n".join(f"- item {index}" for index in range(150))
+
+LONG_QUESTION = "explain how the wake listener routes audio through the whisper pipeline"
 
 TALL_ORG_WITH_CODE = (
     TALL_ORG
@@ -233,5 +246,156 @@ def test_streaming_rerender_keeps_column_policy_and_rebuilds_uncapped():
             assert view.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
             assert view.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
             assert view.height() >= math.ceil(view.document().size().height())
+    finally:
+        dispose_widget(qt_app, widget)
+
+
+class _LayoutBridge(QObject):
+    runtime_event = Signal(object)
+    command_completed = Signal(object)
+    command_failed = Signal(str, str)
+
+    def submit(self, _command):
+        raise AssertionError("layout checks must not submit runtime commands")
+
+
+def make_quick_window(tmp_path):
+    qt_app = app()
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "layout.db"))
+    )
+    window = QuickCopilotWindow(_LayoutBridge(), service)
+    window.show()
+    qt_app.processEvents()
+    return qt_app, window
+
+
+def add_turn(service, conversation_id, user_text, reply_text, *, request_id, turn_id):
+    service.add_user_message(conversation_id, user_text, request_id=request_id)
+    service.bind_receipt(CommandReceipt(request_id=request_id, turn_id=turn_id))
+    service.apply_event(
+        events.AssistantStarted(turn_id=turn_id, conversation_id=conversation_id)
+    )
+    service.apply_event(
+        events.AssistantComplete(
+            turn_id=turn_id, conversation_id=conversation_id, text=reply_text
+        )
+    )
+    service.apply_event(
+        events.AgentCompleted(turn_id=turn_id, conversation_id=conversation_id, success=True)
+    )
+
+
+def viewport_rect(window, widget) -> QRect:
+    origin = widget.mapTo(window.message_scroll.viewport(), QPoint(0, 0))
+    return QRect(origin, widget.size())
+
+
+def test_narrow_resize_shrinks_the_row_instead_of_clipping_it():
+    qt_app = app()
+    user = MessageWidget(make_record(role=MessageRole.USER, content=LONG_QUESTION))
+    reply = MessageWidget(make_record())
+    try:
+        for widget in (user, reply):
+            settle(qt_app, widget)
+            widget.resize(480, widget.sizeHint().height())
+        qt_app.processEvents()
+        for widget in (user, reply):
+            assert widget.width() == 480, "message row must track the narrow viewport"
+        user_margins = user.layout().contentsMargins()
+        fork = user.fork_button.geometry()
+        assert fork.x() + fork.width() <= user.width() - user_margins.right()
+        assert user.bubble.width() < fork.x() - user_margins.left()
+        reply_margins = reply.layout().contentsMargins()
+        available = reply.width() - reply_margins.left() - reply_margins.right()
+        assert reply.bubble.width() == available
+        actions = reply.reply_actions.geometry()
+        assert actions.x() + actions.width() <= reply.width() - reply_margins.right()
+    finally:
+        for widget in (user, reply):
+            dispose_widget(qt_app, widget)
+
+
+def test_fork_stays_inside_the_viewport_at_the_window_minimum_with_a_reply(tmp_path):
+    qt_app, window = make_quick_window(tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        add_turn(
+            service=window.conversations,
+            conversation_id=conversation_id,
+            user_text=LONG_QUESTION,
+            reply_text="done",
+            request_id="req-1",
+            turn_id="turn-1",
+        )
+        window.bind_conversation(conversation_id)
+        window.resize(window.minimumSize())
+        qt_app.processEvents()
+
+        viewport = window.message_scroll.viewport()
+        assert window.message_container.width() <= viewport.width(), (
+            "conversation container must not stay pinned wider than the viewport"
+        )
+        user_widget = next(
+            widget
+            for widget in window.message_widgets.values()
+            if widget.message.role is MessageRole.USER
+        )
+        fork = viewport_rect(window, user_widget.fork_button)
+        assert fork.width() == user_widget.fork_button.sizeHint().width()
+        assert fork.x() >= 0 and fork.x() + fork.width() <= viewport.width(), (
+            "fork icon must stay fully inside the viewport at the window minimum"
+        )
+        bubble = viewport_rect(window, user_widget.bubble)
+        assert bubble.x() + bubble.width() <= viewport.width()
+        reply_widget = next(
+            widget
+            for widget in window.message_widgets.values()
+            if widget.message.role is MessageRole.ASSISTANT
+        )
+        actions = viewport_rect(window, reply_widget.reply_actions)
+        assert actions.x() + actions.width() <= viewport.width()
+    finally:
+        window.prepare_for_quit()
+        window.close()
+        window.deleteLater()
+        qt_app.processEvents()
+
+
+def test_chat_tool_row_fits_a_narrow_viewport_and_tracks_the_bubble():
+    qt_app = app()
+    widget = MessageWidget(make_record(tool_run_id="run-1"))
+    try:
+        settle(qt_app, widget)
+        widget.resize(480, widget.sizeHint().height())
+        qt_app.processEvents()
+        assert widget.width() == 480
+        margins = widget.layout().contentsMargins()
+        available = widget.width() - margins.left() - margins.right()
+        assert widget.bubble.width() <= int(available * 0.84)
+        bubble_right = margins.left() + widget.bubble.width()
+        assert bubble_right <= widget.width() - margins.right()
+        actions = widget.reply_actions.geometry()
+        assert actions.width() == widget.bubble.width()
+        assert actions.x() + actions.width() <= widget.width() - margins.right()
+    finally:
+        dispose_widget(qt_app, widget)
+
+
+def test_widths_recover_after_shrinking_and_growing_back():
+    qt_app = app()
+    widget = MessageWidget(make_record())
+    try:
+        settle(qt_app, widget)
+        wide_margins = widget.layout().contentsMargins()
+        wide_available = widget.width() - wide_margins.left() - wide_margins.right()
+        widget.resize(480, widget.sizeHint().height())
+        qt_app.processEvents()
+        widget.resize(800, widget.sizeHint().height())
+        qt_app.processEvents()
+        assert widget.width() == 800
+        assert widget.bubble.width() == wide_available
+        actions = widget.reply_actions.geometry()
+        assert actions.width() == wide_available
     finally:
         dispose_widget(qt_app, widget)
