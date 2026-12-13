@@ -164,16 +164,19 @@ def test_android_latest_caps_gradle_memory_like_the_proven_gate():
     assert release_llm_pos < rolling_pos < rolling_code_pos < rolling_org_pos < rolling_org_b_pos < rolling_wear_pos < rolling_llm_pos
     invocations_before = [
         gate[:pos].count("if ! gradle --no-daemon \\")
+        + gate[:pos].count("if ! env -u ZARA_FLEET_ID_SUFFIX gradle --no-daemon \\")
         for pos in (app_pos, code_termux_pos, org_pos, org_b_pos, wear_pos, llm_pos)
     ]
     assert invocations_before == [2, 3, 4, 5, 6, 7]
     release_invocations_before = [
         gate[:pos].count("if ! gradle --no-daemon \\")
+        + gate[:pos].count("if ! env -u ZARA_FLEET_ID_SUFFIX gradle --no-daemon \\")
         for pos in (release_pos, release_code_pos, release_org_pos, release_org_b_pos, release_wear_pos, release_llm_pos)
     ]
     assert release_invocations_before == [12, 13, 14, 15, 16, 17]
     rolling_invocations_before = [
         gate[:pos].count("if ! gradle --no-daemon \\")
+        + gate[:pos].count("if ! env -u ZARA_FLEET_ID_SUFFIX gradle --no-daemon \\")
         for pos in (rolling_pos, rolling_code_pos, rolling_org_pos, rolling_org_b_pos, rolling_wear_pos, rolling_llm_pos)
     ]
     assert rolling_invocations_before == [18, 19, 20, 21, 22, 23]

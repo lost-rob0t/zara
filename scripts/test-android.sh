@@ -522,7 +522,7 @@ mkdir -p "$(dirname "$signature_evidence")"
 if [[ -n "${ZARA_ANDROID_RELEASE_KEYSTORE:-}" ]]; then
   gradle_log="$(mktemp)"
   export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx768m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
-  if ! gradle --no-daemon \
+  if ! env -u ZARA_FLEET_ID_SUFFIX gradle --no-daemon \
     :app:assembleRelease 2>&1 | tee "$gradle_log"; then
     tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-release-failure-tail.log
     echo "android release phone APK assembly gate failed" >&2
@@ -532,7 +532,7 @@ if [[ -n "${ZARA_ANDROID_RELEASE_KEYSTORE:-}" ]]; then
 
   gradle_log="$(mktemp)"
   export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
-  if ! gradle --no-daemon \
+  if ! env -u ZARA_FLEET_ID_SUFFIX gradle --no-daemon \
     :code-editor:assembleRelease \
     :termux-bridge:assembleRelease 2>&1 | tee "$gradle_log"; then
     tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-release-failure-tail.log
@@ -543,7 +543,7 @@ if [[ -n "${ZARA_ANDROID_RELEASE_KEYSTORE:-}" ]]; then
 
   gradle_log="$(mktemp)"
   export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
-  if ! gradle --no-daemon \
+  if ! env -u ZARA_FLEET_ID_SUFFIX gradle --no-daemon \
     :org-app:assembleRelease \
     :org-editor:assembleRelease \
     :org-todo:assembleRelease \
@@ -556,7 +556,7 @@ if [[ -n "${ZARA_ANDROID_RELEASE_KEYSTORE:-}" ]]; then
 
   gradle_log="$(mktemp)"
   export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
-  if ! gradle --no-daemon \
+  if ! env -u ZARA_FLEET_ID_SUFFIX gradle --no-daemon \
     :org-timer:assembleRelease \
     :org-roam:assembleRelease \
     :org-graph:assembleRelease \
@@ -569,7 +569,7 @@ if [[ -n "${ZARA_ANDROID_RELEASE_KEYSTORE:-}" ]]; then
 
   gradle_log="$(mktemp)"
   export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
-  if ! gradle --no-daemon \
+  if ! env -u ZARA_FLEET_ID_SUFFIX gradle --no-daemon \
     :wear-app:assembleRelease \
     :wear-voice:assembleRelease 2>&1 | tee "$gradle_log"; then
     tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-release-failure-tail.log
@@ -580,7 +580,7 @@ if [[ -n "${ZARA_ANDROID_RELEASE_KEYSTORE:-}" ]]; then
 
   gradle_log="$(mktemp)"
   export GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30' -Dorg.gradle.workers.max=1"
-  if ! gradle --no-daemon \
+  if ! env -u ZARA_FLEET_ID_SUFFIX gradle --no-daemon \
     :llm-serve:assembleRelease 2>&1 | tee "$gradle_log"; then
     tail -n 240 "$gradle_log" > app/build/reports/semantic-parity/gradle-release-failure-tail.log
     echo "android release llm-serve APK assembly gate failed" >&2

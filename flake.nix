@@ -261,7 +261,10 @@ AAPT2_OVERRIDE
 
             buildPhase = ''
               runHook preBuild
-              bash scripts/test-android.sh
+              # The suffix travels INTO the gate so its rolling block runs,
+              # and the gate's release-fleet section strips it per
+              # invocation (env -u) so the release builds stay canonical.
+              ZARA_FLEET_ID_SUFFIX=.debug bash scripts/test-android.sh
               runHook postBuild
             '';
 
