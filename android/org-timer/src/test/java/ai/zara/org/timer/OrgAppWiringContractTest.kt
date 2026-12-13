@@ -29,8 +29,10 @@ class OrgAppWiringContractTest {
     }
 
     @Test fun `keeps the optional shared workspace queryable`() {
-        assertTrue(manifest.contains("ai.zara.org.permission.ORG_HOME"))
-        assertTrue(manifest.contains("ai.zara.org.sync.home"))
+        assertTrue(manifest.contains("\${zaraOrgHomePermission}"))
+        assertTrue(manifest.contains("\${zaraOrgHomeAuthority}"))
+        assertTrue(gradle.contains("\"ai.zara.org.permission.ORG_HOME\" + fleetIdSuffix"))
+        assertTrue(gradle.contains("\"ai.zara.org.sync.home\" + fleetIdSuffix"))
     }
 
     @Test fun `never forks canonical storage or parser authority`() {

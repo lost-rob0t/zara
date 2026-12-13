@@ -355,3 +355,47 @@ APK against the index-v2 hash).
 Phone + wear APKs share applicationId =ai.zara.app= -> two files under one
 package/versionCode in the fdroid index; benign today, tracked for the hub
 redesign (#499).
+
+* Incident 2026-12-13: v0.5.2 retracted — fleet unit gate red since slice 2
+** Report
+- The v0.5.2 Forgejo release carried only =release-assets.manifest.txt= and
+  zero APKs; F-Droid never moved past 0.5.1. Operator ordered retraction.
+- Chain: hydra release eval 178 (=zara-release= @ b18e61f52) failed
+  =x86_64-linux.android-apks=, so the web publisher had no release dist to
+  attach; its newest successful evals stayed 172 (release 0.5.1) and 177
+  (master). The ops-sequencing guard (infra PR #348 deploy before the first
+  two-tree eval) was one gate too late — but the build itself was red before
+  the publisher ever mattered.
+** Root cause (verified)
+- Slice 2 (7d9e10dce) placeholder-ized every org fleet manifest
+  (${zaraOrgHomePermission}, ${zaraOrgHomeAuthority}, ${zaraApplicationLabel});
+  the seven =OrgAppWiringContractTest= files kept asserting the
+  pre-placeholder literals ("ai.zara.org.permission.ORG_HOME",
+  "ai.zara.org.sync.home") against the manifest text.
+- Every =:org-*:testDebugUnitTest= has been red since that commit; the hydra
+  android-apks gate (=scripts/test-android.sh= unit phase) failed at
+  org-editor line 32 before any dist was staged. The merged head was red:
+  PR CI ran the light tier and no full android unit gate evidence exists
+  for the merge commit.
+** Repair (live, verified)
+- Retraction with operator approval: release id 181 + tag v0.5.2 deleted
+  (release API now 404); =refs/heads/release= intentionally left at
+  b18e61f52 — the next release fast-forwards it.
+- =version.properties= skips to 0.5.3 / versionCode 11 (a burned version
+  name and Android code are never reused); CHANGELOG Unreleased notes the
+  skip so 0.5.3 reconciles it.
+- The seven wiring tests now assert BOTH layers of the slice-2 contract:
+  manifest placeholder consumption and the suffix-aware gradle literals.
+  Red proven locally first (org-editor AssertionError at line 32,
+  reproducing hydra log 2434 exactly), green after: 7/7 modules
+  =BUILD SUCCESSFUL=; t/test_changelog, version-context, fleet,
+  hydra-distribution suites green.
+** Ordering for the next release
+- starintel-infra PR #348 (two-tree publisher + retention + keystore
+  deploy) MUST merge and deploy BEFORE the next promotion: the deployed
+  publisher parses only the legacy flat dist, so the first successful
+  two-tree android-apks build wedges it fail-closed until #348 lands.
+- Next release is v0.5.3 from green master (=release_ready=true=): tag the
+  approved SHA, the workflow re-promotes =refs/heads/release=, hydra
+  zara-release evals, publisher (post-#348) attaches the release-signed
+  fleet, and F-Droid regains retained history (0.5.0/0.5.1/0.5.3).

@@ -53,6 +53,23 @@ latest_release_page_requires_full_release(true).
 % - CI emulator evidence flakes with "Could not load devices ... devices.xml"
 %   + "Screen did not retain text containing stock server response";
 %   signature is infra-level, rerun-fails-jobs passes (seen 3x).
+% - Slice-2 defect (fixed 2026-12-13, v0.5.2 retracted): placeholder-ized
+%   manifests (7d9e10dce) vs literal OrgAppWiringContractTest asserts kept
+%   every :org-*:testDebugUnitTest red, so the hydra android-apks gate
+%   failed before dist staging and no release could publish (release eval
+%   178 @ b18e61f52; publisher stuck at evals 172/177). Contract tests must
+%   assert the wiring at BOTH layers: manifest placeholder consumption
+%   (${zaraOrgHomePermission}/${zaraOrgHomeAuthority}) and the suffix-aware
+%   gradle literals ("ai.zara.org.permission.ORG_HOME" /
+%   "ai.zara.org.sync.home" + fleetIdSuffix). A red org unit gate blocks
+%   the whole fleet dist, not just one APK.
+% - Version retraction discipline: a minted v* release whose assets never
+%   shipped still burns the version name and Android code (CDN caches, eval
+%   history, updater state). Retract by deleting the release + tag, leave
+%   refs/heads/release in place (the next release fast-forwards it), and
+%   skip to a fresh version (0.5.2 -> 0.5.3 / code 11); never retag the
+%   burned version. Infra PR #348 (two-tree publisher) must deploy before
+%   the next promotion or the old flat-dist publisher wedges fail-closed.
 verification_notes([
     gradle_heap_min_4g,
     android_shell_for_aapt2_scripts,
