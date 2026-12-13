@@ -227,7 +227,11 @@
               # side-by-side as "Zara Debug" (rage/566).
               ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/zara-android/zara-android-debug.keystore";
               ZARA_ANDROID_RELEASE_KEYSTORE = "/var/lib/zara-android/zara-android-release.keystore";
-              ZARA_FLEET_ID_SUFFIX = ".debug";
+              # ZARA_FLEET_ID_SUFFIX is deliberately NOT set derivation-wide:
+              # defaultConfig applies the suffix to every build type, so a
+              # global export would suffix the release fleet too. The rolling
+              # block in scripts/test-android.sh exports it for the debug
+              # builds, and the installPhase passes it to the dist assembly.
               ZARA_SOURCE_SHA = self.rev or self.dirtyRev or "0000000000000000000000000000000000000000";
             };
 
@@ -263,7 +267,7 @@ AAPT2_OVERRIDE
 
             installPhase = ''
               runHook preInstall
-              DIST_OUT=$out bash scripts/build-android-apks.sh
+              ZARA_FLEET_ID_SUFFIX=.debug DIST_OUT=$out bash scripts/build-android-apks.sh
               runHook postInstall
             '';
           };

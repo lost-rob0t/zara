@@ -425,3 +425,17 @@ redesign (#499).
   (canonical when unset); pin added in t/test_android_signing_split.py.
   Verified against a real suffixed llm-serve debug build: aapt2 dump
   permissions shows ai.zara.app.debug.permission.LOCAL_AI.
+
+* Defect 2026-12-13 (continued): the derivation-wide fleet suffix suffixed the release fleet
+- Fourth hydra-only hit, deepest one: ZARA_FLEET_ID_SUFFIX=.debug exported in
+  the flake derivation env applied through defaultConfig to EVERY build type,
+  so the release fleet assembled as ai.zara.app.debug and failed its
+  canonical verification ("expected=ai.zara.app apk=app-release.apk"). The
+  release/rolling channel-fleet sections had never executed end to end
+  before the earlier gate fixes unblocked them, so this stayed latent since
+  slice 2. Fix: the suffix is no longer derivation-wide - the rolling block
+  exports it for the debug builds and the installPhase passes it to the
+  dist assembly (ZARA_FLEET_ID_SUFFIX=.debug DIST_OUT=$out ...). Pin moved
+  into test_fleet_suffix_applies_only_to_the_rolling_fleet_and_dist.
+  Verified with the release keystore: unsuffixed :org-timer:assembleRelease
+  badges canonical and passes the installability check.
