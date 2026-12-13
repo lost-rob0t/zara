@@ -315,6 +315,7 @@ def exercise_recovery(device: Device, fixture: dict[str, str]) -> dict[str, obje
     evidence["first_thread_history_intact"] = True
 
     arm_fixture(fixture, "SERVER_FAIL")
+    new_chat_from_drawer(device)
     send_chat_turn(device, "trigger server fail", "ASSISTANT ERROR")
     assert_server_fail_typed_failure(device)
     evidence["server_fail_typed_failure"] = True
