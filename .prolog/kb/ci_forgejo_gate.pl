@@ -403,3 +403,21 @@ supervisor_shutdown_budget_widened(one_second_to_thirty_seconds, run_evidence([7
 % to 6g for ubuntu-latest; measured shard peak 2.03 GiB pinned AT the
 % ceiling (run 425).
 runner_memory_cap_raise_needed(source_build_ubuntu_latest, two_gib_to_six_gib).
+
+% 2026-12-13 CONFIRMATION: the fix chain went fully green on master.
+% 2216c29e: all 13 contexts success (plan, fast-gates, six shards, prolog
+% gates, daemon-lifecycle, discord publish, plus the release workflow's
+% strict version context + immutable release mint). 6cd839cb: all 10 CI
+% contexts success. Run 798 ceilings dump shows memory.max 6442450944 -
+% the 6g runner cap live in CI; shard 0 (chat-list home) green for the
+% first time since the escalation; run 800 daemon-lifecycle green twice.
+ci_383_confirmation_head(fully_green_runs, [2216c29e, 6cd839cb]).
+% NEW failure shape observed on run 800 shard 2 (test_customization_
+% diagnostics 5s victim): pytest COMPLETED (923 passed, 1 failed) and the
+% process was SIGKILLed (exit 137) during teardown; the runner stayed
+% wedged ~50 min before failing the job through and the failure-report
+% step could not run (container dead, continue-on-error swallowed it), so
+% no ceilings dump exists for that run. If a future red shows "job ran
+% ~60 min but pytest summary already printed", look at the runner cleanup
+% path and capture the container's docker inspect before it is removed.
+runner_teardown_sigkill_wedge(observed_run(800, shard_2), no_failure_report_captured).
