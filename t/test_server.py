@@ -498,13 +498,19 @@ def test_supervisor_shutdown_cancels_active_runtime_turn():
 
     supervisor = RuntimeSupervisor(
         host_factory=factory,
-        shutdown_timeout=1.0,
+        # Generous-but-bounded budgets (#383): under the loaded Forgejo
+        # runner this test raced past its 0.5s submit/entered waits and the
+        # 1.0s shutdown deadline (recorded as forgejo_ci_known_flake since
+        # 2026-12-01, the timing-window family already widened 5s->60s on
+        # run 232). 30s mirrors the _stop_host cleanup budget in
+        # t/test_remote_chat_visibility.py; behavior assertions untouched.
+        shutdown_timeout=30.0,
     )
     principal = PrincipalContext("owner")
     supervisor.start(principal)
-    receipt = supervisor.submit(principal, SubmitTurn(text="block")).result(timeout=0.5)
+    receipt = supervisor.submit(principal, SubmitTurn(text="block")).result(timeout=30.0)
     assert receipt.turn_id
-    assert backend.entered.wait(timeout=0.5)
+    assert backend.entered.wait(timeout=30.0)
 
     assert supervisor.shutdown()
     assert backend.cancelled.is_set()
