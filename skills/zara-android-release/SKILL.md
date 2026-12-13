@@ -65,7 +65,7 @@ Download the release asset from the Forgejo release page or the zara.starintel.a
 
 1. Verify the SHA-256 against the adjacent checksum and provenance manifest.
 2. Verify embedded source SHA, `versionName`, `versionCode`, and expected filename.
-3. Verify the APK signer certificate with `scripts/check-android-apk-signer.sh` for release assets.
+3. Verify the APK signer certificate with `scripts/check-android-apk-signer.sh release <apk>` for release assets (the rolling channel pins the debug key via `debug`).
 4. Confirm the artifact passed the Android/Wear gate and secret inspection at the recorded SHA.
 5. Keep real-device install, microphone, Bluetooth route, Assistant-role, side-button, and revocation checks `PENDING` until performed on hardware.
 

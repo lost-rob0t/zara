@@ -9,7 +9,7 @@
 
     <application android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
-        android:label="Zara Termux Bridge"
+        android:label="${zaraApplicationLabel}"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity
             android:name=".MainActivity"

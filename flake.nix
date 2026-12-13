@@ -218,11 +218,16 @@
               ZARA_ANDROID_NDK_VERSION = androidFullNdkVersion;
               ZARA_TREALLA_SOURCE_DIR = "${treallaSource}";
               ZARA_ANDROID_PYTHON = "${pythonLibs}/bin/python";
-              # Update-compatible signing identity consumed in place from the
-              # deploy-installed build-accessible host secret; see
-              # hydra-package-mirror docs. The shared secrets directory stays
-              # closed to nixbld, so the keystore lives in its own dir.
+              # Signing identities consumed in place from deploy-installed
+              # build-accessible host secrets; see hydra-package-mirror
+              # docs. The shared secrets directory stays closed to nixbld,
+              # so the keystores live in their own dir. The release key
+              # signs the stable/F-Droid fleet; the update-compatible debug
+              # key signs the rolling .debug-suffixed fleet that installs
+              # side-by-side as "Zara Debug" (rage/566).
               ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/zara-android/zara-android-debug.keystore";
+              ZARA_ANDROID_RELEASE_KEYSTORE = "/var/lib/zara-android/zara-android-release.keystore";
+              ZARA_FLEET_ID_SUFFIX = ".debug";
               ZARA_SOURCE_SHA = self.rev or self.dirtyRev or "0000000000000000000000000000000000000000";
             };
 
@@ -231,6 +236,16 @@
               mkdir -p "$HOME"
               export GRADLE_USER_HOME=$TMPDIR/gradle-home
               export ANDROID_USER_HOME=$TMPDIR/android-user-home
+              # The release keystore password arrives through the host
+              # secret env file (never the Nix store); export it for the
+              # release-fleet assembly phases. Missing file → the release
+              # signing config is not created and the dist assembly fails
+              # closed at its signer pin.
+              if [[ -f /var/lib/zara-android/zara-android-release.env ]]; then
+                set -a
+                . /var/lib/zara-android/zara-android-release.env
+                set +a
+              fi
               # AGP downloads its own aapt2 binary from Maven, which cannot
               # start on NixOS (no dynamic loader at the FHS path). Point the
               # build at the nix-provisioned build-tools aapt2 instead.

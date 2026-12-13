@@ -9,7 +9,7 @@ def test_llm_serve_module_is_part_of_android_build():
     build = (ROOT / "android/llm-serve/build.gradle.kts").read_text()
 
     assert 'include(":llm-serve")' in settings
-    assert 'applicationId = "ai.zara.llmserve"' in build
+    assert 'applicationId = "ai.zara.llmserve" + fleetIdSuffix' in build
     assert '../app/src/main/java/ai/zara/app/localai' in build
     assert "kotlin.directories" in build
     assert ".java.srcDir" not in build

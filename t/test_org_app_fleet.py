@@ -83,8 +83,8 @@ def test_fleet_apps_depend_only_on_shared_org_libraries():
 def test_fleet_apps_keep_the_optional_shared_workspace_queryable():
     for module in FLEET:
         manifest = _manifest(module)
-        assert 'android:name="ai.zara.org.permission.ORG_HOME"' in manifest, module
-        assert 'android:authorities="ai.zara.org.sync.home"' in manifest, module
+        assert 'android:name="${zaraOrgHomePermission}"' in manifest, module
+        assert 'android:authorities="${zaraOrgHomeAuthority}"' in manifest, module
 
 
 def test_android_gate_builds_and_tests_every_fleet_app():

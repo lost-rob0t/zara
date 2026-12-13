@@ -777,11 +777,24 @@ kiban_move('2026-12-12T05:13:56Z', 555, triage, finished, 'agent self-audit fix 
 :- retractall(kiban_card(554, _, _, _)).
 :- retractall(kiban_card(555, _, _, _)).
 
+
+% Board sync 2026-12-12: card the refreshed mirror's uncarded open issue.
+:- dynamic(kiban_card/4).
+kiban_card(565, triage, 50, 'memory: chroma-rejected custom embedding leaves MemoryManager split-brained — _client survives _use_local_fallback, lazy re-create writes ephemeral while reads stay local').
+
+
+% Board sync 2026-12-12: card #566 (release signing split, operator directive).
+:- dynamic(kiban_card/4).
+kiban_card(566, triage, 45, 'release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention').
+
 % ---- remaining-bugs squad triage 2026-12-12 (coordinator) --------------------
 % Card the three uncarded operator-reported squad bugs. #530/#518/#520/#495
 % are already carded in triage by the upstream syncs and stay there until
 % close-out. #566/#567 belong to the parallel fleet_signing_split milestone
 % (rage/566-release-signing-split.org) and stay uncarded here.
+% (merge note: the signing branch's earlier board-sync carded 565 in triage;
+%  this squad card supersedes it per the re-card convention used below.)
+:- retractall(kiban_card(565, triage, 50, _)).
 kiban_card(565, p1, 45, 'bug: MemoryManager split-brain — chroma-rejected custom embedding leaves _client alive past _use_local_fallback; lazy re-create writes ephemeral while reads stay local').
 kiban_card(568, p1, 46, 'bug: memory timestamps invisible — created_at stored internally but never surfaced in replies, listings, or the desktop UI (design #533)').
 kiban_card(569, p2, 45, 'bug: no remote chat visibility — desktop cannot see the chats of a connected phone/remote daemon (and vice versa); builds on the #486 record seam').

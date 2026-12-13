@@ -1,11 +1,13 @@
 import groovy.json.JsonSlurper
 import java.util.Properties
 import org.gradle.api.DefaultTask
+import org.gradle.api.provider.Property
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputFile
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -121,6 +123,15 @@ val androidNdkVersion = providers.environmentVariable("ZARA_ANDROID_NDK_VERSION"
 val treallaSourceDir = providers.environmentVariable("ZARA_TREALLA_SOURCE_DIR").orNull ?: ""
 val treallaLibraryRoot = providers.environmentVariable("ZARA_TREALLA_LIBRARY_ROOT").orNull ?: ""
 val debugSigningKeystore = providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE").orNull
+val releaseSigningKeystore = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE").orNull
+val releaseSigningPassword = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD").orNull
+val fleetIdSuffix = (providers.gradleProperty("zaraFleetIdSuffix").orNull
+    ?: providers.environmentVariable("ZARA_FLEET_ID_SUFFIX").orNull) ?: ""
+require(fleetIdSuffix.isEmpty() || fleetIdSuffix.matches(Regex("""\.[a-z][a-z0-9_]*"""))) {
+    "Zara fleet id suffix must be empty or a single lowercase DNS label like .debug"
+}
+val zaraApplicationLabel = if (fleetIdSuffix.isEmpty()) "Zara" else "Zara Debug"
+
 val sourceSha = providers.environmentVariable("ZARA_SOURCE_SHA").orNull
     ?: githubPullRequestHeadSha()
     ?: providers.exec {
@@ -130,17 +141,62 @@ require(sourceSha.matches(Regex("[0-9a-f]{40}"))) {
     "Zara source SHA must be an immutable 40-character lowercase git SHA"
 }
 
+abstract class GenerateFleetIdentity : DefaultTask() {
+    @get:Input
+    abstract val fleetSuffix: Property<String>
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun generate() {
+        val suffix = fleetSuffix.get()
+        val output = outputDirectory.get().asFile
+        output.deleteRecursively()
+        val dir = output.resolve("ai/zara/fleet")
+        dir.mkdirs()
+        val phoneApplicationId = "ai.zara.app" + suffix
+        val localAiPermission = phoneApplicationId + ".permission.LOCAL_AI"
+        val companionApplicationId = "ai.zara.llmserve" + suffix
+        val orgHomeAuthority = "ai.zara.org.sync.home" + suffix
+        val orgHomePermission = "ai.zara.org.permission.ORG_HOME" + suffix
+        val isDebugFleet = suffix.isNotEmpty()
+        dir.resolve("FleetIdentity.kt").writeText(
+            """
+            |package ai.zara.fleet
+            |
+            |/** Generated fleet identity (rage/566): canonical ids when the fleet
+            | * suffix is empty, suffixed ids for the side-by-side debug fleet. */
+            |object FleetIdentity {
+            |    val PHONE_APPLICATION_ID: String = "$phoneApplicationId"
+            |    val LOCAL_AI_PERMISSION: String = "$localAiPermission"
+            |    val COMPANION_APPLICATION_ID: String = "$companionApplicationId"
+            |    val ORG_HOME_AUTHORITY: String = "$orgHomeAuthority"
+            |    val ORG_HOME_PERMISSION: String = "$orgHomePermission"
+            |    val IS_DEBUG_FLEET: Boolean = $isDebugFleet
+            |}
+            """.trimMargin()
+        )
+    }
+}
+
+
 android {
     namespace = "ai.zara.app"
     compileSdk = 37
     ndkVersion = androidNdkVersion
 
     defaultConfig {
-        applicationId = "ai.zara.app"
+        applicationId = "ai.zara.app" + fleetIdSuffix
         minSdk = 29
         targetSdk = 36
         versionCode = zaraAndroidVersionCode
         versionName = zaraVersionName
+        manifestPlaceholders["zaraApplicationLabel"] = zaraApplicationLabel
+        manifestPlaceholders["zaraLocalAiPermission"] =
+            "ai.zara.app" + fleetIdSuffix + ".permission.LOCAL_AI"
+        manifestPlaceholders["zaraCompanionApplicationId"] =
+            "ai.zara.llmserve" + fleetIdSuffix
         buildConfigField("String", "SOURCE_SHA", "\"$sourceSha\"")
         buildConfigField("boolean", "HAS_SAMSUNG_HEALTH_SDK", hasSamsungHealthSdk.toString())
 
@@ -178,11 +234,23 @@ android {
                 keyPassword = "android"
             }
         }
+        create("release") {
+            if (releaseSigningKeystore != null) {
+                val keyFile = file(releaseSigningKeystore)
+                require(keyFile.isFile) { "Zara Android release signing keystore is missing" }
+                require(releaseSigningPassword != null) { "Zara Android release keystore password is missing" }
+                storeFile = keyFile
+                storePassword = releaseSigningPassword
+                keyAlias = "zara-release"
+                keyPassword = releaseSigningPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -201,6 +269,19 @@ android {
 
 androidComponents {
     onVariants(selector().all()) { variant ->
+
+        val fleetTaskName = "generate${variant.name.replaceFirstChar(Char::uppercaseChar)}FleetIdentity"
+        val generateFleet = tasks.register<GenerateFleetIdentity>(fleetTaskName) {
+            fleetSuffix.set(fleetIdSuffix)
+            outputDirectory.convention(
+                layout.buildDirectory.dir("generated/fleetIdentity/${variant.name}")
+            )
+        }
+        variant.sources.kotlin?.addGeneratedSourceDirectory(
+            generateFleet,
+            GenerateFleetIdentity::outputDirectory
+        )
+
         val taskName = "generate${variant.name.replaceFirstChar(Char::uppercaseChar)}PortableSemanticAssets"
         val generateAssets = tasks.register<GeneratePortableSemanticAssets>(taskName) {
             sourceFiles.from(
@@ -236,6 +317,7 @@ dependencies {
     implementation(project(":shared-ui"))
     implementation(platform(libs.compose.bom))
     implementation(libs.activity.compose)
+    implementation(libs.fragment.ktx)
     implementation(libs.compose.ui)
     implementation(libs.compose.material3)
     implementation(libs.compose.ui.tooling.preview)

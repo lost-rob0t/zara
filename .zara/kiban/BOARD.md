@@ -55,6 +55,7 @@ Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in k
 | 42 | #544 | chat-import: Claude provider (claude.ai data export) | - | chat-import: Claude provider (claude.ai data export) |
 | 43 | #545 | chat-import: opencode provider (local session DB, read-only) | - | chat-import: opencode provider (local session DB, read-only) |
 | 44 | #546 | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only | - | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only |
+| 45 | #566 | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention | - | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention |
 
 ## update issues (`update`)
 
@@ -200,7 +201,7 @@ Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in k
 
 | column | cards |
 |--------|-------|
-| triage | 44 |
+| triage | 45 |
 | update | 5 |
 | p0 | 8 |
 | p1 | 46 |

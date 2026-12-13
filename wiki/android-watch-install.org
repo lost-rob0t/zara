@@ -47,16 +47,28 @@ The phone downloads the rolling =zara-wear-latest.apk= asset, verifies its adjac
 
 * Release dependency
 
-The installer consumes:
+The installer pulls the watch APK from the channel matching the running
+phone build (rage/566):
 
-- =https://github.com/lost-rob0t/zara/releases/download/android-latest/zara-wear-latest.apk=
-- the adjacent =zara-wear-latest.apk.sha256=
+- the debug fleet (suffixed "Zara Debug" phone app) installs the rolling
+  =https://zara.starintel.actor/apk/latest/zara-wear-latest.apk= and its
+  =.sha256= sidecar;
+- the release fleet (mainlined phone app) resolves the current stable
+  version through =https://zara.starintel.actor/apk/stable/current.manifest.txt=
+  and installs =apk/stable/<version>/zara-wear-<version>.apk= with its
+  =.sha256=.
 
-The =android-latest= channel is intentionally mutable and is published only from green =master= CI. Immutable SemVer releases continue to use =v*= tags.
+The =android-latest= channel is intentionally mutable and is published only from green master builds (hydra + the mirror publisher). Immutable releases use =v*= tags.
 
 * Identity invariant
 
-The phone and Wear apps use the same Android application id (=ai.zara.app=) and must be signed with the same certificate for Wear Data Layer identity. Production/latest publishing must preserve an update-compatible signing key across runs.
+Within one fleet, the phone and Wear apps share the same Android
+application id (=ai.zara.app=, or =ai.zara.app.debug= for the rolling
+debug fleet) and must be signed with the same certificate for Wear Data
+Layer identity. The release fleet is signed with the long-lived release
+key; the rolling debug fleet with the update-compatible debug key. Each
+fleet's watch installer only ever pulls watch APKs from its own channel,
+so the pair stays signer-consistent (rage/566).
 
 * Security
 

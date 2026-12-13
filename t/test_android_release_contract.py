@@ -131,13 +131,16 @@ def test_android_latest_caps_gradle_memory_like_the_proven_gate():
     assert not re.search(r'^export GRADLE_OPTS="[^"]*kotlin', gate, re.M)
 
     assert 'export GRADLE_OPTS="-Dorg.gradle.jvmargs=\'-Xmx768m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30\' -Dorg.gradle.workers.max=1' in gate
-    assert gate.count('export GRADLE_OPTS="-Dorg.gradle.jvmargs=\'-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30\' -Dorg.gradle.workers.max=1') == 6
+    # Six canonical phases plus the hydra-only channel fleets (rage/566):
+    # five release-fleet and five rolling-fleet phases at the 512m sizing.
+    assert gate.count('export GRADLE_OPTS="-Dorg.gradle.jvmargs=\'-Xmx512m -XX:+UseSerialGC -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30\' -Dorg.gradle.workers.max=1') == 16
     assert gate.count("-Dorg.gradle.workers.max=2") == 0
 
     # Every assemble task ships in a per-fleet invocation: the phone
     # app, then code+termux, then the org fleet in two halves, then
     # wear, then llm-serve debug, then its adversary probe — each in a
-    # gradle invocation of its own.
+    # gradle invocation of its own — followed by the release fleet and
+    # the suffixed rolling fleet in the same per-fleet order.
     app_pos = gate.index(":app:assembleDebug")
     code_termux_pos = gate.index(":code-editor:assembleDebug")
     org_pos = gate.index(":org-app:assembleDebug")
@@ -145,11 +148,35 @@ def test_android_latest_caps_gradle_memory_like_the_proven_gate():
     wear_pos = gate.index(":wear-app:assembleDebug")
     llm_pos = gate.index(":llm-serve:assembleDebug")
     assert app_pos < code_termux_pos < org_pos < org_b_pos < wear_pos < llm_pos
+    release_pos = gate.index(":app:assembleRelease")
+    release_code_pos = gate.index(":code-editor:assembleRelease")
+    release_org_pos = gate.index(":org-app:assembleRelease")
+    release_org_b_pos = gate.index(":org-timer:assembleRelease")
+    release_wear_pos = gate.index(":wear-app:assembleRelease")
+    release_llm_pos = gate.index(":llm-serve:assembleRelease")
+    assert llm_pos < release_pos < release_code_pos < release_org_pos < release_org_b_pos < release_wear_pos < release_llm_pos
+    rolling_pos = gate.index(":app:assembleDebug", release_llm_pos)
+    rolling_code_pos = gate.index(":code-editor:assembleDebug", release_llm_pos)
+    rolling_org_pos = gate.index(":org-app:assembleDebug", release_llm_pos)
+    rolling_org_b_pos = gate.index(":org-timer:assembleDebug", release_llm_pos)
+    rolling_wear_pos = gate.index(":wear-app:assembleDebug", release_llm_pos)
+    rolling_llm_pos = gate.index(":llm-serve:assembleDebug", release_llm_pos)
+    assert release_llm_pos < rolling_pos < rolling_code_pos < rolling_org_pos < rolling_org_b_pos < rolling_wear_pos < rolling_llm_pos
     invocations_before = [
         gate[:pos].count("if ! gradle --no-daemon \\")
         for pos in (app_pos, code_termux_pos, org_pos, org_b_pos, wear_pos, llm_pos)
     ]
     assert invocations_before == [2, 3, 4, 5, 6, 7]
+    release_invocations_before = [
+        gate[:pos].count("if ! gradle --no-daemon \\")
+        for pos in (release_pos, release_code_pos, release_org_pos, release_org_b_pos, release_wear_pos, release_llm_pos)
+    ]
+    assert release_invocations_before == [12, 13, 14, 15, 16, 17]
+    rolling_invocations_before = [
+        gate[:pos].count("if ! gradle --no-daemon \\")
+        for pos in (rolling_pos, rolling_code_pos, rolling_org_pos, rolling_org_b_pos, rolling_wear_pos, rolling_llm_pos)
+    ]
+    assert rolling_invocations_before == [18, 19, 20, 21, 22, 23]
 
     # The silent gradle.properties fallback stays at the proven-safe
     # ceiling.
@@ -179,7 +206,7 @@ def test_code_editor_release_uses_update_compatible_signing_key():
     build = (ROOT / "android/llm-serve/build.gradle.kts").read_text()
 
     assert 'providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE")' in build
-    assert 'applicationId = "ai.zara.llmserve"' in build
+    assert 'applicationId = "ai.zara.llmserve" + fleetIdSuffix' in build
     assert 'signingConfigs' in build
 
 
