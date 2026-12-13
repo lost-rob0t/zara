@@ -18,7 +18,9 @@ def parse_changelog(markdown: str) -> dict[str, str]:
     for raw_line in markdown.splitlines():
         line = raw_line.rstrip()
         if line.startswith("## "):
-            current = line[3:].strip()
+            # Section headers are `## <version>` or `## <version> - <date>`;
+            # key by version so release notes resolve for dated sections.
+            current = line[3:].strip().split(" - ", 1)[0].strip()
             sections.setdefault(current, [])
             continue
         if current is not None:
