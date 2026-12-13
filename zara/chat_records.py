@@ -179,7 +179,8 @@ class ChatRecordStore:
             record = project_conversation(
                 conversation_store, conversation_id, device_id=self._device_id
             )
-            self.save(record)
+            if not self._unchanged_projection(record):
+                self.save(record)
         except Exception as error:
             logger.warning(
                 "[ChatRecordStore] could not project conversation %s: %s",
@@ -245,6 +246,10 @@ class ChatRecordStore:
 
     @staticmethod
     def _atomic_write(path: Path, payload: Dict[str, Any]) -> None:
+        # Chat records are a rebuildable projection of the ConversationStore,
+        # which owns durability: a lost projection write self-heals on the
+        # next reconcile, and per-record fsync on the runtime loop thread
+        # stalls the runtime under I/O contention (issue #383).
         handle, temp_name = tempfile.mkstemp(
             dir=str(path.parent), prefix=".chat-", suffix=".tmp"
         )
@@ -253,12 +258,30 @@ class ChatRecordStore:
             with os.fdopen(handle, "w", encoding="utf-8") as stream:
                 json.dump(payload, stream, ensure_ascii=False, sort_keys=True)
                 stream.flush()
-                os.fsync(stream.fileno())
             os.chmod(temp_path, 0o600)
             os.replace(temp_path, path)
         except BaseException:
             temp_path.unlink(missing_ok=True)
             raise
+
+    def _unchanged_projection(self, record: ChatRecord) -> bool:
+        """True when the seam already holds exactly this projection."""
+
+        try:
+            existing = self._load(
+                self._record_path(record.principal_id, record.conversation_id)
+            )
+        except (ChatRecordError, OSError):
+            return False
+        return (
+            existing.conversation_id == record.conversation_id
+            and existing.principal_id == record.principal_id
+            and existing.device_id == record.device_id
+            and existing.title == record.title
+            and existing.started_at == record.started_at
+            and existing.updated_at == record.updated_at
+            and existing.message_count == record.message_count
+        )
 
     def list_chats(
         self,
