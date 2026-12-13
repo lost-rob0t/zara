@@ -1,0 +1,4 @@
+AuthorID,Author,Date,Content,Attachments,Reactions
+"000000000000000001","SyntheticOwner#0001","2024-01-15T13:00:00.0000000+00:00","Synthetic follow-up confirming the placeholder works.","",""
+"000000000000000002","SyntheticFriend#0002","2024-01-15T13:05:12.9876543+00:00","Synthetic reply, with ""quotes"" and commas, inside one cell.","","👍 (2)"
+"000000000000000002","SyntheticFriend#0002","2024-01-15T14:00:00.0000000+00:00","","https://cdn.example.invalid/attachments/000000000000000002/placeholder-file.bin",""

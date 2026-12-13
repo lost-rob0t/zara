@@ -24,16 +24,17 @@ class FakeCollection:
         self.delete_error = delete_error
         self.upserts = []
         self.deleted_ids = []
-
-    def query(self, **kwargs):
-        if self.query_error:
-            raise self.query_error
-        return {
+        self.query_result = {
             "documents": [["remembered text"]],
             "ids": [["memory-1"]],
             "metadatas": [[{"kind": "fact", "tags": ""}]],
             "distances": [[0.1]],
         }
+
+    def query(self, **kwargs):
+        if self.query_error:
+            raise self.query_error
+        return self.query_result
 
     def upsert(self, **kwargs):
         self.upserts.append(kwargs)
@@ -58,9 +59,19 @@ class FakeCollection:
 class FakeClient:
     def __init__(self, collection):
         self.collection = collection
+        self.other_collections = {}
 
-    def get_or_create_collection(self, **kwargs):
-        return self.collection
+    def get_or_create_collection(self, *, name="zara_memory", **_kwargs):
+        if name == "zara_memory":
+            return self.collection
+        fresh = FakeCollection()
+        fresh.query_result = {
+            "documents": [[]],
+            "ids": [[]],
+            "metadatas": [[]],
+            "distances": [[]],
+        }
+        return self.other_collections.setdefault(name, fresh)
 
 
 def install_chroma(monkeypatch, client):
@@ -149,6 +160,16 @@ def test_successful_persistent_memory(monkeypatch):
             "text": "remembered text",
             "metadata": {"kind": "fact", "tags": ""},
             "score": 0.1,
+            "created": None,
+            "updated": None,
+            "effective_time": None,
+            "dated": False,
+            "origin": "live",
+            "source": None,
+            "conversation_id": None,
+            "export_sha": None,
+            "title": None,
+            "confidence": None,
         }
     ]
 

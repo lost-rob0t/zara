@@ -146,8 +146,8 @@ class DispatchProbe:
         self.target = target
         original = gateway._dispatch_runtime
 
-        def wrapped(_gateway, socket, route, state, message):
-            original(socket, route, state, message)
+        def wrapped(_gateway, socket, route, state, message, *args):
+            original(socket, route, state, message, *args)
             if message.id == self.request_id:
                 with self._condition:
                     self.count += 1

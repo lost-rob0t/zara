@@ -51,12 +51,18 @@ HTTP surface is a public-read endpoint exactly like =cache.nixos.org=.
 * APK distribution channels
 
 The hydra =android-apks= build product is published by the mirror
-publisher on the web host. Every APK is debug-signed with the
-update-compatible Zara key (signer digest pinned in
-=scripts/check-android-apk-signer.sh=), ships a SHA-256 sidecar, a
+publisher on the web host. Two signing identities leave the build
+(rage/566): the =release= fleet is signed with the dedicated long-lived
+Zara release key and carries the canonical application ids (label
+"Zara"); the =rolling= fleet is signed with the update-compatible debug
+key and carries =.debug=-suffixed application ids (label "Zara Debug")
+so master builds install side-by-side with the mainlined app. Both
+digests are pinned in =scripts/check-android-apk-signer.sh=, which takes
+the channel as its first argument. Every APK ships a SHA-256 sidecar, a
 provenance manifest (=source_sha=, =version_name=, =version_code=,
-=application_id=), and a detached minisign signature from the mirror
-signing key (public key served at =/keys/zara-mirror.pub= on the hub).
+=application_id=, =signing=), and a detached minisign signature from the
+mirror signing key (public key served at =/keys/zara-mirror.pub= on the
+hub).
 
 ** Channel 1 — versioned, crypto secured (this site)
 
@@ -69,7 +75,10 @@ signing key (public key served at =/keys/zara-mirror.pub= on the hub).
 
 The =stable/VERSION/= tree appears only after the hydra =zara-release=
 build for that version passed and its provenance manifest matched the
-release commit.
+release commit. Stable artifacts are append-only: re-publishing a
+version whose bytes differ from the published ones fails the cycle
+(#513), and superseded versions stay listed so clients can always fetch
+an older release.
 
 ** Channel 2 — F-Droid repository
 
@@ -80,8 +89,15 @@ Add the repo to any F-Droid client:
 #+end_src
 
 The index is signed by the dedicated F-Droid repository key; the APKs
-inside are the same update-compatible signed fleet. The F-Droid client
-verifies the index signature and each APK's checksum itself.
+inside are the release-signed stable fleet. The publisher keeps every
+published version: superseded APKs move to the =archive/= repository
+(=archive_older=) and stay listed in the index, so the client can
+install an older version instead of only the newest one. The F-Droid
+client verifies the index signature and each APK's checksum itself.
+Versions published before the release key existed (0.5.0, 0.5.1) carry
+the earlier debug signing certificate; installing them over such an
+install is unchanged, while upgrading into the release-key line is a
+one-time reinstall.
 
 ** Channel 3 — latest master from Forgejo
 
@@ -90,7 +106,10 @@ latest-master channel. The mirror publisher attaches every fleet APK
 from the latest successful hydra =zara= (master) evaluation to the
 =android-latest= release, forward-only (a build can never replace a
 newer master). Download directly from Forgejo releases:
-=git.starintel.actor/nsaspy/zara/releases=.
+=git.starintel.actor/nsaspy/zara/releases=. The rolling fleet is
+debug-signed and carries =.debug= application ids, so it installs next
+to the mainlined release app as "Zara Debug" — the operator's day-to-day
+master channel — without touching the stable install.
 
 The rolling payload names each fleet app =zara-${module}-latest.apk=, so the
 published tree is exactly =zara-org-app-latest.apk=, =zara-org-editor-latest.apk=,
@@ -159,8 +178,14 @@ revalidation.
 
 * Security model
 
-- The update-compatible Android keystore never enters git or the Nix
-  store: Hydra reads it from a deploy-installed build-accessible host secret, in place.
+- Neither product keystore enters git or the Nix store: Hydra reads
+  them from deploy-installed build-accessible host secrets, in place.
+  The release keystore (PKCS12, RSA-4096, 30-year validity, alias
+  =zara-release=) signs the stable and F-Droid fleet; its password
+  arrives through a sibling host env file. The update-compatible debug
+  keystore signs only the rolling channel, nightly evidence builds, and
+  local development. The lost pre-mint GitHub-era key (a4d8d02c...) is
+  forbidden as a pin.
 - The mirror signs artifacts with a dedicated minisign key; its secret
   lives only in the operator secret dir and on the web host.
 - The F-Droid index key is dedicated to the repository index.

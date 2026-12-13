@@ -1,0 +1,256 @@
+#+TITLE: Slice 42 (#544) — chat-import: Claude provider (claude.ai data export)
+#+AUTHOR: worker-544@opencode
+#+STARTUP: lognoteclock-out
+
+* Iteration 1 — consumption
+:PROPERTIES:
+:ID: epic-532-544-consumption
+:AUTHOR: worker-544@opencode
+:END:
+
+- Consumed issue: nsaspy/zara#544 "chat-import: Claude provider (claude.ai
+  data export)", slice 42 of milestone =chat_import_epic_532= (epic #532).
+- Exact starting commit: =6b7701c11= (branch =slice/544-claude-provider=,
+  based on =epic/chat-import-532=; carries the frozen #535 seam and the
+  approved #538 ChatGPT provider as reference implementation).
+- Ledger task: =claude_provider=, slice 42; gate
+  =nix develop -c python -m pytest -q t/test_chat_import_claude.py=.
+- Owned files: =zara/chat_import/providers/claude.py=,
+  =t/test_chat_import_claude.py=, new files under
+  =t/fixtures/chat_import/claude_edge/=, this log.
+- Out of scope (boundaries): =providers/__init__.py= registration is
+  ORCHESTRATOR-owned this wave; CHANGELOG.md is orchestrator-owned; the
+  slice ledger (.prolog/kb/slice_contract.pl) is not edited by workers.
+
+** Real-archive evidence availability
+
+- NONE available for claude.ai: no real "Export data" archive exists in the
+  environment and no user data may enter the repo. This slice is therefore
+  SYNTHETIC-ONLY: fixtures are structurally faithful to the documented
+  claude.ai export shape but every id, timestamp, title, and message text is
+  synthetic ("Synthetic"-prefixed). Any structural assumption the research
+  could not confirm from primary sources is recorded below as a design
+  decision with its fallback behavior.
+
+** Research findings (Brave, tech-research goggles; 2026-12-11)
+
+Sources: MHammett/content-intelligence#422 (real 2026-10-27 export,
+structure only), masuda-masuo/ashiato#105 (557-conversation real-export
+block census), pdlourenco/ClaudeProjectExport README (layout variants),
+evenfall.ai export guide (text-field rendering trap), tidyleaf guide,
+Agent-Deployment-Co/argus#95. The format is UNDOCUMENTED by Anthropic;
+everything is observational, so the provider stays tolerant.
+
+Confirmed structure (conversations.json): top-level array; conversation =
+uuid, name, created_at/updated_at (ISO 8601), account, summary (newer),
+chat_messages = FLAT linear list in order (no tree — unlike ChatGPT's
+mapping DAG). Message = uuid, parent_message_uuid, sender human|assistant,
+created_at/updated_at, text (flat rendering), content (typed block list),
+attachments, files. Observed block types: text, tool_use, tool_result,
+thinking, injected_prompt_block, token_budget, image, document.
+
+KEY finding (evenfall): the flat =text= field is a RENDERING — where a
+block cannot be serialised (thinking, tool_use, tool_result) the exporter
+substitutes a fenced code block with a literal placeholder sentence. The
+content blocks carry the clean prose. Therefore: a present content list is
+AUTHORITATIVE (join type=text blocks); the flat text field is only the
+fallback when content is absent/not a list. This keeps exporter placeholder
+junk out of gists.
+
+Projects: legacy exports ship one projects.json holding every project
+(uuid, name, description, prompt_template = the project instructions, docs
+= knowledge files with filename/content/created_at). Newer exports ship
+projects/<uuid>.json per project instead. Per the task scope this slice
+parses the projects.json single-file shape; the per-project file layout is
+recorded as a known limitation, not silently mishandled (those files'
+basenames never match the conversations.json anchor, so detection returns
+0.0 rather than a wrong parse).
+
+Layouts: the export arrives by email link as a zip; users re-zip extracted
+contents under a wrapping folder (ClaudeProjectExport explicitly supports
+"one nested inside a containing folder"). Newer accounts get a manifest
+plus several zips per category (conversations-000.zip et al); each part is
+itself a raw zip with conversations.json at its root, which this provider's
+raw-zip path already handles.
+
+model info: reported ABSENT from most exports (argus#95) — model_era must
+degrade to None; a conversation-level =model= string is used verbatim when
+present (single documented probe point).
+
+users.json (account data incl. email) may be present in the archive: it is
+NEVER read by the provider; a test asserts its content never surfaces in
+records.
+
+** TDD red (focused gate)
+
+Command: =nix develop -c python -m pytest -q t/test_chat_import_claude.py=
+
+#+BEGIN_EXAMPLE
+ImportError while importing test module 't/test_chat_import_claude.py'.
+t/test_chat_import_claude.py:24: in <module>
+    from zara.chat_import.providers import claude as claude_module
+E   ImportError: cannot import name 'claude' from 'zara.chat_import.providers'
+1 error in 0.30s
+#+END_EXAMPLE
+
+Expected red: the provider module does not exist yet. 26 tests written
+first (seam, fixture faithfulness, detection matrix, fingerprint bound,
+parsing matrix, projects context records, rezip parity, determinism,
+degenerate shapes, streaming proof).
+
+** TDD green + design decisions
+
+Command: =nix develop -c python -m pytest -q t/test_chat_import_claude.py=
+→ =26 passed in 0.58s=.
+
+Red-round fixes (all test-authoring bugs, no assertion weakened): block
+type strings are not prose (faithful-test value filter), a microsecond
+placed in the datetime second slot, a miscounted degenerate census, a
+detect confidence assertion that forgot the zip carried projects.json
+(1.0, not 0.9).
+
+Design decisions:
+
+1. *Re-zip handling (bounded approach).* Entries are located by basename
+   over the zip central directory; the first matching entry in
+   central-directory order wins when names repeat. No full extraction, no
+   path rewriting: a single wrapping directory, deeper nesting, and
+   newer-manifest per-category part zips (conversations-000.zip with
+   conversations.json at its root) all resolve through the same rule.
+   users.json is never read (tested: its content never surfaces).
+2. *Detection.* conversations.json/chat_conversations.json presence is the
+   anchor (0.9; +projects.json → 1.0). A bounded 256 KiB fingerprint of
+   conversations.json read from the central directory vetoes the
+   unambiguous ChatGPT shape (both =mapping= AND =current_node= bytes
+   present) to 0.0 — a conjunction, because either word alone can appear
+   inside user text in JSON encoding. Inconclusive fingerprints (empty or
+   shapeless lists) keep name evidence: there is no ChatGPT structure to
+   veto. parse() re-applies the veto before reading any payload and
+   raises ValueError, so a misdetected archive can never yield silently
+   empty results (proven by the chatgpt-fixture zip AND directory tests).
+   Coverage proof test: detecting an ~7 MB-conversation archive reads
+   <1 MB with max_read ≤ 1 MiB.
+3. *Context-record convention (picked one, tested).* provenance
+   =record_kind= : =conversation= vs =project_context=. Titles stay
+   untouched (project name; "(untitled)" fallback), so no consumer-visible
+   title prefix pollution. Project instructions read from
+   =prompt_template= with =project_instructions= tolerated as an alias.
+   Project record: conversation_id = project uuid, gist = bounded
+   description+instructions via frozen distill_gist. Knowledge docs: one
+   record per doc at conversation_id = =<project uuid>:<list index>=
+   (documented composite; docs entries carry no guaranteed uuid),
+   gist = doc title (title → filename → "(untitled)" fallback) + content.
+   Undated projects damp like conversations.
+4. *Content-block policy.* A present =content= list is authoritative: only
+   type =text= blocks contribute gist prose; thinking/tool_use/tool_result
+   and unknown types are skipped without dropping the conversation. The
+   flat =text= field applies only when content is absent/not a list — real
+   exports render unserializable blocks into flat text as fenced
+   placeholder sentences which must never leak (fixture models this; test
+   asserts the placeholder sentence stays out of the gist). Census counts
+   every message with a non-empty sender (export's own human/assistant
+   vocabulary); gist turns normalize human→user for the shared
+   distillation contract.
+5. *Timestamps.* ISO 8601 via =datetime.fromisoformat= (Python 3.13;
+   Z, offsets, fractional seconds all native); offsets are preserved, not
+   normalized. Missing/null/malformed → None, never fabricated; all-None
+   records damp through the frozen ChatRecord contract.
+6. *model_era.* Most exports carry no model info (research: argus#95) —
+   None; a conversation-level =model= string is used verbatim when
+   present (single documented probe point).
+7. Out of scope, documented: per-conversation =summary= fields ignored
+   (second-hand summaries are a ChatGPT-provider concept; the claude task
+   does not request them); projects/<uuid>.json per-project file layout
+   (newer exports) not parsed — its files never match the conversations
+   anchor so detection returns 0.0 rather than a wrong parse.
+
+Coverage (focused, branch-enabled): =zara/chat_import/providers/claude.py
+229 stmts, 90 branches — 100% lines, 100% branches=. Six initial gaps
+closed with behavior tests (unreadable anchor via broken symlink,
+conversations-only directory, non-list conversations payload, docs
+not-a-list on a uuid-bearing project, blank doc content, parse-side
+chatgpt veto incl. directory form) — the parse-side veto itself came out
+of the first green round: the initial implementation yielded zero records
+for a ChatGPT-shaped zip; TDD caught it and parse now raises ValueError.
+
+Gates at the implementation head:
+- Neighbors =t/test_chat_import_chatgpt.py t/test_chat_import_provider.py
+  t/test_chat_import_fixtures.py= → =65 passed=.
+- Memory suites =t/test_memory.py t/test_memory_provider_bridge.py
+  t/test_principal_memory_isolation.py= → =64 passed=.
+
+** Full battery (once, at the code-identical head 468c70bc1)
+
+Command: =nix develop -c bash scripts/test-all.sh= (prolog-verify
+observed at 468c70bc1, clean tree).
+
+#+BEGIN_EXAMPLE
+FAILED t/test_prolog_todo_contract.py::test_contract_structure_and_completion
+1 failed, 5046 passed, 230 warnings, 8 subtests passed in 695.74s (0:11:35)
+FAIL: Pytest suite
+*** Regression gate FAILED at phase 10 (Pytest suite) ***
+#+END_EXAMPLE
+
+The single failure is the DESIGNED red:
+=test_contract_structure_and_completion= → =open tasks remain:
+[multi_source, forget_purge, chat_import_plugin, social_corpus,
+desktop_import_ui, android_import_ui, import_parity_test, claude_provider,
+discord_provider, opencode_provider, epic_gate]= — the open-milestone pin
+per AGENTS.md (this worker's =claude_provider= task is among the open
+tasks until the orchestrator appends done/3 at integration). Expected
+shape; nothing to fix; the contract test is never touched. The swipl
+discontiguous warnings are pre-existing ledger-file notice noise, present
+on the base commit too.
+
+The battery observation carries exit 1 in the prolog-verify journal by
+design; it is deliberately NOT a requirement in .prolog/verify.pl
+(requirement/2 semantics pin exit 0, and the designed red must not be
+papered over). The four exit-0 gates (focused, neighbors, memory,
+structural-contract trio) are registered requirements.
+
+** Verification protocol state
+
+- prolog-verify init --task epic-532-slice-544 at f69efe336 (red commit);
+  requirements registered for focused_claude, neighbors_chat_import,
+  memory_suites, structural_contract.
+- Observations at 468c70bc1 (battery head, code identical to the final
+  docs tip): focused 26 passed (exit 0); neighbors 65 passed (exit 0);
+  memory 64 passed (exit 0); structural contract 3 passed (exit 0);
+  battery exit 1 (designed red, journaled).
+- Prolog project memory: task state lives in the orchestrator-owned
+  ledger (.prolog/kb/slice_contract.pl — not edited by this worker);
+  local verifier state kept under .prolog/ (untracked).
+
+** Intended CHANGELOG Unreleased line (CHANGELOG.md is orchestrator-owned
+this wave; do NOT commit there from this slice)
+
+- Chat import: claude.ai "Export data" archives are now detected and
+  parsed (raw and re-zipped zip layouts, conversations.json /
+  chat_conversations.json), preserving ISO timestamps and timezone
+  offsets, with project knowledge and instructions imported as
+  distinguishable context records.
+
+** Review round (reviewer-544 APPROVE, one MINOR finding) — 2026-12-12
+
+Finding: the veto's disambiguation is the =mapping= AND =current_node=
+conjunction (either word alone can appear inside user text), but no test
+pinned the NEGATIVE half. Fix (test-only; production code untouched):
+=test_detect_single_marker_word_in_user_text_is_not_vetoed= — a claude
+conversation whose user message text is exactly =current_node= (its JSON
+encoding produces the quoted marker bytes) with no =mapping= anywhere
+must keep name-evidence confidence (0.9, conversations-only zip) and
+parse cleanly with the marker word inside the gist.
+
+Mutation-verified TDD round at the tip:
+
+- Test added, correct implementation → =27 passed in 0.42s= (green
+  baseline).
+- Mutation: =_chatgpt_shaped= veto weakened from =all= (AND) to =any=
+  (OR-bound single marker) → =1 failed, 26 passed= — exactly
+  =test_detect_single_marker_word_in_user_text_is_not_vetoed= (red:
+  detected 0.0 instead of 0.9). The chatgpt-shape veto tests still pass
+  under the mutation, as expected — only the negative half catches it.
+- Restored =all= → =27 passed=, =git diff zara/ = empty=, coverage
+  re-run: =229 stmts, 90 branches — 100% lines, 100% branches=.
+- Neighbors → =65 passed=. No battery re-run: test-only change, battery
+  evidence at 468c70bc1 stands.

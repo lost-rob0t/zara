@@ -111,8 +111,8 @@ android/code-editor/build/outputs/apk/debug/code-editor-debug.apk
 The Android gate verifies the APK signature and manifest/package identity, and
 CI installs and launches =ai.zara.code.editor= on an emulator. The rolling
 =android-latest= publication path additionally verifies that Zara Code carries
-the repository's update-compatible signing certificate before publishing
-=zara-code-editor-latest.apk=.
+the repository's update-compatible debug signing certificate before publishing
+the suffixed =zara-code-editor-latest.apk=.
 
 If Android asks to update an older Zara Code development build and then reports
 that the package appears invalid, the installed development build may have been
@@ -138,13 +138,15 @@ from that file. A =master= push validates the context but does not mint an
 immutable versioned release. The separately gated =android-latest= channel
 remains mutable and points at the latest fully green master artifact.
 
-An immutable alpha is published only from an explicit =v*= tag whose name
+An immutable release is published only from an explicit =v*= tag whose name
 matches the current product version *and* only after the current version/code
-have been promoted to the active target (=release_ready=true=). The release
-workflow loads the update-compatible debug signing key from
-=ZARA_ANDROID_DEBUG_KEYSTORE_B64=, verifies the APK signing certificate, and
-attaches the APK, checksum, and provenance manifest. The release APK remains a
-sideloaded debug build; hardware and Assistant-role acceptance remain separate.
+have been promoted to the active target (=release_ready=true=). CI mints the
+release; the hydra =zara-release= jobset builds the fleet and the mirror
+publisher attaches the APKs, checksums, provenance manifests, and detached
+signatures. The stable fleet is the =release= build type signed with the
+dedicated long-lived release key (canonical application ids); the rolling
+master channel stays a debug-signed, =.debug=-suffixed side-by-side build
+(rage/566). Hardware and Assistant-role acceptance remain separate.
 
 A successful =assembleDebug= is necessary, but it is not acceptance for the whole Android assistant.
 
@@ -257,6 +259,79 @@ code, connection state, recovery, incident id, Retry/Reconnect/Diagnostics)
 and the footer separates mode, authentication, and transport truth
 (=REMOTE • AUTHENTICATED • CONNECTED/RECONNECTING/DISCONNECTED • SYMBOLIC=);
 authentication validity is never presented as a live connection.
+
+* Chat import wire contract (issue #539)
+
+The android chat-history import flow streams export archives to the desktop
+daemon over a dedicated =ZARA/1= connection using six session-correlated
+command/reply pairs (the daemon half lives in =zara/protocol.py=,
+=zara/protocol_runtime.py=, and the =zara/runtime/backend.py= import seam;
+the android codec =ZaraImportWire.kt= is the binding reference for both
+halves):
+
+- =import.upload.begin= {upload_id, name, size_bytes} ->
+  =import.upload.accepted= {upload_id, chunk_size};
+- =import.upload.chunk= (stream_id=upload_id, seq from 1,
+  =application/octet-stream=, one payload frame, no body) ->
+  =import.upload.chunk.accepted= {upload_id, seq, received_bytes};
+- =import.upload.commit= {upload_id, sha256} ->
+  =import.upload.committed= {upload_id, received_bytes, sha256_verified};
+- =import.upload.cancel= {upload_id} -> =import.upload.cancelled= {upload_id};
+- =import.run= {upload_id, provider, dry_run, consent,
+  exclude_conversation_ids} -> =import.run.completed= {result};
+- =import.forget= {source, channel_id?, consent} ->
+  =import.forget.completed= {result}.
+
+Invariants:
+
+- *Chunk size is negotiated by the server clamp.* The daemon clamps
+  =accepted.chunk_size= to its payload-frame limit (1 MiB); the client
+  applies its own preference by sending =min(preference, accepted.chunk_size)=.
+  =accepted.chunk_size= is the authoritative negotiation — there is no
+  hello-time import negotiation (the daemon never consults =hello.ok= for
+  chunk size). The clamp currently reads the default transport limit
+  (=ProtocolLimits().max_payload_frame_bytes=); a configured lower
+  =max_payload_frame_bytes= is not yet threaded into the import seam, so
+  deployments overriding it below 1 MiB must also clamp client-side.
+- *Flow control is stop-and-wait*: the client awaits each chunk ack before
+  reading the next, keeping the memory ceiling at one chunk on both sides
+  regardless of archive size; the daemon acks after appending to scratch.
+- *Digest gate*: the daemon verifies the streaming sha256 at commit
+  (=sha256_verified=false= is an honest mismatch report, not an error) and
+  =import.run= refuses unknown upload ids and unverified digests.
+- *Result ceiling*: =result= bodies in =import.run.completed= /
+  =import.forget.completed= are bounded at 56,000 bytes of serialized JSON.
+  The daemon projects oversized plugin results (preview conversation rows
+  and stored-record id lists are trimmed with explicit
+  =conversations_truncated= / =record_ids_truncated= markers while counts
+  and flags stay verbatim) and fails closed as =protocol.error= if a result
+  cannot fit even emptied.
+- *Run/forget budgets*: a real ingest gets the client's dedicated 30-minute
+  budget and forget 5 minutes; the daemon runs the =chat_import= plugin
+  tools off its event loop, so chunk acks and chat turns stay live during
+  an import.
+- *Scratch privacy*: uploads live as mode-0600 =<upload_id>.part= files
+  under a mode-0700 daemon-private state directory, keyed by upload_id,
+  with a TTL reaper for abandoned uploads and a leftover sweep when the
+  daemon restarts; =import.upload.cancel= deletes the scratch immediately.
+- *Unknown tool*: =import.run= / =import.forget= on a daemon without the
+  =zara-chat-import= plugin answer =protocol.error=, which the android
+  flow renders as the actionable "desktop runtime update needed" /
+  plugin-missing error.
+- *Python clients*: the desktop =ZmqZaraClient= drives the same six
+  commands through =submit()= with the typed runtime commands
+  (=ImportUploadBegin= … =ImportForget= from =zara/runtime/commands.py=,
+  submit(ImportUploadBegin(...)) just works) and receives the typed
+  receipts (=ImportUploadAcceptedReceipt= with =chunk_size=, …,
+  =ImportResultReceipt= carrying the projected plugin result) — the
+  same wire shapes the android codec pins.
+- *Authorization*: the six import commands require the =import.run=
+  capability on the enrolled CURVE key (mapped in the secure gateway's
+  capability table alongside =tool.approve= and friends). New
+  enrollments (pairing approval and the =--security-enroll-key= path)
+  grant it by default; clients enrolled BEFORE this change keep their
+  old capability set and need re-enrollment or a capability update on
+  their record before the import flow works.
 
 * Diagnostics
 

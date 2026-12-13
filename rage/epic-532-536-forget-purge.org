@@ -1,0 +1,409 @@
+#+TITLE: Slice 38 — #536 memory: forget/purge API (delete_by_source, per-record exclusion, manifest answerability)
+#+AUTHOR: worker-536@opencode
+#+STARTUP: lognoteclock-out
+
+* Iteration 1 — consumption
+:PROPERTIES:
+:ID: epic-532-slice-536-consumption
+:AUTHOR: worker-536@opencode
+:END:
+- Consumed issue: nsaspy/zara#536 (memory: forget/purge API —
+  forget-by-source + per-record exclusion, consent analog per the #526
+  revocation-surface principle), slice 38 of epic milestone
+  =chat_import_epic_532= (epic #532).
+- Exact starting commit: =4ffa7dd84= (branch =slice/536-forget-purge=, based
+  on =epic/chat-import-532=; carries integrated slices 34 (#535 seam), 35
+  (#533 dates), 36 (#534 multi-source), 37 (#538 chatgpt), 42a (#544
+  claude), 42b (#543 discord)).
+- Date: 2026-12-11.
+- Boundaries honored: owns =zara/memory.py=,
+  =zara/agent/tools/memory_tools.py= (only if the API demands it),
+  =zara/agent/__init__.py= (only if the injection surface demands it),
+  =t/test_memory_forget.py= (new), targeted extensions to
+  =t/test_memory_sources.py= / =t/test_memory_dates.py= / =t/test_memory.py= /
+  =t/test_memory_provider_bridge.py= / =t/test_principal_memory_isolation.py=
+  ONLY where behavior changed, =wiki/memory-providers.org=, this log.
+  Does NOT touch =zara/chat_import/**= (frozen seam + providers),
+  =t/test_chat_import_*=, =zara-plugins/**= (#537 plugin worker),
+  =CHANGELOG.md= (user-visible with the plugin slice #537 — decision noted),
+  =.prolog/kb/slice_contract.pl= (orchestrator-owned ledger),
+  =zara/desktop/=, =android/=, =zara/config.py=.
+- Ledger cross-check (read-only grep of =.prolog/kb/slice_contract.pl=):
+  =slice(38, "#536 memory: forget/purge API — delete_by_source, per-record
+  exclusion, manifest answerability")= with =task(forget_purge, 38, …)= and
+  gate =nix develop -c python -m pytest -q t/test_memory_forget.py= matches
+  this directive. The ledger is the orchestrator's to close; I do not append
+  =done/3=.
+
+* Iteration 1 — research findings
+:PROPERTIES:
+:AUTHOR: worker-536@opencode
+:END:
+
+- Source axis values in the integrated codebase (the purge/exclusion
+  contract must match these EXACTLY): =PROVIDER_ID = "chatgpt"=
+  (zara/chat_import/providers/chatgpt.py:63), ="claude"= (claude.py:68),
+  ="discord"= (discord.py:57). "opencode" arrives with slice 43/#545. These
+  provider_ids are what =ChatRecord.source= carries and what
+  =store_imported_memory(source=…)= writes into the =source= metadata axis.
+- Slice-36 model I operate on: ONE per-principal imported-history collection
+  =zara_ai_history[_<blake2s-digest>]= holding all imported sources behind a
+  =source= metadata axis; live memories are physically separate
+  (=zara_memory[_<digest>]=). =rebuild_imported_source(source)= already
+  implements read-filter → id-scoped delete → mirror filter and returns a
+  bare int; =forget()= is live-only BY DESIGN and stays so; the wiki
+  explicitly reserves =delete_by_source= for this slice.
+- =clear_principal_state= already destroys history records per principal;
+  =_metadata_owned= is the ownership filter that keeps shared-collection
+  fakes honest; =_history_records()= raises =MemoryOperationError= on read
+  failure BEFORE any mutation — the atomicity skeleton for purge already
+  exists and just needs to be the documented contract.
+- Parser contract (slice 37, frozen seam): =ChatRecord= (record.py) carries
+  =is_do_not_remember= (flagged records are EMITTED marked — never dropped),
+  =memory_scope= (discord ALWAYS ="social"=; personal providers default
+  ="personal"=), =provenance["export_sha"]= (required), and the claude
+  =record_kind= convention (="conversation"= | ="project_context"=) the epic
+  told consumers to adopt. =ChatRecord.gist= may be empty per its own
+  validation — the application layer must decide that case loudly.
+- Existing write surface =store_imported_memory= returns None for blank text
+  and None for a disabled manager; =_persist_record= never raises (chroma
+  failure → local-fallback mirror). Therefore an application layer that
+  PRE-validates the whole batch gets an all-or-nothing store pass for free:
+  after validation, per-record store calls cannot raise.
+- Kinds =imported-chat-gist= / =imported-memory= map naturally onto the
+  =record_kind= convention: conversation → gist, project_context → memory.
+- Isolation invariant (slice 36 + epic deferrals): "Social data never merges
+  into personal memory collections" — the application layer must REFUSE
+  non-personal =memory_scope= records rather than silently storing them
+  (the discord import flow gets its own store in slice 40/#546).
+
+* Iteration 1 — design decisions
+:PROPERTIES:
+:AUTHOR: worker-536@opencode
+:END:
+
+** delete_by_source: the revocation surface (one canonical purge path)
+
+=MemoryManager.delete_by_source(source) -> SourcePurgeResult= — validates
+=source= exactly like =rebuild_imported_source= (non-empty trimmed string,
+ValueError), then: read-only owned+source-filtered selection over
+=_history_records()= → ONE id-scoped =collection.delete(ids=…)= → mirror
+filter. All-or-nothing: a read failure raises
+=MemoryOperationError= before any mutation; a delete failure raises
+=MemoryOperationError("Imported source purge failed: …")= with the mirror
+and collection untouched (the id-scoped delete is a single atomic operation,
+so the source is either fully gone or fully intact — never half-purged).
+=SourcePurgeResult(source, deleted, by_kind, by_collection)= is the
+meaningful result: =by_kind= counts per record kind, =by_collection= maps
+the effective history collection name (or ="memory"= for the in-memory
+mirror) to its deleted count — the shape extends unchanged when slice 40
+adds the social collection. =rebuild_imported_source= now delegates:
+=return self.delete_by_source(source).deleted= — one canonical purge path
+instead of two divergent ones (its old failure message "rebuild failed" was
+not pinned by any test). Disabled managers return an empty result with
+=deleted=0= (nothing can be stored while disabled).
+
+** apply_imported_records: exclusion + flag honoring at application time
+
+=MemoryManager.apply_imported_records(records, *, source,
+exclude_conversation_ids=None) -> ImportApplicationResult=. Records are
+ChatRecord-shaped objects (duck-typed; no import of the frozen seam in
+production code — the real type is proven compatible by tests). Per record:
+(1) user exclusion list checked FIRST (strongest intent; also excludes
+before validation so excluded junk never bricks an import);
+(2) parser flag =is_do_not_remember= checked second — flagged records are
+excluded at application time, NOT stored-then-forgotten;
+(3) full validation of the remaining pending batch BEFORE any store call:
+non-empty string =conversation_id=, =record.source == source= (the plugin's
+declared axis value must match — relabeling provenance is a bug),
+=memory_scope == "personal"= (else ValueError: social never merges into
+personal memory), non-blank gist, None-or-datetime times, validated
+confidence, mapping provenance with string export_sha, string title. After
+validation the store pass cannot raise (=_persist_record= degrades to the
+mirror instead), so the whole application is all-or-nothing.
+=ImportApplicationResult(source, stored, record_ids, skipped_excluded,
+skipped_do_not_remember)= reports both exclusion paths with the skipped
+conversation ids so previews/reports are truthful. Kind mapping:
+=provenance["record_kind"] == "project_context"= → =imported-memory=;
+anything else (missing, ="conversation"=, future additive values) →
+=imported-chat-gist=. Timestamps pass through =datetime.isoformat()=;
+undated records stay undated (store semantics: ingest time never fabricated
+as conversation time). Empty =exclude_conversation_ids= entries, untrimmed
+entries, or non-string entries raise ValueError — a padded id would
+silently exclude nothing, which is worse than failing loud.
+
+** import_source_summaries: manifest answerability from the store side
+
+=MemoryManager.import_source_summaries() -> List[Dict[str, Any]]= — one
+summary per imported source in this principal's history store, sorted by
+source: =records=, =kinds= (per-kind counts), =conversations= (distinct
+non-empty =conversation_id=), =earliest=/=latest= (UTC-normalized ISO from
+parsed =effective_time= ONLY — ingest =created_at= never fabricates a
+window), =undated= count, =export_shas= (sorted distinct). Ownership
+filtered (=shared collections never leak foreign records=). Empty list when
+nothing imported or memory is disabled. This is the store-side query the
+#537 plugin's XDG-private manifest renders alongside its own file/path
+state.
+
+** Surfaces deliberately NOT touched
+
+=forget()= stays live-only; =memory_tools.py= and =zara/agent/__init__.py=
+unchanged (the =forget_chat_import= LLM tool is slice 39/#537's plugin
+BaseTool — it will call =delete_by_source=; no runtime-rebuilt tool changes
+are needed for this slice's API, so the injection surface and provider
+bridge contract are untouched).
+
+* Iteration 1 — TDD red
+:PROPERTIES:
+:AUTHOR: worker-536@opencode
+:END:
+
+- Command: =prolog-verify observe -- nix develop -c python -m pytest -q
+  t/test_memory_forget.py=
+- Result: collection ImportError — =ImportError: cannot import name
+  'ImportApplicationResult' from 'zara.memory'= — the entire new API
+  surface (result types, =delete_by_source=, =apply_imported_records=,
+  =import_source_summaries=) does not exist yet; 21 tests written, none
+  collectible. Red evidence machine-observed (exit 2 — a pytest collection
+  error; journal hashed; the exit-1 observations at 03:49 are the
+  green-phase intermediate reds described below, not this red).
+  [Corrected in the fix round: this section originally said "exit 1" and
+  "20 tests written" — the journal shows exit 2 for the red observation,
+  and the file contained 21 tests from the start; the miscount was prose
+  error, no test was added during green.]
+
+* Iteration 1 — TDD green
+:PROPERTIES:
+:AUTHOR: worker-536@opencode
+:END:
+
+- =prolog-verify observe -- nix develop -c python -m pytest -q
+  t/test_memory_forget.py= → =21 passed= at f90263bb6 after the smallest
+  coherent implementation.
+- Three intermediate reds during the green phase were TEST-side defects,
+  each fixed in the tests with production code untouched: two assertions
+  assumed the =RecordingCollection= fake resolves query semantics (it
+  returns everything it holds — the assertions were rewritten to assert
+  set membership/purge absence instead), and one summary fixture stored a
+  claude gist under the default chatgpt source. Honest red/green: no
+  production behavior was changed to make a test pass.
+
+* Iteration 1 — gates (all machine-observed at f90263bb6)
+:PROPERTIES:
+:AUTHOR: worker-536@opencode
+:END:
+
+- Focused: =t/test_memory_forget.py t/test_memory_sources.py= → =65
+  passed=.
+- Neighbors: =t/test_memory_dates.py t/test_memory.py
+  t/test_memory_provider_bridge.py t/test_principal_memory_isolation.py=
+  → =106 passed= (includes the new principal-scope purge test; the
+  restart-path test and every slice-36 isolation test pass untouched).
+- Consumers: =t/test_agent_context_integration.py
+  t/test_context_summary_work.py t/test_runtime_context_attachments.py= →
+  =33 passed=.
+- Provider suites: =t/test_chat_import_chatgpt.py t/test_chat_import_claude.py
+  t/test_chat_import_discord.py= → =90 passed= (frozen seam untouched).
+- Combined memory suite: all six memory files → =171 passed= (re-observed
+  post-commit so the verifier's successful observation matches the exact
+  head+digest of the battery evidence).
+
+* Iteration 1 — coverage [CORRECTED in the fix round]
+:PROPERTIES:
+:AUTHOR: worker-536@opencode
+:END:
+
+- Command: =nix develop -c python -m pytest -q t/test_memory_forget.py
+  t/test_memory_sources.py t/test_memory_dates.py t/test_memory.py
+  t/test_memory_provider_bridge.py t/test_principal_memory_isolation.py
+  --cov=zara.memory --cov=zara.agent.tools.memory_tools
+  --cov-report=term-missing=
+- ORIGINAL (falsified) claim at f90263bb6: memory.py 820 stmts, 92 miss,
+  =89%= with "every new line/branch covered; the residual miss list sits
+  entirely in pre-existing surfaces". Reviewer-536 FALSIFIED the second
+  half: SEVEN NEW lines were uncovered — zara/memory.py:798 (non-string
+  title), :801 (provenance None→{} default), :803 (non-Mapping
+  provenance), :806 (non-string export_sha), :810 (non-datetime
+  timestamp) in =_validated_import_record=; :842 (foreign-record ownership
+  skip) and :845 (empty-source skip) in =import_source_summaries=. The
+  87%→89% statement-coverage arithmetic was true but the
+  branch-completeness claim was not.
+- CORRECTED final numbers at af7188cf5 (fix round, all seven branches
+  covered by new tests): =zara/memory.py= 823 stmts, 85 miss, =90%=;
+  =memory_tools.py= 96 stmts, =82%= (unchanged file). The missing-lines
+  list now contains NOTHING in the new-code region (lines 611–890);
+  every remaining miss is a pre-existing surface (ollama embedding paths,
+  build_memory_manager, duplicate-fact except path, tag parsing branches)
+  identical to the base gap list. Assertion strength never weakened.
+
+* Iteration 1 — full battery (gate)
+:PROPERTIES:
+:AUTHOR: worker-536@opencode
+:END:
+
+- Code-identical head: =f90263bb6= (implementation + tests committed
+  BEFORE the battery; rage/wiki docs landed only afterwards).
+- Two machine-observed runs at that head (evidence hashed per run; the
+  first piped with a tail-only view, the second captured to a full log
+  outside the tree so the head stayed quiet):
+  - =prolog-verify observe -- nix develop -c bash scripts/test-all.sh=
+  - Result tail (run B): =1 failed, 5152 passed, 230 warnings, 8 subtests
+    passed in 660.18s=; =*** Regression gate FAILED at phase 10 (Pytest
+    suite) ***=
+- The ONLY failure: =t/test_prolog_todo_contract.py::
+  test_contract_structure_and_completion= with =AssertionError: open tasks
+  remain: [forget_purge,chat_import_plugin,social_corpus,desktop_import_ui,
+  android_import_ui,import_parity_test,opencode_provider,epic_gate]
+  (slice 38)= — red BY DESIGN per AGENTS.md (open milestone ledger; the
+  orchestrator closes it). Not weakened, not skipped. The red list no
+  longer contains claude_provider/discord_provider (closed by slices 42a/42b)
+  and is anchored at slice 38 = forget_purge = this slice.
+- Verifier note: the base =prolog-verify= completion predicate rejects ANY
+  failed observation at the current head+digest, which includes the
+  designed battery red. Following the slice-42b audited precedent, the
+  task verifier extends =base_complete= STRICTLY: a failed current
+  observation is tolerated only when it is the full battery
+  (=scripts/test-all.sh=) at the current head+digest AND all four
+  non-battery gate sets carry exit-0 observations at that same
+  head+digest — any other failed observation still fails completion, and
+  the four exit-0 pins are NEW requirements base did not have. Nothing
+  dropped. =prolog-verify check= → =verification passed= (exit 0) at
+  =f90263bb6=.
+
+* Iteration 1 — outcome
+:PROPERTIES:
+:AUTHOR: worker-536@opencode
+:END:
+
+- Commits on =slice/536-forget-purge=:
+  - =95ab6437f= rage: consume #536 forget/purge slice 38;
+  - =f90263bb6= memory: forget/purge API — atomic delete_by_source, import
+    application with per-record exclusion, manifest summaries
+    (zara/memory.py, t/test_memory_forget.py, targeted extension to
+    t/test_principal_memory_isolation.py);
+  - docs commit (this one): wiki/memory-providers.org forget/purge +
+    import-application + manifest sections; rage completion.
+- API surface added:
+  - =delete_by_source(source) -> SourcePurgeResult(source, deleted,
+    by_kind, by_collection)= — atomic per-principal purge of one import
+    source; source axis = provider ids ("chatgpt", "claude"; discord lives
+    in the social corpus; opencode pending slice 43);
+  - =apply_imported_records(records, *, source, exclude_conversation_ids=
+    None) -> ImportApplicationResult(source, stored, record_ids,
+    skipped_excluded, skipped_do_not_remember)= — ChatRecord-shaped
+    application layer honoring user exclusions first, parser
+    =is_do_not_remember= flags second, batch-validated before any store
+    call (all-or-nothing), refusing non-personal =memory_scope=;
+  - =import_source_summaries() -> List[Dict[str, Any]]= — per-source
+    manifest query (records/kinds/conversations/UTC window/undated/
+    export_shas), restart-safe, ownership-filtered;
+  - =SourcePurgeResult= / =ImportApplicationResult= module exports;
+  - =rebuild_imported_source(source)= now delegates to =delete_by_source=
+    (one canonical purge path; returns =.deleted=).
+- Deliverable → proof map: (1) atomic purge + counts/breakdown =
+  delete-by-source tests (kinds, per-collection breakdown, mirror label,
+  delete-failure all-or-nothing, read-failure no-op, foreign-record
+  immunity, live/session structural immunity, validation + empty results);
+  (2) per-record exclusion = apply tests (real ChatRecord provenance
+  round-trip, exclusions + flags never reach the store, exclusion-over-flag
+  precedence, scope refusal, invalid-record no-store, exclusion-list
+  validation, empty/disabled, fallback roundtrip with purge); (3)
+  forget-by-source entry point = the same delete-by-source tests plus the
+  rebuild-delegation count pin; (4) manifest answerability = summaries
+  tests (multi-source shape, restart survival, undated windows,
+  conversation-time-not-ingest-time windows); (5) revocation-surface
+  principle = principal-scope purge test in the isolation suite (purge
+  cannot cross principals under a degenerate shared index).
+- Boundary notes: =zara/chat_import/**= read-only (ChatRecord duck-typed in
+  production code; the real type proven compatible by tests);
+  =memory_tools.py= and =zara/agent/__init__.py= untouched (the
+  =forget_chat_import= LLM tool is slice 39/#537's plugin BaseTool; no
+  runtime-rebuilt tool surface changed); =t/test_memory_sources.py=,
+  =t/test_memory_dates.py=, =t/test_memory.py=,
+  =t/test_memory_provider_bridge.py= untouched (no behavior change on
+  their surfaces — rebuild preserved exactly under delegation);
+  =CHANGELOG.md= intentionally NOT updated (directive: user-visible with
+  the plugin slice #537; the epic's consolidated =Unreleased= entries land
+  with the final merge PR).
+- Deviations: none from the directive. The battery ran twice at the same
+  code-identical head (first run's stdout only tail-viewed; both runs
+  exit 1 with the sole designed red; evidence hashed per run) — recorded
+  here rather than silently picking one.
+
+* Fix round — reviewer-536 SEND-BACK (worker-536, 2026-12-12)
+:PROPERTIES:
+:AUTHOR: worker-536@opencode
+:ID: epic-532-slice-536-fix
+:END:
+
+- Verdict received: one MAJOR (coverage honesty — falsified
+  branch-completeness claim) + three actionable MINORs. Scope: fix exactly
+  these; nothing else.
+
+** Finding 1 (MAJOR) — seven new uncovered lines, rage claim falsified
+- Eight new tests in =t/test_memory_forget.py= (green on arrival — they
+  exercise EXISTING branches, no production change): =duck_record=
+  variants for the five =_validated_import_record= branches (non-string
+  title → ValueError; =provenance=None= accepted and stored with
+  =export_sha=""=; non-Mapping provenance → ValueError; non-string
+  export_sha → ValueError; string timestamp → ValueError "must be a
+  datetime or None") and =import_source_summaries= skips proven with a
+  foreign-principal record and a sourceless owned record upserted directly
+  into the history collection (summaries report exactly the one owned
+  sourced record).
+- Coverage correction: see the corrected coverage section — final =90%=
+  (823 stmts, 85 miss), no misses in the new-code region.
+
+** Finding 2 (MINOR) — bare-string exclusion list iterated per character
+- Red first (=test_apply_imported_records_validates_the_exclusion_list_
+  itself= extended with =exclude_conversation_ids="conv-1"=): journaled
+  =prolog-verify observe -- nix develop -c python -m pytest -q
+  t/test_memory_forget.py= → =2 failed, 22 passed= (both behavior-change
+  findings red; the finding-1 coverage tests green on arrival).
+- Fix: =_validated_exclusion_set= rejects a string input with ValueError
+  ("must be an iterable of conversation ids, not a single string") before
+  any iteration. Previously ="conv-1"= silently excluded conversation
+  ="c"=. TDD green: focused file =68 passed=.
+
+** Finding 3 (MINOR) — None appended to skip lists for flagged duck records
+- Red first (=test_apply_imported_records_skips_flagged_records_without_
+  string_ids=): a flagged record without =conversation_id= appended =None=
+  into =skipped_do_not_remember=, violating =Tuple[str, ...]=.
+- Fix: the flagged branch lists only string ids; non-string-id flagged
+  records are skipped unlisted (contract-valid ChatRecords always carry
+  non-empty ids, so nothing legit is lost). =skipped_excluded= was already
+  safe by construction (isinstance guard in the exclusion check).
+  One test-authoring correction during green: the flagged record carrying
+  the valid string id ="duck-1"= is correctly LISTED — my first assertion
+  expected =()=; production behavior was right, the expectation was not.
+
+** Finding 4 (MINOR) — rage prose corrections
+- TDD-red section: the journaled red observation is exit 2 (pytest
+  collection error), not exit 1 — corrected in place; "20 tests written"
+  corrected to 21 (miscount; no green-phase addition). Corrections are
+  marked in place; nothing deleted.
+
+** Fix-round gates (all machine-observed at af7188cf5)
+- Fix-round commit: =af7188cf5= (production + tests; docs commit follows).
+- Focused: =t/test_memory_forget.py t/test_memory_sources.py= → =68
+  passed= (was 65; +3 net new tests after extending two).
+- Neighbors: =106 passed=; consumers: =33 passed=; provider suites: =90
+  passed= (all four re-observed at the tip for the verifier's head+digest
+  pins).
+- Full battery re-run (production code changed) at the code-identical
+  head =af7188cf5=: =prolog-verify observe -- nix develop -c bash
+  scripts/test-all.sh= → =1 failed, 5155 passed, 230 warnings, 8 subtests
+  passed in 652.70s=; sole failure the designed contract-completion red
+  (=open tasks remain: [forget_purge, …] (slice 38)=); log captured to
+  =/tmp/opencode/battery-536-fix.log= (outside the tree; quiet head).
+  No other failures — nothing to investigate for diff overlap.
+- Verifier incident (recorded honestly): =prolog-verify init --task …
+  --force= for the fix round REGENERATED the template =verify.pl= and
+  silently dropped the round-1 designed-red extension; =check= failed at
+  the tip until the stricter extension (battery-only red allowance + four
+  exit-0 gate pins at the same head+digest) was re-applied to the fresh
+  template. All fix-round observations survived (they live in the run
+  journal); =prolog-verify check= → =verification passed= (exit 0) at
+  =af7188cf5=. Lesson: =init --force= rewrites the verifier, not just
+  facts — re-apply extensions after any re-init.
+- CHANGELOG: still intentionally not updated (unchanged round-1 decision).

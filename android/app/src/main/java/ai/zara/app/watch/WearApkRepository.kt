@@ -11,15 +11,16 @@ class WearApkRepository(
     private val context: Context,
 ) {
     fun download(onProgress: (Long, Long) -> Unit): File {
-        val expected = readText(CHECKSUM_URL).trim().split(Regex("\\s+")).firstOrNull()
+        val (apkUrl, checksumUrl) = channelUrls()
+        val expected = readText(checksumUrl).trim().split(Regex("\\s+")).firstOrNull()
             ?: error("Wear APK checksum is empty")
         require(expected.matches(Regex("[0-9a-fA-F]{64}"))) { "Wear APK checksum is invalid" }
 
-        val target = File(context.cacheDir, "zara-wear-latest.apk")
-        val partial = File(context.cacheDir, "zara-wear-latest.apk.part")
+        val target = File(context.cacheDir, "zara-wear.apk")
+        val partial = File(context.cacheDir, "zara-wear.apk.part")
         partial.delete()
 
-        val connection = open(APK_URL)
+        val connection = open(apkUrl)
         try {
             val total = connection.contentLengthLong
             connection.inputStream.use { input ->
@@ -51,6 +52,34 @@ class WearApkRepository(
             partial.delete()
         }
         return target
+    }
+
+    /**
+     * Fleet-matched channel (rage/566): the debug fleet installs the rolling
+     * master watch APK from the latest channel; the release fleet installs
+     * the release-signed watch APK for the current stable version, resolved
+     * through the hub's current manifest pointer.
+     */
+    private fun channelUrls(): Pair<String, String> {
+        return if (ai.zara.fleet.FleetIdentity.IS_DEBUG_FLEET) {
+            Pair(
+                "$HUB_BASE/apk/latest/zara-wear-latest.apk",
+                "$HUB_BASE/apk/latest/zara-wear-latest.apk.sha256",
+            )
+        } else {
+            val version = readText("$HUB_BASE/apk/stable/current.manifest.txt")
+                .lineSequence()
+                .map(String::trim)
+                .filter { it.isNotEmpty() && !it.startsWith("#") }
+                .firstOrNull { it.startsWith("version_name=") }
+                ?.substringAfter("version_name=")
+                ?.takeIf(String::isNotBlank)
+                ?: error("Stable channel manifest carries no version_name")
+            Pair(
+                "$HUB_BASE/apk/stable/$version/zara-wear-$version.apk",
+                "$HUB_BASE/apk/stable/$version/zara-wear-$version.apk.sha256",
+            )
+        }
     }
 
     private fun readText(url: String): String {
@@ -91,9 +120,6 @@ class WearApkRepository(
     }
 
     companion object {
-        const val APK_URL =
-            "https://github.com/lost-rob0t/zara/releases/download/android-latest/zara-wear-latest.apk"
-        const val CHECKSUM_URL =
-            "https://github.com/lost-rob0t/zara/releases/download/android-latest/zara-wear-latest.apk.sha256"
+        const val HUB_BASE = "https://zara.starintel.actor"
     }
 }

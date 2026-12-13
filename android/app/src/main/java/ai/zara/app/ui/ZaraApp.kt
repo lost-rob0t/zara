@@ -182,6 +182,7 @@ enum class AppSurface(val label: String, val glyph: String, val gatedIssue: Stri
     Remote("Remote", "⇄"),
     Scheduled("Scheduled", "◷", "#654"),
     Plugins("Plugins", "⬡"),
+    ChatImport("Chat import", "⇪"),
     RemoteChats("Remote Chats", "✉"),
     Themes("Themes", "◐"),
     Diagnostics("Diagnostics", "⌁"),
@@ -208,6 +209,7 @@ internal fun AppRoute.icon(): ImageVector = when (this) {
     AppRoute.Permissions -> CheckCircleIcon
     AppRoute.Appearance -> ContrastIcon
     AppRoute.Plugins -> PluginIcon
+    AppRoute.ChatImport -> PluginIcon
     AppRoute.RemoteChats -> ChatBubbleIcon
     AppRoute.Updates -> RefreshIcon
     AppRoute.Diagnostics -> TerminalIcon
@@ -281,6 +283,11 @@ fun ZaraApp(
     pluginCatalogState: PluginCatalogState? = null,
     pluginCatalogBusy: Boolean = false,
     onRefreshPluginCatalog: () -> Unit = {},
+    chatImportState: ai.zara.app.chatimport.ChatImportFlowState? = null,
+    onChatImportPickArchive: () -> Unit = {},
+    onChatImportAction: (ai.zara.app.chatimport.ChatImportIntent) -> Unit = {},
+    onChatImportStart: () -> Unit = {},
+    onChatImportConfirmForget: () -> Unit = {},
     remoteChatsState: ai.zara.app.peer.RemoteChatsState? = null,
     remoteChatsBusy: Boolean = false,
     openedRemoteChat: ai.zara.app.peer.RemoteChatRecord? = null,
@@ -604,6 +611,15 @@ fun ZaraApp(
                                                 state = pluginCatalogState,
                                                 busy = pluginCatalogBusy,
                                                 onRefresh = onRefreshPluginCatalog,
+                                                onImportChatHistory = { navigation = navigation.selectRoute(AppRoute.ChatImport) },
+                                                padding = padding,
+                                            )
+                                            AppSurface.ChatImport -> ChatImportSurface(
+                                                state = chatImportState,
+                                                onPickArchive = onChatImportPickArchive,
+                                                onAction = onChatImportAction,
+                                                onStartImport = onChatImportStart,
+                                                onConfirmForget = onChatImportConfirmForget,
                                                 padding = padding,
                                             )
                                             AppSurface.RemoteChats -> RemoteChatsSurface(
@@ -709,6 +725,7 @@ internal fun AppRoute.surface(): AppSurface = when (this) {
     AppRoute.Connection -> AppSurface.Remote
     AppRoute.Appearance -> AppSurface.Themes
     AppRoute.Plugins -> AppSurface.Plugins
+    AppRoute.ChatImport -> AppSurface.ChatImport
     AppRoute.RemoteChats -> AppSurface.RemoteChats
     AppRoute.Diagnostics -> AppSurface.Diagnostics
     AppRoute.About -> AppSurface.About
@@ -2736,7 +2753,7 @@ private fun SettingsSurface(
                     )
                     Text("UPDATE CHANNEL", color = tokens.accentCyan,
                         style = MaterialTheme.typography.labelSmall)
-                    UpdateChannel.entries.forEach { channel ->
+                    updateState.channels.forEach { channel ->
                         SecondaryAction(
                             label = if (channel == updateState.channel) "✓ ${channel.label}" else channel.label,
                             enabled = !updateBusy,
@@ -2781,8 +2798,10 @@ private fun SettingsSurface(
                         else -> Unit
                     }
                     MutedNotice(
-                        "Master (fastest green) tracks the newest fully green master APK through the mutable android-latest channel. " +
-                            "Versioned entries are immutable releases. Zara verifies the exact source SHA and SHA-256 before Android installation."
+                        "The rolling Master channel tracks the newest fully green master build and installs " +
+                            "side-by-side as Zara Debug; versioned entries are release-signed immutable releases " +
+                            "for the mainlined app. Each build is offered only the channel it can install, and " +
+                            "Zara verifies the exact source SHA and SHA-256 before Android installation."
                     )
                 }
             }

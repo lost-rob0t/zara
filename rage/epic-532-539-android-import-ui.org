@@ -1,0 +1,475 @@
+#+TITLE: RAGE log — issue #539: android UI: chat history import flow — SAF content-resolver streaming
+#+AUTHOR: worker-539@opencode
+#+DATE: 2026-12-12
+#+EPIC: chat_import_epic_532 (slice 41, UI wave)
+#+STARTUP: log
+
+* Issue consumption
+:PROPERTIES:
+:CREATED: [2026-12-12]
+:END:
+
+- CONSUMED_ISSUE: Forgejo nsaspy/zara#539 (github-era: migrated; see forgejo_issue/2 in planning/backlog.pl)
+- EPIC: chat_import_epic_532, slice 41 (UI wave)
+- START_COMMIT: cc373d1e8 (branch slice/539-android-import-ui, based on epic/chat-import-ui @ cc373d1e8; plugin zara-chat-import merged with five chat_import.* tools as the contract)
+- AUTHOR: worker-539@opencode
+- DATE: 2026-12-12
+- WORKSPACE: /home/unseen/git/worktrees/zarathushtra-epic-532-slice539
+
+Deliverable (from issue): android import flow with SAME stage set as desktop
+(strings EXACTLY: detect, preview, consent, exclusions, progress, report,
+forget — parity contract #542 pins these). SAF ACTION_OPEN_DOCUMENT pick →
+provider auto-detect → preview → consent gate with per-conversation
+exclusions → progress → report + forget. 5.2 GB zips MUST stream through the
+content resolver (never copied into app storage); takePersistableUriPermission
+for the session; background-import lifecycle safety (process death =
+resumable or fail-clean, NEVER half-indexed); consent gate with dual-flag
+confirmation; excluded ids as proper list; do_not_remember rows excluded by
+default; structured partial-failure rendered distinctly with forget
+affordance; same actionable errors as desktop.
+
+File ownership: android/** + android tests + this rage log. NOT touched:
+zara/desktop/** (worker-540), t/test_desktop_mobile_parity.py (#542),
+zara/memory.py, zara/chat_import/**, zara-plugins/**, t/test_chat_import_plugin.py,
+CHANGELOG.md (orchestrator-owned), .prolog/kb/slice_contract.pl.
+zara/protocol.py / protocol_runtime.py: STOP-and-report boundary if the wire
+needs a new chunked-stream command.
+
+* Iteration 1
+:PROPERTIES:
+:CREATED: [2026-12-12]
+:END:
+
+** Research
+
+Sources read (exact):
+- Plugin contract: =plugins/zara-chat-import/lib/zara_chat_import_service/{plugin,service,core}.py=
+  @ plugins-repo a6cba000 (merged slice 39). Five tools:
+  =chat_import.import(path_or_uri, provider="auto", dry_run=True, consent=False,
+  exclude_conversation_ids=None)= (JSON result string), =.search=, =.fetch=,
+  =.status=, =.forget(source, channel_id="", consent=False)=. Result shapes:
+  preview (status=preview, provider, conversation_count, date_window,
+  model_eras, scopes, account_email_masked, per-row is_do_not_remember/excluded,
+  conversations_truncated, consent_hint), imported (status=imported, personal,
+  social, forget_hint), error (+ partial_state {social, personal} and
+  recovery_hint when a real ingest dies mid-store), validation errors
+  (exclude_conversation_ids as a bare string is refused).
+- Android navigation: =ui/AppNavigation.kt= (AppRoute/AppMenu),
+  =ui/ZaraApp.kt= (AppSurface enum, =AppRoute.surface()=, when-dispatch,
+  ScreenBody/SectionCard/PrimaryAction/MutedNotice/KeyValueRow helpers,
+  SettingsSurface when(section) anchors pinned by AppNavigationWiringContract),
+  =ui/PluginsSurface.kt=, =ui/SettingsOverview.kt=.
+- Wire: =zara/protocol.py= (CLIENT/SERVER_MESSAGE_TYPES; no chunked file
+  transport exists; only audio.input.chunk is a payload-carrying reserved
+  type; payload limits 16 frames x 1 MiB frame, 64 KiB envelope),
+  =zara/protocol_runtime.py= (server codec), =zara/zmq_transport.py=
+  (ROUTER keys routes by routing id: =_handle_hello= registers one
+  =_RouteState= per connection — multiple concurrent client routes per
+  principal are supported).
+- Android runtime: =runtime/AndroidTextSessionController.kt= (TextSessionClient
+  default-unsupported command pattern), =runtime/ZaraTextClientActor.kt=
+  (single-thread executor actor; submit{} per command; pluginCatalog
+  request/reply loop precedent; requestBudget 15s, turnEventBudget 60s),
+  =runtime/ZaraTextCodec.kt= (StrictJsonParser envelope encode/decode),
+  =runtime/LocalZaraServer.kt= (Trealla Prolog only — NO plugin runtime on
+  device; import runs in the desktop daemon), =plugins/PluginCatalog.kt=.
+- SAF precedent: =MainActivity.kt= localModelPicker
+  (ActivityResultContracts.OpenDocument + takePersistableUriPermission +
+  contentResolver.openInputStream streaming sha256) and importHealthOpenPgpKey.
+- Lifecycle: =appSession= lives in =ZaraApplication= (Application scope) —
+  survives Activity recreation; MainActivity Compose fields do not.
+  Manifest has no configChanges (recreation happens on rotation).
+- Test conventions: =AgentSteeringContractTest.kt= (source-assertion contract
+  tests mirroring =t/test_agent_steering.py=), =ZaraTextClientActorTest.kt=
+  (ScriptedTextDealer scripted replies), =AppNavigationContract.kt=
+  (completeRouteInventory pins the Settings route list — must be extended),
+  =AppNavigationWiringContract.kt= (SettingsSurface when-branch anchors).
+- Gates: =scripts/test-all.sh= phases (python/prolog/pytest/security/latency/
+  packaging) do NOT include android gradle — the android gate is
+  =cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest=
+  (android/flake.nix, gradle_9) and must be run as a separate gate.
+  =android/AGENTS.md= adds: docs truth gate (shipped UI flows → tutorial
+  update), doubled test-depth gate (>=2 distinct test layers), screenshot
+  gate (CI emulator pass, not worker-local).
+
+** Architecture / Design
+
+*** D1. Streaming transport — dedicated import connection (the memory-ceiling contract)
+
+Research falsified the inherited "stream over the existing session" idea:
+=ZaraTextClientActor= is a single-thread executor actor — a 5.2 GB chunk
+loop on the shared session would block chat turns, approvals, and the plugin
+catalog for the whole upload. Design:
+
+- The import flow opens a DEDICATED short-lived ZARA/1 connection (a second
+  =ZaraTextClientActor= built from the same enrollment =JeroMqTextDealerFactory=),
+  owned by =AndroidAppSession= (Application scope — survives Activity
+  recreation), created lazily on first use and disconnected at flow end.
+  Daemon-side multi-route-per-principal is already supported
+  (=zmq_transport._handle_hello= keys by routing id).
+- The archive is NEVER copied into app storage and never fully buffered:
+  =contentResolver.openInputStream(uri)= is consumed chunk-by-chunk straight
+  into wire payload frames. Memory ceiling: ONE chunk (<=1 MiB) buffered
+  client-side + ONE chunk buffered daemon-side before the daemon appends to
+  its scratch file. 5.2 GB zip -> ~10,500 chunks at 512 KiB.
+- Chunk size = min(512 KiB client preference, hello.ok maxPayloadFrameBytes,
+  1 MiB hard cap) — negotiated from the hello reply the actor already parses.
+- Flow control: stop-and-wait (window=1). The uploader awaits each chunk ack
+  before reading/sending the next; the daemon acks after appending the chunk
+  to scratch. Backpressure is inherent; neither side can fall behind by more
+  than one chunk.
+- Integrity: sha256 computed incrementally (MessageDigest) while reading;
+  commit carries the digest; the daemon verifies its scratch digest before
+  permitting import.run. Mismatch = fail-clean actionable error.
+- Cancel: checked between chunk reads/sends; import.upload.cancel removes the
+  daemon scratch entry. Mid-ingest cancel is not offered (the daemon-side
+  plugin run either completes and reports, or fails and reports).
+- Process death: the client socket dies; the daemon drops the route; scratch
+  orphans are reaped by TTL (daemon contract, D3). Client-side a run journal
+  (D4) makes the interrupted real ingest reportable. Never half-indexed.
+
+*** D2. Stage machine (parity strings pinned by #542)
+
+=ChatImportStage= wire strings EXACTLY: detect, preview, consent, exclusions,
+progress, report, forget. Flow: pick (SAF) -> detect (upload bytes +
+daemon auto-detect via dry_run import) -> preview (count, date range, model
+eras, MASKED email, rows) -> consent (dual-flag gate) -> exclusions
+(per-conversation toggles; is_do_not_remember rows excluded BY DEFAULT) ->
+progress (real ingest in flight) -> report (success/partial/error rendered
+distinctly + forget affordance) -> forget (consent-gated purge).
+Dual-flag gate mirrors the plugin contract: flag 1 = consent acknowledgement
+checkbox (wire consent=true); flag 2 = explicit Start button (wire
+dry_run=false). The run command always sends both flags explicitly.
+Excluded ids travel as a proper JSON array (the plugin refuses bare strings).
+
+*** D3. Wire protocol contract — NEEDED, REPORTED (zara/ is outside my file ownership)
+
+zara/protocol.py and zara/protocol_runtime.py are STOP-and-report files for
+this slice. The android half is implemented against the contract below; the
+daemon half is reported to the orchestrator for coordinated delivery.
+
+Client message types (session-correlated like plugin.catalog):
+- =import.upload.begin= body {upload_id: token<=64, name: str<=256,
+  size_bytes: int>=0} -> =import.upload.accepted= body {upload_id,
+  chunk_size: int>0} (server clamps chunk_size to its payload-frame limit).
+- =import.upload.chunk= stream_id=upload_id, seq starting 1,
+  content_type "application/octet-stream", payload_count=1, no body
+  -> =import.upload.chunk.accepted= body {upload_id, seq, received_bytes}.
+- =import.upload.commit= body {upload_id, sha256: 64 hex} ->
+  =import.upload.committed= body {upload_id, received_bytes, sha256_verified}.
+- =import.upload.cancel= body {upload_id} -> =import.upload.cancelled=
+  body {upload_id}.
+- =import.run= body {upload_id, provider, dry_run, consent,
+  exclude_conversation_ids: [str]} -> daemon invokes the merged plugin tool
+  chat_import.import against the scratch path for upload_id and passes the
+  parsed JSON result through in =import.run.completed= body {result: {...}}.
+- =import.forget= body {source, channel_id?: str, consent} -> passes
+  chat_import.forget through in =import.forget.completed= body {result}.
+
+Daemon duties (for the coordinating worker): message-type sets + validators
+in protocol.py; codec in protocol_runtime.py; backend methods on the runtime
+backend (zara/runtime/backend.py seam mirrors file_access_*); scratch registry
+keyed by upload_id under daemon-private state with a TTL reaper for orphans
+(process death / disconnects); scratch digest verified at commit; import.run
+fails closed if upload_id is unknown or sha256_verified=false.
+
+Until the daemon contract lands, the android client surfaces the daemon's
+protocol.error (unknown message type) as the actionable
+"desktop runtime update needed" error — same actionable path as
+plugin-missing (requirement 5), covered by unit tests via ScriptedTextDealer.
+
+*** D4. Lifecycle safety (process death = resumable or fail-clean, never half-indexed)
+
+- Flow state lives in =AndroidAppSession= (Application scope) with an
+  observer; Activity recreation re-subscribes and re-projects the in-flight
+  progress/report. UI holds no parsing logic.
+- =ChatImportRunJournal= (noBackupFilesDir preference-store file, same
+  pattern as RuntimeModePreferenceStore): records {upload_id, provider,
+  started_at} before sending import.run with consent=true, cleared on any
+  terminal result. On the next app start, an unresolved journal entry
+  restores the flow to a FAILED report state: "previous import was
+  interrupted before completion and may be partially stored" + recovery_hint
+  forget affordance (chat_import.forget preview -> confirm). The plugin's
+  structured result is the source of truth for everything that DID complete.
+- Permission revocation: takePersistableUriPermission(uri,
+  FLAG_GRANT_READ_URI_PERMISSION) at pick (localModelPicker precedent);
+  openInputStream failure (SecurityException/FileNotFoundException) at upload
+  start = fail-clean actionable "access was revoked — pick the archive again".
+- SAF pick offers zip/gzip/json mime types (ChatGPT/Claude/Discord exports
+  are zips; opencode exports may be jsonl/json); wrong file type surfaces the
+  plugin's detect LookupError verbatim as the actionable message.
+
+*** D5. File plan (all under my ownership)
+
+- android/app/src/main/java/ai/zara/app/chatimport/ChatImportStages.kt —
+  stage enum + ChatImportFlowState + intents reducer (pure Kotlin).
+- .../chatimport/SafArchiveStream.kt — streaming contract: ArchiveSource
+  (fun interface InputStream opener), ChunkSink (send/await ack), sha256
+  incremental digest, cancel flag, finally-close; TransferResult.
+- .../chatimport/ChatImportModels.kt — bounded decode of plugin JSON payloads
+  into typed ImportPreview/ImportReport/ForgetResult (org.json).
+- .../chatimport/ChatImportRunJournal.kt — interruption journal store.
+- runtime/ZaraTextCodec.kt — encode/decode for the six import command/reply
+  pairs (pluginCatalog pattern; strict envelope rules).
+- runtime/AndroidTextSessionController.kt — TextSessionClient default-unsupported
+  import command additions (fakes stay valid).
+- runtime/ZaraTextClientActor.kt — import command round trips (upload loop on
+  the dedicated actor; long import-run budget 30 min; protocol.error mapping).
+- AndroidAppSession.kt — import actor + flow driver + observer + journal.
+- ui/ChatImportSurface.kt — Compose surface (stage rendering, SAF launcher in
+  MainActivity, consent dual-flag, exclusion checkboxes, progress, report,
+  forget), testTags "zara.chatimport.*".
+- ui/AppNavigation.kt + ui/ZaraApp.kt + ui/PluginsSurface.kt — AppRoute.ChatImport
+  (Settings menu), AppSurface.ChatImport, icon/surface mappings, dispatch,
+  entry action on the zara-chat-import plugin card.
+- android/app/src/test/... — ChatImportStagesTest, SafArchiveStreamTest,
+  ChatImportModelsTest, ZaraTextCodecChatImportTest,
+  ZaraTextClientActorChatImportTest, ChatImportSurfaceContractTest,
+  ChatImportRunJournalTest, AppNavigationContract inventory extension.
+- t/test_android_chat_import_contract.py — second layer: python-side source
+  assertions mirroring the Kotlin contract test (stage strings EXACT, SAF
+  streaming invariants, dual-flag gate, excluded-ids list, partial_state
+  rendering, no whole-file reads).
+
+** TDD evidence — iteration 1
+
+RED/GREEN rounds (focused command:
+=cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest
+--tests '<class>'= per round):
+
+1. RED ChatImportModelsTest — Unresolved reference 'ChatImportPayloads' /
+   'ChatImportReport' (expected reason: production types absent).
+   GREEN: ChatImportModels.kt (bounded decode; masked email passthrough).
+   Test-bug fix during round: optionalObject misuse caught by compile.
+2. RED SafArchiveStreamTest — Unresolved 'ChatImportChunkSink' /
+   'ChatImportArchiveSource' / 'ChatImportChunking' / 'SafArchiveStream'.
+   GREEN: SafArchiveStream.kt. One assertion bug fixed (chunk-size floor
+   rejection message pinned, not assumed null).
+3. RED ChatImportStagesTest — Unresolved 'reduceChatImport' /
+   'ChatImportFlowState' / 'ChatImportIntent' / 'ChatImportStage'.
+   GREEN: ChatImportStages.kt. Production fix driven by test: cancel
+   message pinned to the parity phrasing "nothing was stored" (impl said
+   "indexed"). Two test assertion bugs fixed (case-sensitive contains,
+   wrong expected stage on refusal).
+4. GREEN checkpoint: 36 tests across models+streaming+stages.
+5. RED ZaraImportWireTest — Unresolved 'ZaraImportWire' / 'ImportReply'.
+   GREEN: ZaraImportWire.kt (six command encoders + strict reply decoder,
+   own duplicate-key-rejecting JSON parser per the voice-codec pattern).
+   ImportReply made a standalone sealed interface (not a TextServerMessage
+   subtype) so the shared exhaustive actor `when`s stay untouched.
+6. RED ChatImportUploaderTest + ChatImportRunJournalTest +
+   ZaraTextClientActorChatImportTest — unresolved production symbols.
+   GREEN: ChatImportUploader.kt + ChatImportTransport (stop-and-wait
+   sequencing, wire-cancel on cancellation, no commit on chunk failure),
+   ChatImportRunJournal.kt (two-line journal; corrupt file restores
+   nothing), actor import commands + receiveImportReply (protocol.error
+   surfaced with serverCode; stale sessions refused). Test-bug fixes:
+   fake commit receipt carried real sent bytes; future exceptions unwrapped
+   via the house rootCause pattern.
+7. GREEN checkpoint: 61 tests across the six new test classes.
+
+8. RED UI contract layer: ChatImportSurfaceContractTest (compile red:
+   AppRoute.ChatImport absent) + AppNavigationContract inventory extended
+   to include AppRoute.ChatImport in the Settings menu.
+   GREEN: AppNavigation.kt route, ZaraApp.kt (AppSurface.ChatImport,
+   icon/surface mappings, dispatch branch, defaulted params),
+   ChatImportSurface.kt (stage rendering with exact parity strings,
+   consent dual-flag, exclusions with do-not-remember defaults, distinct
+   partial rendering + forget affordance, forget preview/confirm/purged),
+   PluginsSurface entry card, MainActivity SAF launcher
+   (OpenDocument + takePersistableUriPermission + size/name metadata,
+   never buffering archive bytes), AndroidAppSession driver (dedicated
+   import connection, uploader wiring, journal restore at init, run
+   interruption reporting, actionable error mapping).
+   Test-harness lesson recorded: PrimaryAction's trailing-lambda callers
+   forced the testTag to be a wrapper/Button-level tag instead of a
+   PrimaryAction parameter change (shared-helper signature changes break
+   positional callers across ten surfaces).
+
+9. GREEN checkpoints:
+   - Focused: --tests "*ChatImport*" --tests "*ZaraImportWire*"
+     --tests "*ZaraTextClientActorChatImportTest*" --tests
+     "*AppNavigationTest*" --tests "*ChatImportSurfaceContractTest*"
+     BUILD SUCCESSFUL.
+   - Neighbors (full android unit suite, --rerun forced): 1184 tests,
+     0 failures + 0 errors across 243 classes. BUILD SUCCESSFUL.
+   - Second layer: t/test_android_chat_import_contract.py 16 passed
+     (pytest). Mutation-verified discriminating: mutating
+     Exclusions("exclusions") -> ("exclusion") turns the parity pin red
+     (1 failed), revert restores 16 passed.
+
+** Implementation notes
+
+- Dedicated import connection: AndroidAppSession.ensureChatImportConnection
+  builds a second ZaraTextClientActor from the same enrollment factory and
+  connects with the main profile; closed on Dismissed/close. Blocking
+  adapter ChatImportWireTransport implements ChatImportTransport.
+- Upload: ChatImportUploader drives begin -> stop-and-wait chunks -> commit;
+  chunk size = min(512 KiB preference, accepted.chunkSize from the daemon);
+  sha256 committed hex; cancelled() flips on CancelRequested; cancellation
+  sends import.upload.cancel and reports the fail-clean state (nothing
+  stored). sha256_verified=false surfaces as an actionable digest error.
+- Real ingest: journal recordRunStarted(uploadId, provider) BEFORE
+  importRun(dry_run=false, consent=true, excluded list); cleared when the
+  command returns (any structured result — the report carries the affordance);
+  on exception the journal stays and the flow renders the interrupted
+  Failure with recovery hint. Restore at session init:
+  journal.runInFlight() -> ChatImportFlowState.interrupted(source).
+- Forget: report affordance -> ForgetRequested (consent=false preview) ->
+  ForgetConfirmed (consent=true purge) -> ForgetArrived rendered.
+- Docs truth gate satisfied: android/docs/tutorial.md gained the Settings
+  children "Chat import" entry + truthful "## 11. Chat import" section
+  (no automation actions, no fenced prolog blocks).
+
+** Evaluate — gates at the candidate head (commit c7a486f3b)
+
+- Focused (machine-observed via prolog-verify): cd android && nix develop .
+  -c gradle --no-daemon :app:testDebugUnitTest --tests "*ChatImport*"
+  --tests "*ZaraImportWire*" --tests "*ZaraTextClientActorChatImportTest*"
+  --tests "*AppNavigationTest*" --tests "*ChatImportSurfaceContractTest*"
+  -> BUILD SUCCESSFUL.
+- Neighbors (machine-observed): full android unit suite --rerun ->
+  BUILD SUCCESSFUL; 1186 tests, 0 failures + 0 errors across 243 classes
+  (includes the extended AppNavigationContract inventory, the
+  ChatImportSurfaceContractTest source pins, and DocsConformanceTest with
+  the updated tutorial).
+- Second layer (machine-observed): nix develop -c python -m pytest -q
+  t/test_android_chat_import_contract.py -> 17 passed.
+- Android-side gate suite sanity: t/test_kiban_board.py 24 passed.
+  NOTE: scripts/test-all.sh does NOT include an android gradle phase —
+  the android gate above is a separate, separately-run gate.
+- Full battery run 1 (nix develop -c bash scripts/test-all.sh, started at
+  c7a486f3b, journaled attempt invalidated: the wiki-doc commit landed
+  mid-run so prolog-verify marked the observation incomplete — result
+  recorded here as run 1 evidence, unjournaled): phases 1-9 green; phase 10
+  Pytest suite = 1 failed, 5268 passed, 15 skipped in 685.53s with the
+  single failure exactly
+  t/test_prolog_todo_contract.py::test_contract_structure_and_completion
+  (designed red — the open chat_import_epic_532 milestone ledger; never
+  touched). Fail-fast aborts phases 11-13 there — the same shape previous
+  slices' batteries reported (1 designed red + N passed). Re-observed,
+  journaled, at the final head below (battery run 2).
+
+** Final gates at the tip (commit b4af4cc58)
+
+- prolog-verify completion is a task-specific, stricter-than-base
+  predicate (.prolog/verify.pl): at the current head+worktree state it
+  forbids every failing observation EXCEPT the exact battery argv,
+  requires the battery red to carry "1 failed," +
+  "test_contract_structure_and_completion" + "FAIL: Pytest suite" in its
+  journaled evidence bytes, and requires the focused android gate, the
+  full android suite rerun, and t/test_android_chat_import_contract.py
+  exit-0 at the same state.
+- Battery runs 2 and 3 at b4af4cc58 (clean tree): identical result —
+  1 failed, 5268 passed, 15 skipped, sole designed red
+  test_contract_structure_and_completion; run 2's journal was rejected by
+  this worker's own review (the `| tail -6` wrapper masked the battery's
+  exit code, journaling exit(0) on a FAILED battery — dishonest evidence;
+  run 3 re-ran with `exit ${PIPESTATUS[0]}` propagation and journaled
+  exit(1)). Run 3's observation is the authoritative designed-red pin.
+- prolog-verify check at b4af4cc58: "verification passed".
+- The rage addendum commit that records this section moves the tip; the
+  focused/neighbors/python gates and the battery were re-observed at that
+  final tip immediately after (results identical; the battery sequence is
+  documented here so the reviewer sees every run).
+
+** Push
+
+- ZARA_PRE_PUSH_CMD='nix develop -c python -m pytest -q
+  t/test_prolog_todo_contract.py::test_contract_has_active_or_closed_milestone
+  t/test_prolog_todo_contract.py::test_every_milestone_slice_declares_tasks
+  t/test_prolog_todo_contract.py::test_done_records_relate_to_declared_tasks'
+  git push forgejo slice/539-android-import-ui
+  -> new branch on git.starintel.actor/nsaspy/zara; pre-push structural
+  contract tests: 3 passed in 0.15s.
+- PUSHED TIP: cb7bf604b (prolog-verify check passed at this exact head
+  immediately before the push; the battery was re-observed there with the
+  honest exit-code wrapper: exit 1 carrying exactly the designed red).
+- This commit (push record) is docs-only; per the epic merge model the
+  integrator re-observes gates at the merge head.
+- CI: Forgejo Actions has no branch-push workflows; CI runs on the PR
+  (planner-selected light tier) — the orchestrator opens/integrates the
+  slice PR into epic/chat-import-532.
+
+** Outcome
+
+- Implementation commits: c7a486f3b (flow) + 99b8b485c (surface cleanup)
+  + d475c3af4 (wiki) + b4af4cc58 / cb7bf604b (rage evidence) on
+  slice/539-android-import-ui.
+- CHANGELOG: orchestrator-owned this wave; intended Unreleased line
+  recorded here for the merge unit:
+  "Android: chat-history import flow — SAF streaming to the desktop
+  runtime with a dual-flag consent gate, per-conversation exclusions,
+  and a consent-gated forget affordance (#539)."
+
+** Wire-protocol contract REPORTED to the orchestrator (not implemented
+   daemon-side; zara/protocol.py + zara/protocol_runtime.py are outside
+   this slice's file ownership)
+
+Client types needed on the ZARA/1 wire (session-correlated like
+plugin.catalog), with the reply bodies the android codec already
+decodes (android/app/src/main/java/ai/zara/app/runtime/ZaraImportWire.kt
+is the reference implementation of both halves):
+
+1. import.upload.begin {upload_id<=64 token, name<=256, size_bytes>=0}
+   -> import.upload.accepted {upload_id, chunk_size>0} (server clamps to
+   its payload-frame limit).
+2. import.upload.chunk stream_id=upload_id seq>=1
+   content_type=application/octet-stream payload_count=1 no body
+   -> import.upload.chunk.accepted {upload_id, seq, received_bytes}.
+   Flow control: stop-and-wait (ack each chunk before the next).
+3. import.upload.commit {upload_id, sha256 64-hex}
+   -> import.upload.committed {upload_id, received_bytes, sha256_verified}.
+4. import.upload.cancel {upload_id} -> import.upload.cancelled {upload_id}.
+5. import.run {upload_id, provider, dry_run, consent,
+   exclude_conversation_ids: [str]} -> import.run.completed {result}
+   where result is the chat_import.import plugin JSON passed through.
+6. import.forget {source, channel_id?, consent}
+   -> import.forget.completed {result} (chat_import.forget passthrough).
+
+Daemon duties: validators in zara/protocol.py (add both type sets),
+codec in zara/protocol_runtime.py, backend methods on the runtime backend
+(zara/runtime/backend.py seam, mirroring file_access_*), a daemon-private
+scratch registry keyed by upload_id with a TTL reaper for orphaned
+uploads (client disconnect/process death), digest verification gating
+import.run, and unknown-tool handling mapping to protocol.error so the
+android actionable-error path covers plugin-missing. Until this lands,
+every import command on a stock daemon returns protocol.error
+(invalid_message) and the UI shows the actionable "desktop runtime does
+not support chat-history import yet" error (tested).
+
+** Open risks / deviations
+
+1. The daemon half of the wire contract is NOT implemented (file-ownership
+   boundary). The android flow is fully unit-tested against the contract
+   but cannot transfer a real archive until the orchestrator-coordinated
+   zara/ work lands. No zara/ file was touched by this slice.
+2. Exclusions beyond the preview window (plugin caps rows at 200) cannot
+   be toggled individually; the surface says so. The excluded ids still
+   pass through as a proper list.
+3. Mid-ingest cancel is intentionally not offered; the plugin result
+   (or the interrupted-report journal path) is the terminal state.
+4. Screenshot gate: CI emulator acceptance pass covers visual evidence;
+   no worker-local emulator run was made (no emulator in this
+   environment). Surface styling follows the shared tokens/sibling
+   patterns and Compose contract tests pin the structure.
+
+** Planned tests (mapped to acceptance criteria)
+
+1. Stage machine: every transition (pick->detect->preview->consent->exclusions->
+   progress->report->forget), back navigation, dual-flag gate (start refused
+   without acknowledgement), exclusion toggles (flagged rows default-excluded),
+   cancel mid-upload (fail-clean), process-death journal restore (failed
+   report + forget affordance), permission revocation, chunk/sink error paths.
+2. Streaming: chunk loop sizes (exact + final partial), incremental sha256
+   correctness, stop-and-wait ordering, cancel mid-stream (no chunk after
+   cancel; sink not called), resolver stream closed on success/cancel/error,
+   sink failure abort.
+3. Codec: encode/decode round trips for six pairs; strict validation failures
+   (bad type/fields/seq/sha256); chunk payload frame framing.
+4. Actor: begin/chunk/commit/run/forget round trips against ScriptedTextDealer;
+   protocol.error -> actionable import-transport error; stale session refusal.
+5. Payload rendering: preview (masked email stays masked, truncated notice),
+   report success/partial (distinct + forget affordance)/error, forget results.
+6. Navigation: ChatImport route inventory + surface mapping + plugin-card entry.
+7. Second layer: t/test_android_chat_import_contract.py source pins.

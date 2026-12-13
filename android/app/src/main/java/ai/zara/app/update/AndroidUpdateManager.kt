@@ -37,6 +37,10 @@ data class UpdateState(
     val choices: List<UpdateRelease> = emptyList(),
     val selectedId: String? = null,
     val channel: UpdateChannel = UpdateChannel.Master,
+    // The channels this running build can actually install (rage/566): the
+    // suffixed debug fleet rolls master, the release fleet takes versioned
+    // releases. Rendered verbatim by the update surface.
+    val channels: List<UpdateChannel> = UpdateChannel.entries.toList(),
 )
 
 class AndroidUpdateManager(
@@ -44,9 +48,12 @@ class AndroidUpdateManager(
     private val currentVersion: String,
     private val currentSourceSha: String,
     private val currentVersionCode: Int = ai.zara.app.BuildConfig.VERSION_CODE,
-    private val releasesUrl: String = "https://api.github.com/repos/lost-rob0t/zara/releases?per_page=20",
+    // Versioned releases and their verified asset set live on the Forgejo
+    // instance; the rolling manifest and the fleet APKs live on the hub.
+    private val releasesUrl: String =
+        "https://git.starintel.actor/api/v1/repos/nsaspy/zara/releases?per_page=20",
     private val rollingManifestUrl: String =
-        "https://github.com/lost-rob0t/zara/releases/download/android-latest/zara-latest.manifest.txt",
+        "https://zara.starintel.actor/apk/latest/zara-latest.manifest.txt",
     private val metadataReader: ((String, Int) -> String)? = null,
 ) : AutoCloseable {
     private data class Candidate(
@@ -58,9 +65,27 @@ class AndroidUpdateManager(
     }
     private val updateDirectory = File(context.cacheDir, "verified-updates")
     private val preferences = context.getSharedPreferences("zara-updates", Context.MODE_PRIVATE)
-    private fun preferredChannel(): UpdateChannel = UpdateChannel.entries.firstOrNull {
-        it.name == preferences.getString("channel", null)
-    } ?: UpdateChannel.Master
+
+    // Fleet identity (rage/566): a cross-variant update would die inside
+    // PackageInstaller (the session pins the running application id), so the
+    // debug fleet is offered only the rolling channel and the release fleet
+    // only the versioned channel.
+    private fun installableChannels(): List<UpdateChannel> =
+        if (ai.zara.fleet.FleetIdentity.IS_DEBUG_FLEET) {
+            listOf(UpdateChannel.Master)
+        } else {
+            listOf(UpdateChannel.Versioned)
+        }
+
+    fun availableChannels(): List<UpdateChannel> = installableChannels()
+
+    private fun preferredChannel(): UpdateChannel {
+        val stored = UpdateChannel.entries.firstOrNull {
+            it.name == preferences.getString("channel", null)
+        }
+        val installable = installableChannels()
+        return stored?.takeIf { it in installable } ?: installable.first()
+    }
     private fun preferredSelection(channel: UpdateChannel): String? =
         preferences.getString("selection-${channel.name}", null)
     @Volatile private var current = UpdateState(UpdatePhase.IDLE, channel = preferredChannel())
@@ -78,7 +103,7 @@ class AndroidUpdateManager(
     fun check(): CompletableFuture<UpdateState> = submit {
         val channel = preferredChannel()
         candidate = null
-        update(UpdateState(UpdatePhase.CHECKING, channel = channel))
+        update(UpdateState(UpdatePhase.CHECKING, channel = channel, channels = installableChannels()))
         val failures = mutableListOf<String>()
         val versioned = runCatching {
             val releases = JSONArray(readText(releasesUrl, MAX_METADATA_BYTES))
@@ -95,16 +120,26 @@ class AndroidUpdateManager(
         }.onFailure { failures.add("Versioned catalog unavailable") }.getOrDefault(emptyList())
         val rolling = runCatching { rollingMasterCandidate() }
             .onFailure { failures.add("Latest master manifest unavailable") }.getOrNull()
+        val installable = installableChannels()
         val choices = listOfNotNull(rolling) + versioned
-        val selected = UpdateCatalog.select(choices, channel, preferredSelection(channel))
-        selectionState(selected, choices, channel, failures.joinToString(". ").ifBlank { null }).also(::update)
+        val visible = choices.filter { it.channel in installable }
+        val selected = UpdateCatalog.select(visible, channel, preferredSelection(channel))
+        selectionState(
+            selected,
+            visible,
+            channel,
+            failures.joinToString(". ").ifBlank { null },
+        ).let { it.copy(channels = installable) }.also(::update)
     }
 
     fun selectChannel(channel: UpdateChannel): CompletableFuture<UpdateState> = submit {
         requireIdleSelection()
+        check(channel in installableChannels()) {
+            "This Zara build cannot install from the ${channel.label} channel"
+        }
         preferences.edit().putString("channel", channel.name).apply()
         val selected = UpdateCatalog.select(current.choices, channel, preferredSelection(channel))
-        selectionState(selected, current.choices, channel).also(::update)
+        selectionState(selected, current.choices, channel).let { it.copy(channels = installableChannels()) }.also(::update)
     }
 
     fun select(selectionId: String): CompletableFuture<UpdateState> = submit {
@@ -113,7 +148,8 @@ class AndroidUpdateManager(
             ?: error("Selected update is no longer available")
         preferences.edit().putString("channel", selected.channel.name)
             .putString("selection-${selected.channel.name}", selected.selectionId).apply()
-        selectionState(selected, current.choices, selected.channel).also(::update)
+        selectionState(selected, current.choices, selected.channel)
+            .let { it.copy(channels = installableChannels()) }.also(::update)
     }
 
     private fun requireIdleSelection() {
@@ -312,8 +348,9 @@ class AndroidUpdateManager(
     }
 
     private fun rollingMasterCandidate(): UpdateRelease = UpdateCatalog.master(
-        readText(rollingManifestUrl, MAX_MANIFEST_BYTES), rollingManifestUrl,
-    )
+        readText(rollingManifestUrl, MAX_MANIFEST_BYTES),
+        rollingManifestUrl,
+    ) { url -> readText(url, MAX_CHECKSUM_BYTES) }
 
     private fun releaseCandidate(json: JSONObject): Candidate? =
         UpdateCatalog.versioned(json) { url -> readText(url, MAX_MANIFEST_BYTES) }?.let(::Candidate)
@@ -378,7 +415,7 @@ class AndroidUpdateManager(
                 connectTimeout = 10_000
                 readTimeout = 30_000
                 instanceFollowRedirects = false
-                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("Accept", "application/json")
                 setRequestProperty("User-Agent", "zara-android/$currentVersion")
             }
             val status = connection.responseCode

@@ -31,17 +31,27 @@ require(zaraAndroidVersionCode in 1..2100000000) {
 }
 
 val debugSigningKeystore = providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE").orNull
+val releaseSigningKeystore = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE").orNull
+val releaseSigningPassword = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD").orNull
+val fleetIdSuffix = (providers.gradleProperty("zaraFleetIdSuffix").orNull
+    ?: providers.environmentVariable("ZARA_FLEET_ID_SUFFIX").orNull) ?: ""
+require(fleetIdSuffix.isEmpty() || fleetIdSuffix.matches(Regex("""\.[a-z][a-z0-9_]*"""))) {
+    "Zara fleet id suffix must be empty or a single lowercase DNS label like .debug"
+}
+val zaraApplicationLabel = if (fleetIdSuffix.isEmpty()) "Zara Termux Bridge" else "Zara Termux Bridge Debug"
+
 
 android {
     namespace = "ai.zara.termux.bridge"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "ai.zara.termux.bridge"
+        applicationId = "ai.zara.termux.bridge" + fleetIdSuffix
         minSdk = 29
         targetSdk = 36
         versionCode = zaraAndroidVersionCode
         versionName = zaraVersionName
+        manifestPlaceholders["zaraApplicationLabel"] = zaraApplicationLabel
     }
 
     signingConfigs {
@@ -55,11 +65,23 @@ android {
                 keyPassword = "android"
             }
         }
+        create("release") {
+            if (releaseSigningKeystore != null) {
+                val keyFile = file(releaseSigningKeystore)
+                require(keyFile.isFile) { "Zara Android release signing keystore is missing" }
+                require(releaseSigningPassword != null) { "Zara Android release keystore password is missing" }
+                storeFile = keyFile
+                storePassword = releaseSigningPassword
+                keyAlias = "zara-release"
+                keyPassword = releaseSigningPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

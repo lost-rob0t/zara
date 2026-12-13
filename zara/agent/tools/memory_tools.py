@@ -10,8 +10,8 @@ from typing import List, Literal, Optional
 from langchain_core.tools import StructuredTool, tool
 from pydantic import BaseModel, Field
 
+from zara.memory import memory_entry_date_suffix
 from ...memory import format_memory_stamp
-
 
 class RememberArgs(BaseModel):
     text: str = Field(
@@ -60,7 +60,15 @@ class ForgetArgs(BaseModel):
 
 class MemoryListArgs(BaseModel):
     limit: int = Field(20, ge=1, le=50)
-    kind: Optional[Literal["fact", "summary", "transcript"]] = None
+    kind: Optional[
+        Literal[
+            "fact",
+            "summary",
+            "transcript",
+            "imported-chat-gist",
+            "imported-memory",
+        ]
+    ] = None
 
 
 def _forget_accepts_return_records(memory_manager) -> Optional[bool]:
@@ -122,8 +130,8 @@ def build_recall_tool(memory_manager) -> Optional[StructuredTool]:
             memory_id = entry.get("id", "") if isinstance(entry, dict) else ""
             identifier = f"(id: {memory_id}) " if memory_id else ""
             stamp = format_memory_stamp(metadata)
-            suffix = f" {stamp}" if stamp else ""
-            lines.append(f"- {identifier}{prefix}{text}{suffix}")
+            stamp_suffix = f" {stamp}" if stamp else ""
+            lines.append(f"- {identifier}{prefix}{text}{stamp_suffix}{memory_entry_date_suffix(entry)}")
 
         if not lines:
             return "No relevant memories found."
@@ -156,8 +164,8 @@ def build_memory_list_tool(memory_manager) -> Optional[StructuredTool]:
             kind = metadata.get("kind", "") if isinstance(metadata, dict) else ""
             text = entry.get("text", "")
             stamp = format_memory_stamp(metadata)
-            suffix = f" {stamp}" if stamp else ""
-            lines.append(f"- (id: {entry.get('id', '')}) [{kind}] {text}{suffix}")
+            stamp_suffix = f" {stamp}" if stamp else ""
+            lines.append(f"- (id: {entry.get('id', '')}) [{kind}] {text}{stamp_suffix}{memory_entry_date_suffix(entry)}")
         return "\n".join(lines)
 
     return memory_list

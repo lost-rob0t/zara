@@ -1,0 +1,331 @@
+#+TITLE: Slice 42b — #545 chat-import: opencode provider (local session DB, read-only)
+#+AUTHOR: worker-545@opencode
+#+STARTUP: lognoteclock-out
+
+* Iteration 1 — consumption
+:PROPERTIES:
+:ID: epic-532-545-consumption
+:AUTHOR: worker-545@opencode
+:END:
+
+- Consumed issue: nsaspy/zara#545 ("chat-import: opencode provider (local
+  session DB, read-only)") — final provider of slice 42, epic
+  chat_import_epic_532 (nsaspy/zara#532).
+- Exact starting commit: =c09c9a4cd= (branch =slice/545-opencode-provider=,
+  based on =epic/chat-import-532=; frozen #535 seam + integrated providers
+  chatgpt.py / claude.py present; providers/__init__.py is
+  ORCHESTRATOR-owned — registration lands at integration).
+- Author: worker-545@opencode. Date: 2026-12-11.
+- File ownership (this slice): =zara/chat_import/providers/opencode.py=,
+  =t/test_chat_import_opencode.py=, this rage log. No other file may be
+  touched (worker-534 fix round + reviewer-543 live).
+
+* Research (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-545@opencode
+:END:
+
+** Source of truth for the schema
+
+- Local binary: =opencode v2.4.1= (nix). Upstream moved =sst/opencode= →
+  =anomalyco/opencode=; tag =v2.4.1= fetched to =/tmp/opencode= (tarball).
+- Authoritative schema files: =packages/core/src/database/schema.gen.ts=
+  (fresh-DB baseline), =packages/core/src/session/sql.ts= (drizzle table
+  definitions incl. indexes), =packages/schema/src/session-message.ts=
+  (message/part JSON payloads), =packages/cli/src/database-path.ts=
+  (db filename per release channel).
+- Live-DB verification (sanctioned read-only): opened
+  =~/.local/share/opencode/opencode.db= via =sqlite3= URI
+  =file:...?mode=ro&immutable=1=; queried =sqlite_master= names,
+  =PRAGMA table_info=, bounded =COUNT ... LIMIT= aggregates, and
+  MIN/MAX timestamps only. NEVER opened writable; never copied content;
+  no sidecar created by the inspecting connection (immutable mode cannot
+  write). Counts/shapes below are the only recorded facts.
+
+** Live-DB shapes (counts only)
+
+- 7.3 GB =opencode.db= with ACTIVE =-wal= (18 MB) and =-shm= sidecars
+  written by the running opencode — the exact hazard #545 targets; all
+  inspection and all provider opens use immutable snapshots.
+- The live DB carries TWO table generations: legacy
+  =session= (352 rows, frozen ≈2026-11) / =message= (25 071) / =part=
+  (≥100 000) AND current =session_v2= (1 409) / =session_message=
+  (≥100 000) / =session_part= (88 009). Legacy rows were migrated into
+  v2 (identical MIN(time_created)); v2 is the live write target (MAX
+  time_created = today). => the provider prefers the v2 tables when
+  present and falls back to legacy on pre-rename DBs.
+- Mixed-DB duplication hazard (352 legacy vs 1409 v2 rows) => parse
+  MUST select exactly one generation: v2 if present, else legacy.
+- Timestamps: epoch MILLISECONDS (=Date.now()= per
+  =schema.sql.ts= Timestamps). MIN ≈ 1.77e12, MAX ≈ 1.797e12.
+- =session_v2.parent_id= set on 677/1409 sessions (~48%): subagent
+  storm sessions are real and numerous — parent collapse is required.
+- Population rates (capped counts): =model= 1388/1409, =title=
+  1394/1409 (=> "(untitled)" fallback reachable), =directory= 1409/1409.
+- =session_message.type= census on live DB: user 6225, assistant 133 832,
+  plus synthetic/system/idle/shell/compaction/agent-switched/
+  model-switched/location-switched. => the user/assistant census keys off
+  the =type= COLUMN (no JSON parse needed) on the v2 lineage.
+- =session_part.type= census: text 18 064, reasoning 24 287, tool 45 775
+  => gist turns come from =text= parts only; reasoning never becomes a
+  gist turn (house rule, matches chatgpt/claude).
+- =session_v2.model= is a =Model.Ref= string =providerID/modelID= (with
+  optional =#variant=) per =packages/schema/src/model.ts= => model_era is
+  the verbatim string (claude-style), None when empty/missing.
+- v2 payload shapes (source): =session_message.data= for type =user=
+  carries =text=; type =assistant= carries =content= blocks that are
+  projected into =session_part= rows (type text/reasoning/tool, ordinal
+  ordered). Legacy v1: =message.data= JSON carries =role= ("user" /
+  "assistant"); =part.data= JSON carries =type= (text/reasoning/file/
+  agent/subtask/compaction/tool) with =text=, =ignored=, =synthetic=
+  flags (=packages/core/src/database/v1-migration.bun.ts=).
+- Session-level ordering: =session_message.seq= unique per session
+  (unique index), parts ordered by =ordinal=. Legacy has no seq — order
+  by =(time_created, id)= both tables.
+
+** Design decisions (derived)
+
+1. *Snapshot mode*: SQLite immutable URIs =file:<quoted>?mode=ro&immutable=1=.
+   Writes fail on such connections; no locks, no sidecars, WAL never
+   touched. Documented consequence: uncheckpointed WAL content is
+   invisible — the record set is a consistent snapshot of the main DB
+   file, and =export_sha= fingerprints exactly the bytes read.
+2. *Generation selection*: =session_v2+session_message+session_part= when
+   present, else =session+message+part=; never both (mixed DBs would
+   duplicate every migrated session).
+3. *Collapse policy*: sessions with =parent_id= never emit their own
+   records; they fold into their parent's provenance —
+   =subagent_sessions=<direct child count>= and
+   =subagent_messages=<messages across direct children>=. Parent gist
+   uses ONLY the parent's own turns; parent time window is the parent's
+   own; census counts only the parent's own user/assistant messages
+   (child machine chatter must not inflate user/assistant counts).
+   Orphan children (parent row absent) fall back to ordinary sessions
+   where the sub-minute default typically excludes them.
+4. *Sub-minute exclusion*: duration = time_updated − time_created (ms);
+   0 ≤ duration < 60 000 excluded by default; =include_sub_minute=True=
+   init kwarg includes them. Missing/unclassifiable timestamps (NULL,
+   non-int, ≤0 — schema is NOT NULL so this is degenerate-DB defense)
+   are treated as undated: dates never fabricated, damping applies, and
+   the session is NOT sub-minute-excluded.
+5. *Detection confidence*: 0.0 unless the target is a SQLite db; 16-byte
+   magic "SQLite format 3\0" + table-presence via immutable
+   =sqlite_master= read: v2 tables → 1.0, legacy-only → 0.9, neither →
+   0.0 (foreign SQLite db). detect() accepts the db path or a directory
+   containing =opencode.db= (preferring it over =opencode-*.db= channel
+   files). Zip archives (chatgpt/claude) and dump directories fail the
+   magic check → 0.0 naturally; detection reads ≤ a few pages, never
+   the whole file, never writes.
+6. *record_kind*: provenance =record_kind="session"= on every record
+   (per the integrated #544 review convention).
+7. Directory lands in provenance ("directory") — ChatRecord has no
+   directory field. =msg_counts= = {"user": n, "assistant": n} nonzero
+   roles only.
+
+** Acceptance → test map
+
+| Acceptance                                  | Test (t/test_chat_import_opencode.py)                             |
+|---------------------------------------------+-------------------------------------------------------------------|
+| frozen seam + zero-arg construction         | test_provider_satisfies_frozen_seam                               |
+| detection matrix incl. chatgpt zip → 0.0    | test_detect_matrix                                                |
+| immutable read safety (no sidecars, writes fail, bytes unchanged) | test_immutable_snapshot_never_writes        |
+| session records (title/dir/model/window/gist/census/record_kind)  | test_parse_session_records                  |
+| parent collapse, no gist multiplication     | test_subagent_children_collapse_into_parent                        |
+| orphan child fallback policy                | test_orphan_child_is_an_ordinary_session                           |
+| <60s exclusion default + opt-in             | test_sub_minute_sessions_excluded_by_default (+boundary)           |
+| undated damping, never fabricated           | test_degenerate_timestamps_are_undated_and_damped                  |
+| msg_counts census                           | covered in parse tests (v2 + legacy)                               |
+| determinism (bytes → identical records/sha) | test_determinism_same_db_bytes                                     |
+| mixed-generation DB no duplication          | test_mixed_generation_db_prefers_v2                                |
+| degenerate payloads tolerated               | test_degenerate_rows_are_tolerated                                 |
+| parse ValueError on non-matches             | test_parse_rejects_unmatched_paths                                 |
+| gist ordering + reasoning veto              | test_gist_turn_order_and_reasoning_veto                            |
+| legacy generation parse                     | test_parse_legacy_generation                                       |
+
+* TDD red (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-545@opencode
+:END:
+
+Command: =nix develop -c python -m pytest -q t/test_chat_import_opencode.py=
+Observed tail:
+
+#+BEGIN_EXAMPLE
+t/test_chat_import_opencode.py:26: in <module>
+    from zara.chat_import.providers.opencode import OpenCodeProvider, open_snapshot
+E   ModuleNotFoundError: No module named 'zara.chat_import.providers.opencode'
+=========================== short test summary info ============================
+ERROR t/test_chat_import_opencode.py
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 error in 0.29s
+#+END_EXAMPLE
+
+Fails for the expected reason: the provider module does not exist yet.
+
+* TDD green + coverage (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-545@opencode
+:END:
+
+- Intermediate reds during the cycle (both real bugs, fixed smallest-first):
+  1. child census looked up by =row.parent_id= instead of the parent's own
+     =row.session_id= — parent records lost their subagent provenance;
+  2. fixture gap: =ses_undated= lacked its assistant message (census
+     assertion caught it).
+- Refactor while green: the two lineage-specific child-census helpers
+  collapsed into one table-name-parameterized =_child_census=; the
+  unreachable non-str guard in =_json_object= (sqlite TEXT columns can
+  only deliver str/bytes/NULL) removed in favor of catching TypeError
+  on =json.loads=; =_detect_db= closes its snapshot connection
+  explicitly (sqlite3 =with= does NOT close — ResourceWarnings in the
+  coverage run exposed it).
+- Focused coverage run:
+  =nix develop -c python -m pytest -q t/test_chat_import_opencode.py
+  --cov=zara.chat_import.providers.opencode --cov-branch
+  --cov-report=term-missing= → =21 passed=, module =219 stmts / 80
+  branches = 100% line / 100% branch=, zero warnings.
+
+* Real-archive evidence (live DB, read-only, 2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-545@opencode
+:END:
+
+- =detect()= on the live 7.3 GB =~/.local/share/opencode/opencode.db=
+  (opencode RUNNING, hot WAL): confidence =1.0=; mtimes of the db,
+  =-wal=, and =-shm= byte-identical before/after.
+- Full =parse()= on the live db (immutable snapshot): =609 records=,
+  all =source="opencode"=, all =record_kind="session"=; 609 dated /
+  0 undated / 0 damped; 151 parent records carry collapsed subagents
+  (=676 child sessions=, =29063 child messages= folded into provenance);
+  census roles = user 608 / assistant 609; model_era on 608; directory
+  provenance on 609; 0 empty gists; no sidecar created by the parse.
+- Shape reconciliation: 1409 session_v2 rows = 609 emitted records +
+  676 collapsed children + 124 sub-minute-excluded (parents + orphan
+  children) — matches the collapse/exclusion policy exactly.
+
+* Design decision on parse-vs-live-safety (documented)
+
+Parsing a LIVE database is write-safe by construction (immutable mode),
+but the file can move under checkpointing; the parse above succeeded on
+the live db. The canonical safe flow for real imports remains pointing
+the provider at a stable snapshot (a file copy) or an idle opencode;
+the provider neither requires nor assumes it.
+
+* Gates at the candidate head (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-545@opencode
+:END:
+
+All gates machine-observed via =prolog-verify observe= at the exact
+code-identical candidate head =db218c37a= (implementation + tests
+committed; =.prolog/= kept local/untracked):
+
+- Focused: =nix develop -c python -m pytest -q t/test_chat_import_opencode.py=
+  → =21 passed= (exit 0).
+- Focused coverage (pre-commit working tree, same code):
+  =--cov=zara.chat_import.providers.opencode --cov-branch= → module
+  =219 stmts / 80 branches, 100% / 100%=, zero warnings.
+- Neighbors: =nix develop -c python -m pytest -q t/test_chat_import_chatgpt.py
+  t/test_chat_import_claude.py t/test_chat_import_provider.py
+  t/test_chat_import_fixtures.py= → =92 passed= (exit 0).
+- Memory suites: =nix develop -c python -m pytest -q t/test_memory.py
+  t/test_memory_provider_bridge.py t/test_principal_memory_isolation.py=
+  → =64 passed= (exit 0).
+- Structural contract tests (push-protocol tier):
+  =nix develop -c python -m pytest -q
+  t/test_prolog_todo_contract.py::test_contract_has_active_or_closed_milestone
+  t/test_prolog_todo_contract.py::test_every_milestone_slice_declares_tasks
+  t/test_prolog_todo_contract.py::test_done_records_relate_to_declared_tasks=
+  → =3 passed= (exit 0).
+- Full battery ONCE: =nix develop -c bash scripts/test-all.sh= →
+  =1 failed, 5068 passed, 8 subtests passed=, and the single failure is
+  EXACTLY =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  (the designed open-milestone red; never touched). Machine-recorded
+  battery stdout (74 258 bytes) contains exactly one FAILED line — the
+  designed red — and the summary line =1 failed, 5068 passed=.
+
+* Verification protocol state
+
+- =prolog-verify init --task epic-532-slice-545= at c09c9a4cd; every
+  gate above observed; verifier =check= initially FAILED because the
+  battery's designed red is a failing observation at the current head.
+- Fix (sanctioned extension point, =.prolog/verify.pl= =complete/0=):
+  the slice's designed-red invariant now requires (a) NO failing
+  observation other than the full battery, (b) the failing battery
+  observation's recorded stdout to contain EXACTLY one FAILED line
+  naming =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  and the =1 failed, = summary, read from the observation's own
+  evidence bytes at check time. One real defect found and fixed while
+  wiring it: the designed-red constant was a single-quoted atom while
+  =split_string= yields strings — === across string/atom is false;
+  constant converted to a double-quoted string.
+- =prolog-verify check= at =db218c37a=: =verification passed=.
+
+* Intended CHANGELOG (Unreleased) line — orchestrator-owned file, NOT touched
+
+- chat-import: opencode provider imports local opencode session
+  databases read-only via immutable SQLite snapshots — per-session
+  records with directory/model/time window/gist, subagent storms
+  collapsed into parent provenance, sub-minute worker chatter excluded
+  by default (opt-in), provenance record_kind="session".
+
+* Outcome
+
+- Implementation commit: =db218c37a= (branch =slice/545-opencode-provider=).
+- Files changed: =zara/chat_import/providers/opencode.py= (new),
+  =t/test_chat_import_opencode.py= (new), this rage log. No other file
+  touched (providers/__init__.py registration stays orchestrator-owned).
+- Deviations/notes for the orchestrator:
+  - The live DB carries BOTH legacy and v2 table generations; the
+    provider prefers v2 and falls back to legacy-only DBs (issue's
+    "session/message/part" shorthand covers the legacy names; v2 names
+    are =session_v2/session_message/session_part=). Mixed DBs parse
+    exactly one generation to avoid duplicating migrated sessions.
+  - =export_format_version = "v1+v2"= (two generations, chatgpt-style).
+  - Orphan subagent children (parent row absent) are emitted as
+    ordinary sessions; the sub-minute default typically excludes them.
+
+* Fix round — reviewer-545 findings 1 and 4 (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-545@opencode
+:END:
+
+Reviewer-545: APPROVED with 4 MINORs; this bounded round fixes 1 and 4,
+skips 2 and 3 per orchestrator instruction.
+
+- Finding 1 (test dead assertion): dropped =or records= and pinned the
+  exact expected id list in
+  =test_directory_detection_prefers_opencode_db=
+  (=["ses_undated", "ses_p1", "ses_long", "ses_edge", "ses_orphan"]= —
+  the previous pin =["ses_p1"]= was itself wrong, masked by the dead
+  disjunct). Mutation-verified per TDD: flipped the =opencode.db=
+  preference in =_resolve_db= so the directory resolves the foreign
+  channel-named db first → the test FAILED (detect 0.0 vs expected 1.0)
+  → mutant killed; preference restored → green. Provider diff contains
+  no executable change from the mutation round.
+- Finding 4 (docstring caveat): the snapshot paragraph of the module
+  docstring now states in one sentence that export_sha is streamed
+  before the snapshot connection opens, so on a LIVE database a
+  concurrent checkpoint can diverge the connection's view from the
+  hashed bytes (immutable mode cannot detect this); canonical imports
+  point at a stable copy or an idle opencode; the provider never
+  writes. Mirrors the rage-log caveat recorded above.
+- Findings 2 and 3: skipped per orchestrator instruction.
+
+Gates at this fix tip:
+
+- Focused: =nix develop -c python -m pytest -q t/test_chat_import_opencode.py=
+  → =21 passed=; coverage =--cov-branch= still =100% / 100%= (219 stmts
+  / 80 branches).
+- Neighbors: =nix develop -c python -m pytest -q t/test_chat_import_chatgpt.py
+  t/test_chat_import_claude.py t/test_chat_import_provider.py
+  t/test_chat_import_fixtures.py= → =92 passed=.
+- The reviewer's neighbor command includes =t/test_chat_import_discord.py=:
+  that file does NOT exist at this branch's base (=c09c9a4cd=, #543
+  discord in-flight, unintegrated) — the discord leg is N/A at this
+  head and lands with orchestrator integration.
+- No battery re-run: diff is test tightening + docstring only; the
+  provider's executable lines are byte-identical to =db218c37a= (the
+  mutation was applied and fully reverted), so the battery evidence at
+  =db218c37a= stands per protocol.

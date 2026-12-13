@@ -8,6 +8,7 @@ t/test_reply_format.py.
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import replace
 
@@ -186,7 +187,7 @@ def test_assistant_column_body_grows_without_inner_scrollbars():
         for view in views:
             assert view.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
             assert view.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-            assert view._maximum_body_height is None
+            assert view.height() >= math.ceil(view.document().size().height())
         qt_app.processEvents()
         tallest = max(view.height() for view in views)
         assert tallest > 280, "assistant body must outgrow the old bubble clamp"
@@ -202,12 +203,12 @@ def test_assistant_column_renders_org_with_code_blocks_while_full_width():
         assert widget.code_blocks == ["print('code')"]
         assert widget.code_bodies
         for view in bodies(widget):
-            assert view._maximum_body_height is None
+            assert view.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
     finally:
         dispose_widget(qt_app, widget)
 
 
-def test_user_and_tool_bodies_keep_their_height_clamp():
+def test_user_and_tool_bodies_grow_uncapped_without_inner_scrollbars():
     qt_app = app()
     user = MessageWidget(make_record(role=MessageRole.USER, content=TALL_ORG))
     tool = MessageWidget(make_record(role=MessageRole.TOOL, content=TALL_ORG))
@@ -215,7 +216,13 @@ def test_user_and_tool_bodies_keep_their_height_clamp():
         for widget in (user, tool):
             views = bodies(widget)
             assert views
-            assert all(view._maximum_body_height == 220 for view in views)
+            for view in views:
+                assert view.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+                assert view.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            settle(qt_app, widget)
+            for view in views:
+                assert view.height() >= math.ceil(view.document().size().height())
+                assert view.height() > 220, "bubble bodies must outgrow the old clamp"
     finally:
         for widget in (user, tool):
             dispose_widget(qt_app, widget)
@@ -236,8 +243,9 @@ def test_streaming_rerender_keeps_column_policy_and_rebuilds_uncapped():
         settle(qt_app, widget)
         assert widget.bubble.property("bubblePolicy") == "column"
         for view in bodies(widget):
-            assert view._maximum_body_height is None
             assert view.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            assert view.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+            assert view.height() >= math.ceil(view.document().size().height())
     finally:
         dispose_widget(qt_app, widget)
 

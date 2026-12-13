@@ -1,0 +1,5 @@
+AuthorID,Author,Date,Content,Attachments,Reactions
+"000000000000000001","SyntheticOwner#0001","2024-01-15T12:30:45.1234567+00:00","Synthetic opening question about the placeholder wake word.","",""
+"000000000000000002","SyntheticFriend#0002","2024-01-15T12:31:10.0000000+00:00","Synthetic answer describing the placeholder phrase.","",""
+"000000000000000002","SyntheticFriend#0002","2024-01-15T12:32:00.0000000+00:00","🎉🎉","",""
+"000000000000000003","SyntheticStranger#0003","2024-01-15T12:33:30.0000000+00:00","Synthetic third-party remark that stays out unless opted in.","https://cdn.example.invalid/attachments/000000000000000003/placeholder.png",""

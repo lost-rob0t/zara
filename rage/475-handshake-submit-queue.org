@@ -191,4 +191,3 @@ gate for this run.
 - =prolog-verify check --task 475-handshake-submit-queue= :: verification
   passed (=workspace_verification:complete=) bound to that HEAD/digest.
 - scripts/test-all.sh not run (orchestrator gate at merge).
-

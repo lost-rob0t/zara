@@ -1,0 +1,107 @@
+[
+  {
+    "uuid": "00000000-0000-4000-8000-00000000c001",
+    "name": "Synthetic offset timestamps chat",
+    "created_at": "2025-06-01T12:00:00+02:00",
+    "updated_at": "2025-06-01T12:05:00+02:00",
+    "account": {"uuid": "00000000-0000-4000-8000-00000000a001"},
+    "chat_messages": [
+      {
+        "uuid": "00000000-0000-4000-8000-00000000c011",
+        "sender": "human",
+        "created_at": "2025-06-01T12:00:00+02:00",
+        "updated_at": "2025-06-01T12:00:05+02:00",
+        "text": "Synthetic question about placeholder offsets.",
+        "content": [
+          {"type": "text", "text": "Synthetic question about placeholder offsets."}
+        ]
+      },
+      {
+        "uuid": "00000000-0000-4000-8000-00000000c012",
+        "sender": "assistant",
+        "created_at": "2025-06-01T12:01:00+02:00",
+        "updated_at": "2025-06-01T12:02:00+02:00",
+        "text": "Synthetic answer about placeholder offsets.\n\n```\nSynthetic tool-use rendering placeholder.\n```",
+        "content": [
+          {"type": "thinking", "thinking": "Synthetic internal reasoning placeholder."},
+          {"type": "text", "text": "Synthetic answer about placeholder offsets."},
+          {"type": "tool_use", "name": "placeholder_tool", "input": {"query": "Synthetic placeholder"}}
+        ]
+      }
+    ]
+  },
+  {
+    "uuid": "00000000-0000-4000-8000-00000000c002",
+    "name": "",
+    "created_at": "2025-01-15T08:30:00Z",
+    "updated_at": "2025-01-15T08:31:00Z",
+    "chat_messages": [
+      {
+        "uuid": "00000000-0000-4000-8000-00000000c021",
+        "sender": "human",
+        "created_at": "2025-01-15T08:30:00Z",
+        "text": "Synthetic dangling human turn placeholder.",
+        "content": [
+          {"type": "text", "text": "Synthetic dangling human turn placeholder."}
+        ]
+      }
+    ]
+  },
+  {
+    "uuid": "00000000-0000-4000-8000-00000000c003",
+    "name": "Synthetic undated conversation",
+    "created_at": null,
+    "updated_at": null,
+    "chat_messages": [
+      {
+        "uuid": "00000000-0000-4000-8000-00000000c031",
+        "sender": "human",
+        "created_at": null,
+        "text": "Synthetic undated question placeholder.",
+        "content": [
+          {"type": "text", "text": "Synthetic undated question placeholder."}
+        ]
+      },
+      {
+        "uuid": "00000000-0000-4000-8000-00000000c032",
+        "sender": "assistant",
+        "created_at": null,
+        "text": "Synthetic undated answer placeholder.",
+        "content": [
+          {"type": "text", "text": "Synthetic undated answer placeholder."}
+        ]
+      }
+    ]
+  },
+  {
+    "uuid": "00000000-0000-4000-8000-00000000c004",
+    "name": "Synthetic model-tagged conversation",
+    "model": "claude-synthetic-4",
+    "created_at": "2025-03-20T10:00:00.500000Z",
+    "updated_at": "2025-03-20T10:02:00Z",
+    "chat_messages": [
+      {
+        "uuid": "00000000-0000-4000-8000-00000000c041",
+        "sender": "human",
+        "created_at": "2025-03-20T10:00:00.500000Z",
+        "text": "Synthetic flat-text question placeholder.",
+        "content": [
+          {"type": "text", "text": "Synthetic flat-text question placeholder."}
+        ]
+      },
+      {
+        "uuid": "00000000-0000-4000-8000-00000000c042",
+        "sender": "assistant",
+        "created_at": "2025-03-20T10:01:00Z",
+        "text": "Synthetic flat-text fallback answer placeholder."
+      }
+    ]
+  },
+  {
+    "uuid": "00000000-0000-4000-8000-00000000c005",
+    "name": "Synthetic empty conversation",
+    "created_at": "2025-02-10T09:00:00-05:00",
+    "updated_at": "2025-02-10T09:00:00-05:00",
+    "chat_messages": []
+  }
+]

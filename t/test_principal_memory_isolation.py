@@ -128,6 +128,8 @@ def test_forget_all_clears_only_bound_principal(monkeypatch):
 
 
 def test_persistent_collections_are_principal_namespaced_and_owner_tagged(monkeypatch):
+    import hashlib
+
     client = RecordingClient()
     install_chroma(monkeypatch, client)
 
@@ -144,12 +146,21 @@ def test_persistent_collections_are_principal_namespaced_and_owner_tagged(monkey
     alice.remember_fact("alice fact")
     bob.remember_fact("bob fact")
 
-    assert len(set(client.requested_names)) == 2
-    assert all(name.startswith("zara_memory_") for name in client.requested_names)
-    alice_collection = client.collections[client.requested_names[0]]
-    bob_collection = client.collections[client.requested_names[1]]
-    assert alice_collection.upserts[0]["metadatas"][0]["principal_id"] == "user:alice"
-    assert bob_collection.upserts[0]["metadatas"][0]["principal_id"] == "user:bob"
+    assert len(set(client.requested_names)) == 6
+    assert all(
+        name.startswith("zara_memory_")
+        or name.startswith("zara_ai_history_")
+        or name.startswith("zara_social_")
+        for name in client.requested_names
+    )
+    alice_live = client.collections[f"zara_memory_{hashlib.blake2s(b'user:alice', digest_size=10).hexdigest()}"]
+    bob_live = client.collections[f"zara_memory_{hashlib.blake2s(b'user:bob', digest_size=10).hexdigest()}"]
+    alice_history = client.collections[f"zara_ai_history_{hashlib.blake2s(b'user:alice', digest_size=10).hexdigest()}"]
+    bob_history = client.collections[f"zara_ai_history_{hashlib.blake2s(b'user:bob', digest_size=10).hexdigest()}"]
+    assert alice_live.upserts[0]["metadatas"][0]["principal_id"] == "user:alice"
+    assert bob_live.upserts[0]["metadatas"][0]["principal_id"] == "user:bob"
+    assert alice_history.upserts == []
+    assert bob_history.upserts == []
 
 
 def test_persistent_query_requires_owner_filter_and_drops_mismatched_results(monkeypatch):
@@ -202,3 +213,176 @@ def test_transient_memory_never_initializes_persistent_backend(monkeypatch, tmp_
     assert transient.list_memories() == []
     assert transient.sessions == {}
     assert transient.current_session_id is None
+
+
+def test_imported_history_collection_is_principal_namespaced_and_owner_tagged(monkeypatch):
+    import hashlib
+
+    digest = hashlib.blake2s(b"user:alice", digest_size=10).hexdigest()
+    client = RecordingClient()
+    install_chroma(monkeypatch, client)
+    manager = MemoryManager(
+        collection_name="zara_memory",
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("alice"),
+    )
+
+    manager.store_imported_memory(
+        "Alice's private gist", source="chatgpt", kind="imported-chat-gist"
+    )
+
+    assert client.requested_names == [
+        f"zara_memory_{digest}",
+        f"zara_ai_history_{digest}",
+        f"zara_social_{digest}",
+    ]
+    history = client.collections[f"zara_ai_history_{digest}"]
+    assert history.upserts[0]["metadatas"][0]["principal_id"] == "user:alice"
+
+
+def test_imported_records_cannot_cross_principals_even_when_the_index_ignores_principal_scope(monkeypatch):
+    import hashlib
+
+    alice_digest = hashlib.blake2s(b"user:alice", digest_size=10).hexdigest()
+    bob_digest = hashlib.blake2s(b"user:bob", digest_size=10).hexdigest()
+    client = RecordingClient()
+    install_chroma(monkeypatch, client)
+    alice = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("alice"),
+    )
+    bob = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("bob"),
+    )
+
+    alice.store_imported_memory(
+        "Alice's private gist", source="chatgpt", kind="imported-chat-gist"
+    )
+    bob.store_imported_memory(
+        "Bob's own private gist", source="chatgpt", kind="imported-chat-gist"
+    )
+
+    alice_history = client.collections[f"zara_ai_history_{alice_digest}"]
+    bob_history = client.collections[f"zara_ai_history_{bob_digest}"]
+    assert len(alice_history.upserts) == 1
+    assert len(bob_history.upserts) == 1
+
+    bob_history.query_result = {
+        "documents": [[
+            alice_history.upserts[0]["documents"][0],
+            bob_history.upserts[0]["documents"][0],
+        ]],
+        "ids": [[
+            alice_history.upserts[0]["ids"][0],
+            bob_history.upserts[0]["ids"][0],
+        ]],
+        "metadatas": [[
+            alice_history.upserts[0]["metadatas"][0],
+            bob_history.upserts[0]["metadatas"][0],
+        ]],
+        "distances": [[0.1, 0.1]],
+    }
+
+    results = bob.retrieve("private gist")
+
+    assert [entry["text"] for entry in results] == ["Bob's own private gist"]
+    assert bob_history.queries[-1]["where"] == {"principal_id": "user:bob"}
+
+
+def test_delete_by_source_cannot_cross_principals_even_when_the_index_ignores_principal_scope(monkeypatch):
+    import hashlib
+
+    class SharedIndexClient:
+        """One shared store across principals; collections stay per-name."""
+
+        def __init__(self) -> None:
+            self.collections = {}
+            self.requested_names = []
+
+        def get_or_create_collection(self, *, name, **_kwargs):
+            self.requested_names.append(name)
+            return self.collections.setdefault(name, FakeCollection())
+
+    client = SharedIndexClient()
+    install_chroma(monkeypatch, client)
+    alice = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("alice"),
+    )
+    bob = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("bob"),
+    )
+
+    alice_id = alice.store_imported_memory(
+        "Alice's imported gist", source="chatgpt", kind="imported-chat-gist"
+    )
+    bob_id = bob.store_imported_memory(
+        "Bob's own imported gist", source="chatgpt", kind="imported-chat-gist"
+    )
+    bob.remember_fact("Bob's live fact")
+
+    result = alice.delete_by_source("chatgpt")
+
+    assert result.deleted == 1
+    history = client.collections[f"zara_ai_history_{hashlib.blake2s(b'user:alice', digest_size=10).hexdigest()}"]
+    assert history.deleted_ids == [alice_id]
+    stored_texts = {
+        item["documents"][0]
+        for collection in client.collections.values()
+        for item in collection.upserts
+    }
+    assert {"Bob's own imported gist", "Bob's live fact"} <= stored_texts
+
+
+def test_duplicate_fact_scan_skips_foreign_and_non_fact_records(monkeypatch):
+    import hashlib
+
+    digest = hashlib.blake2s(b"user:bob", digest_size=10).hexdigest()
+    client = RecordingClient()
+    install_chroma(monkeypatch, client)
+    bob = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("bob"),
+    )
+    store = client.collections[f"zara_memory_{digest}"]
+    store.upsert(
+        ids=["f-1"],
+        documents=["alice fact"],
+        metadatas=[{"kind": "fact", "principal_id": "user:alice"}],
+    )
+    store.upsert(
+        ids=["s-1"],
+        documents=["bob summary"],
+        metadatas=[{"kind": "summary", "principal_id": "user:bob"}],
+    )
+
+    memory_id = bob.remember_fact("alice fact")
+
+    assert memory_id
+    stored_ids = {item["ids"][0] for item in store.upserts}
+    assert {"f-1", "s-1", memory_id} <= stored_ids
+
+
+def test_clear_principal_state_destroys_imported_records(monkeypatch):
+    import hashlib
+
+    digest = hashlib.blake2s(b"user:alice", digest_size=10).hexdigest()
+    client = RecordingClient()
+    install_chroma(monkeypatch, client)
+    manager = MemoryManager(
+        embedding_function=lambda texts: [[1.0] for _ in texts],
+        principal=principal("alice"),
+    )
+    manager.remember_fact("Alice's live fact")
+    manager.store_imported_memory(
+        "Alice's imported gist", source="chatgpt", kind="imported-chat-gist"
+    )
+
+    manager.clear_principal_state()
+
+    history = client.collections[f"zara_ai_history_{digest}"]
+    assert len(history.deleted_ids) == 1
+    assert manager._memories == []
+    assert manager._history_memories == []
