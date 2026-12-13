@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Flatpak install test: fresh ubuntu:24.04 container, install the runtime
+# from flathub plus the real bundle with `flatpak install --user`, then
+# gate on `flatpak run actor.starintel.zara --help` exiting 0.
+#
+# seccomp must be unconfined so the container may create the user
+# namespaces Flatpak's bubblewrap sandbox needs (sandbox-inside-sandbox).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DIST="$ROOT/packaging/dist"
+
+if [ -z "$(find "$DIST" -maxdepth 1 -name 'zara-*.flatpak' -print -quit)" ]; then
+    bash "$ROOT/packaging/flatpak/build-flatpak.sh"
+fi
+test -n "$(find "$DIST" -maxdepth 1 -name 'zara-*.flatpak' -print -quit)"
+
+docker run --rm \
+    --security-opt seccomp=unconfined \
+    -v "$DIST":/pkg:ro \
+    ubuntu:24.04 \
+    bash -ec '
+        set -e
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends flatpak >/dev/null
+        flatpak remote-add --user --if-not-exists flathub \
+            https://flathub.org/repo/flathub.flatpakrepo
+        flatpak install --user -y flathub org.freedesktop.Platform//24.08
+        flatpak install --user -y /pkg/zara-*.flatpak
+        out=$(flatpak run actor.starintel.zara --help) || exit 2
+        case "$out" in
+            *usage*) echo "flatpak install gate: OK" ;;
+            *) echo "unexpected flatpak zara --help output" >&2; exit 3 ;;
+        esac
+    '

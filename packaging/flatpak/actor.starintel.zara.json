@@ -1,0 +1,57 @@
+{
+    "id": "actor.starintel.zara",
+    "runtime": "org.freedesktop.Platform",
+    "runtime-version": "24.08",
+    "sdk": "org.freedesktop.Sdk",
+    "command": "zara",
+    "finish-args": [
+        "--share=network",
+        "--share=ipc",
+        "--socket=x11",
+        "--socket=wayland",
+        "--socket=pulseaudio",
+        "--device=all",
+        "--filesystem=home"
+    ],
+    "modules": [
+        {
+            "name": "zara",
+            "buildsystem": "simple",
+            "build-commands": [
+                "cp -a bin lib python /app/",
+                "mkdir -p /app/swipl",
+                "cp -a swipl/. /app/swipl/",
+                "install -Dm0644 actor.starintel.zara.desktop /app/share/applications/actor.starintel.zara.desktop",
+                "install -Dm0644 actor.starintel.zara.metainfo.xml /app/share/metainfo/actor.starintel.zara.metainfo.xml",
+                "install -Dm0644 zara.svg /app/share/icons/hicolor/scalable/apps/actor.starintel.zara.svg",
+                "install -Dm0644 LICENSE /app/share/licenses/zara/LICENSE"
+            ],
+            "sources": [
+                {
+                    "type": "dir",
+                    "path": "staging/payload"
+                },
+                {
+                    "type": "dir",
+                    "path": "staging/swipl"
+                },
+                {
+                    "type": "file",
+                    "path": "actor.starintel.zara.desktop"
+                },
+                {
+                    "type": "file",
+                    "path": "actor.starintel.zara.metainfo.xml"
+                },
+                {
+                    "type": "file",
+                    "path": "zara.svg"
+                },
+                {
+                    "type": "file",
+                    "path": "LICENSE"
+                }
+            ]
+        }
+    ]
+}

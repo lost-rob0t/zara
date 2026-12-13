@@ -1,0 +1,12 @@
+* 585 Linux packaging slice
+:PROPERTIES:
+:ID: zara-585-linux-packaging
+:END:
+
+- RAGE start commit :: =75b86bff0810=
+- Consumed issue :: Forgejo #585 (Linux packages: .deb, .rpm/dnf, PKGBUILD, AppImage, Flatpak + config-location docs; Android .apk rewire explicitly out of scope)
+- Worktree :: =/home/unseen/git/worktrees/zarathushtra-feat-packaging-linux= (branch =feat/packaging-linux=)
+
+** Iteration 1
+- RED :: =nix develop -c pytest -q t/test_packaging_contract.py= → 16 failed at 75b86bff0 worktree (packaging tree absent; FileNotFoundError on packaging/appimage/build-appimage.sh etc.). Written before any implementation.
+- Architecture decision: self-contained payload per the issue brief. One payload (python-build-standalone CPython 3.13 + wheel + full install_requires via pip --target + Prolog KB copied next to the zara package), packaged by every format into /opt/zara with thin /usr/bin wrappers. deb/rpm/arch depend on distro swi-prolog; AppImage/Flatpak bundle a relocatable swipl tree. Docker-native builds (debian:12/fedora:41/archlinux/ubuntu:24.04 containers) callable from nix develop.
