@@ -99,3 +99,12 @@ compose_compiler_invariant("every library module with @Composable sources consum
 %   ZARA_FLEET_ID_SUFFIX=.debug nix develop -c bash scripts/test-android.sh.
 %   The :app native layer needs the pinned Trealla source from the android
 %   flake shell; a bare gradle :app:assembleDebug without it fails CMake.
+% - The fleet suffix (ZARA_FLEET_ID_SUFFIX) must stay scoped: defaultConfig
+%   applies it to every build type, so a derivation-wide export suffixes the
+%   release fleet too. Scope rules: rolling block of scripts/test-android.sh
+%   exports it for debug builds; the flake installPhase passes it to
+%   scripts/build-android-apks.sh only; release builds always run without it.
+%   Local release builds need ZARA_ANDROID_RELEASE_KEYSTORE +
+%   ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD (from the operator zara env file);
+%   without them packageRelease fails "SigningConfig release is missing
+%   storeFile".

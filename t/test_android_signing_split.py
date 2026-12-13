@@ -112,7 +112,18 @@ def test_flake_derivation_provisions_both_keystores() -> None:
     assert 'ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/zara-android/zara-android-debug.keystore"' in flake
     assert 'ZARA_ANDROID_RELEASE_KEYSTORE = "/var/lib/zara-android/zara-android-release.keystore"' in flake
     assert "/var/lib/zara-android/zara-android-release.env" in flake
-    assert "ZARA_FLEET_ID_SUFFIX" in flake
+
+
+def test_fleet_suffix_applies_only_to_the_rolling_fleet_and_dist() -> None:
+    # Regression (2026-12-13, hydra eval 193): exporting ZARA_FLEET_ID_SUFFIX
+    # derivation-wide suffixed the RELEASE fleet too (defaultConfig applies
+    # it to every build type), so the stable/F-Droid APKs failed their
+    # canonical-id verification. The suffix must reach exactly the rolling
+    # debug builds (test-android.sh exports it in the rolling block) and the
+    # dist assembly, never the release builds.
+    flake = (ROOT / "flake.nix").read_text()
+    assert 'ZARA_FLEET_ID_SUFFIX = ".debug";' not in flake
+    assert "ZARA_FLEET_ID_SUFFIX=.debug DIST_OUT=$out bash scripts/build-android-apks.sh" in flake
 
 
 # --- slice 2: fleet identity ---------------------------------------------------
@@ -154,7 +165,6 @@ def test_local_ai_permission_is_fleet_suffixed_not_shared() -> None:
     assert 'android:name="${zaraLocalAiPermission}" />' in app_manifest
     llm = manifest("llm-serve")
     assert '<uses-permission android:name="${zaraLocalAiPermission}" />' in llm
-
 
 def test_android_gate_expects_the_suffixed_local_ai_permission() -> None:
     # The gate reads real aapt2 output, so under ZARA_FLEET_ID_SUFFIX=.debug
