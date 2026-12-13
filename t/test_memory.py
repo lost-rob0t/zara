@@ -8,8 +8,14 @@ import zara.agent as agent_module
 import zara.memory as memory_module
 from zara.agent import AgentManager
 from zara.agent.conversation import ConversationManager
+from zara.agent.tools.registry import ToolRegistry
 from zara.memory import MemoryManager
-from zara.agent.tools.builtin_tools import build_forget_tool, build_memory_list_tool
+from zara.agent.tools.builtin_tools import (
+    build_forget_tool,
+    build_memory_list_tool,
+    build_recall_tool,
+    build_remember_tool,
+)
 
 
 class FakeCollection:
@@ -274,6 +280,60 @@ def test_persistent_forget_reports_delete_failure(monkeypatch):
         manager.forget(memory_id=memory_id)
 
 
+def test_forget_return_records_reports_receipts_on_both_storage_paths(monkeypatch):
+    collection = FakeCollection()
+    install_chroma(monkeypatch, FakeClient(collection))
+    persistent = MemoryManager(embedding_function=lambda texts: [[1.0] for _ in texts])
+    persistent.remember_fact("Keep this receipt fact")
+    target_id = persistent.remember_fact("Delete this receipt fact")
+
+    receipts = persistent.forget(memory_id=target_id, return_records=True)
+
+    assert receipts == [
+        {"id": target_id, "kind": "fact", "text": "Delete this receipt fact"}
+    ]
+    assert collection.deleted_ids == [target_id]
+
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    local = MemoryManager()
+    local_id = local.remember_fact("Local receipt fact")
+
+    assert local.forget(memory_id=local_id, return_records=True) == [
+        {"id": local_id, "kind": "fact", "text": "Local receipt fact"}
+    ]
+
+
+def test_forget_default_return_stays_a_count(monkeypatch):
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager()
+    manager.remember_fact("Counted receipt fact")
+
+    assert manager.forget(query="counted receipt fact") == 1
+
+
+def test_forget_return_records_bounds_receipt_text(monkeypatch):
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager()
+    target_id = manager.remember_fact("x" * 400)
+
+    receipts = manager.forget(memory_id=target_id, return_records=True)
+
+    assert receipts == [{"id": target_id, "kind": "fact", "text": "x" * 120}]
+
+
+def test_forget_return_records_session_receipts_carry_kind_and_text(monkeypatch):
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager()
+    session_id = manager.start_session()
+    manager.remember_fact("Session receipt fact", session_id=session_id)
+
+    receipts = manager.forget(session_id=session_id, return_records=True)
+
+    assert [receipt["text"] for receipt in receipts] == ["Session receipt fact"]
+    assert all(receipt["kind"] == "fact" for receipt in receipts)
+    assert all(receipt["id"] for receipt in receipts)
+
+
 def test_forget_tool_requires_confirmation_for_all_memories(monkeypatch):
     monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
     manager = MemoryManager()
@@ -284,7 +344,8 @@ def test_forget_tool_requires_confirmation_for_all_memories(monkeypatch):
     deleted = tool.invoke({"all_memories": True, "confirm": True})
 
     assert "Refusing" in refused
-    assert deleted == "Permanently deleted 1 memory."
+    assert deleted.startswith("Permanently deleted 1 memory.")
+    assert "[fact] A private fact" in deleted
     assert manager.list_memories() == []
 
 
@@ -298,6 +359,208 @@ def test_memory_list_tool_exposes_ids_for_targeted_deletion(monkeypatch):
 
     assert memory_id in result
     assert "A visible fact" in result
+
+
+def test_remember_tool_returns_stored_memory_id(monkeypatch):
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager()
+    tool = build_remember_tool(manager)
+
+    result = tool.invoke({"text": "A rememberable fact"})
+    stored_id = manager.list_memories()[0]["id"]
+
+    assert f"Stored memory (id: {stored_id})." == result
+
+
+def test_forget_tool_echoes_deleted_record_by_id(monkeypatch):
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager()
+    target_id = manager.remember_fact("My favorite color is blue")
+    manager.remember_fact("My dog's name is Pixel")
+    tool = build_forget_tool(manager)
+
+    result = tool.invoke({"memory_id": target_id})
+
+    assert result.startswith("Permanently deleted 1 memory.")
+    assert f"- (id: {target_id}) [fact] My favorite color is blue" in result
+    assert "Pixel" not in result
+
+
+def test_forget_tool_echoes_every_matched_record(monkeypatch):
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager()
+    blue_id = manager.remember_fact("My favorite color is blue")
+    sky_id = manager.remember_fact("The sky is blue today")
+    manager.remember_fact("My dog's name is Pixel")
+    tool = build_forget_tool(manager)
+
+    result = tool.invoke({"query": "blue"})
+
+    assert result.startswith("Permanently deleted 2 memories.")
+    assert f"- (id: {blue_id}) [fact] My favorite color is blue" in result
+    assert f"- (id: {sky_id}) [fact] The sky is blue today" in result
+    assert "Pixel" not in result
+
+
+def test_forget_tool_session_path_echoes_receipts(monkeypatch):
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager()
+    session_id = manager.start_session()
+    fact_id = manager.remember_fact("Session receipt fact", session_id=session_id)
+    manager.remember_fact("Unrelated receipt fact", session_id="other-session")
+    tool = build_forget_tool(manager)
+
+    result = tool.invoke({"current_session": True})
+
+    assert result.startswith("Permanently deleted 1 memory.")
+    assert f"- (id: {fact_id}) [fact] Session receipt fact" in result
+    assert "Unrelated receipt fact" not in result
+
+
+def test_forget_tool_receipt_caps_at_ten_records(monkeypatch):
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager()
+    for index in range(12):
+        manager.remember_fact(f"Cap receipt fact number {index}")
+    tool = build_forget_tool(manager)
+
+    result = tool.invoke({"query": "cap receipt fact"})
+
+    assert result.startswith("Permanently deleted 12 memories.")
+    assert result.count("- (id: ") == 10
+    assert "... and 2 more deleted." in result
+
+
+def test_forget_tool_pins_zero_match_refusal_and_scope_messages(monkeypatch):
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager()
+    tool = build_forget_tool(manager)
+
+    assert tool.invoke({"query": "nothing matches this"}) == "No matching memories found."
+    assert (
+        tool.invoke({"all_memories": True, "confirm": True})
+        == "All memory sessions cleared; no stored memories matched."
+    )
+    assert (
+        tool.invoke({"current_session": True})
+        == "There is no current memory session to forget."
+    )
+    assert (
+        tool.invoke({"all_memories": True, "confirm": False})
+        == "Refusing to delete all memories without explicit confirmation."
+    )
+    assert (
+        tool.invoke({})
+        == "Choose exactly one target: query, memory ID, current session, or all memories."
+    )
+    assert (
+        tool.invoke({"query": "a", "memory_id": "b"})
+        == "Choose exactly one target: query, memory ID, current session, or all memories."
+    )
+
+
+def test_only_forget_declares_approval_requirement(monkeypatch):
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager()
+
+    assert build_forget_tool(manager).metadata == {"zara_requires_approval": True}
+    for tool in (
+        build_remember_tool(manager),
+        build_recall_tool(manager),
+        build_memory_list_tool(manager),
+    ):
+        assert not (getattr(tool, "metadata", None) or {}).get(
+            "zara_requires_approval", False
+        )
+
+
+def test_registry_gates_forget_but_not_memory_reads(monkeypatch):
+    monkeypatch.setattr(memory_module, "_CHROMADB_AVAILABLE", False)
+    manager = MemoryManager()
+    registry = ToolRegistry()
+    registry.register_tools(
+        [
+            build_remember_tool(manager),
+            build_recall_tool(manager),
+            build_memory_list_tool(manager),
+            build_forget_tool(manager),
+        ]
+    )
+
+    assert registry.requires_approval("forget", "chat-1") is True
+    for name in ("remember", "recall", "memory_list"):
+        assert registry.requires_approval(name, "chat-1") is False, name
+
+
+def test_forget_tool_falls_back_to_count_for_closed_signature_providers():
+    class ClosedProvider:
+        current_session_id = None
+
+        def remember_fact(self, text, tags=None, session_id=None, source="agent"):
+            return "fact-1"
+
+        def retrieve(self, query, k=5):
+            return []
+
+        def list_memories(self, limit=50, include_kinds=None):
+            return []
+
+        def forget(self, memory_id=None, query=None, session_id=None, all_memories=False):
+            return 2
+
+        def start_session(self):
+            return "session-1"
+
+        def add_message(self, session, role, text):
+            return None
+
+        def summarise_session(self, session):
+            return None
+
+    tool = build_forget_tool(ClosedProvider())
+
+    assert tool.invoke({"query": "outdated fact"}) == "Permanently deleted 2 memories."
+
+
+def test_forget_tool_surfaces_provider_typeerror_without_retry():
+    class ExplodingReceiptsProvider:
+        current_session_id = None
+        calls = 0
+
+        def remember_fact(self, text, tags=None, session_id=None, source="agent"):
+            return "fact-1"
+
+        def retrieve(self, query, k=5):
+            return []
+
+        def list_memories(self, limit=50, include_kinds=None):
+            return []
+
+        def forget(
+            self,
+            memory_id=None,
+            query=None,
+            session_id=None,
+            all_memories=False,
+            return_records=False,
+        ):
+            self.calls += 1
+            raise TypeError("boom")
+
+        def start_session(self):
+            return "session-1"
+
+        def add_message(self, session, role, text):
+            return None
+
+        def summarise_session(self, session):
+            return None
+
+    provider = ExplodingReceiptsProvider()
+    tool = build_forget_tool(provider)
+
+    assert tool.invoke({"query": "anything"}) == "Memory deletion failed: boom"
+    assert provider.calls == 1
 
 
 @pytest.mark.asyncio
@@ -416,6 +679,53 @@ def test_agent_manager_replaces_only_builtin_memory_tools():
         "memory_list",
         "forget",
     ]
+
+
+def test_rejected_custom_embedding_fully_neutralizes_persistent_handles(monkeypatch):
+    install_chroma(
+        monkeypatch,
+        SimpleNamespace(
+            get_or_create_collection=lambda **kwargs: (_ for _ in ()).throw(
+                ValueError("embedding function rejected")
+            )
+        ),
+    )
+
+    manager = MemoryManager(embedding_function=lambda texts: [[1.0] for _ in texts])
+
+    assert manager.health_status == "local_fallback"
+    assert "embedding function rejected" in manager.health_error
+    assert manager._client is None
+    assert manager._collection is None
+    assert manager._embedding_function is None
+    memory_id = manager.remember_fact("Fallback stored fact")
+    assert [entry["id"] for entry in manager.retrieve("Fallback stored fact")] == [
+        memory_id
+    ]
+    assert [entry["id"] for entry in manager.list_memories()] == [memory_id]
+
+
+def test_lazy_recreation_after_fallback_refused_and_local_store_stays_canonical(
+    monkeypatch,
+):
+    collection = FakeCollection(query_error=RuntimeError("backend died"))
+    install_chroma(monkeypatch, FakeClient(collection))
+    manager = MemoryManager(embedding_function=lambda texts: [[1.0] for _ in texts])
+
+    assert manager.retrieve("anything") == []
+    assert manager.health_status == "local_fallback"
+    local_id = manager.remember_fact("Written while in fallback")
+
+    with pytest.raises(memory_module.MemoryOperationError):
+        manager._setup_chroma(lambda texts: [[1.0] for _ in texts])
+
+    results = manager.retrieve("Written while in fallback")
+    assert [entry["id"] for entry in results] == [local_id]
+    assert [entry["text"] for entry in results] == ["Written while in fallback"]
+    assert manager._client is None
+    assert manager._collection is None
+    assert manager._embedding_function is None
+    assert manager.health_status == "local_fallback"
 
 
 def test_agent_manager_rejects_incomplete_memory_provider_before_tool_mutation():

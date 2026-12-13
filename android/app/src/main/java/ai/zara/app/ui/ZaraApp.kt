@@ -183,6 +183,7 @@ enum class AppSurface(val label: String, val glyph: String, val gatedIssue: Stri
     Scheduled("Scheduled", "◷", "#654"),
     Plugins("Plugins", "⬡"),
     ChatImport("Chat import", "⇪"),
+    RemoteChats("Remote Chats", "✉"),
     Themes("Themes", "◐"),
     Diagnostics("Diagnostics", "⌁"),
     Settings("Settings", "⚙"),
@@ -209,6 +210,7 @@ internal fun AppRoute.icon(): ImageVector = when (this) {
     AppRoute.Appearance -> ContrastIcon
     AppRoute.Plugins -> PluginIcon
     AppRoute.ChatImport -> PluginIcon
+    AppRoute.RemoteChats -> ChatBubbleIcon
     AppRoute.Updates -> RefreshIcon
     AppRoute.Diagnostics -> TerminalIcon
     AppRoute.About -> InfoIcon
@@ -286,6 +288,12 @@ fun ZaraApp(
     onChatImportAction: (ai.zara.app.chatimport.ChatImportIntent) -> Unit = {},
     onChatImportStart: () -> Unit = {},
     onChatImportConfirmForget: () -> Unit = {},
+    remoteChatsState: ai.zara.app.peer.RemoteChatsState? = null,
+    remoteChatsBusy: Boolean = false,
+    openedRemoteChat: ai.zara.app.peer.RemoteChatRecord? = null,
+    openedRemoteChatError: String? = null,
+    onRefreshRemoteChats: () -> Unit = {},
+    onOpenRemoteChat: (String) -> Unit = {},
     pendingApprovals: List<ApprovalPrompt> = emptyList(),
     approvalInputs: Map<String, String> = emptyMap(),
     expandedApprovalRuns: Set<String> = emptySet(),
@@ -361,6 +369,7 @@ fun ZaraApp(
     steeringQueueEntries: List<SteeringQueue.Entry> = emptyList(),
     onSteerText: (String, ConversationRecord, ProjectContext?) -> Unit = { _, _, _ -> },
     onRemoveSteering: (String) -> Unit = {},
+    onSendSteeringNow: (String) -> Unit = {},
     onCheckCloudConnection: () -> Unit = {},
     onCopyChatErrorDetails: (String) -> Boolean = { false },
     onCopyCodeSnippet: (String) -> Boolean = { false },
@@ -504,6 +513,7 @@ fun ZaraApp(
                                                     steeringEntries = steeringQueueEntries,
                                                     onSteer = onSteerText,
                                                     onRemoveSteering = onRemoveSteering,
+                                                    onSendSteeringNow = onSendSteeringNow,
                                                     onRetryTurn = onRetryTurn,
                                                     onReconnectRemote = onReconnectRemote,
                                                     onOpenDiagnostics = onOpenDiagnostics,
@@ -612,6 +622,15 @@ fun ZaraApp(
                                                 onConfirmForget = onChatImportConfirmForget,
                                                 padding = padding,
                                             )
+                                            AppSurface.RemoteChats -> RemoteChatsSurface(
+                                                state = remoteChatsState,
+                                                busy = remoteChatsBusy,
+                                                onRefresh = onRefreshRemoteChats,
+                                                onOpenChat = onOpenRemoteChat,
+                                                openedChat = openedRemoteChat,
+                                                openedChatError = openedRemoteChatError,
+                                                padding = padding,
+                                            )
                                             AppSurface.Themes -> ThemesSurface(
                                                 selected = selectedTheme,
                                                 onSelectTheme = onSelectTheme,
@@ -707,6 +726,7 @@ internal fun AppRoute.surface(): AppSurface = when (this) {
     AppRoute.Appearance -> AppSurface.Themes
     AppRoute.Plugins -> AppSurface.Plugins
     AppRoute.ChatImport -> AppSurface.ChatImport
+    AppRoute.RemoteChats -> AppSurface.RemoteChats
     AppRoute.Diagnostics -> AppSurface.Diagnostics
     AppRoute.About -> AppSurface.About
     AppRoute.Settings, AppRoute.Runtime, AppRoute.Permissions, AppRoute.Updates -> AppSurface.Settings
@@ -1342,6 +1362,7 @@ private fun ChatSurface(
     steeringEntries: List<SteeringQueue.Entry> = emptyList(),
     onSteer: (String, ConversationRecord, ProjectContext?) -> Unit = { _, _, _ -> },
     onRemoveSteering: (String) -> Unit = {},
+    onSendSteeringNow: (String) -> Unit = {},
     onRetryTurn: (String) -> Unit,
     onReconnectRemote: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -1447,18 +1468,16 @@ private fun ChatSurface(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 UserMessage(turn.userText)
-                                if (turn.success != null) {
-                                    IconButton(
-                                        onClick = { onForkTurn(item.turnIndex) },
-                                        modifier = Modifier.size(30.dp),
-                                    ) {
-                                        Icon(
-                                            CallSplitIcon,
-                                            contentDescription = "Fork conversation",
-                                            tint = tokens.textMuted,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    }
+                                IconButton(
+                                    onClick = { onForkTurn(item.turnIndex) },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        CallSplitIcon,
+                                        contentDescription = "Fork conversation",
+                                        tint = tokens.textMuted,
+                                        modifier = Modifier.size(16.dp),
+                                    )
                                 }
                             }
                             when {
@@ -1500,6 +1519,7 @@ private fun ChatSurface(
         SteeringQueueStrip(
             entries = steeringEntries,
             onRemove = onRemoveSteering,
+            onSendNow = onSendSteeringNow,
         )
         pendingApprovals.forEach { prompt ->
             ApprovalCard(
@@ -1613,6 +1633,7 @@ private fun AssistantPendingMessage() {
 private fun SteeringQueueStrip(
     entries: List<SteeringQueue.Entry>,
     onRemove: (String) -> Unit,
+    onSendNow: (String) -> Unit,
 ) {
     if (entries.isEmpty()) return
     val tokens = LocalZaraTokens.current
@@ -1663,6 +1684,18 @@ private fun SteeringQueueStrip(
                             CloseIcon,
                             contentDescription = null,
                             tint = tokens.textMuted,
+                        )
+                    }
+                    IconButton(
+                        onClick = { onSendNow(entry.id) },
+                        modifier = Modifier.semantics {
+                            contentDescription = "Send now queued message ${entry.text}"
+                        }.testTag("zara.steering.send-now"),
+                    ) {
+                        Icon(
+                            SendIcon,
+                            contentDescription = null,
+                            tint = tokens.primary,
                         )
                     }
                 }

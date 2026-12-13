@@ -24,6 +24,8 @@ from zara.runtime.commands import (
     AllowToolAlways,
     ApproveTool,
     CancelTurn,
+    ChatListReceipt,
+    ChatRecordReceipt,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
     FetchFileAccess,
@@ -38,7 +40,9 @@ from zara.runtime.commands import (
     ImportUploadChunk,
     ImportUploadCommit,
     ImportUploadCommittedReceipt,
+    ListPeerChats,
     PluginCatalogReceipt,
+    ReadPeerChat,
     RejectTool,
     RevokeTextContext,
     RequestPluginCatalog,
@@ -400,6 +404,28 @@ def command_from_message(
             health=PluginCatalogHealth(health),
         )
 
+    if message.type == "chats.list":
+        body = _closed_body(message, allowed=frozenset({"device_id"}))
+        device_id = body.get("device_id")
+        if device_id is not None and (
+            not isinstance(device_id, str) or not device_id.strip()
+        ):
+            raise RuntimeCodecError("chats.list device_id must be a non-empty string")
+        return ListPeerChats(request_id=message.id, device_id=device_id)
+
+    if message.type == "chats.read":
+        body = _closed_body(
+            message,
+            allowed=frozenset({"conversation_id"}),
+            required=frozenset({"conversation_id"}),
+        )
+        conversation_id = body["conversation_id"]
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise RuntimeCodecError("chats.read conversation_id must be a non-empty string")
+        if len(conversation_id.encode("utf-8")) > 128:
+            raise RuntimeCodecError("chats.read conversation_id exceeds the byte limit")
+        return ReadPeerChat(request_id=message.id, conversation_id=conversation_id)
+
     raise RuntimeCodecError("unsupported runtime command message")
 
 
@@ -689,6 +715,118 @@ def plugin_catalog_entries_from_wire(body: dict[str, Any]) -> tuple:
         except ValueError as error:
             raise RuntimeCodecError(f"plugin catalog entry is invalid: {error}") from error
     return tuple(decoded)
+
+
+def chat_list_body(receipt) -> dict[str, Any]:
+    """Serialize a ChatListReceipt into a bounded wire body."""
+
+    from zara.chat_records import ChatSummary
+
+    if not isinstance(receipt, ChatListReceipt):
+        raise RuntimeCodecError("chat list response requires a chat list receipt")
+    chats = []
+    for summary in receipt.chats[:MAX_WIRE_CATALOG_ENTRIES]:
+        if not isinstance(summary, ChatSummary):
+            raise RuntimeCodecError("chat list entries must be chat summaries")
+        chats.append(chat_summary_entry(summary))
+    return {"chats": chats, "truncated": bool(receipt.truncated)}
+
+
+def chat_summary_entry(summary) -> dict[str, Any]:
+    return {
+        "conversation_id": _wire_tool_text("conversation_id", summary.conversation_id),
+        "title": _wire_tool_text("title", summary.title),
+        "principal_id": _wire_tool_text("principal_id", summary.principal_id),
+        "device_id": _wire_tool_text("device_id", summary.device_id),
+        "started_at": _wire_tool_text("started_at", summary.started_at),
+        "updated_at": _wire_tool_text("updated_at", summary.updated_at),
+        "message_count": int(summary.message_count),
+    }
+
+
+def chat_record_body(receipt) -> dict[str, Any]:
+    """Serialize a ChatRecordReceipt into a bounded wire body."""
+
+    from zara.chat_records import ChatRecord
+
+    if not isinstance(receipt, ChatRecordReceipt):
+        raise RuntimeCodecError("chat record response requires a chat record receipt")
+    record = receipt.record
+    if not isinstance(record, ChatRecord):
+        raise RuntimeCodecError("chat record response requires a chat record")
+    body = chat_summary_entry(record)
+    body["messages"] = [
+        {
+            "role": _wire_tool_text("role", message.role),
+            "text": _wire_tool_text("text", message.text),
+            "timestamp": _wire_tool_text("timestamp", message.timestamp),
+        }
+        for message in record.messages
+    ]
+    return {"chat": body}
+
+
+def chat_list_from_wire(body: dict[str, Any]) -> tuple:
+    """Decode a chats.list.completed body back into typed chat summaries."""
+
+    from zara.chat_records import ChatSummary
+
+    raw_chats = body.get("chats")
+    if not isinstance(raw_chats, list):
+        raise RuntimeCodecError("chat list response requires a chats list")
+    decoded = []
+    for raw in raw_chats[:MAX_WIRE_CATALOG_ENTRIES]:
+        if not isinstance(raw, dict):
+            raise RuntimeCodecError("chat summary must be an object")
+        try:
+            decoded.append(
+                ChatSummary(
+                    conversation_id=raw["conversation_id"],
+                    title=raw.get("title", ""),
+                    principal_id=raw.get("principal_id", ""),
+                    device_id=raw.get("device_id", ""),
+                    started_at=raw.get("started_at", ""),
+                    updated_at=raw.get("updated_at", ""),
+                    message_count=int(raw.get("message_count", 0)),
+                )
+            )
+        except KeyError as error:
+            raise RuntimeCodecError(f"chat summary is missing {error}") from error
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(f"chat summary is invalid: {error}") from error
+    return tuple(decoded)
+
+
+def chat_record_from_wire(body: dict[str, Any]) -> object:
+    """Decode a chats.read.completed body back into a typed chat record."""
+
+    from zara.chat_records import ChatMessage, ChatRecord
+
+    raw = body.get("chat")
+    if not isinstance(raw, dict):
+        raise RuntimeCodecError("chat record response requires a chat object")
+    try:
+        messages = tuple(
+            ChatMessage(
+                role=message["role"],
+                text=message["text"],
+                timestamp=message["timestamp"],
+            )
+            for message in raw.get("messages", ())
+        )
+        return ChatRecord(
+            conversation_id=raw["conversation_id"],
+            title=raw.get("title", ""),
+            principal_id=raw.get("principal_id", ""),
+            device_id=raw.get("device_id", ""),
+            started_at=raw.get("started_at", ""),
+            updated_at=raw.get("updated_at", ""),
+            messages=messages,
+        )
+    except KeyError as error:
+        raise RuntimeCodecError(f"chat record is missing {error}") from error
+    except (TypeError, ValueError) as error:
+        raise RuntimeCodecError(f"chat record is invalid: {error}") from error
 
 
 def protocol_error_from_exception(

@@ -216,6 +216,30 @@ class RequestPluginCatalog(RuntimeCommand):
 
 
 @dataclass(frozen=True)
+class ListPeerChats(RuntimeCommand):
+    """Read-only listing of the chats a connected peer holds."""
+
+    device_id: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if self.device_id is not None and (
+            not isinstance(self.device_id, str) or not self.device_id.strip()
+        ):
+            raise ValueError("device_id must be a non-empty string when set")
+
+
+@dataclass(frozen=True)
+class ReadPeerChat(RuntimeCommand):
+    """Read-only fetch of one chat record a connected peer holds."""
+
+    conversation_id: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.conversation_id, str) or not self.conversation_id.strip():
+            raise ValueError("conversation_id must be a non-empty string")
+
+
+@dataclass(frozen=True)
 class CommandReceipt:
     """Immediate acknowledgement that a runtime command was accepted."""
 
@@ -233,6 +257,17 @@ class PrologQueryReceipt(CommandReceipt):
 class PluginCatalogReceipt(CommandReceipt):
     entries: tuple[Any, ...] = ()
     truncated: bool = False
+
+
+@dataclass(frozen=True)
+class ChatListReceipt(CommandReceipt):
+    chats: tuple[Any, ...] = ()
+    truncated: bool = False
+
+
+@dataclass(frozen=True)
+class ChatRecordReceipt(CommandReceipt):
+    record: Any = None
 
 
 @dataclass(frozen=True)

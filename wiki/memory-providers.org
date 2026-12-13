@@ -37,6 +37,18 @@ binds it to the runtime principal, then accepts user/task turns. Non-memory tool
 and subsystem policy remain unchanged. A deliberately disabled built-in memory
 configuration continues to behave as before.
 
+* Built-in fallback storage integrity
+
+The built-in MemoryManager keeps exactly one canonical store after a
+persistent-memory failure. When ChromaDB is unavailable, rejects the configured
+embedding function, or fails mid-session, the local fallback path tears down the
+retained Chroma client, collection, and embedding-function handles together, so
+no detached handle survives the fallback. Re-creating the Chroma collections
+while the manager is in local fallback raises =MemoryOperationError= instead of
+silently attaching a fresh ephemeral collection that writes would target while
+reads stay local. =t/test_memory.py= pins the neutralization and the refused
+re-creation.
+
 * Provider contract
 
 During =start(runtime)=, the selected plugin publishes an object using the existing
@@ -337,6 +349,12 @@ Entry dicts expose =origin= ("live"/"imported"), =source=,
 Cross-collection distance comparability assumes both collections share the
 manager's single embedding function (true for the built-in manager).
 
+The forget tool probes the provider's =forget= signature once: implementations
+that accept =return_records= (including a =**kwargs= catch-all) receive
+deletion-receipt requests and closed signatures get plain count calls, so a
+provider never sees an argument it does not declare and a mid-call failure is
+never retried into a second execution.
+
 Principal binding runs with the configured plugin lifecycle timeout. The plugin owns the
 provider resources and must clean them in its normal stop
 lifecycle. The binding is startup/restart work, not a public arbitrary provider
@@ -354,6 +372,19 @@ bound implementation. Existing tool toggles remain effective, unrelated tools
 remain registered, and an existing plugin-owned memory-tool name is not silently
 overwritten. Session persistence and transient memory retrieval use that same
 bound implementation. Tools still use the existing approval/cancellation path.
+=remember= returns the stored record's id so later turns can address it, and
+=forget= echoes every deleted record as a receipt (id, kind, bounded text —
+first ten records, then an overflow count) while carrying the approval marker,
+so permanent deletion waits for the canonical approval decision.
+
+Memory presentation surfaces cite record times. Records stored by the built-in
+manager carry =created_at= and =updated_at= in their metadata (equal at store
+time), and the timestamp renderer appends =(stored YYYY-MM-DD HH:MM UTC)= to the
+injected "Relevant memories:" context, =recall= and =memory_list= output — the
+memory listing text the desktop and Android chat surfaces display — flipping to
+=(updated ...)= when a record's =updated_at= differs (imported backfill).
+Metadata without timestamps renders unchanged. =t/test_memory_timestamp_surfaces.py=
+pins all three surfaces plus the undated-record degrade path.
 
 * Failure and recovery
 

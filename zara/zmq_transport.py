@@ -47,6 +47,10 @@ from zara.protocol_runtime import (
     import_receipt_body,
     plugin_catalog_body,
     plugin_catalog_entries_from_wire,
+    chat_list_body,
+    chat_list_from_wire,
+    chat_record_body,
+    chat_record_from_wire,
     runtime_event_to_message,
 )
 from zara.runtime import bridge, events
@@ -60,6 +64,8 @@ from zara.runtime.commands import (
     CommandReceipt,
     ContextAcquiredReceipt,
     ContextRevokedReceipt,
+    ChatListReceipt,
+    ChatRecordReceipt,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
     FetchFileAccess,
@@ -75,8 +81,10 @@ from zara.runtime.commands import (
     ImportUploadChunk,
     ImportUploadCommit,
     ImportUploadCommittedReceipt,
+    ListPeerChats,
     PluginCatalogReceipt,
     PrologQueryReceipt,
+    ReadPeerChat,
     RejectTool,
     RequestPluginCatalog,
     RevokeTextContext,
@@ -91,6 +99,31 @@ from zara.server import PrincipalContext
 
 
 logger = logging.getLogger(__name__)
+
+RUNTIME_REQUEST_TYPES = frozenset(
+    {
+        "turn.submit",
+        "turn.cancel",
+        "tool.approve",
+        "tool.reject",
+        "approval.policy",
+        "approval.always",
+        "approval.inputs",
+        "file.access",
+        "prolog.query",
+        "plugin.catalog",
+        "chats.list",
+        "chats.read",
+        "context.text.acquire",
+        "context.text.revoke",
+        "import.upload.begin",
+        "import.upload.chunk",
+        "import.upload.commit",
+        "import.upload.cancel",
+        "import.run",
+        "import.forget",
+    }
+)
 
 _DEFAULT_AUDIO_OUTPUT_FORMAT = {
     "codec": AUDIO_OUTPUT_CODEC,
@@ -924,26 +957,7 @@ class ZaraZmqGateway:
         }:
             self._handle_audio_input(socket, route, state, message, decoded.payloads)
             return
-        if message.type in {
-            "turn.submit",
-            "turn.cancel",
-            "tool.approve",
-            "tool.reject",
-            "approval.policy",
-            "approval.always",
-            "approval.inputs",
-            "file.access",
-            "prolog.query",
-            "plugin.catalog",
-            "context.text.acquire",
-            "context.text.revoke",
-            "import.upload.begin",
-            "import.upload.chunk",
-            "import.upload.commit",
-            "import.upload.cancel",
-            "import.run",
-            "import.forget",
-        }:
+        if message.type in RUNTIME_REQUEST_TYPES:
             self._dispatch_runtime(socket, route, state, message, decoded.payloads)
             return
         self._send(
@@ -1481,6 +1495,8 @@ class ZaraZmqGateway:
                     "file.access": "file.access.accepted",
                     "prolog.query": "prolog.query.completed",
                     "plugin.catalog": "plugin.catalog.completed",
+                    "chats.list": "chats.list.completed",
+                    "chats.read": "chats.read.completed",
                     "context.text.acquire": "context.text.acquired",
                     "context.text.revoke": "context.text.revoked",
                     "import.upload.begin": "import.upload.accepted",
@@ -1531,6 +1547,10 @@ class ZaraZmqGateway:
                     ),
                 ):
                     response_body = import_receipt_body(receipt)
+                if isinstance(receipt, ChatListReceipt):
+                    response_body = chat_list_body(receipt)
+                if isinstance(receipt, ChatRecordReceipt):
+                    response_body = chat_record_body(receipt)
                 response = ProtocolMessage(
                     type=response_types[message.type],
                     id=_message_id(),
@@ -2443,6 +2463,8 @@ class ZmqZaraClient(ZaraClient):
                 "file.access.accepted",
                 "prolog.query.completed",
                 "plugin.catalog.completed",
+                "chats.list.completed",
+                "chats.read.completed",
                 "context.text.acquired",
                 "context.text.revoked",
                 "import.upload.accepted",
@@ -2654,6 +2676,35 @@ class ZmqZaraClient(ZaraClient):
                                 request_id=message.reply_to or "",
                                 entries=entries,
                                 truncated=bool((message.body or {}).get("truncated", False)),
+                            )
+                        )
+                elif message.type == "chats.list.completed":
+                    try:
+                        chats = chat_list_from_wire(message.body or {})
+                    except (RuntimeCodecError, KeyError, TypeError, ValueError) as error:
+                        pending.future.set_exception(
+                            ProtocolValidationError(f"invalid chat list response: {error}")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ChatListReceipt(
+                                request_id=message.reply_to or "",
+                                chats=chats,
+                                truncated=bool((message.body or {}).get("truncated", False)),
+                            )
+                        )
+                elif message.type == "chats.read.completed":
+                    try:
+                        record = chat_record_from_wire(message.body or {})
+                    except (RuntimeCodecError, KeyError, TypeError, ValueError) as error:
+                        pending.future.set_exception(
+                            ProtocolValidationError(f"invalid chat record response: {error}")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ChatRecordReceipt(
+                                request_id=message.reply_to or "",
+                                record=record,
                             )
                         )
                 else:
@@ -3109,6 +3160,27 @@ class ZmqZaraClient(ZaraClient):
                 payload_count=0,
                 body=body,
             )
+        elif isinstance(command, ListPeerChats):
+            body = {}
+            if command.device_id is not None:
+                body["device_id"] = command.device_id
+            message = ProtocolMessage(
+                type="chats.list",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body=body,
+            )
+        elif isinstance(command, ReadPeerChat):
+            message = ProtocolMessage(
+                type="chats.read",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={"conversation_id": command.conversation_id},
+            )
         else:
             raise TypeError(
                 "ZmqZaraClient does not support this runtime command in ZARA/1 v1"
@@ -3251,6 +3323,7 @@ __all__ = [
     "DeviceActionHandle",
     "ProtocolRemoteError",
     "TransportConfig",
+    "RUNTIME_REQUEST_TYPES",
     "ZaraZmqGateway",
     "ZmqZaraClient",
     "apply_socket_options",

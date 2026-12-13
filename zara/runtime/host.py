@@ -34,6 +34,8 @@ from .commands import (
     ApprovalPolicyReceipt,
     ApproveTool,
     CancelTurn,
+    ChatListReceipt,
+    ChatRecordReceipt,
     CommandReceipt,
     ContextAcquiredReceipt,
     ContextRevokedReceipt,
@@ -52,9 +54,11 @@ from .commands import (
     ImportUploadChunk,
     ImportUploadCommit,
     ImportUploadCommittedReceipt,
+    ListPeerChats,
     MuteSpeech,
     PluginCatalogReceipt,
     PrologQueryReceipt,
+    ReadPeerChat,
     RejectTool,
     RequestPluginCatalog,
     RevokeTextContext,
@@ -127,6 +131,8 @@ class RuntimeHost:
         plugin_paths: Optional[Iterable[Path | str]] = None,
         config=None,
         task_store=None,
+        chat_records=None,
+        conversations=None,
     ) -> None:
         self._backend_factory = backend_factory or (lambda: AgentRuntimeBackend())
         self._publisher = publisher
@@ -136,6 +142,8 @@ class RuntimeHost:
         self._plugin_paths = None if plugin_paths is None else tuple(plugin_paths)
         self._config = config
         self._task_store = task_store
+        self._chat_records = chat_records
+        self._conversations = conversations
 
         self._state_lock = threading.RLock()
         self._state = RuntimeHostState.NEW
@@ -824,6 +832,46 @@ class RuntimeHost:
             config = get_config()
         return config.get_plugin_config
 
+    def _require_chat_records(self):
+        if self._chat_records is None:
+            raise UnsupportedRuntimeCommand(
+                "chat records are unavailable in this runtime"
+            )
+        return self._chat_records
+
+    def _reconcile_chat_records(self) -> None:
+        if self._chat_records is None or self._conversations is None:
+            return
+        self._chat_records.reconcile(self._conversations)
+
+    def _chat_list_receipt(self, command) -> CommandReceipt:
+        from zara.chat_records import MAX_CHAT_LIST
+
+        store = self._require_chat_records()
+        self._reconcile_chat_records()
+        summaries = store.list_chats(device_id=command.device_id, limit=MAX_CHAT_LIST)
+        total = store.count_chats(device_id=command.device_id)
+        return ChatListReceipt(
+            request_id=command.request_id,
+            detail=f"{len(summaries)} chats",
+            chats=tuple(summaries),
+            truncated=total > len(summaries),
+        )
+
+    def _chat_record_receipt(self, command) -> CommandReceipt:
+        store = self._require_chat_records()
+        self._reconcile_chat_records()
+        record = store.read_any(command.conversation_id)
+        if record is None:
+            raise RuntimeHostError(
+                f"chat record not found: {command.conversation_id}"
+            )
+        return ChatRecordReceipt(
+            request_id=command.request_id,
+            detail=record.title,
+            record=record,
+        )
+
     async def _complete_startup_shutdown_requests(
         self,
         requests: list[tuple[ShutdownRuntime, concurrent.futures.Future]],
@@ -1042,6 +1090,10 @@ class RuntimeHost:
                     detail=str(result.get("status", "completed")),
                     result=result,
                 )
+            if isinstance(command, ListPeerChats):
+                return self._chat_list_receipt(command)
+            if isinstance(command, ReadPeerChat):
+                return self._chat_record_receipt(command)
             if isinstance(command, RestartRuntime):
                 return await self._restart(command)
             if isinstance(command, ShutdownRuntime):

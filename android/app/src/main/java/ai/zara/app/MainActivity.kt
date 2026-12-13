@@ -145,6 +145,10 @@ class MainActivity : ComponentActivity() {
     private var pluginCatalogState by mutableStateOf<ai.zara.app.plugins.PluginCatalogState?>(null)
     private var pluginCatalogBusy by mutableStateOf(false)
     private var chatImportState by mutableStateOf<ai.zara.app.chatimport.ChatImportFlowState?>(null)
+    private var remoteChatsState by mutableStateOf<ai.zara.app.peer.RemoteChatsState?>(null)
+    private var remoteChatsBusy by mutableStateOf(false)
+    private var openedRemoteChat by mutableStateOf<ai.zara.app.peer.RemoteChatRecord?>(null)
+    private var openedRemoteChatError by mutableStateOf<String?>(null)
     private lateinit var samsungHealthController: SamsungHealthUiController
     private var samsungHealthState by mutableStateOf(SamsungHealthUiState())
     private lateinit var healthGoalStore: HealthGoalStore
@@ -716,6 +720,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            fun cancelActiveTextReply() {
+                textTurnUiGeneration += 1
+                appSession.cancelModelReply()
+                val cancelledConversation = activeTextConversation
+                val cancelledProject = activeTextProject
+                activeTextConversation?.let { id ->
+                    conversationState = conversationStore.failTurn(id, "Reply stopped.")
+                }
+                activeTextConversation = null
+                activeTextProject = null
+                operationBusy = false
+                if (cancelledConversation != null) {
+                    drainSteeringQueue(cancelledConversation, null, cancelledProject)
+                }
+            }
+
             val currentRemoteConversationId = conversationState.selectedConversation?.remoteConversationId
             val permissionsAvailable = runtimeState.server is ServerConnection.Connected &&
                 currentRemoteConversationId != null
@@ -772,21 +792,7 @@ class MainActivity : ComponentActivity() {
                 runtimeMode = runtimeMode,
                 localEmbedding = localEmbedding,
                 localSpeechState = localSpeechState,
-                onCancelTextReply = {
-                    textTurnUiGeneration += 1
-                    appSession.cancelModelReply()
-                    val cancelledConversation = activeTextConversation
-                    val cancelledProject = activeTextProject
-                    activeTextConversation?.let { id ->
-                        conversationState = conversationStore.failTurn(id, "Reply stopped.")
-                    }
-                    activeTextConversation = null
-                    activeTextProject = null
-                    operationBusy = false
-                    if (cancelledConversation != null) {
-                        drainSteeringQueue(cancelledConversation, null, cancelledProject)
-                    }
-                },
+                onCancelTextReply = { cancelActiveTextReply() },
                 onSteerText = { text, conversation, project ->
                     operationError = null
                     try {
@@ -800,6 +806,17 @@ class MainActivity : ComponentActivity() {
                     val conversationId = conversationState.selectedConversation?.id
                     if (conversationId != null && steeringQueue.remove(conversationId, entryId)) {
                         syncSteeringQueueEntries()
+                    }
+                },
+                onSendSteeringNow = { entryId ->
+                    val conversationId = conversationState.selectedConversation?.id
+                    if (conversationId != null && steeringQueue.prioritize(conversationId, entryId)) {
+                        syncSteeringQueueEntries()
+                        if (operationBusy) {
+                            cancelActiveTextReply()
+                        } else {
+                            drainSteeringQueue(conversationId, null, null)
+                        }
                     }
                 },
                 onTestLocalSpeech = {
@@ -851,6 +868,12 @@ class MainActivity : ComponentActivity() {
                 projectState = projectState,
                 pluginCatalogState = pluginCatalogState,
                 pluginCatalogBusy = pluginCatalogBusy,
+                remoteChatsState = remoteChatsState,
+                remoteChatsBusy = remoteChatsBusy,
+                openedRemoteChat = openedRemoteChat,
+                openedRemoteChatError = openedRemoteChatError,
+                onRefreshRemoteChats = { refreshRemoteChats() },
+                onOpenRemoteChat = { conversationId -> openRemoteChat(conversationId) },
                 pendingApprovals = derivePendingApprovals(conversationState),
                 permissionsAvailable = permissionsAvailable,
                 approvalPolicy = approvalPolicyFor(currentRemoteConversationId),
@@ -1601,6 +1624,41 @@ class MainActivity : ComponentActivity() {
                         state != null -> state
                         else -> ai.zara.app.plugins.PluginCatalogState.localUnavailable()
                     }
+                }
+            }
+        }
+    }
+
+    private fun refreshRemoteChats() {
+        if (remoteChatsBusy) return
+        remoteChatsBusy = true
+        appSession.remoteChats().whenComplete { state, error ->
+            runOnUiThread {
+                if (!isDestroyed) {
+                    remoteChatsBusy = false
+                    remoteChatsState = when {
+                        error != null -> {
+                            openedRemoteChatError = UiOperationFailure.summarize(error)
+                            ai.zara.app.peer.RemoteChatsState.localUnavailable()
+                        }
+                        state != null -> state
+                        else -> ai.zara.app.peer.RemoteChatsState.localUnavailable()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun openRemoteChat(conversationId: String) {
+        if (remoteChatsBusy) return
+        remoteChatsBusy = true
+        openedRemoteChatError = null
+        appSession.readRemoteChat(conversationId).whenComplete { record, error ->
+            runOnUiThread {
+                if (!isDestroyed) {
+                    remoteChatsBusy = false
+                    openedRemoteChat = record
+                    openedRemoteChatError = error?.let(UiOperationFailure::summarize)
                 }
             }
         }

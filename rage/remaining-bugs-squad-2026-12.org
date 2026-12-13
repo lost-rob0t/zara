@@ -1,0 +1,286 @@
+* Remaining-bugs squad 2026-12-12 (kiban bug-first, 3 fixer workers)
+
+- Operator directive: add #568 (visible memory timestamps) and #569 (remote
+  chat visibility) to the bug list, start 3 fixer workers on the remaining
+  open bugs, final gate = the bugs are solved.
+- Start commit (master): 4ac2e1b17 (local master d8b6d9c7b was 54 commits
+  behind origin; squad branch rebased onto origin/master before any work)
+- Squad branch: =squad/remaining-bugs-2026-12=; ledger milestone
+  =remaining_bugs_squad_2026_12= (slices 39-43; 34-38 consumed upstream by
+  =agent_self_audit_2026_12=).
+- Consumed issues and worker queues:
+  - W1 memory (branch =squad/w1-memory=): #565 MemoryManager split-brain ->
+    #568 visible memory timestamps -> #569 remote chat visibility
+  - W2 gateway/KB (branch =squad/w2-gateway=): #530 plugin.catalog gateway
+    denial -> #520 desktop_copilot_ui.pl capitalized identifiers
+  - W3 UI/resolver (branch =squad/w3-ui-resolver=): #518 chat viewport
+    clipping -> #495 resolver auxiliary-question misrouting
+- Excluded: #566/#567 fleet signing split — owned by the parallel
+  =fleet_signing_split_2026_12= milestone (rage/566-release-signing-split.org);
+  conflict surface on =.prolog/kb/slice_contract.pl= noted for integration
+  (both milestones append; rebase must keep both append blocks).
+- Flow: kiban picks verified through the prolog MCP
+  (=kiban_select_next/1=, =kiban_current_card/4=, stale-card query against
+  the fresh mirror) -> 3 fixer subagents in worktrees -> adversarial
+  reviewer subagent per finished worker branch -> merge only on reviewer
+  ALLOW_MERGE -> =done/3= appended per task with the observed gate command
+  and commit -> close slice: kiban advances, Forgejo closes with evidence,
+  changelog reconcile, prolog-verify observed full battery, milestone_done,
+  PR to master.
+- Board state at open (mirror 289 issues, forgejo nsaspy/zara): squad bugs
+  #565/#568 carded p1 45/46, #569 carded p2 45; #530 (triage 33), #495
+  (triage 31), #520 (triage 29), #518 (triage 28) already carded upstream.
+  No stale cards remain (the #432/#513 retirements landed upstream in
+  7f84d4820 / 97718e32a). The committed working column stays empty per the
+  move-replay gate; live spawn state lives in the Log section below and
+  cards advance to finished only at reviewer-gated close-out.
+
+** Log
+- 2026-12-12T16:30:17Z: squad opened on the coordinator worktree
+  zarathushtra-squad-remaining-bugs-2026-12; mirror regenerated (289
+  issues) picking up #567/#568/#569; board cards + ledger milestone
+  appended; kiban gate green (24 passed) before the open commit.
+- 2026-12-12T16:45Z: squad-open committed at c392bea2e (board, ledger,
+  rage, mirror 289 issues, BOARD.md re-rendered).
+- 2026-12-12T16:47Z: worker 1 spawned in worktree
+  zarathushtra-squad-w1-memory (branch squad/w1-memory, base
+  c392bea2e); queue #565 -> #568 -> #569; gates: t/test_memory.py +
+  t/test_memory_provider_bridge.py, t/test_memory_timestamp_surfaces.py,
+  t/test_remote_chat_visibility.py.
+- 2026-12-12T16:47Z: worker 2 spawned in worktree
+  zarathushtra-squad-w2-gateway (branch squad/w2-gateway, base
+  c392bea2e); queue #530 -> #520; gates: t/test_plugin_catalog_gateway.py,
+  t/test_desktop_copilot_kb_atoms.py.
+- 2026-12-12T16:47Z: worker 3 spawned in worktree
+  zarathushtra-squad-w3-ui-resolver (branch squad/w3-ui-resolver, base
+  c392bea2e); queue #518 -> #495; gates: t/test_copilot_layout.py +
+  t/test_desktop_mobile_parity.py, t/test_semantic_corpus.py +
+  t/test_daemon_intent_router.py.
+
+** W1 round 1 outcome (2026-12-12)
+- W1 queue complete: #565 DONE at 524c90f57 (pinned gate 73 passed),
+  #568 DONE at ee7745da9 (pinned gate 6 passed), #569 DONE at 5604a662a
+  (pinned gate 24 passed, documented vertical slice).
+- Adversarial review (review/w1-memory worktree): all three pinned gates
+  reproduced by execution (73/6/24); ChatRecordStore adversarially
+  exercised (traversal, cross-principal, corrupt records, ambiguous reads
+  all rejected; bounds validated); parity ruling = deferral ACCEPTED with
+  conditions — the parity battery does not pin tray/chat-browsing surfaces,
+  the issue text is desktop-first, and the remainder (Android mirror +
+  Kotlin codecs, #486 population) is disclosed in changelog + wiki.
+- VERDICT: ALLOW_MERGE, zero blocking findings; non-blocking notes 1-3
+  (e2e capability-denial test, scoped-listing per-record ownership check,
+  #569 changelog accuracy) sent back to W1 as a review-fix round; notes
+  4-8 (direct-seam convention, truncated off-by-one, dead require_turn
+  param, unbounded conversation count) deferred to the #486/#569 follow-up
+  epic.
+- Merge hold: squad/w1-memory merges after the review-fix round lands.
+
+** W3 round 1 outcome (2026-12-12)
+- W3 queue complete: #518 DONE at 3e090e071 (pinned gate 23 passed;
+  reviewer re-executed: base archive repro 658>430, offscreen overflow
+  probes clean at 480px), #495 DONE at a5f5f2d36 (pinned gate 141 passed;
+  reviewer re-executed base red: 7/7 new fixtures fail at base,
+  test-intents.sh regen byte-identical).
+- Adversarial review verdict: #518 PASS (Kotlin verification CI-deferred
+  to nightly — desktop source assertions hold the contract meanwhile);
+  #495 FAIL with two executed-verified regressions:
+  F1 filler-led past-tense questions lost recall routing
+  (hey/please did you open youtube -> open[youtube] re-execution; just
+  did you see the news -> None) — the core-head aux probe was deleted
+  instead of extended (intent_resolver.pl:26,75-77; intent_frames.pl:55,
+  78-81);
+  F2 imperative do-family flipped to recall untested (do a search for
+  cats: search -> ask) contradicting the changelog (kb/intents.pl:148).
+- VERDICT: BLOCK. Fix round sent to W3: aux probe at the first
+  non-filler token (or dual raw/core probes) + filler-led fixtures +
+  narrow do/does to precede-subject-pronoun + truthful changelog.
+- Non-blocking follow-ups recorded for the epic: Android fork
+  affordance-vs-outcome parity (desktop silently forks in-flight pivots,
+  Android store refuses), Kotlin parity test runs nightly-only.
+
+** W1 merge (2026-12-12)
+- Review-fix round landed at 7359c1962: e2e gateway denial test
+  (red proven by mutation), scoped-listing per-record ownership
+  (red first: planted foreign record listed first), changelog retitled
+  "Peer chat browsing, desktop half (#569)".
+- Gates re-observed at the merged head 8d0a66bb0 via prolog-verify:
+  #565 gate 73 passed, #568 gate 6 passed, #569 gate 26 passed.
+- Merge: 8d0a66bb0 "merge: W1 memory queue — #565 #568 #569 + review
+  round 1 (reviewer ALLOW_MERGE)". done/3 appended for mem_split_brain,
+  memory_timestamps, remote_chat_visibility. Forgejo #569 deliberately
+  stays open for the Android mirror + Kotlin codecs obligation.
+
+** W3 round 2 + merge (2026-12-12)
+- Fix round e8d257a77: aux_question_split/3 general walk (skip fillers,
+  stop on auxiliaries — covers filler-led modals), do/does scoped to
+  preceding subject pronoun (cut-safe), +6 corpus cases, +6 fixtures,
+  +5 router pins, changelog made true.
+- Reviewer round 2 (same session, executed): full probe table verified
+  against the production engine — filler-led did-family restored to ask,
+  hey could you open youtube asks, imperative do restored (do a search
+  for cats -> search[cats], do a barrel roll falls through), do you have
+  my todos recalls, aux-first emission byte-identical to round 1,
+  imperatives byte-identical to base, bare-aux misfire gone. Gates
+  re-executed: #495 gate 158, test-intents.sh exit 0 (regen exactly 6
+  new lines), #518 gate 23, 362 routing-neighbor tests across 11 files.
+  VERDICT: ALLOW_MERGE. Non-blocking: `do it` now ask[do,it] (same
+  downstream outcome, cosmetic follow-up pin); Kotlin #518 verification
+  stays CI-deferred to nightly.
+- Merge: 4c0acf6c6 "merge: W3 UI/resolver queue — #518 #495 + review
+  round 1 fixes (reviewer ALLOW_MERGE after round 2 re-verification)";
+  CHANGELOG conflict resolved keeping all five entries (Added: #569,
+  #568; Fixed: #495, #518, #565). Gates re-observed at the merged head
+  via prolog-verify: #518 gate 23 passed, #495 gate 158 passed.
+- done/3 appended for chat_viewport_clip and resolver_aux_questions.
+  Ledger: 5/8 tasks done; OPEN = plugin_catalog_gateway, copilot_ui_atoms
+  (W2), squad_close.
+
+** W2 round 1 (2026-12-12)
+- Coordinator time-check after ~3.5h without commits; W2 then landed its
+  full queue: #530 DONE at 777e87861 (plugin.catalog ->
+  Capability.SESSION_BASIC in _capability_for + RUNTIME_REQUEST_TYPES
+  drift guard; pinned gate 6 passed, red = AuthorizationDenied at
+  security_gateway.py:161; neighbors 95 + 79 + 28 passed), #520 DONE at
+  7f4e9ee55 (five capitalized identifiers in kb/desktop_copilot_ui.pl
+  quoted as atoms + singleton-variable scan guard wired into
+  scripts/phases.sh phase_ci_planner_contract; pinned gate 4 passed;
+  prolog-gates 33 passed + the intentional ledger red).
+- W2 follow-up discovery verified and filed as #570: three same-class
+  unquoted capitalized identifiers in .prolog/kb/plugin_catalog.pl
+  (lines 31/32/35) — plugin_catalog_wire_receipt/2,
+  plugin_catalog_wire_validator/2, plugin_catalog_wire_android_decoder/2
+  match anything. Not in this squad's scope; tracked on Forgejo.
+- Review spawned in worktree zarathushtra-review-w2-gateway; security
+  focus: SESSION_BASIC over-grant scrutiny, drift-guard wiring, phases.sh
+  battery coverage, tracked-file verification for the gitignored KB path.
+- Merge hold pending reviewer verdict.
+
+** W2 merge (2026-12-12)
+- Review verdict: ALLOW_MERGE, zero blocking findings. Reviewer executed
+  red at base (4 failed / 2 passed with the exact AuthorizationDenied),
+  verified SESSION_BASIC correct for the redacted read-only projection,
+  the drift guard consumed by the only dispatch site (probe: unmapped
+  type fails conformance), both negative paths real (ZAP drop with zero
+  dispatch; app-level denial for missing capability), exactly 5 KB
+  identifiers quoted and tracked in the commit blob, guard wired into
+  phase_ci_planner_contract, and the prolog-gates sole failure identical
+  at base (intentional ledger red). Reviewer also found a consult-time
+  syntax error at plugin_catalog.pl:46:94 — appended to #570.
+- Merge: 9356ecfd1; conflict in zmq_transport.py resolved by keeping
+  RUNTIME_REQUEST_TYPES and adding W1 chats.list/chats.read to it
+  (semantic union, drift-guard conformance intact); cross-check
+  t/test_plugin_catalog_gateway.py + t/test_remote_chat_visibility.py
+  32 passed. Gates re-observed at the merged head via prolog-verify:
+  #530 gate 6 passed, #520 gate 4 passed.
+- done/3 appended for plugin_catalog_gateway and copilot_ui_atoms.
+  Ledger: 7/8 tasks done; OPEN = squad_close only.
+
+** Operator override — #569 completion (2026-12-12, ~21:30Z)
+- Operator directive: #569 does NOT close as a desktop half — solve it
+  completely. The reviewer parity deferral is overridden; the closing
+  battery run at dccbaf22c was killed as moot.
+- New ledger milestone remote_chats_completion_2026_12 (slices 44-46)
+  appended at 024848682: slice 44 live population of the chat record seam
+  (daemon + in-process hosts construct no store today — reviewer finding),
+  slice 45 Kotlin chats codecs + Compose browse surface, slice 46 close.
+- Worker W4 spawned (W1 session continuity) in worktree
+  zarathushtra-squad-w4-remote-chats (branch squad/w4-remote-chats, base
+  024848682); gates: t/test_remote_chat_visibility.py +
+  t/test_runtime_host.py, t/test_desktop_mobile_parity.py +
+  t/test_remote_chat_visibility.py, then scripts/test-all.sh at close.
+- #569 comment posted: closes only when both halves land.
+- Note for the final verification window: the killed battery left a
+  SIGTERM observation in .prolog verify state; prolog-verify init --force
+  with a fresh task window runs before the closing battery of this
+  milestone.
+
+** W4 round 1 outcome (2026-12-12)
+- TASK A population DONE at 48414411d (gate 46 passed; red 11 failed/35
+  passed) — reviewer PASS on the fake-population hunt: write-through on
+  all three mutation paths with corrupt-row probe executed (turn path
+  unblocked), bounds under live writes test-executed (501-row case),
+  multi-process reconciliation genuine (second store instance), owner-
+  filtered SQL everywhere so cross-principal promotion is structurally
+  impossible, both production wiring sites live, loud refusal on wiring
+  failure, truncated exact by count.
+- TASK B Android mirror DONE at 70e601ac8 (gate 44 passed; red 3 failed/
+  8 passed) — schema drift-free field-for-field (Kotlin stricter in two
+  safe directions), pluginCatalog connection-guard pattern, real Settings
+  route, parity tripwires red-proven — BUT the mirror does not compile:
+  reviewer executed nix develop ./android -c gradle --no-daemon
+  :app:compileDebugKotlin locally (34s) and caught three errors
+  (ZaraTextClientActor.kt:714/:1062 exhaustive when over TextServerMessage
+  missing the new ChatsListCompleted/ChatsReadCompleted arms; :1098
+  missing-return knock-on). VERDICT: BLOCK.
+- KEY PROCESS DISCOVERY: local Kotlin compilation is available and cheap
+  via the android flake dev shell + gradle compileDebugKotlin — CI-deferred
+  Kotlin verification is no longer an acceptable review standard; every
+  future Kotlin diff compiles locally pre-review.
+- Coordinator error surfaced and repaired by W4: the W2 merge (9356ecfd1)
+  carried unresolved CHANGELOG conflict markers (coordinator force-added an
+  unresolved file); W4 unioned both sides clean; reviewer verified the
+  repair PASS (no markers, all entries present).
+- Fix round dispatched to W4: exhaustive when arms + local compile green +
+  the missing loud-refusal test. Merge hold until re-review.
+
+** W4 round 2 + merge (2026-12-12)
+- Stand-down + takeover per operator directive: W4 session stood down mid-
+  fix; a fresh fixer subagent inherited the dirty worktree, kept the
+  correct in-progress arms (they already followed the PluginCatalogCompleted
+  convention in both contexts), completed the refusal-test strengthening,
+  and found a second latent defect — AppRoute.RemoteChats missing from
+  AppNavigationContract.completeRouteInventory (unit-red) — repaired.
+- Compile fix a990ddaf18: :app:compileDebugKotlin BUILD SUCCESSFUL and
+  :app:testDebugUnitTest BUILD SUCCESSFUL (1108 tests, 0 failures, 3
+  skipped) — the FULL local Android unit suite is green, retiring the
+  CI-deferral assumption entirely. /tmp tmpfs quota workaround documented
+  (TMPDIR=/var/tmp/opencode-build).
+- Reviewer round 2: delta verified (3 files, no scope creep), uncached
+  compile re-executed by the reviewer, AppNavigationTest green, refusal
+  test pins UnsupportedRuntimeCommand + message for both commands, gates
+  46 + 44. VERDICT: ALLOW_MERGE.
+- Merge 2396c6616 (22 files, +1354/-47, CHANGELOG repair included).
+  Gates re-observed at the merged head via prolog-verify (fresh task
+  window after the killed battery's SIGTERM record): gate A 46 passed,
+  gate B 44 passed. done/3 for chats_population + android_remote_chats;
+  milestone_done(remote_chats_completion_2026_12) per the close-window
+  invariant. Ledger: completion_close + squad_close await the observed
+  closing battery.
+
+** Closing battery attempt 2 + 3 (2026-12-12)
+- Attempt 2 (post-quota-cleanup, TMPDIR redirected): quota failure gone;
+  5130 passed / 1 failed. The one real failure:
+  t/test_desktop_pure_symbolic_client.py::test_default_desktop_client_
+  selects_in_process_pure_symbolic_backend — a stale test double predating
+  the squad whose fake InProcessZaraClient did not accept the delivered
+  chat_records/conversations wiring kwargs. Production wiring was correct;
+  the double was fixed to pin the new contract (conversations identity +
+  chat-records kwarg recorded) and re-observed 2 passed at 4a3e471eb.
+- Attempt 3 at 4a3e471eb (prolog-verify observed): ALL 13 PHASES PASSED —
+  pytest suite 5131 passed / 0 failed; ZARA/1 protocol+transport 199/81/18;
+  runtime approvals 44; config/process/file-tool security scripts; latency
+  budgets; packaging builds (zara-desktop) green.
+- done(completion_close) + done(squad_close) recorded citing 4a3e471eb.
+  Remaining post-ledger administration: Forgejo #569 close (complete),
+  kiban #569 finished move + mirror regen + render, push, PR, CI check.
+
+** Closing battery — first attempt failed on environment (2026-12-12)
+- Battery attempt 1 at 6ecf491e8 (prolog-verify observed) FAILED at phase
+  10 (pytest suite) with a failure/error cluster ending in
+  `OSError: [Errno 122] Disk quota exceeded` — the shared /tmp tmpfs was
+  at 80% (13G/16G), including 3.4G of this session's stale scratch
+  (gh-fresh, zara-gate-home, stable-verify, zara-review, plugin-types,
+  packages, kgp-extract, live-fdroid-0.5.1.apk) and 2276 dead
+  /tmp/nix-shell.* dirs. Same failure mode the W4 compile fixer had
+  documented (its JVM workaround: TMPDIR=/var/tmp/opencode-build).
+- Cleanup: removed this session's stale scratch + nix-shell dirs older
+  than 60 min; /tmp now 15% (2.4G/16G). Attempt 1's observe record is a
+  failure by the protocol; window re-inited (--force, justified: new
+  verification window after an environment failure, not evidence
+  weakening — the failed run stays recorded here), gates re-observed
+  green (46 + 44).
+- Battery attempt 2 launched with TMPDIR=/var/tmp/opencode-build at
+  6ecf491e8 (prolog-verify observed, 60-min window). If failures persist
+  with quota eliminated, they are real and get fixed before anything
+  ships.

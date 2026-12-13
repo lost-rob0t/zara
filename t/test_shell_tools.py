@@ -8,6 +8,7 @@ rejected turns end-to-end through the real agent graph.
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
 import sys
 import threading
@@ -28,6 +29,7 @@ from zara.agent.tool_cancellation import (
 from zara.agent.tools.builtin_tools import get_builtin_tools
 from zara.agent.tools.registry import ToolRegistry
 from zara.agent.tools.shell_tools import (
+    BASH_PATH,
     MAX_TIMEOUT_SECONDS,
     build_shell_tools,
 )
@@ -50,6 +52,12 @@ def tools():
 @pytest.fixture
 def bash_tool(tools):
     return by_name(tools, "bash")
+
+
+requires_bash = pytest.mark.skipif(
+    not os.path.exists(BASH_PATH),
+    reason=f"the bash tool spawns the fixed {BASH_PATH} argv, which sandboxed build environments do not provide",
+)
 
 
 def invoke(tool, arguments):
@@ -86,17 +94,20 @@ def test_bash_tool_carries_approval_and_cancellation_metadata(bash_tool):
     assert bash_tool.metadata["zara_supports_cancellation"] is True
 
 
+@requires_bash
 def test_bash_runs_command_returns_exit_code(bash_tool):
     result = invoke(bash_tool, {"command": "printf 'zara-448-ok'"})
     assert result.startswith("exit code: 0")
     assert "zara-448-ok" in result
 
 
+@requires_bash
 def test_bash_reports_nonzero_exit_code(bash_tool):
     result = invoke(bash_tool, {"command": "exit 3"})
     assert "exit code: 3" in result
 
 
+@requires_bash
 def test_bash_splits_stdout_and_stderr(bash_tool):
     result = invoke(bash_tool, {"command": "echo out-448; echo err-448 >&2"})
     assert "--- stdout ---" in result
@@ -106,16 +117,19 @@ def test_bash_splits_stdout_and_stderr(bash_tool):
     assert result.index("out-448") < result.index("--- stderr ---")
 
 
+@requires_bash
 def test_bash_empty_sections_are_marked(bash_tool):
     result = invoke(bash_tool, {"command": "true"})
     assert result.count("(empty)") == 2
 
 
+@requires_bash
 def test_bash_cwd_runs_in_requested_directory(bash_tool, tmp_path):
     result = invoke(bash_tool, {"command": "pwd", "cwd": str(tmp_path)})
     assert str(tmp_path) in result
 
 
+@requires_bash
 def test_bash_default_cwd_comes_from_builder(tmp_path):
     tools = build_shell_tools(base_dir=tmp_path)
     result = invoke(by_name(tools, "bash"), {"command": "pwd"})
@@ -153,6 +167,7 @@ def test_bash_missing_shell_reports_error(bash_tool, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+@requires_bash
 def test_bash_output_truncated_at_cap_and_kills_process():
     tools = build_shell_tools(max_output_bytes=256)
     result = invoke(
@@ -171,6 +186,7 @@ def test_bash_output_truncated_at_cap_and_kills_process():
     assert _marker_process_gone("zara-448-flood", timeout=30)
 
 
+@requires_bash
 def test_bash_overflow_kill_is_prompt_in_fresh_process():
     # A wall-clock guarantee needs a clean event loop: inside the shared
     # pytest process, leftover threads from earlier tests can starve asyncio
@@ -205,6 +221,7 @@ def test_bash_overflow_kill_is_prompt_in_fresh_process():
 # ---------------------------------------------------------------------------
 
 
+@requires_bash
 def test_bash_timeout_kills_process_group():
     tools = build_shell_tools(default_timeout_seconds=1)
     result = invoke(
@@ -220,6 +237,7 @@ def test_bash_timeout_kills_process_group():
     assert _marker_process_gone("sleep 44.48", timeout=30)
 
 
+@requires_bash
 def test_bash_timeout_lands_promptly_in_fresh_process():
     child = (
         "import asyncio\n"
@@ -258,6 +276,7 @@ def test_bash_prespawn_cooperative_cancel(bash_tool):
             asyncio.run(transport.ainvoke({"command": "echo hi"}))
 
 
+@requires_bash
 def test_bash_cancelled_midrun_kills_process_group(bash_tool):
     transport = bind_tool_cancellation_transport(bash_tool)
 
@@ -407,6 +426,7 @@ def build_bash_runtime(monkeypatch, command: str):
     return host, recorder, manager
 
 
+@requires_bash
 def test_bash_end_to_end_approved_turn(monkeypatch, tmp_path):
     marker = tmp_path / "approved-marker.txt"
     host, recorder, _manager = build_bash_runtime(

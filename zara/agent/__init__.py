@@ -41,7 +41,7 @@ from .tools.registry import ToolRegistry
 from .tools.file_access import FileAccessPolicy, bind_file_access_scope
 from .user_hooks import UserHookLoader
 from ..config import ZaraConfig, get_config
-from ..memory import build_memory_manager, memory_entry_date_suffix, memory_provider_plugin, social_entry_attribution, MemoryManager
+from ..memory import build_memory_manager, format_memory_stamp, memory_entry_date_suffix, memory_provider_plugin, social_entry_attribution, MemoryManager
 from ..latency import LatencyTrace
 
 
@@ -474,15 +474,26 @@ class AgentManager:
             "conversation_id": conversation_id,
         }
 
+    def _model_context_limit(self) -> Optional[int]:
+        profile = getattr(getattr(self, "llm_client", None), "profile", None)
+        if not isinstance(profile, dict):
+            return None
+        limit = profile.get("max_input_tokens")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            return None
+        return limit
+
     def _new_context_manager(self) -> ContextManager:
         if not hasattr(self, "_context_summary_work"):
             self._context_summary_work = SummaryWork()
         values = self.config.get_section("context")
+        model_limit = None if "max_tokens" in values else self._model_context_limit
         return ContextManager(
             system_prompt=self._build_system_prompt,
             config=ContextConfig(**{key: values[key] for key in (
                 "strategy", "max_tokens", "preserve_recent_turns", "summary_max_tokens", "skill_max_tokens",
             ) if key in values}),
+            model_limit=model_limit,
             summarizer=self._summarize_context,
             summary_work=self._context_summary_work,
         )
@@ -650,7 +661,9 @@ class AgentManager:
             if isinstance(metadata, dict):
                 kind = metadata.get("kind", "")
             prefix = f"[{kind}] " if kind else ""
-            lines.append(f"- {prefix}{text}{memory_entry_date_suffix(entry)}")
+            stamp = format_memory_stamp(metadata)
+            stamp_suffix = f" {stamp}" if stamp else ""
+            lines.append(f"- {prefix}{text}{stamp_suffix}{memory_entry_date_suffix(entry)}")
 
         if not lines:
             return None

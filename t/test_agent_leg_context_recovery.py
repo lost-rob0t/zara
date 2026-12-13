@@ -38,15 +38,22 @@ def big_tool() -> str:
     return "x" * 500
 
 
+@tool
+def huge_tool() -> str:
+    """Return a payload larger than the fresh floor."""
+
+    return "q" * 6000
+
+
 class FakeToolRegistry:
     def to_langchain_tools(self):
-        return [big_tool]
+        return [big_tool, huge_tool]
 
     def requires_approval(self, name, conversation_id=None, args=None):
         return False
 
     def get_tool(self, name):
-        return big_tool if name == big_tool.name else None
+        return {big_tool.name: big_tool, huge_tool.name: huge_tool}.get(name)
 
 
 class TwoLegLLM:
@@ -66,6 +73,27 @@ class TwoLegLLM:
             content="",
             tool_calls=[
                 {"name": big_tool.name, "args": {}, "id": "call-big-1", "type": "tool_call"}
+            ],
+        )
+
+
+class HugeTwoLegLLM:
+    """Leg 1 requests ``huge_tool``; the leg after a ToolMessage answers."""
+
+    def __init__(self):
+        self.leg_inputs: list[list] = []
+
+    def bind_tools(self, tools):
+        return self
+
+    async def ainvoke(self, messages):
+        self.leg_inputs.append(list(messages))
+        if isinstance(messages[-1], ToolMessage):
+            return AIMessage(content="Done.")
+        return AIMessage(
+            content="",
+            tool_calls=[
+                {"name": huge_tool.name, "args": {}, "id": "call-huge-1", "type": "tool_call"}
             ],
         )
 
@@ -120,7 +148,17 @@ async def _run_turn(manager, lease, messages, llm):
 
 @pytest.mark.asyncio
 async def test_mid_turn_tool_growth_recovers_and_completes_turn(caplog):
-    manager = _manager()
+    manager = _manager(max_tokens=600)
+    manager.replace_history(
+        [
+            HumanMessage(content="older question of twenty chars", id="user:old"),
+            AIMessage(
+                content="",
+                tool_calls=[{"name": big_tool.name, "args": {}, "id": "call-old", "type": "tool_call"}],
+            ),
+            ToolMessage(content="y" * 500, tool_call_id="call-old", name=big_tool.name),
+        ]
+    )
     lease = manager.begin_turn("turn-context-recovery")
     build = await manager.build_messages(lease, "delete all my todos")
     llm = TwoLegLLM()
@@ -135,15 +173,21 @@ async def test_mid_turn_tool_growth_recovers_and_completes_turn(caplog):
         isinstance(message, ToolMessage) and len(message.content) == 500
         for message in result["messages"]
     )
-    # The follow-up leg was sent with a trimmed context, and the trim was
-    # observable instead of silent.
+    # The follow-up leg was sent with a trimmed context: the older completed
+    # group absorbed the overflow and the fresh tool result survived whole
+    # instead of being shredded.
     assert len(llm.leg_inputs) == 2
-    fat_views = [
-        message
-        for message in llm.leg_inputs[1]
-        if isinstance(message, ToolMessage) and len(message.content) == 500
-    ]
-    assert fat_views == []
+    leg_messages = llm.leg_inputs[1]
+    assert not any(
+        isinstance(message, HumanMessage) and message.id == "user:old"
+        for message in leg_messages
+    )
+    assert any(
+        isinstance(message, ToolMessage)
+        and message.tool_call_id == "call-big-1"
+        and message.content == "x" * 500
+        for message in leg_messages
+    )
     assert any("trimmed" in record.getMessage() for record in caplog.records)
 
 
@@ -169,7 +213,7 @@ async def test_unrecoverable_leg_context_still_fails_loudly():
 
 @pytest.mark.asyncio
 async def test_recovery_drops_transient_context_before_giving_up(caplog):
-    manager = _manager()
+    manager = _manager(max_tokens=550)
     lease = manager.begin_turn("turn-context-recovery")
     build = await manager.build_messages(lease, "help")
     skill_view = SystemMessage(content="T" * 80, id="context:skills:1")
@@ -181,7 +225,8 @@ async def test_recovery_drops_transient_context_before_giving_up(caplog):
 
     assert result["response"] == "Done."
     # The skill transient was dropped from the leg view; the base prompt
-    # survived and the tool result was clipped, not dropped.
+    # survived and the fresh tool result stayed whole instead of being
+    # shredded.
     leg_messages = llm.leg_inputs[1]
     assert not any(
         isinstance(message, SystemMessage) and message.id == "context:skills:1"
@@ -189,14 +234,15 @@ async def test_recovery_drops_transient_context_before_giving_up(caplog):
     )
     assert leg_messages[0].id == "context:base"
     assert any(
-        isinstance(message, ToolMessage) and message.content.endswith("[truncated]")
+        isinstance(message, ToolMessage) and message.content == "x" * 500
         for message in leg_messages
     )
+    assert any("trimmed" in record.getMessage() for record in caplog.records)
 
 
 @pytest.mark.asyncio
 async def test_recovery_drops_oldest_completed_groups_before_current(caplog):
-    manager = _manager()
+    manager = _manager(max_tokens=550)
     lease = manager.begin_turn("turn-context-recovery")
     base = SystemMessage(content="base", id="context:base")
     oldest = [
@@ -236,5 +282,35 @@ async def test_recovery_drops_oldest_completed_groups_before_current(caplog):
     # The durable turn result keeps the full history.
     assert any(
         isinstance(message, HumanMessage) and message.id == "user:1"
+        for message in result["messages"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_trimmed_leg_tool_results_carry_truncation_metadata(caplog):
+    manager = _manager(max_tokens=4500)
+    lease = manager.begin_turn("turn-context-recovery")
+    build = await manager.build_messages(lease, "summarize the huge payload")
+    llm = HugeTwoLegLLM()
+
+    with caplog.at_level("WARNING", logger="zara.agent.graph"):
+        result = await _run_turn(manager, lease, build.messages, llm)
+
+    assert result["response"] == "Done."
+    assert len(llm.leg_inputs) == 2
+    leg_results = [
+        message
+        for message in llm.leg_inputs[1]
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-huge-1"
+    ]
+    assert leg_results
+    clipped = leg_results[0]
+    assert clipped.content.endswith("[truncated]")
+    metadata = clipped.additional_kwargs["zara_truncated"]
+    assert metadata["total"] == 6000
+    assert metadata["shown"] == len(clipped.content)
+    assert metadata["shown"] >= 4000
+    assert any(
+        isinstance(message, ToolMessage) and len(message.content) == 6000
         for message in result["messages"]
     )

@@ -2,10 +2,10 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-11T17:37:36Z — 258 issues (134 open, 124 closed)
+synced: forgejo nsaspy/zara 2026-12-12T23:49:00Z — 290 issues (149 open, 141 closed)
 
-Next (bug-first): #513 — bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume [triage, rank 28, bug]
-> bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume
+Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in kb/plugin_catalog.pl load as variables — wire receipt/validator/decoder facts match anything (follow-up of #520) [p1, rank 45, bug]
+> bug: three unquoted capitalized identifiers in kb/plugin_catalog.pl match anything + consult-time syntax error at line 46 (follow-up of #520)
 
 ## Triage (`triage`)
 
@@ -19,30 +19,42 @@ Next (bug-first): #513 — bug: F-Droid installs of zara-android fail with HTTP 
 | 6 | #134 | P0 release gate — prove Zara daemon can replace the core ChatGPT Voice workflow safely | - | possible duplicate of #403 (voice release gate older thread) — confirm then close |
 | 7 | #223 | Security: guest/public principals and tool capability isolation for service-plugin turns | - | security scoping needed: guest/public principals + tool capability isolation |
 | 8 | #397 | project KB | - | vague (project KB) — needs owner intent |
-| 9 | #432 | Multi-provider 1/8 — Prolog model catalog KB (kb/models.pl) with runtime assertz API | - | Multi-provider 1/8 — Prolog model catalog KB (kb/models.pl) with runtime assertz API |
-| 10 | #433 | Multi-provider 2/8 — fetch live model catalogs from providers into the KB | - | Multi-provider 2/8 — fetch live model catalogs from providers into the KB |
-| 11 | #434 | Multi-provider 3/8 — model scores in Prolog + weekly benchmark poller | - | Multi-provider 3/8 — model scores in Prolog + weekly benchmark poller |
-| 12 | #435 | Multi-provider 4/8 — runtime model selection without restart (daemon) | - | Multi-provider 4/8 — runtime model selection without restart (daemon) |
-| 13 | #436 | Multi-provider 5/8 — symbolic task-tier routing, per-task model roles, usage tracker | - | Multi-provider 5/8 — symbolic task-tier routing, per-task model roles, usage tracker |
-| 14 | #437 | Multi-provider 6/8 — model selection for subagent, task, and remote spawns | - | Multi-provider 6/8 — model selection for subagent, task, and remote spawns |
-| 15 | #438 | Multi-provider 7/8 — make Prolog the config authority for provider/model config | - | Multi-provider 7/8 — make Prolog the config authority for provider/model config |
-| 16 | #439 | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) | - | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) |
-| 17 | #453 | deep research plugin — multi-source, multi-step research runs with citations | - | deep research plugin — multi-source, multi-step research runs with citations (needs design) |
-| 18 | #455 | [EPIC] Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools | - | epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design) |
-| 19 | #459 | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) | - | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) |
-| 20 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
-| 21 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
-| 22 | #486 | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept | - | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept |
-| 23 | #487 | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) | - | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) |
-| 24 | #490 | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources | - | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources |
-| 25 | #491 | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice | - | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice |
-| 26 | #511 | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today | - | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today |
-| 27 | #512 | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history | - | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history |
-| 28 | #513 | bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume | bug | bug: F-Droid installs of zara-android fail with HTTP 416 — mirror publisher replaced versioned APK in place, stale partials can never resume |
-| 29 | #516 | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening | - | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening |
-| 30 | #518 | Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) | bug | Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) |
-| 31 | #520 | kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms | bug | kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms |
-| 32 | #522 | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees (digest churn) | - | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent) |
+| 9 | #433 | Multi-provider 2/8 — fetch live model catalogs from providers into the KB | - | Multi-provider 2/8 — fetch live model catalogs from providers into the KB |
+| 10 | #434 | Multi-provider 3/8 — model scores in Prolog + weekly benchmark poller | - | Multi-provider 3/8 — model scores in Prolog + weekly benchmark poller |
+| 11 | #435 | Multi-provider 4/8 — runtime model selection without restart (daemon) | - | Multi-provider 4/8 — runtime model selection without restart (daemon) |
+| 12 | #436 | Multi-provider 5/8 — symbolic task-tier routing, per-task model roles, usage tracker | - | Multi-provider 5/8 — symbolic task-tier routing, per-task model roles, usage tracker |
+| 13 | #437 | Multi-provider 6/8 — model selection for subagent, task, and remote spawns | - | Multi-provider 6/8 — model selection for subagent, task, and remote spawns |
+| 14 | #438 | Multi-provider 7/8 — make Prolog the config authority for provider/model config | - | Multi-provider 7/8 — make Prolog the config authority for provider/model config |
+| 15 | #439 | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) | - | Multi-provider 8/8 — UI: catalog model management + tier gauge (desktop/Android parity) |
+| 16 | #453 | deep research plugin — multi-source, multi-step research runs with citations | - | deep research plugin — multi-source, multi-step research runs with citations (needs design) |
+| 17 | #455 | [EPIC] Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools | - | epic: Prolog IDE — modern agentic IDE (Cursor-like) for KB management with LLM KB tools (needs design) |
+| 18 | #459 | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) | - | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) |
+| 19 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
+| 20 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
+| 21 | #486 | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept | - | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept |
+| 22 | #487 | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) | - | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) |
+| 23 | #490 | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources | - | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources |
+| 24 | #491 | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice | - | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice |
+| 25 | #511 | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today | - | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today |
+| 26 | #512 | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history | - | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history |
+| 27 | #516 | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening | - | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening |
+| 28 | #522 | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees (digest churn) | - | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent) |
+| 29 | #526 | approvals: allow-always memory has no revocation surface + doc the file-access Ask override | - | approvals: allow-always memory has no revocation surface + doc the file-access Ask override |
+| 30 | #532 | [EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture | - | [EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture |
+| 31 | #533 | memory: dated memory records — created/updated/effective timestamps + time-aware retrieval | - | memory: dated memory records — created/updated/effective timestamps + time-aware retrieval |
+| 32 | #534 | memory: multi-source collections — backfilled/imported memories with weighted retrieval merge | - | memory: multi-source collections — backfilled/imported memories with weighted retrieval merge |
+| 33 | #535 | chat-import: ChatProvider interface + ChatRecord schema + golden fixtures | - | chat-import: ChatProvider interface + ChatRecord schema + golden fixtures |
+| 34 | #536 | memory: forget/purge API — forget-by-source + per-record exclusion (consent analog) | - | memory: forget/purge API — forget-by-source + per-record exclusion (consent analog) |
+| 35 | #537 | chat-import: service plugin in default install set (import/search/fetch/status/forget tools) | - | chat-import: service plugin in default install set (import/search/fetch/status/forget tools) |
+| 36 | #538 | chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs | - | chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs |
+| 37 | #539 | android UI: chat history import flow — SAF content-resolver streaming | - | android UI: chat history import flow — SAF content-resolver streaming |
+| 38 | #540 | desktop UI: chat history import flow — detect/preview/consent/progress/report | - | desktop UI: chat history import flow — detect/preview/consent/progress/report |
+| 39 | #541 | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories | - | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories |
+| 40 | #542 | chat-import: desktop/android import parity contract test | - | chat-import: desktop/android import parity contract test |
+| 41 | #543 | chat-import: Discord provider (DiscordChatExporter exports) | - | chat-import: Discord provider (DiscordChatExporter exports) |
+| 42 | #544 | chat-import: Claude provider (claude.ai data export) | - | chat-import: Claude provider (claude.ai data export) |
+| 43 | #545 | chat-import: opencode provider (local session DB, read-only) | - | chat-import: opencode provider (local session DB, read-only) |
+| 44 | #546 | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only | - | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only |
 
 ## update issues (`update`)
 
@@ -115,6 +127,8 @@ Next (bug-first): #513 — bug: F-Droid installs of zara-android fail with HTTP 
 | 42 | #194 | EPIC — Samsung Galaxy system-assistant, native application integrations, and SmartThings | - | EPIC container: Samsung system-assistant + SmartThings |
 | 43 | #321 | [EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes | - | EPIC container: Android UI/UX overhaul (children #316-#320 carded above) |
 | 44 | #399 | [EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement | - | EPIC container: daemon/ZMQ/multi-user/voice (older twin #127) |
+| 45 | #570 | bug: three more unquoted capitalized identifiers in kb/plugin_catalog.pl load as variables — wire receipt/validator/decoder facts match anything (follow-up of #520) | bug | bug: three unquoted capitalized identifiers in kb/plugin_catalog.pl match anything + consult-time syntax error at line 46 (follow-up of #520) |
+| 46 | #547 | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) | bug | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556 |
 
 ## P2 backlog (`p2`)
 
@@ -164,6 +178,7 @@ Next (bug-first): #513 — bug: F-Droid installs of zara-android fail with HTTP 
 | 42 | #452 | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) | - | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) |
 | 43 | #458 | Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist | - | enhancement: Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist |
 | 44 | #499 | Redesign the zara.starintel.actor hub site | - | Redesign the zara.starintel.actor hub site (infra/web work; no release gate) |
+| 45 | #566 | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention | - | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention — owned by fleet_signing_split_2026_12 (#567), closes with that PR |
 
 ## Working on now (`working`)
 
@@ -185,11 +200,11 @@ Next (bug-first): #513 — bug: F-Droid installs of zara-android fail with HTTP 
 
 | column | cards |
 |--------|-------|
-| triage | 32 |
+| triage | 44 |
 | update | 5 |
 | p0 | 8 |
-| p1 | 44 |
-| p2 | 44 |
+| p1 | 46 |
+| p2 | 45 |
 | working | 0 |
 | validate | 1 |
 | finished | 0 |

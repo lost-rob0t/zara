@@ -116,7 +116,7 @@ phase_resolver_corpus() {
 
 # --- CI planner + prolog contract tests (run 497) ---------------------------
 phase_ci_planner_contract() {
-  python -m pytest -q t/test_prolog_todo_contract.py t/test_ci_planner_contract.py
+  python -m pytest -q t/test_prolog_todo_contract.py t/test_ci_planner_contract.py t/test_desktop_copilot_kb_atoms.py
 }
 
 # --- Capability plan selection gate (issue #157) ---------------------------

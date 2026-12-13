@@ -9,6 +9,7 @@ import re
 import uuid
 from typing import Annotated, Any, Dict, List, Literal, Optional, TypedDict
 
+from langchain_core.tools import ToolException
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
@@ -738,6 +739,17 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                     )
                 )
                 raise
+            except ToolException as error:
+                output = {
+                    "messages": [
+                        ToolMessage(
+                            content=str(error),
+                            name=tool_name,
+                            tool_call_id=tool_run_id,
+                            status="error",
+                        )
+                    ]
+                }
             except Exception as error:
                 detail = _tool_failure_detail(tool_name, _tool_error_summary(error))
                 logger.warning("[ToolsNode] %s", detail)
@@ -752,7 +764,15 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                 continue
             result = tool_messages[0]
             if isinstance(result.content, str):
+                total_chars = len(result.content)
                 result.content = _bounded_tool_result_text(result.content)
+                if len(result.content) < total_chars:
+                    message_kwargs = dict(result.additional_kwargs or {})
+                    message_kwargs["zara_truncated"] = {
+                        "shown": len(result.content),
+                        "total": total_chars,
+                    }
+                    result.additional_kwargs = message_kwargs
             results.append(result)
             publish_tool_result(tool_name, tool_run_id)
             if getattr(result, "status", "success") == "error":

@@ -131,7 +131,10 @@ effects (the =command_loop:handle_command(...)= route that can launch
 apps) interrupts through the canonical approval node before anything
 dispatches, while read queries never prompt. Unclassifiable calls fail
 closed. Destructive todo tools (edit / export / open-editor) carry the
-approval marker; incremental mutations and reads stay prompt-free.
+approval marker, and so does the memory =forget= tool
+(=zara_requires_approval= metadata): permanently deleting stored memories
+waits for the canonical approval decision instead of executing unattended,
+while =remember=, =recall= and =memory_list= stay prompt-free.
 The Prolog-RLM sidecar derives its effect-tool set from the same KB
 facts (built-in fallback when the KB cannot answer) and publishes
 started/completed/failed lifecycle events for effect executions next
