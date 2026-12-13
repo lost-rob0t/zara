@@ -24,15 +24,24 @@ apt-get install -y -qq --no-install-recommends swi-prolog >/dev/null
 rm -rf "$BUNDLE"
 mkdir -p "$BUNDLE/bin" "$BUNDLE/lib" "$BUNDLE/home"
 
-cp -a "$(command -v swipl)" "$BUNDLE/bin/swipl.bin"
+cp -aL "$(command -v swipl)" "$BUNDLE/bin/swipl.bin"
 cp -a "$(swipl --home)/." "$BUNDLE/home/"
 
+# Keep only SWI-Prolog's own libraries: the glibc/compiler-runtime family
+# (libc, libm, libgcc_s, libstdc++) must resolve from the host, or an old
+# copy would be forced into the Python process's address space via
+# LD_LIBRARY_PATH and risk ABI mismatches with newer distros.
 for lib in $(ldd "$BUNDLE/bin/swipl.bin" | awk '$3 ~ /^\// {print $3}'); do
     case "$lib" in
-        *libc.so* | *ld-linux*) continue ;;
+        *libc.so* | *libm.so* | *ld-linux* | *libgcc_s* | *libstdc++*) continue ;;
         *) cp -aL "$lib" "$BUNDLE/lib/" ;;
     esac
 done
+
+# pyswip loads LIBSWIPL_PATH by full path; alias the SONAME-named libswipl
+# copy so the stable name exists regardless of the SWI-Prolog version.
+LIBSWIPL=$(ldd "$BUNDLE/bin/swipl.bin" | awk '/libswipl/{print $3; exit}')
+ln -sf "$(basename "$LIBSWIPL")" "$BUNDLE/lib/libswipl.so"
 
 cat > "$BUNDLE/bin/swipl" <<'EOF'
 #!/bin/sh

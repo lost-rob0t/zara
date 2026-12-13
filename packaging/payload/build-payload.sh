@@ -30,7 +30,10 @@ rm -rf "$PAYLOAD"
 mkdir -p "$PAYLOAD"
 
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends ca-certificates curl >/dev/null
+# build-essential + linux-headers: pynput's Linux dependency `evdev` is
+# sdist-only on PyPI and compiles ecodes against kernel headers.
+apt-get install -y -qq --no-install-recommends \
+    ca-certificates curl build-essential linux-headers-amd64 >/dev/null
 
 echo "== fetching python-build-standalone ${PBP_VERSION} (${PBP_RELEASE})"
 curl -fsSL -o /tmp/cpython.tgz "$PBP_URL"

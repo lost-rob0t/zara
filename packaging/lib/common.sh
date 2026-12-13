@@ -45,6 +45,7 @@ enter_container() {
         -e ZARA_IN_CONTAINER=1 \
         -e ZARA_UID="$(id -u)" \
         -e ZARA_GID="$(id -g)" \
+        -v zara-packaging-pip-cache:/root/.cache/pip \
         -v "$(repo_root)":/src \
         -w /src \
         "$image" \
@@ -60,5 +61,9 @@ hand_back_dist() {
 log_artifact() {
     local artifact="$1"
     echo "== built: $(basename "$artifact")"
-    sha256sum "$artifact"
+    if [ -d "$artifact" ]; then
+        du -sh "$artifact"
+    else
+        sha256sum "$artifact"
+    fi
 }
