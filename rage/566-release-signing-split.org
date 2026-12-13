@@ -399,3 +399,18 @@ redesign (#499).
   approved SHA, the workflow re-promotes =refs/heads/release=, hydra
   zara-release evals, publisher (post-#348) attaches the release-signed
   fleet, and F-Droid regains retained history (0.5.0/0.5.1/0.5.3).
+
+* Defect 2026-12-13: the android gate's canonical installability block was stale in suffix mode
+- First fleet build to reach dist assembly since slice 2 (hydra eval 191 @
+  72f156d, after the org wiring fix) exposed a second stale-contract defect:
+  with ZARA_FLEET_ID_SUFFIX=.debug the early installability block in
+  scripts/test-android.sh still expected canonical application ids on the
+  debug APKs ("Android APK package mismatch: expected=ai.zara.app"), while
+  every fleet module now appends the suffix (the llm-serve adversary probe
+  becomes ai.zara.llmserve.debug.adversary). The local battery never caught
+  it because it runs the gate with the suffix unset; the suffix-mode path is
+  hydra-only. Fixed by making the block suffix-aware ("${base}${suffix}",
+  adversary "${base}${suffix}.adversary"); contract pins updated in
+  t/test_android_release_contract.py + t/test_org_app_fleet.py. Verified:
+  suffixed org-timer debug build passes the check, canonical expectation
+  rejected against the same APK.
