@@ -800,6 +800,9 @@ task(activity_blocks_reactive, 7,
 task(chat_turn_order, 7,
     'Chat turn items wrap their content in an explicit Column so the user bubble renders above the assistant reply inside reverseLayout items; pinned by a device bounds assertion (user_message_above_assistant) and a JVM source contract',
     'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.ChatMessageOrderContractTest (plus scripts/test-android-recovery-focused.sh order assertion on emulator-5554)').
+
+done(chat_turn_order, '01ca63b48',
+    'ChatMessageOrderContractTest green (RED pre-fix: 2 of 3 wrapper assertions failed); device RED on the unfixed build (Assistant reply rendered above the user message, user_top=240 assistant_top=101) then GREEN at the fixed head with user_message_above_assistant=true and recovery-message-order.png; full scripts/test-android.sh exit 0 at this head').
 task(android_full_gate, 8,
     'Full Android/Wear gate green at the fix head (semantic parity, JVM suites, stock+recovery interop, pinned native build, APKs, secret inspection)',
     'nix develop ./android -c bash scripts/test-android.sh').
