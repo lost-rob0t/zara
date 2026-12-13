@@ -2,6 +2,7 @@ package ai.zara.app.runtime
 
 import ai.zara.app.telemetry.ZaraFailure
 import ai.zara.app.telemetry.ZaraFailureCodes
+import ai.zara.app.telemetry.ZaraFailures
 import ai.zara.app.voice.VoiceCaptureContext
 import java.util.ArrayDeque
 import java.util.concurrent.CountDownLatch
@@ -153,6 +154,30 @@ class ZaraTextClientActorFailureReportTest {
 
         val reported = failures.await()
         assertTrue(reported.any { it.code == ZaraFailureCodes.PROTOCOL_RUNTIME_ERROR })
+        client.close()
+    }
+
+    @Test fun `plugin catalog timeout reports session desyncing connection failure`() {
+        val dealer = QueueingTextDealer(
+            listOf(
+                helloOk("hello-ok-1", "req-1", "session-1", 2),
+                capabilityAck("caps-ok-1", "req-caps-1", "session-1", 3),
+            )
+        )
+        val client = ZaraTextClientActor(
+            dealerFactory = TextDealerFactory { dealer },
+            requestIds = sequenceOf("req-1", "req-caps-1", "req-cat").iterator(),
+            timestamps = sequenceOf(1L, 2L, 3L).iterator(),
+        )
+        val failures = TypedFailureRecorder()
+        client.setConnectionFailureObserver(failures::record)
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), 1).get()
+
+        assertFutureFails { client.pluginCatalog(1, "session-1").get() }
+
+        val reported = failures.await()
+        val timeout = reported.first { it.code == ZaraFailureCodes.TRANSPORT_TIMEOUT }
+        assertTrue(ZaraFailures.isSessionDesyncing(timeout.code, timeout.retryable))
         client.close()
     }
 

@@ -2,10 +2,11 @@
 
 Drives the installed Zara app on an emulator against the deterministic
 recovery fixture (remote_recovery_fixture.py): a successful text turn, a
-real voice turn through capture -> STT stream -> TTS playback, one injected
-malformed frame mid-turn, one injected transport close, typed UI error
-truth, Diagnostics v2 evidence, reconnect recovery, a second successful
-turn, and activity recreation fencing.
+second text turn on the same connection (the stranded-turn.completed
+regression), a real voice turn through capture -> STT stream -> TTS
+playback, one injected malformed frame mid-turn, one injected transport
+close, typed UI error truth, Diagnostics v2 evidence, reconnect recovery,
+a second successful turn, and activity recreation fencing.
 """
 
 from __future__ import annotations
@@ -86,11 +87,18 @@ def send_chat_turn(device: Device, text: str, expect: str, timeout: float = 25.0
 def open_chat_and_submit(device: Device, text: str) -> None:
     open_menu(device, "Chat")
     device.tap_tab("Chat")
-    device.await_label("Ask anything…", timeout=10.0)
-    device.tap("Ask anything…")
-    type_printable_ascii(device, text)
-    device.press_back()
-    device.tap("↑")
+    # The composer field can lose the first typed burst while the IME is still
+    # settling, which would leave a focused-but-empty field and a no-op send.
+    # Verify the query actually landed before sending; retype once if not.
+    for _ in range(2):
+        device.await_label("Ask anything…", timeout=10.0)
+        device.await_send_ready()
+        device.tap("Ask anything…")
+        type_printable_ascii(device, text)
+        device.press_back()
+        if device.find_contains(text) is not None:
+            break
+    device.tap_tag("zara.composer.send")
 
 
 def diagnostics_preview_text(device: Device) -> str:
@@ -141,7 +149,7 @@ def connect_recovery_fixture(device: Device, fixture: dict[str, str]) -> dict[st
     device.tap("Pin server key")
     device.await_contains("Client identity and server pin are ready", timeout=10.0)
 
-    device.await_label("tcp://host:port")
+    device.reveal("tcp://host:port")
     device.tap("tcp://host:port")
     type_printable_ascii(device, android_endpoint)
     device.press_back()
@@ -208,6 +216,68 @@ def assert_footer_truth(device: Device, fragment: str) -> None:
     device.await_contains(fragment, timeout=15.0)
 
 
+def assert_tool_activity_rendered(device: Device) -> None:
+    # The fixture's faked turn streams one thought segment and runs two tool
+    # calls; the assistant card collapses them into the summary chip until
+    # tapped, then one row per block renders with the humanized tool names.
+    device.tap("1 thought · 2 commands ran")
+    device.await_contains("Memory Remember", timeout=10.0)
+    device.await_contains("Web Search", timeout=10.0)
+
+
+def open_conversation_drawer(device: Device) -> None:
+    device.tap_tag("zara.navigation.open-menu")
+    device.await_drawer_state(True)
+
+
+def new_chat_from_drawer(device: Device) -> None:
+    open_conversation_drawer(device)
+    device.tap("＋  New chat")
+    device.await_drawer_state(False)
+
+
+def select_conversation_from_drawer(device: Device, title: str) -> None:
+    open_conversation_drawer(device)
+    device.tap(title)
+    device.await_drawer_state(False)
+
+
+def assert_user_message_above_assistant(device: Device, user_text: str) -> None:
+    # Chat semantics: within one turn the user's bubble renders above the
+    # assistant reply card. The uiautomator hierarchy gives real layout
+    # bounds, so the order is asserted from the screen, not the emit order.
+    user = device.find(user_text)
+    assistant = device.find("ASSISTANT")
+    if user is None or assistant is None:
+        raise AssertionError("Message-order probe did not find the turn's user and assistant nodes")
+    user_top = device.bounds(user)[1]
+    assistant_top = device.bounds(assistant)[1]
+    if user_top >= assistant_top:
+        raise AssertionError(
+            f"Assistant reply rendered above the user message (user_top={user_top}, assistant_top={assistant_top})"
+        )
+    device.capture("recovery-message-order")
+
+
+def assert_first_thread_history_intact(device: Device) -> None:
+    # Switching back must render the first conversation's OWN history: the
+    # older turn pair above (the first ping, which the second thread never
+    # had, plus its reply with activity) and the second same-session pair at
+    # the newest end. The persisted store is checked for the exact
+    # second-turn text as well, since the composer overlay can occlude the
+    # newest user bubble on headless emulators.
+    for _ in range(3):
+        device.adb("shell", "input", "swipe", "540", "500", "540", "1500", "220")
+    device.await_contains("recovery device ping", timeout=10.0)
+    device.await_contains("1 thought · 2 commands ran", timeout=10.0)
+    for _ in range(3):
+        device.adb("shell", "input", "swipe", "540", "1500", "540", "500", "220")
+    device.await_contains("stock server response", timeout=10.0)
+    stored = device.adb("shell", "run-as", "ai.zara.app", "cat", "files/conversations.bin", binary=True)
+    if b"second ping same session" not in stored:
+        raise AssertionError("Persisted first-conversation history lost the second same-session turn")
+
+
 def exercise_recovery(device: Device, fixture: dict[str, str]) -> dict[str, object]:
     evidence: dict[str, object] = {}
     evidence.update(connect_recovery_fixture(device, fixture))
@@ -215,7 +285,24 @@ def exercise_recovery(device: Device, fixture: dict[str, str]) -> dict[str, obje
     send_chat_turn(device, "recovery device ping", "stock server response")
     evidence["first_text_turn"] = True
     assert_footer_truth(device, "REMOTE")
+    assert_tool_activity_rendered(device)
+    evidence["tool_calls_rendered"] = True
+    device.capture("recovery-tool-activity")
+    send_chat_turn(device, "second ping same session", "stock server response")
+    evidence["second_text_turn_same_session"] = True
+    assert_footer_truth(device, "REMOTE")
     device.capture("recovery-text-turn")
+
+    new_chat_from_drawer(device)
+    send_chat_turn(device, "second thread ping", "stock server response")
+    evidence["second_thread_turn_completed"] = True
+    assert_user_message_above_assistant(device, "second thread ping")
+    evidence["user_message_above_assistant"] = True
+    device.capture("recovery-second-thread")
+
+    select_conversation_from_drawer(device, "recovery device ping")
+    assert_first_thread_history_intact(device)
+    evidence["first_thread_history_intact"] = True
 
     complete_voice_turn(device, "stock voice transcript")
     evidence["voice_turn_completed"] = True

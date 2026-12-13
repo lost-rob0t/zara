@@ -696,6 +696,12 @@ task(android_2gib_full_gate, 3,
     'nix develop -c bash scripts/test-all.sh').
 
 % Slice 1+2 gates: 71 gate-contract tests green at 27c066ce.
+% Ledger integrity repair (2026-12-12, worktree fix/android-second-turn-terminal):
+% nine done/3 facts below named bare hex atoms starting with a digit
+% (27c066ce, 697a7a5a, 58b4b7fa), which SWI parses as a number followed by an
+% atom — a syntax error that silently dropped those facts on every load.
+% The commits are quoted so the recorded provenance actually loads. No
+% commit, gate, or evidence value changed.
 done(gate_2gib_phase_sizing, '27c066ce',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
 done(fixture_lifetime_scoping, '27c066ce',
@@ -2137,3 +2143,136 @@ done(plugin_catalog_gateway, '777e87861',
     '#530 fixed at 777e87861 (merged 9356ecfd1): SecureZaraZmqGateway._capability_for gains plugin.catalog -> Capability.SESSION_BASIC (the catalog is a deliberately redacted read-only projection — names, versions, capability names, no paths/values/executables; every enrolled client holds session.basic by construction, so no re-enrollment); dispatch stays principal-bound with receipts intact, no blanket exemption. Drift guard: RUNTIME_REQUEST_TYPES extracted in zara/zmq_transport.py and consumed by the only dispatch site, conformance test fails on any dispatched type without a capability mapping. Observed: nix develop -c python -m pytest -q t/test_plugin_catalog_gateway.py -> 6 passed at the merged head (prolog-verify observed); red at base executed by the reviewer (AuthorizationDenied at security_gateway.py:161, 4 failed / 2 passed); negative paths real (unenrolled -> ZAP drop with zero supervisor dispatch; missing session.basic -> denied); reviewer verified the SESSION_BASIC classification and re-ran 34+126+79+33 neighbor tests, VERDICT ALLOW_MERGE. Merge preserved W1 chats.list/chats.read types inside RUNTIME_REQUEST_TYPES, cross-checked 32 passed').
 done(copilot_ui_atoms, '7f4e9ee55',
     '#520 fixed at 7f4e9ee55 (merged 9356ecfd1): the five unquoted capitalized identifiers in .prolog/kb/desktop_copilot_ui.pl (BottomPinScroller, QPlainTextEdit_document_size_height_is_unreliable, ConversationService_mutates_MessageRecord_in_place, SettingsDocument_toml_array_validators_reject_edits_never_touch_file, QTextDocument_size_height_stale_use_lineCount) are quoted atoms; the clauses previously loaded silently as singleton variables and matched any argument. Guard: t/test_desktop_copilot_kb_atoms.py singleton-variable scan (read_term/3) + ground readback (clause/2 + ==) + matches-anything probe, wired into scripts/phases.sh phase_ci_planner_contract so both the prolog gates and the pytest battery run it. Observed: nix develop -c python -m pytest -q t/test_desktop_copilot_kb_atoms.py -> 4 passed at the merged head (prolog-verify observed); red at base 3 failed / 1 passed (the passing loads-without-syntax-errors test is the essence of the silent bug); reviewer confirmed exactly 5 identifiers changed, the file tracked in the commit blob, the guard catches reintroduction, and scripts/test-prolog-gates.sh 33 passed with the sole failure the intentional open-squad-ledger contract test (identical at base), VERDICT ALLOW_MERGE').
+
+% ---- Milestone: remote chat protocol.unexpected_message fix (2026-12-09) ----
+% Provenance: two ZARA-CHAT-ERROR/1 captures at source_sha 771b40c2
+% (protocol.unexpected_message :292 poisoned dealer queue; and
+% protocol.server_error :284 with the wire server_code missing from
+% snapshots). KB facts in kb/android_remote_transport.pl.
+milestone(chat_unexpected_message_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Plugin catalog timeouts report a desyncing typed failure so an abandoned reply cannot poison the next turn, and ZARA-CHAT-ERROR/1 captures carry the wire server_code").
+
+task(actor_catalog_failure_report, 1,
+    'ZaraTextClientActor.pluginCatalog wraps its wire work in reportConnectionFailureIfCurrent (ZaraOperation.CATALOG); unit + interop recovery matrix prove the typed timeout and clean reconnect',
+    'cd android && nix develop . -c env ZARA_RECOVERY_FIXTURE=<fixture.env> gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorFailureReportTest --tests ai.zara.app.runtime.RemoteRecoveryInteropTest').
+task(snapshot_server_code, 1,
+    'ChatErrorDetails.capture emits server_code= from the classified ZaraWireException and captureChatError passes classified?.serverCode; unit + source wiring contract prove it',
+    'cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.diagnostics.ChatErrorDetailsTest --tests ai.zara.app.diagnostics.ChatErrorWiringTest').
+task(full_gate_chat_fix, 1,
+    'Full repository gate green at the merged fix head',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Focused android unit + interop gates (including the new ARM LATE_CATALOG
+% scenario) and the diagnostics/server_code gates: green at 516b9d6b and
+% re-verified at the closure head. Full repository gate: first run at
+% 516b9d6b caught the acceptance fixture missing server_code (fixed in
+% 58b4b7fa); a mid-suite Qt segfault (copilot.py eventFilter, known local
+% load flake per android_latest_compile_isolation_2026_12) was rerun; the
+% final run at 58b4b7fa passed all 13 phases.
+done(actor_catalog_failure_report, '58b4b7fa',
+    'nix develop <worktree>/android -c bash -c "cd android && ZARA_RECOVERY_FIXTURE=<fixture.env> gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorFailureReportTest --tests ai.zara.app.runtime.RemoteRecoveryInteropTest"').
+done(snapshot_server_code, '58b4b7fa',
+    'nix develop <worktree>/android -c bash -c "cd android && gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.diagnostics.ChatErrorDetailsTest --tests ai.zara.app.diagnostics.ChatErrorWiringTest --tests ai.zara.app.conversations.ConversationErrorDetailsTest"').
+done(full_gate_chat_fix, '58b4b7fa',
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(chat_unexpected_message_2026_12).
+
+% ---- Milestone: android second-turn terminal (2026-12-12) ---------------------
+% Provenance: ZARA-CHAT-ERROR/1 on Android 0.5.1 — the SECOND chat message on
+% one connection always fails protocol.unexpected_message ("expected
+% turn.accepted", ZaraTextClientActor.submitTextInternal) and the app
+% force-reconnects. Root cause: the daemon publishes assistant.response then
+% turn.completed per successful turn, but the client returned the turn at
+% assistant.response, stranding turn.completed in the dealer queue where it
+% became the next submit's first frame. KB facts in kb/android_remote_transport.pl.
+% Slice numbers 5-8: open_task/3 associates tasks with the active milestone by
+% slice-number overlap only, and slices 1-4 carry other milestones' history.
+milestone(android_second_turn_terminal_2026_12, [
+    slice(5), slice(6), slice(7), slice(8)
+]).
+
+slice(5, "ZaraTextClientActor consumes turns through turn.completed: assistant.response records a completion, turn.completed stays the terminal").
+slice(6, "Steering queue drain resubmits the queued message as the next turn over the same session").
+slice(7, "Recovery fixture mirrors the daemon terminal order; acceptance and interop layers exercise a second turn on the same session").
+slice(8, "Repository gates green at the fix head: focused suites, full Android gate, full battery").
+
+task(actor_response_mid_turn, 5,
+    'submitTextInternal keeps the loop open at assistant.response (record/update completion), returns only at turn.completed with terminal-time activity, and a second turn on the same dealer no longer reads a stranded terminal',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorTest').
+task(actor_threads_activity, 5,
+    'multi-tool turns keep activity in order through the terminal and interleaved conversations stay correlated on one session',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorTest').
+task(steering_drain_resubmit, 6,
+    'AgentSteeringContractTest pins the MainActivity drain resubmitting the queued entry through submitChatText after the busy turn completes',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.SteeringQueueTest --tests ai.zara.app.ui.AgentSteeringContractTest').
+task(recovery_fixture_daemon_order, 7,
+    'remote_recovery_fixture happy path sends assistant.response between assistant.completed and turn.completed so the fixture mirrors the real daemon',
+    'nix develop -c python -m pytest -q t/test_remote_recovery_fixture.py').
+task(recovery_interop_second_turn, 7,
+    'RemoteRecoveryInteropTest submits a second text turn on the SAME session after the first and it succeeds',
+    'ZARA_RECOVERY_FIXTURE=<fixture.env> gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.RemoteRecoveryInteropTest (fixture started as scripts/test-android.sh phase B3 does)').
+task(device_acceptance_second_turn, 7,
+    'device_remote_recovery_acceptance.exercise_recovery sends a second chat turn on the same connection right after first_text_turn with evidence flag second_text_turn_same_session',
+    'nix develop -c python -m pytest -q t/test_android_remote_recovery_settings_navigation.py t/test_android_three_menu_device_acceptance.py t/test_android_chat_error_acceptance.py').
+task(activity_blocks_reactive, 7,
+    'TurnActivityBlocksState.expanded is Compose-reactive so the collapsed activity chip actually expands into thought/tool rows on device; the recovery acceptance taps the chip and asserts both faked tool names render',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.TurnActivityBlocksTest (plus the live recovery acceptance tapping the chip on emulator-5554)').
+task(chat_turn_order, 7,
+    'Chat turn items wrap their content in an explicit Column so the user bubble renders above the assistant reply inside reverseLayout items; pinned by a device bounds assertion (user_message_above_assistant) and a JVM source contract',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.ChatMessageOrderContractTest (plus scripts/test-android-recovery-focused.sh order assertion on emulator-5554)').
+
+done(chat_turn_order, '01ca63b48',
+    'ChatMessageOrderContractTest green (RED pre-fix: 2 of 3 wrapper assertions failed); device RED on the unfixed build (Assistant reply rendered above the user message, user_top=240 assistant_top=101) then GREEN at the fixed head with user_message_above_assistant=true and recovery-message-order.png; full scripts/test-android.sh exit 0 at this head').
+task(android_full_gate, 8,
+    'Full Android/Wear gate green at the fix head (semantic parity, JVM suites, stock+recovery interop, pinned native build, APKs, secret inspection)',
+    'nix develop ./android -c bash scripts/test-android.sh').
+task(repo_full_gate, 8,
+    'Full repository battery green at the fix head (sole expected failure: this then-open contract; stage-2 exact-head gate at the merge candidate)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Gate evidence: RED runs are machine-observed at fca7ba790 (unit: exit 1 with
+% the capture frame "expected turn.accepted" at ZaraTextClientActor.kt:307;
+% fixture pytest: turn stream missing assistant.response). GREEN focused runs
+% are machine-observed at 5e3947b97 and re-run at 45dc97017; the interop GREEN
+% is prolog-verify observed at 5e3947b97 (exit 0) and its RED variant ran with
+% the client fix stashed. Emulator evidence at d4010f849/45dc97017 lives in
+% android/app/build/reports/device (recovery-manifest-focused.json + PNGs).
+done(actor_response_mid_turn, '45dc97017',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorTest exited 0 at the closure head; RED at fca7ba790 (exit 1, ZaraWireException expected turn.accepted at :307); interop RED over real CURVE ZMQ with the fix stashed').
+done(actor_threads_activity, '45dc97017',
+    'same focused run green: multi-tool activity ordering through turn.completed and interleaved-conversation correlation on one session').
+done(steering_drain_resubmit, '45dc97017',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.SteeringQueueTest --tests ai.zara.app.ui.AgentSteeringContractTest green at the closure head; the drain resubmits through submitChatText').
+done(recovery_fixture_daemon_order, '45dc97017',
+    'nix develop -c python -m pytest -q t/test_remote_recovery_fixture.py green (8/8) with the two faked tool sequences plus assistant.response -> turn.completed terminal order pinned; RED against the pre-frame fixture').
+done(recovery_interop_second_turn, '5e3947b97',
+    'prolog-verify observed exit 0: RemoteRecoveryInteropTest incl. the second same-session turn over real CURVE ZMQ against the live fixture; RED with the fix stashed at ZaraTextClientActor.kt:307').
+done(device_acceptance_second_turn, 'd4010f849',
+    'scripts/test-android-recovery-focused.sh on emulator-5554: recovery-manifest-focused.json flags first_text_turn, second_text_turn_same_session, tool_calls_rendered, second_thread_turn_completed, first_thread_history_intact all true with recovery-tool-activity/recovery-second-thread screenshots').
+done(activity_blocks_reactive, 'd4010f849',
+    'TurnActivityBlocksTest green with mutableStateOf-backed expansion; on-device evidence: the recovery acceptance taps the collapsed chip and asserts Memory Remember + Web Search rows render (pre-fix RED: tap toggled a plain field, desc stayed Expand activity)').
+done(android_full_gate, 'b74898b25',
+    'nix develop ./android -c bash scripts/test-android.sh exited 0 at that head (final fleet gate ok); a re-run at the closure head is in flight as further evidence').
+done(repo_full_gate, 'b74898b25',
+    'stage-1 full battery: 4173 passed with the sole failure this then-deliberately-open contract (pytest phase; fail-fast stopped before the heavy tail); the stage-2 exact-head rerun evidence follows as a later done/3 for this task').
+done(repo_full_gate, '3c723791c',
+    'stage-2 exact-head full battery at the closure head: ALL 13 PHASES PASSED (4174 pytest tests incl. the now-green contract test, security scripts, latency budgets, packaging/nix)').
+done(android_full_gate, '3c723791c',
+    'nix develop ./android -c bash scripts/test-android.sh re-run at the closure head: exit 0, final fleet gate ok across all 15 APKs').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(android_second_turn_terminal_2026_12).
+
+% ---- Merged-head evidence (2026-12-12): origin/master merged into
+% fix/android-second-turn-terminal at 767ab9d89 (526 commits of drift:
+% bug-squash squads, fork-turn action, icon-first chrome, kiban tooling).
+% All branch behaviors re-proven at the merged head, including against
+% master's fork-button chat item shape.
+merged_head_gates(chat_order, 'ChatMessageOrderContractTest green with the fork Row inside the Column wrapper').
+merged_head_gates(recovery_acceptance, 'scripts/test-android-recovery-focused.sh on emulator-5554: all flags true incl. user_message_above_assistant; fresh recovery-message-order.png').
+merged_head_gates(android_full_gate, 'scripts/test-android.sh exit 0 at 767ab9d89 (fleet gate ok, 15 APKs)').
+merged_head_gates(focused_pytest, '43 passed across the recovery/acceptance/gate contract suites; t/test_prolog_todo_contract.py 4 passed with the merged two-sided ledger').
+merged_head_gates(resolution_rule, 'chat item content stays wrapped in an explicit Column — master newer shapes (fork Row, onCopyCodeSnippet) live INSIDE the wrapper, never outside').

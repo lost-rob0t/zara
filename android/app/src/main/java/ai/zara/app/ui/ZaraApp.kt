@@ -1462,53 +1462,57 @@ private fun ChatSurface(
                     when (item) {
                         is ChatListItem.Turn -> {
                             val turn = turns[item.turnIndex]
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                UserMessage(turn.userText)
-                                IconButton(
-                                    onClick = { onForkTurn(item.turnIndex) },
-                                    modifier = Modifier.size(30.dp),
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Icon(
-                                        CallSplitIcon,
-                                        contentDescription = "Fork conversation",
-                                        tint = tokens.textMuted,
-                                        modifier = Modifier.size(16.dp),
-                                    )
+                                    UserMessage(turn.userText)
+                                    IconButton(
+                                        onClick = { onForkTurn(item.turnIndex) },
+                                        modifier = Modifier.size(30.dp),
+                                    ) {
+                                        Icon(
+                                            CallSplitIcon,
+                                            contentDescription = "Fork conversation",
+                                            tint = tokens.textMuted,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
                                 }
-                            }
-                            when {
-                                item.showFailure && turnFailure != null ->
-                                    TurnFailureCard(
-                                        failure = turnFailure,
-                                        userText = turn.userText,
-                                        onRetry = onRetryTurn,
-                                        onReconnect = onReconnectRemote,
-                                        onOpenDiagnostics = onOpenDiagnostics,
-                                    )
-                                turn.assistantText != null ->
-                                    AssistantMessage(
-                                        text = turn.assistantText,
-                                        success = turn.success != false,
-                                        activity = turn.activity,
-                                        running = turn.success == null,
-                                        onCopyCodeSnippet = onCopyCodeSnippet,
-                                    )
-                                turn.success == null -> Unit
-                            }
-                            if (turn.success == false) {
-                                ChatErrorDetailsAction(turn.errorDetails, onCopyChatErrorDetails)
+                                when {
+                                    item.showFailure && turnFailure != null ->
+                                        TurnFailureCard(
+                                            failure = turnFailure,
+                                            userText = turn.userText,
+                                            onRetry = onRetryTurn,
+                                            onReconnect = onReconnectRemote,
+                                            onOpenDiagnostics = onOpenDiagnostics,
+                                        )
+                                    turn.assistantText != null ->
+                                        AssistantMessage(
+                                            text = turn.assistantText,
+                                            success = turn.success != false,
+                                            activity = turn.activity,
+                                            running = turn.success == null,
+                                            onCopyCodeSnippet = onCopyCodeSnippet,
+                                        )
+                                    turn.success == null -> Unit
+                                }
+                                if (turn.success == false) {
+                                    ChatErrorDetailsAction(turn.errorDetails, onCopyChatErrorDetails)
+                                }
                             }
                         }
                         is ChatListItem.Typing -> {
                             val turn = turns[item.turnIndex]
-                            if (turn.assistantText == null) {
-                                AssistantPendingMessage()
-                            } else {
-                                TypingIndicator()
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (turn.assistantText == null) {
+                                    AssistantPendingMessage()
+                                } else {
+                                    TypingIndicator()
+                                }
                             }
                         }
                     }

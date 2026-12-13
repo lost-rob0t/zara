@@ -26,6 +26,8 @@ def saved_error_details(data: bytes) -> str:
         raise AssertionError('Private exception text entered saved error details')
     if 'code=local.turn.failed\n' not in result or 'cause_class=' not in result:
         raise AssertionError('Saved snapshot did not capture the actual local failure')
+    if 'server_code=' not in result:
+        raise AssertionError('Saved snapshot did not capture the wire server code field')
     return result
 
 
@@ -35,12 +37,25 @@ def read_saved_error(device: Device) -> str:
     ))
 
 
+def submit_composer_query(device: Device, type_text, query: str, verify: str) -> None:
+    # The composer field can lose the first typed burst while the IME is still
+    # settling; verify the query landed before sending and retype once if not.
+    for _ in range(2):
+        device.await_label('Ask anything…')
+        device.tap('Ask anything…')
+        type_text(device, query)
+        device.press_back()
+        if device.find_contains(verify) is not None:
+            break
+    device.tap_tag('zara.composer.send')
+
+
 def exercise_chat_error(device: Device, type_text) -> dict[str, object]:
-    device.await_label('Ask anything…')
-    device.tap('Ask anything…')
-    type_text(device, f'?- Result is 1/0, Result = {PRIVATE_MARKER}.')
-    device.press_back()
-    device.tap('↑')
+    device.await_send_ready()
+    submit_composer_query(
+        device, type_text, f'?- Result is 1/0, Result = {PRIVATE_MARKER}.', 'Result is 1/0',
+    )
+    device.capture('chat-error-query-submitted')
     # The error card can extend below the composer after preceding turns.
     # Reveal the actual action before asserting or tapping it.
     device.reveal_contains('Copy error details')
@@ -57,11 +72,10 @@ def exercise_chat_error(device: Device, type_text) -> dict[str, object]:
     device.tap_tag('zara.route.diagnostics')
     device.tap('Clear diagnostics')
     open_menu(device, 'Chat')
-    device.await_label('Ask anything…')
-    device.tap('Ask anything…')
-    type_text(device, '?- atom_concat(zara_error_, recovery_1523, Result).')
-    device.press_back()
-    device.tap('↑')
+    device.await_send_ready()
+    submit_composer_query(
+        device, type_text, '?- atom_concat(zara_error_, recovery_1523, Result).', 'atom_concat(zara_error_',
+    )
     device.reveal_contains('zara_error_recovery_1523')
     device.await_contains('zara_error_recovery_1523')
     if read_saved_error(device) != original:

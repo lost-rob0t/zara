@@ -15,6 +15,7 @@
 :- ensure_loaded(prolog_rlm_sidecar).
 :- ensure_loaded(code_environment).
 :- ensure_loaded(plugin_catalog).
+:- ensure_loaded(android_remote_transport).
 :- ensure_loaded(kiban).
 :- ensure_loaded(slice_contract).
 :- ensure_loaded(dev_worktree_stack).

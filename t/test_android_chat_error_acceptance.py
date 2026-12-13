@@ -18,7 +18,7 @@ class ChatErrorAcceptanceTest(unittest.TestCase):
         )
         self.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.module)
-        self.snapshot = b'ZARA-CHAT-ERROR/1\ncode=local.turn.failed\ncause_class=fixture\n'
+        self.snapshot = b'ZARA-CHAT-ERROR/1\ncode=local.turn.failed\nserver_code=unknown\ncause_class=fixture\n'
         self.stored = b'fixture' + struct.pack('>i', len(self.snapshot)) + self.snapshot + b'end'
 
     def test_extracts_exact_bounded_saved_snapshot(self):

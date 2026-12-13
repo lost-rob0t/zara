@@ -304,6 +304,11 @@ path = Path(sys.argv[1])
 data = json.loads(path.read_text(encoding="utf-8"))
 required = (
     "first_text_turn",
+    "second_text_turn_same_session",
+    "tool_calls_rendered",
+    "second_thread_turn_completed",
+    "user_message_above_assistant",
+    "first_thread_history_intact",
     "voice_turn_completed",
     "malformed_typed_error",
     "diagnostics_v2_primary_failure",

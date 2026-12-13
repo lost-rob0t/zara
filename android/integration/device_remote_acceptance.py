@@ -193,10 +193,16 @@ def exercise_remote_connection(device: Device, fixture: dict[str, str]) -> dict[
     device.tap("Local")
     open_menu(device, "Chat")
     device.await_label("Ask anything…", timeout=20.0)
-    device.tap("Ask anything…")
-    type_printable_ascii(device, "?- Result = zara_ready.")
-    device.press_back()
-    device.tap("↑")
+    device.await_send_ready()
+    # The composer field can lose the first typed burst while the IME is still
+    # settling; verify the query landed before sending and retype once if not.
+    for _ in range(2):
+        device.tap("Ask anything…")
+        type_printable_ascii(device, "?- Result = zara_ready.")
+        device.press_back()
+        if device.find_contains("Result = zara_ready") is not None:
+            break
+    device.tap_tag("zara.composer.send")
     device.await_contains("zara_ready", timeout=20.0)
     device.await_contains("LOCAL", timeout=5.0)
 
@@ -204,10 +210,14 @@ def exercise_remote_connection(device: Device, fixture: dict[str, str]) -> dict[
     # natural language through the installed APK before any enrollment/network
     # setup, require a deterministic portable-core result, and prove the optional
     # local-model fallback was never entered for either Local turn.
-    device.tap("Ask anything…")
-    type_printable_ascii(device, "set a timer for 2 hours")
-    device.press_back()
-    device.tap("↑")
+    device.await_send_ready()
+    for _ in range(2):
+        device.tap("Ask anything…")
+        type_printable_ascii(device, "set a timer for 2 hours")
+        device.press_back()
+        if device.find_contains("set a timer") is not None:
+            break
+    device.tap_tag("zara.composer.send")
     device.await_contains("timer.set", timeout=20.0)
     device.await_contains("LOCAL", timeout=5.0)
     local_diagnostics = read_app_diagnostics(device)
@@ -219,7 +229,22 @@ def exercise_remote_connection(device: Device, fixture: dict[str, str]) -> dict[
 
     chat_error_evidence = exercise_chat_error(device, type_printable_ascii)
 
-    # Then enroll the same installed app and prove the desktop/server path.
+    remote_evidence = exercise_remote_turn(device, fixture, android_endpoint)
+
+    return {
+        "endpoint": android_endpoint,
+        "reverse_mapping": reverse_mapping.splitlines(),
+        "local_turn_completed": True,
+        "chat_error": chat_error_evidence,
+        "local_natural_turn_completed": True,
+        "local_model_fallback_observed": False,
+        **remote_evidence,
+    }
+
+
+def exercise_remote_turn(device: Device, fixture: dict[str, str], android_endpoint: str) -> dict[str, object]:
+    """Enroll the installed app against the live stock server, connect, and
+    complete one real remote text turn with history-retention assertions."""
     open_menu(device, "Settings")
     device.await_label("Runtime & local AI")
     device.tap("Connection")
@@ -238,7 +263,7 @@ def exercise_remote_connection(device: Device, fixture: dict[str, str]) -> dict[
     if fixture["server_public"] not in visible_device_text(device):
         raise AssertionError("Android UI did not retain the exact stock server CURVE public key")
 
-    device.await_label("tcp://host:port")
+    device.reveal("tcp://host:port")
     device.tap("tcp://host:port")
     type_printable_ascii(device, android_endpoint)
     device.press_back()
@@ -255,10 +280,14 @@ def exercise_remote_connection(device: Device, fixture: dict[str, str]) -> dict[
     device.tap("Remote")
     open_menu(device, "Chat")
     device.await_label("Ask anything…", timeout=10.0)
-    device.tap("Ask anything…")
-    device.type_text("device_remote_ping")
-    device.press_back()
-    device.tap("↑")
+    device.await_send_ready()
+    for _ in range(2):
+        device.tap("Ask anything…")
+        type_printable_ascii(device, "device_remote_ping")
+        device.press_back()
+        if device.find_contains("device_remote_ping") is not None:
+            break
+    device.tap_tag("zara.composer.send")
     signal_turn_acceptance(fixture)
     device.reveal_contains("stock server response")
     device.await_contains("stock server response", timeout=20.0)
@@ -266,12 +295,6 @@ def exercise_remote_connection(device: Device, fixture: dict[str, str]) -> dict[
     device.capture("remote-text-turn")
 
     return {
-        "endpoint": android_endpoint,
-        "reverse_mapping": reverse_mapping.splitlines(),
-        "local_turn_completed": True,
-        "chat_error": chat_error_evidence,
-        "local_natural_turn_completed": True,
-        "local_model_fallback_observed": False,
         "client_enrolled": True,
         "server_pin_verified": True,
         "connected": True,

@@ -408,6 +408,22 @@ class Device:
                 }
             )
 
+    def await_send_ready(self, timeout: float = 30.0) -> None:
+        # A turn keeps the composer in its stop state; submitting while busy
+        # cancels (or steers) instead of starting the typed query. Contract
+        # fakes have no dump to inspect, so they return immediately.
+        nodes = self.nodes()
+        if not nodes:
+            return
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            for node in nodes:
+                if node.get("content-desc") == "Send message":
+                    return
+            time.sleep(0.5)
+            nodes = self.nodes()
+        raise AssertionError("Composer did not return to the send-ready state")
+
     def capture(self, name: str) -> None:
         path = self.output / f"{name}.png"
         if path.exists() or any(

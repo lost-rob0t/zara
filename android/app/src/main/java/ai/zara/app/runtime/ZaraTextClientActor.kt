@@ -300,6 +300,9 @@ class ZaraTextClientActor(
     /**
      * Request the canonical plugin catalog from the remote runtime (issue #655).
      * Read-only projection: the wire reply carries no configuration values.
+     * Failures are reported through the connection-failure observer like every
+     * other queued request, so an abandoned catalog request cannot leave the
+     * shared dealer queue poisoned for the next turn.
      */
     override fun pluginCatalog(
         generation: Long,
@@ -310,6 +313,18 @@ class ZaraTextClientActor(
         if (current.generation != generation || current.sessionId != sessionId) {
             throw StaleTextSessionException("text request belongs to a stale session")
         }
+        try {
+            pluginCatalogInternal(current)
+        } catch (error: Throwable) {
+            reportConnectionFailureIfCurrent(error, current, ai.zara.app.telemetry.ZaraOperation.CATALOG)
+            throw error
+        }
+    }
+
+    private fun pluginCatalogInternal(
+        connected: ConnectedTextSession,
+    ): ai.zara.app.plugins.PluginCatalogState {
+        val current = connected
         val active = dealer ?: throw StaleTextSessionException("text dealer is unavailable")
         val requestId = nextRequestId()
         active.send(
@@ -322,7 +337,7 @@ class ZaraTextClientActor(
                         throw ZaraWireException("plugin catalog reply correlation mismatch")
                     }
                     verifySession(reply.sessionId, current.sessionId)
-                    return@submit ai.zara.app.plugins.PluginCatalogState(
+                    return ai.zara.app.plugins.PluginCatalogState(
                         origin = ai.zara.app.plugins.PluginCatalogOrigin.REMOTE,
                         entries = reply.entries,
                         truncated = reply.truncated,
@@ -941,7 +956,7 @@ class ZaraTextClientActor(
                         if (event.success != completion.success) {
                             throw ZaraWireException("turn completion success mismatch")
                         }
-                        return completion
+                        return completion.copy(activity = activityTracker.blocks())
                     }
                     is TextServerMessage.AssistantResponse -> {
                         verifySession(event.sessionId, sessionId)
@@ -951,13 +966,18 @@ class ZaraTextClientActor(
                         if (accepted.conversationId != null && event.conversationId != accepted.conversationId) {
                             throw ZaraWireException("assistant response conversation is stale")
                         }
-                        return TextTurnResult(
-                            conversationId = event.conversationId ?: accepted.conversationId,
-                            turnId = accepted.turnId,
-                            text = event.text,
-                            success = !event.truncated,
-                            activity = activityTracker.blocks(),
-                        )
+                        val existing = assistantCompletion
+                        if (existing == null) {
+                            assistantCompletion = TextTurnResult(
+                                conversationId = event.conversationId ?: accepted.conversationId,
+                                turnId = accepted.turnId,
+                                text = event.text,
+                                success = !event.truncated,
+                                activity = activityTracker.blocks(),
+                            )
+                        } else if (event.text.isNotEmpty()) {
+                            assistantCompletion = existing.copy(text = event.text)
+                        }
                     }
                     is TextServerMessage.ProtocolError -> {
                         verifySession(event.sessionId, sessionId)

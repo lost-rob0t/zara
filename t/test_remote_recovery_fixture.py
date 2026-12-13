@@ -179,11 +179,27 @@ def _complete_text_turn(dealer, session: str, text: str = "hello") -> ProtocolMe
     accepted = _recv(dealer)
     assert accepted.type == "turn.accepted"
     seen = []
+    messages = []
     while True:
         message = _recv(dealer)
+        messages.append(message)
         seen.append(message.type)
         if message.type == "turn.completed":
             assert message.body["success"] is True
+            # The fixture must mirror the real daemon's terminal order: the
+            # committed assistant.response precedes the turn.completed barrier,
+            # so clients that stop early strand a terminal frame.
+            assert "assistant.response" in seen, f"turn stream missing assistant.response: {seen}"
+            assert seen.index("assistant.completed") < seen.index("assistant.response") < seen.index("turn.completed"), seen
+            # Two faked tool calls run before the assistant completes, each a
+            # full queued -> started -> completed sequence with a unique run id.
+            for type_ in ("tool.queued", "tool.started", "tool.completed"):
+                assert seen.count(type_) == 2, f"expected two {type_}: {seen}"
+            completed_tools = [m for m in messages if m.type == "tool.completed"]
+            assert {m.body["tool_name"] for m in completed_tools} == {"memory.remember", "web.search"}, seen
+            assert len({m.body["tool_run_id"] for m in completed_tools}) == 2, seen
+            assert all(m.body["success"] is True for m in completed_tools), seen
+            assert seen.index("tool.queued") < seen.index("assistant.completed"), seen
             return message
         if message.type == "protocol.error":
             raise AssertionError(f"unexpected protocol error: {message.body}")

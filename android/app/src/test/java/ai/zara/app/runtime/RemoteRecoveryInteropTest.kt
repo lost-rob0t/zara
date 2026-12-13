@@ -60,6 +60,19 @@ class RemoteRecoveryInteropTest {
         assertEquals("stock server response", firstTurn.text)
         assertEquals(0, failures.size)
 
+        // Regression: the daemon sends assistant.response before turn.completed,
+        // so a client that stopped at assistant.response stranded the
+        // turn.completed terminal and the second turn on this session failed
+        // with protocol.unexpected_message ("expected turn.accepted").
+        val sameSessionSecondTurn = actor.submitText(
+            generation,
+            session.sessionId,
+            null,
+            "second ping same session",
+        ).get(20, TimeUnit.SECONDS)
+        assertEquals("stock server response", sameSessionSecondTurn.text)
+        assertEquals(0, failures.size)
+
         val voiceSession = voiceTurn(actor, session.sessionId)
         assertEquals("voice events: ${streamEvents.joinToString()} failures: ${failures.joinToString()}", true, voiceSession)
         assertTrue(streamEvents.contains("SpeechStarted"))
@@ -117,6 +130,26 @@ class RemoteRecoveryInteropTest {
             "final recovery turn",
         ).get(20, TimeUnit.SECONDS)
         assertEquals("stock server response", finalTurn.text)
+
+        arm(controlFifo, "LATE_CATALOG")
+        runCatching {
+            actor.pluginCatalog(generation4, fourthSession.sessionId).get(20, TimeUnit.SECONDS)
+        }
+        val catalogFailure = awaitFailureAfter(failures, closeFailure)
+        assertEquals(ZaraFailureCodes.TRANSPORT_TIMEOUT, catalogFailure.code)
+        assertTrue(
+            ai.zara.app.telemetry.ZaraFailures.isSessionDesyncing(catalogFailure.code, catalogFailure.retryable),
+        )
+
+        val generation5 = 5L
+        val fifthSession = actor.connect(ServerProfile.create(endpoint), generation5).get(20, TimeUnit.SECONDS)
+        val afterCatalogTurn = actor.submitText(
+            generation5,
+            fifthSession.sessionId,
+            null,
+            "after stale catalog recovery",
+        ).get(20, TimeUnit.SECONDS)
+        assertEquals("stock server response", afterCatalogTurn.text)
         actor.close()
     }
 
