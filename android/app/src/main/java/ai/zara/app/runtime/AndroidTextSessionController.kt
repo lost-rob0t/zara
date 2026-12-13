@@ -29,6 +29,20 @@ interface TextSessionClient : AutoCloseable {
     ): CompletableFuture<ai.zara.app.plugins.PluginCatalogState> =
         CompletableFuture.failedFuture(UnsupportedOperationException("plugin catalog is not supported"))
 
+    fun remoteChats(
+        generation: Long,
+        sessionId: String,
+        deviceId: String? = null,
+    ): CompletableFuture<ai.zara.app.peer.RemoteChatsState> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("remote chats are not supported"))
+
+    fun readRemoteChat(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+    ): CompletableFuture<ai.zara.app.peer.RemoteChatRecord> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("remote chats are not supported"))
+
     /**
      * Approval + file-access authority commands over the ZARA/1 approval.* and
      * file.access channels (ledger slice 27). Default: unsupported, so session
@@ -195,6 +209,35 @@ class AndroidTextSessionController(
             connected.generation to sessionId
         }
         return client.pluginCatalog(request.first, request.second)
+    }
+
+    /**
+     * List the chats the connected peer holds (issue #569). Requires a
+     * connected remote session; the local on-device runtime holds no peer.
+     */
+    fun remoteChats(): CompletableFuture<ai.zara.app.peer.RemoteChatsState> {
+        val request = synchronized(lock) {
+            check(!closed) { "Android text session controller is closed" }
+            val connected = runtimeState.server as? ServerConnection.Connected
+                ?: throw IllegalStateException("Android text client is not connected")
+            val sessionId = runtimeState.sessionId
+                ?: throw IllegalStateException("connected state requires a session id")
+            connected.generation to sessionId
+        }
+        return client.remoteChats(request.first, request.second)
+    }
+
+    /** Read one chat the connected peer holds (issue #569). */
+    fun readRemoteChat(conversationId: String): CompletableFuture<ai.zara.app.peer.RemoteChatRecord> {
+        val request = synchronized(lock) {
+            check(!closed) { "Android text session controller is closed" }
+            val connected = runtimeState.server as? ServerConnection.Connected
+                ?: throw IllegalStateException("Android text client is not connected")
+            val sessionId = runtimeState.sessionId
+                ?: throw IllegalStateException("connected state requires a session id")
+            connected.generation to sessionId
+        }
+        return client.readRemoteChat(request.first, request.second, conversationId)
     }
 
     /** Snap the live session and run one approval/file-access authority command. */

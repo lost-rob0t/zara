@@ -256,6 +256,24 @@ class RuntimeSupervisor:
                 fail_closed=conversation_policy_fail_closed(config),
             )
 
+        conversations = None
+        chat_records = None
+        try:
+            from zara.desktop.conversation.store import ConversationStore
+
+            conversations = ConversationStore()
+            from zara.chat_records import bind_live_chat_records
+
+            chat_records = bind_live_chat_records(conversations)
+        except Exception as error:
+            logger.warning(
+                "[ServerCore] live chat records unavailable for %s: %s",
+                principal.principal_id,
+                error,
+            )
+            conversations = None
+            chat_records = None
+
         return RuntimeHost(
             backend_factory=backend_factory,
             publisher=bus.publish,
@@ -263,6 +281,8 @@ class RuntimeSupervisor:
             shutdown_timeout=self._shutdown_timeout,
             plugin_paths=tuple(config.get_module_search_paths()),
             config=config,
+            chat_records=chat_records,
+            conversations=conversations,
         )
 
     @staticmethod

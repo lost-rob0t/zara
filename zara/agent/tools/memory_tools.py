@@ -10,6 +10,8 @@ from typing import List, Literal, Optional
 from langchain_core.tools import StructuredTool, tool
 from pydantic import BaseModel, Field
 
+from ...memory import format_memory_stamp
+
 
 class RememberArgs(BaseModel):
     text: str = Field(
@@ -119,7 +121,9 @@ def build_recall_tool(memory_manager) -> Optional[StructuredTool]:
             prefix = f"[{kind}] " if kind else ""
             memory_id = entry.get("id", "") if isinstance(entry, dict) else ""
             identifier = f"(id: {memory_id}) " if memory_id else ""
-            lines.append(f"- {identifier}{prefix}{text}")
+            stamp = format_memory_stamp(metadata)
+            suffix = f" {stamp}" if stamp else ""
+            lines.append(f"- {identifier}{prefix}{text}{suffix}")
 
         if not lines:
             return "No relevant memories found."
@@ -146,11 +150,15 @@ def build_memory_list_tool(memory_manager) -> Optional[StructuredTool]:
             return f"Memory listing failed: {error}"
         if not memories:
             return "No memories stored."
-        return "\n".join(
-            f"- (id: {entry.get('id', '')}) "
-            f"[{entry.get('metadata', {}).get('kind', '')}] {entry.get('text', '')}"
-            for entry in memories
-        )
+        lines = []
+        for entry in memories:
+            metadata = entry.get("metadata", {})
+            kind = metadata.get("kind", "") if isinstance(metadata, dict) else ""
+            text = entry.get("text", "")
+            stamp = format_memory_stamp(metadata)
+            suffix = f" {stamp}" if stamp else ""
+            lines.append(f"- (id: {entry.get('id', '')}) [{kind}] {text}{suffix}")
+        return "\n".join(lines)
 
     return memory_list
 

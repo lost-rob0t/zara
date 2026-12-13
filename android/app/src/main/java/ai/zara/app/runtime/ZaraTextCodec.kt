@@ -167,6 +167,21 @@ sealed interface TextServerMessage {
         val truncated: Boolean,
     ) : TextServerMessage
 
+    data class ChatsListCompleted(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val chats: List<ai.zara.app.peer.RemoteChatSummary>,
+        val truncated: Boolean,
+    ) : TextServerMessage
+
+    data class ChatsReadCompleted(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val chat: ai.zara.app.peer.RemoteChatRecord,
+    ) : TextServerMessage
+
     /** Plain acknowledgement for `tool.approve` and `approval.always`. */
     data class CommandAcknowledged(
         override val id: String,
@@ -276,6 +291,54 @@ object ZaraTextCodec {
                 "session_id" to session,
                 "timestamp_ns" to timestampNs,
                 "type" to "plugin.catalog",
+            )
+        )
+    }
+
+    fun encodeChatsList(
+        requestId: String,
+        sessionId: String,
+        timestampNs: Long,
+        deviceId: String? = null,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        requireTimestamp(timestampNs)
+        val body = if (deviceId == null) {
+            emptyMap<String, Any?>()
+        } else {
+            linkedMapOf<String, Any?>("device_id" to token("device_id", deviceId))
+        }
+        return frames(
+            linkedMapOf(
+                "body" to body,
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to "chats.list",
+            )
+        )
+    }
+
+    fun encodeChatsRead(
+        requestId: String,
+        sessionId: String,
+        conversationId: String,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        val conversation = token("conversation_id", conversationId)
+        requireTimestamp(timestampNs)
+        return frames(
+            linkedMapOf(
+                "body" to linkedMapOf<String, Any?>("conversation_id" to conversation),
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to "chats.read",
             )
         )
     }
@@ -591,6 +654,31 @@ object ZaraTextCodec {
                     sessionId = wireRequired(sessionId, "plugin.catalog.completed requires session_id"),
                     entries = entries,
                     truncated = truncated,
+                )
+            }
+            "chats.list.completed" -> {
+                if (conversationId != null || turnId != null || sequence != null) {
+                    throw ZaraWireException("chats.list.completed has invalid fields")
+                }
+                val (chats, truncated) = ai.zara.app.peer.RemoteChatsWire.decodeSummaries(body)
+                TextServerMessage.ChatsListCompleted(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "chats.list.completed requires reply_to"),
+                    sessionId = wireRequired(sessionId, "chats.list.completed requires session_id"),
+                    chats = chats,
+                    truncated = truncated,
+                )
+            }
+            "chats.read.completed" -> {
+                if (conversationId != null || turnId != null || sequence != null) {
+                    throw ZaraWireException("chats.read.completed has invalid fields")
+                }
+                val chat = ai.zara.app.peer.RemoteChatsWire.decodeRecord(body)
+                TextServerMessage.ChatsReadCompleted(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "chats.read.completed requires reply_to"),
+                    sessionId = wireRequired(sessionId, "chats.read.completed requires session_id"),
+                    chat = chat,
                 )
             }
             "tool.approve.accepted" -> {

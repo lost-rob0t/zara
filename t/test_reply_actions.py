@@ -318,8 +318,8 @@ def test_fork_button_on_user_messages_only():
     tool = MessageWidget(record(role=MessageRole.TOOL, content="calc: running"))
     try:
         assert user.fork_button.isVisibleTo(user)
-        assert user.fork_button.accessibleName() == "Fork conversation here"
-        assert user.fork_button.toolTip() == "Fork conversation here"
+        assert user.fork_button.accessibleName() == "Fork conversation"
+        assert user.fork_button.toolTip() == "Fork conversation"
         assert not user.reply_actions.isVisibleTo(user)
         assert user.reply_actions.parent() is user
         # User rows expose fork only: no copy/regenerate on user messages.

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, TYPE_CHECKING
 
 from zara.conversation_schema import (
     LEGACY_LOCAL_PRINCIPAL_ID,
@@ -14,6 +15,9 @@ from zara.conversation_schema import (
 from zara.database import DatabaseManager, get_database
 from zara.server import PrincipalContext
 
+if TYPE_CHECKING:
+    from zara.chat_records import ChatRecordStore
+
 from .models import (
     ConversationRecord,
     ConversationState,
@@ -21,6 +25,8 @@ from .models import (
     MessageRole,
     MessageStatus,
 )
+
+logger = logging.getLogger(__name__)
 
 _INTERRUPTED_ERROR = "Interrupted when Zara stopped."
 
@@ -58,9 +64,20 @@ class ConversationStore(SymbolicProjectionMixin):
             if self._principal.kind == "local-owner"
             else self._principal.principal_id
         )
+        self._chat_records: Optional["ChatRecordStore"] = None
         self._ensure_schema()
         self._ensure_symbolic_policy_columns()
         self._claim_legacy_rows_for_local_owner()
+
+    def bind_chat_records(self, chat_records: "ChatRecordStore") -> None:
+        """Keep a chat record seam synchronized with this store's mutations."""
+
+        self._chat_records = chat_records
+
+    def _sync_chat_record(self, conversation_id: str) -> None:
+        if self._chat_records is None:
+            return
+        self._chat_records.record_conversation(self, conversation_id)
 
     @property
     def database(self) -> DatabaseManager:
@@ -174,6 +191,7 @@ class ConversationStore(SymbolicProjectionMixin):
                 self._storage_principal_id,
             ),
         )
+        self._sync_chat_record(record.id)
         return record
 
     def save_conversation(self, record: ConversationRecord) -> None:
@@ -195,6 +213,7 @@ class ConversationStore(SymbolicProjectionMixin):
         )
         if cursor.rowcount != 1:
             raise KeyError(record.id)
+        self._sync_chat_record(record.id)
 
     def rename_conversation(self, conversation_id: str, title: str) -> ConversationRecord:
         clean_title = title.strip()
@@ -325,6 +344,7 @@ class ConversationStore(SymbolicProjectionMixin):
             """,
             (message.updated_at, message.conversation_id, owner),
         )
+        self._sync_chat_record(message.conversation_id)
 
     def load_messages(self, conversation_id: str) -> list[MessageRecord]:
         if self.get_conversation(conversation_id) is None:
