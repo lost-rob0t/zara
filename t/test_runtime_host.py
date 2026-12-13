@@ -399,6 +399,80 @@ def test_runtime_package_remains_qt_free():
     assert "PyQt" not in source
 
 
+def test_runtime_host_serves_chat_list_from_live_conversation_persistence(tmp_path):
+    from zara.chat_records import ChatRecordStore
+    from zara.database import DatabaseManager
+    from zara.desktop.conversation.service import ConversationService
+    from zara.desktop.conversation.store import ConversationStore
+    from zara.runtime.commands import ChatListReceipt, ListPeerChats, ReadPeerChat
+
+    database = tmp_path / "conversations.db"
+    seam = ChatRecordStore(tmp_path / "seam")
+    store = ConversationStore(DatabaseManager(database))
+    store.bind_chat_records(seam)
+    service = ConversationService(store)
+    state = service.create_conversation("Host visible chat")
+    service.add_user_message(state.conversation.id, "visible text", request_id="r1")
+
+    host = RuntimeHost(
+        lambda: ImmediateBackend(), chat_records=seam, conversations=store
+    )
+    try:
+        host.start().result(timeout=5)
+        listing = host.submit(ListPeerChats(request_id="chat-list")).result(timeout=5)
+        assert isinstance(listing, ChatListReceipt)
+        assert [chat.title for chat in listing.chats] == ["Host visible chat"]
+
+        reading = host.submit(
+            ReadPeerChat(request_id="chat-read", conversation_id=state.conversation.id)
+        ).result(timeout=5)
+        assert [message.text for message in reading.record.messages] == ["visible text"]
+    finally:
+        if host.state not in {RuntimeHostState.NEW, RuntimeHostState.STOPPED, RuntimeHostState.FAILED}:
+            host.shutdown("test cleanup").result(timeout=5)
+        host.join(timeout=5)
+
+
+def test_runtime_host_chat_list_degrades_when_conversation_persistence_fails(tmp_path):
+    from zara.chat_records import ChatMessage, ChatRecord, ChatRecordStore
+
+    seam = ChatRecordStore(tmp_path / "seam")
+    seam.save(
+        ChatRecord(
+            conversation_id="conv-1",
+            title="Seam only chat",
+            principal_id="user:alice",
+            device_id="phone",
+            started_at="2026-12-12T09:00:00+00:00",
+            updated_at="2026-12-12T10:00:00+00:00",
+            messages=(
+                ChatMessage(role="user", text="seam text", timestamp="2026-12-12T09:00:00+00:00"),
+            ),
+        )
+    )
+
+    class ExplodingConversations:
+        def list_conversations(self, query="", *, limit=100):
+            raise RuntimeError("conversation store unavailable")
+
+    host = RuntimeHost(
+        lambda: ImmediateBackend(),
+        chat_records=seam,
+        conversations=ExplodingConversations(),
+    )
+    try:
+        host.start().result(timeout=5)
+        from zara.runtime.commands import ListPeerChats
+
+        listing = host.submit(ListPeerChats(request_id="degraded-list")).result(timeout=5)
+        assert [chat.title for chat in listing.chats] == ["Seam only chat"]
+        assert listing.truncated is False
+    finally:
+        if host.state not in {RuntimeHostState.NEW, RuntimeHostState.STOPPED, RuntimeHostState.FAILED}:
+            host.shutdown("test cleanup").result(timeout=5)
+        host.join(timeout=5)
+
+
 def test_task_store_initialization_keeps_runtime_loop_dispatchable(monkeypatch):
     """The runtime loop must stay dispatchable while the task store initializes.
 

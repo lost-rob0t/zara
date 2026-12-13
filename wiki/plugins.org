@@ -233,10 +233,16 @@ refresh control and an explicit unavailable state when the runtime catalog
 provider is missing or fails. Remote clients project the same catalog over
 ZARA/1 through the allowlisted =plugin.catalog= request and
 =plugin.catalog.completed= response (256-entry and 32-capability wire bounds,
-closed field sets on both ends). The Android Plugins surface consumes that
-response, offers bounded name search, and states plainly that plugins run in
-the desktop runtime when the phone is offline — there is deliberately no
-Android plugin loader.
+closed field sets on both ends). On daemon-backed desktops the secure gateway
+authorizes =plugin.catalog= under =session.basic= — the same read-only
+class as =conversation.open= and =capability.snapshot= — so paired local-owner
+clients query the catalog with their existing capabilities and no
+re-enrollment; principals without =session.basic= and unenrolled keys are
+still denied, and a conformance test keeps every runtime-dispatched message
+type mapped in the gateway capability table (#530). The Android Plugins
+surface consumes that response, offers bounded name search, and states
+plainly that plugins run in the desktop runtime when the phone is offline —
+there is deliberately no Android plugin loader.
 
 * Code environment
 

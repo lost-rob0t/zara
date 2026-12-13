@@ -136,6 +136,7 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
             "ping",
             "conversation.open",
             "capability.snapshot",
+            "plugin.catalog",
             "device.action.accepted",
             "device.action.result",
             "device.action.error",
@@ -156,6 +157,8 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
             return Capability.TOOL_APPROVE
         if message_type == "prolog.query":
             return Capability.DAEMON_ADMIN
+        if message_type in {"chats.list", "chats.read"}:
+            return Capability.MEMORY_READ
         if message_type in {"context.text.acquire", "context.text.revoke"}:
             return Capability.CONTEXT_WRITE
         raise AuthorizationDenied("unknown daemon message capability")

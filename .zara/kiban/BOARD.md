@@ -2,10 +2,10 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-12T05:12:47Z — 285 issues (151 open, 134 closed)
+synced: forgejo nsaspy/zara 2026-12-12T23:49:00Z — 290 issues (149 open, 141 closed)
 
-Next (bug-first): #518 — Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) [triage, rank 28, bug]
-> Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it)
+Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in kb/plugin_catalog.pl load as variables — wire receipt/validator/decoder facts match anything (follow-up of #520) [p1, rank 45, bug]
+> bug: three unquoted capitalized identifiers in kb/plugin_catalog.pl match anything + consult-time syntax error at line 46 (follow-up of #520)
 
 ## Triage (`triage`)
 
@@ -38,28 +38,23 @@ Next (bug-first): #518 — Desktop chat: message row clips out of viewport in na
 | 25 | #511 | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today | - | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today |
 | 26 | #512 | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history | - | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history |
 | 27 | #516 | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening | - | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening |
-| 28 | #518 | Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) | bug | Desktop chat: message row clips out of viewport in narrow windows (pre-existing; fork now inherits it) |
-| 29 | #520 | kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms | bug | kb: unquoted capitalized identifiers in desktop_copilot_ui.pl load as variables, not atoms |
-| 30 | #522 | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees (digest churn) | - | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent) |
-| 31 | #495 | bug: past-tense capability questions misroute to prolog_execute — resolver needs auxiliary-question stripping (follow-up of #473) | - | bug: past-tense capability questions misroute to prolog_execute — resolver needs auxiliary-question stripping (follow-up of #473) |
-| 32 | #526 | approvals: allow-always memory has no revocation surface + doc the file-access Ask override | - | approvals: allow-always memory has no revocation surface + doc the file-access Ask override |
-| 33 | #530 | security gateway denies plugin.catalog ("request is not authorized"): desktop Plugins page broken on daemon-backed desktops | - | security gateway denies plugin.catalog ("request is not authorized"): desktop Plugins page broken on daemon-backed desktops |
-| 34 | #532 | [EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture | - | [EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture |
-| 35 | #533 | memory: dated memory records — created/updated/effective timestamps + time-aware retrieval | - | memory: dated memory records — created/updated/effective timestamps + time-aware retrieval |
-| 36 | #534 | memory: multi-source collections — backfilled/imported memories with weighted retrieval merge | - | memory: multi-source collections — backfilled/imported memories with weighted retrieval merge |
-| 37 | #535 | chat-import: ChatProvider interface + ChatRecord schema + golden fixtures | - | chat-import: ChatProvider interface + ChatRecord schema + golden fixtures |
-| 38 | #536 | memory: forget/purge API — forget-by-source + per-record exclusion (consent analog) | - | memory: forget/purge API — forget-by-source + per-record exclusion (consent analog) |
-| 39 | #537 | chat-import: service plugin in default install set (import/search/fetch/status/forget tools) | - | chat-import: service plugin in default install set (import/search/fetch/status/forget tools) |
-| 40 | #538 | chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs | - | chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs |
-| 41 | #539 | android UI: chat history import flow — SAF content-resolver streaming | - | android UI: chat history import flow — SAF content-resolver streaming |
-| 42 | #540 | desktop UI: chat history import flow — detect/preview/consent/progress/report | - | desktop UI: chat history import flow — detect/preview/consent/progress/report |
-| 43 | #541 | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories | - | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories |
-| 44 | #542 | chat-import: desktop/android import parity contract test | - | chat-import: desktop/android import parity contract test |
-| 45 | #543 | chat-import: Discord provider (DiscordChatExporter exports) | - | chat-import: Discord provider (DiscordChatExporter exports) |
-| 46 | #544 | chat-import: Claude provider (claude.ai data export) | - | chat-import: Claude provider (claude.ai data export) |
-| 47 | #545 | chat-import: opencode provider (local session DB, read-only) | - | chat-import: opencode provider (local session DB, read-only) |
-| 48 | #546 | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only | - | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only |
-| 49 | #547 | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) | - | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) |
+| 28 | #522 | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees (digest churn) | - | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent) |
+| 29 | #526 | approvals: allow-always memory has no revocation surface + doc the file-access Ask override | - | approvals: allow-always memory has no revocation surface + doc the file-access Ask override |
+| 30 | #532 | [EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture | - | [EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture |
+| 31 | #533 | memory: dated memory records — created/updated/effective timestamps + time-aware retrieval | - | memory: dated memory records — created/updated/effective timestamps + time-aware retrieval |
+| 32 | #534 | memory: multi-source collections — backfilled/imported memories with weighted retrieval merge | - | memory: multi-source collections — backfilled/imported memories with weighted retrieval merge |
+| 33 | #535 | chat-import: ChatProvider interface + ChatRecord schema + golden fixtures | - | chat-import: ChatProvider interface + ChatRecord schema + golden fixtures |
+| 34 | #536 | memory: forget/purge API — forget-by-source + per-record exclusion (consent analog) | - | memory: forget/purge API — forget-by-source + per-record exclusion (consent analog) |
+| 35 | #537 | chat-import: service plugin in default install set (import/search/fetch/status/forget tools) | - | chat-import: service plugin in default install set (import/search/fetch/status/forget tools) |
+| 36 | #538 | chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs | - | chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs |
+| 37 | #539 | android UI: chat history import flow — SAF content-resolver streaming | - | android UI: chat history import flow — SAF content-resolver streaming |
+| 38 | #540 | desktop UI: chat history import flow — detect/preview/consent/progress/report | - | desktop UI: chat history import flow — detect/preview/consent/progress/report |
+| 39 | #541 | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories | - | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories |
+| 40 | #542 | chat-import: desktop/android import parity contract test | - | chat-import: desktop/android import parity contract test |
+| 41 | #543 | chat-import: Discord provider (DiscordChatExporter exports) | - | chat-import: Discord provider (DiscordChatExporter exports) |
+| 42 | #544 | chat-import: Claude provider (claude.ai data export) | - | chat-import: Claude provider (claude.ai data export) |
+| 43 | #545 | chat-import: opencode provider (local session DB, read-only) | - | chat-import: opencode provider (local session DB, read-only) |
+| 44 | #546 | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only | - | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only |
 
 ## update issues (`update`)
 
@@ -132,6 +127,8 @@ Next (bug-first): #518 — Desktop chat: message row clips out of viewport in na
 | 42 | #194 | EPIC — Samsung Galaxy system-assistant, native application integrations, and SmartThings | - | EPIC container: Samsung system-assistant + SmartThings |
 | 43 | #321 | [EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes | - | EPIC container: Android UI/UX overhaul (children #316-#320 carded above) |
 | 44 | #399 | [EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement | - | EPIC container: daemon/ZMQ/multi-user/voice (older twin #127) |
+| 45 | #570 | bug: three more unquoted capitalized identifiers in kb/plugin_catalog.pl load as variables — wire receipt/validator/decoder facts match anything (follow-up of #520) | bug | bug: three unquoted capitalized identifiers in kb/plugin_catalog.pl match anything + consult-time syntax error at line 46 (follow-up of #520) |
+| 46 | #547 | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) | bug | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556 |
 
 ## P2 backlog (`p2`)
 
@@ -181,6 +178,7 @@ Next (bug-first): #518 — Desktop chat: message row clips out of viewport in na
 | 42 | #452 | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) | - | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) |
 | 43 | #458 | Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist | - | enhancement: Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist |
 | 44 | #499 | Redesign the zara.starintel.actor hub site | - | Redesign the zara.starintel.actor hub site (infra/web work; no release gate) |
+| 45 | #566 | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention | - | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention — owned by fleet_signing_split_2026_12 (#567), closes with that PR |
 
 ## Working on now (`working`)
 
@@ -202,11 +200,11 @@ Next (bug-first): #518 — Desktop chat: message row clips out of viewport in na
 
 | column | cards |
 |--------|-------|
-| triage | 49 |
+| triage | 44 |
 | update | 5 |
 | p0 | 8 |
-| p1 | 44 |
-| p2 | 44 |
+| p1 | 46 |
+| p2 | 45 |
 | working | 0 |
 | validate | 1 |
 | finished | 0 |

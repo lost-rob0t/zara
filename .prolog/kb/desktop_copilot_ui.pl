@@ -18,16 +18,16 @@ desktop_theme_projection('zara/desktop/theme.py', deterministic_semantic_roles).
 desktop_ui_regression_test('t/test_desktop_mobile_parity.py').
 
 % --- Verified 2026-11-27: high-priority desktop chat slice (feat/desktop-ui-high-priority) ---
-desktop_scroll_contract(bottom_pin, 'zara/desktop/chat_widgets.py', BottomPinScroller).
+desktop_scroll_contract(bottom_pin, 'zara/desktop/chat_widgets.py', 'BottomPinScroller').
 desktop_scroll_invariant(pinned_viewport_follows_rangeChanged_until_user_scrolls_above_tolerance).
 desktop_scroll_invariant(explicit_user_actions_force_bottom, [submit, new_chat, bind_conversation]).
 desktop_scroll_invariant(streaming_updates_never_force_scroll_when_unpinned).
 
-desktop_composer_fit_contract(document_lineCount, QPlainTextEdit_document_size_height_is_unreliable).
+desktop_composer_fit_contract(document_lineCount, 'QPlainTextEdit_document_size_height_is_unreliable').
 desktop_composer_invariant(fit_uses_document_lineCount_times_lineSpacing_and_caps_at_maximumHeight).
 desktop_composer_floor(external_minimum_height_via_constructor_not_later_setMinimumHeight).
 
-desktop_render_mutation_trap(ConversationService_mutates_MessageRecord_in_place).
+desktop_render_mutation_trap('ConversationService_mutates_MessageRecord_in_place').
 desktop_render_rule(message_widget_render_decisions_use_immutable_role_content_signature).
 desktop_render_rule(set_action_mode_idempotent_before_repolish).
 desktop_flash_cause(per_keystroke_refresh_dynamic_style_from_set_action_mode).
@@ -49,11 +49,11 @@ desktop_model_preset_source(repo_defaults_plus_kb_grounded_z_ai_glm_4_6).
 desktop_settings_editable_combo_rule(currentText_wins_when_it_differs_from_selected_item_text).
 
 desktop_permissions_menu(file_tools_roots, settings_tools_privacy_page).
-desktop_roots_persistence(SettingsDocument_toml_array_validators_reject_edits_never_touch_file).
+desktop_roots_persistence('SettingsDocument_toml_array_validators_reject_edits_never_touch_file').
 
 desktop_reply_format_control(kb_config_reply_format_1, org_default_markdown_alternative).
 desktop_org_renderer('zara/desktop/org_markup.py', detect_split_org_to_html_no_deps).
-desktop_org_pitfall(QTextDocument_size_height_stale_use_lineCount).
+desktop_org_pitfall('QTextDocument_size_height_stale_use_lineCount').
 desktop_prompt_injection(build_agent_system_prompt_reply_format_kwarg).
 
 desktop_daemon_pairing(free_desktop_needs_enrollment_before_zara_1_handshake).

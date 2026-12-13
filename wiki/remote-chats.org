@@ -1,0 +1,105 @@
+#+title: Remote chat visibility (peer chat browsing)
+
+Tracking: Forgejo nsaspy/zara issue #569 (daemon/ZMQ epic #127; chat
+persistence dependency #486). Delivered complete: the desktop slice
+(merge 8d0a66bb0), live population (slice 44), and the Android mirror
+(slice 45).
+
+* What exists
+
+Desktop and a connected peer (phone/remote daemon) can list and read each
+other's chats over ZARA/1:
+
+- =chats.list= / =chats.list.completed= — bounded chat summaries (id,
+  title, principal, device, timestamps, message count, truncated flag).
+- =chats.read= / =chats.read.completed= — one full chat record with its
+  bounded messages (role, text, timestamp).
+
+The schemas are closed and bounded in =zara/protocol.py= (256 summaries,
+500 messages, 8 KiB per message text); the codec in
+=zara/protocol_runtime.py= maps the messages to =ListPeerChats= /
+=ReadPeerChat= runtime commands and back. Both messages authorize through
+the =memory.read= capability (=SecureZaraZmqGateway._capability_for=), so a
+paired key without read capability is denied fail-closed (end-to-end
+gateway denial test).
+
+* The file-backed record seam
+
+=zara/chat_records.py= owns the canonical seam: one JSON record per
+conversation under a per-principal directory (blake2s directory keys, raw
+principal ids inside the record), 0700 directories and 0600 files, atomic
+writes, and bounded content. =ChatRecordStore.save/list_chats/read/read_any=
+address records per principal and device; a corrupt record degrades
+listing with a warning but fails a direct read loudly; scoped listing
+enforces the same per-record ownership filter as scoped read, so a planted
+foreign record inside a principal directory never lists under that
+principal. =project_conversation= seeds the seam from the SQLite
+=ConversationStore= without replacing it.
+
+* Live population (both shipped host constructions)
+
+Population is two mechanisms, so the browser cannot show an empty store
+when real conversations exist:
+
+1. *Write-through*: =ConversationStore.bind_chat_records(store)= keeps the
+   seam synchronized on every mutation (=create_conversation=,
+   =save_conversation=, =save_message=). Projection failures degrade with
+   a logged warning and never block the turn path; a conversation over the
+   record bounds keeps its last-good snapshot in the seam while the
+   canonical store stays complete.
+2. *Bounded reconciliation at serve time*: =RuntimeHost= constructed with
+   =conversations= reconciles the newest conversations into the seam
+   before every =chats.list=/=chats.read=, so records written by other
+   processes against the same canonical SQLite database (for example a
+   desktop UI beside the daemon) are served without any hand wiring.
+
+Both shipped host constructions wire this: the daemon
+(=ServerCore._build_default_host=) constructs a seam under the XDG data
+root and binds the canonical conversation store; the embedded desktop
+(=zara/desktop/app.py= pure-symbolic path) binds the UI's conversation
+store and hands the same seam to =InProcessZaraClient=. Construction
+failures degrade to the loud =UnsupportedRuntimeCommand= refusal instead
+of a fake empty listing.
+
+The =truncated= flag is exact: the host counts the filtered seam and
+reports truncated only when chats exist beyond the 200-entry limit.
+
+* Desktop surface
+
+The tray gains "Remote Chats" =->= =RemoteChatsDialog=
+(=zara/desktop/windows/remote_chats.py=). The controller binds it the same
+shape-aware way as the plugin catalog: an embedded runtime host answers
+directly, a daemon connection goes through the ZARA/1 chats protocol with a
+bounded wait. Provider failures surface in the dialog status line instead
+of crashing the browse.
+
+* Android mirror
+
+=ai.zara.app.peer.RemoteChatsWire= decodes the same wire bodies field
+for field (closed field sets, 256/500/8192 bounds, role whitelist,
+message_count agreement, bounded conversation-id grammar). =ZaraTextCodec=
+encodes =chats.list= (optional =device_id=) and =chats.read= and decodes
+the two completed receipts into =TextServerMessage.ChatsListCompleted= /
+=ChatsReadCompleted=. =ZaraTextClientActor=, =AndroidTextSessionController=,
+=AndroidAppSession=, and =MainActivity= expose the request plumbing the
+same way =pluginCatalog= does, with the connection-guarded local-mode
+unavailable state instead of a fake empty listing. Settings gains a
+"Remote chats" route rendering =RemoteChatsSurface=: peer chat list, read
+view, bounds notice, and provider failures shown in-surface.
+
+The Kotlin unit execution is CI-deferred to the nightly android battery;
+the desktop-side parity source assertions in
+=t/test_desktop_mobile_parity.py= pin codec schema shape, bounds, surface
+presence, and the full wiring chain (route -> surface -> session ->
+controller -> actor -> codec).
+
+* Verification
+
+=t/test_remote_chat_visibility.py= pins the seam, protocol, live
+population (in-process host, other-process reconciliation, per-principal
+ownership, exact truncation, bounds under live writes, daemon gateway
+round trip, production wiring pins), authorization, and the desktop
+dialog. =t/test_runtime_host.py= pins host-level serving and the
+conversation-persistence degrade path. =t/test_desktop_mobile_parity.py=
+pins the Android mirror. Kotlin execution: nightly android battery
+(scripts/test-android.sh).

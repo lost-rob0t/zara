@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from zara.latency import LatencyTrace
-from zara.prolog_engine import IntentResult
+from zara.prolog_engine import IntentResult, PrologEngine, locate_main_pl
 from zara.runtime.clarification import ClarificationCoordinator
 
 
@@ -107,6 +107,84 @@ async def test_ask_intent_delegates():
     decision = await router.route("open firefox")
 
     assert decision.action == "delegate"
+
+
+REOPENED_AUX_QUESTIONS = (
+    "did you open youtube?",
+    "could you open youtube?",
+    "would you open youtube?",
+    "were you able to open it?",
+    "do you have my todos?",
+    "was there an error?",
+    "does it still work?",
+    "hey did you open youtube",
+    "please did you open youtube",
+    "just did you see the news",
+    "hey could you open youtube",
+)
+
+
+class RealResolverProlog:
+    """Router prolog backed by the production Prolog resolver (#495)."""
+
+    def __init__(self) -> None:
+        self._engine = PrologEngine(locate_main_pl())
+        self.executed: list[tuple[str, list]] = []
+        self.resolved: dict[str, IntentResult] = {}
+
+    def resolve_intent(self, text: str, state: str = "passive"):
+        result = self._engine.resolve_intent(text, state)
+        if result is not None:
+            self.resolved[text] = result
+        return result
+
+    def execute_intent(self, name, args) -> bool:
+        self.executed.append((name, list(args)))
+        return self._engine.execute_intent(name, args)
+
+    def get_app_mapping(self, target: str):
+        return self._engine.get_app_mapping(target)
+
+    def query_all(self, goal, max_solutions=10):
+        return self._engine.query_all(goal, max_solutions=max_solutions)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("utterance", REOPENED_AUX_QUESTIONS)
+async def test_reopened_auxiliary_questions_delegate_and_never_execute(utterance):
+    prolog = RealResolverProlog()
+    router = build_router(prolog=prolog)
+
+    decision = await router.route(utterance)
+
+    resolved = prolog.resolved.get(utterance)
+    assert resolved is not None or decision.action == "delegate", (
+        f"{utterance!r} must classify or delegate"
+    )
+    if resolved is not None:
+        assert resolved.name == "ask", (
+            f"{utterance!r} must resolve to the recall intent, got {resolved.name}"
+        )
+    assert decision.action == "delegate", f"{utterance!r} must recall, not dispatch"
+    assert prolog.executed == [], f"{utterance!r} must never execute an intent"
+
+
+@pytest.mark.asyncio
+async def test_imperative_do_search_executes_instead_of_recalling():
+    prolog = RealResolverProlog()
+    router = build_router(prolog=prolog)
+
+    await router.route("do a search for cats")
+
+    resolved = prolog.resolved.get("do a search for cats")
+    assert resolved is not None and resolved.name == "search", (
+        "do a search for cats is an imperative and must resolve to the search intent, "
+        f"got {resolved and resolved.name}"
+    )
+    assert list(resolved.args) == ["cats"]
+    assert ("search", ["cats"]) in prolog.executed, (
+        "the search intent must reach the execution boundary, not the recall path"
+    )
 
 
 @pytest.mark.asyncio
