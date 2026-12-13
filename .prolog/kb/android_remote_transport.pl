@@ -80,3 +80,26 @@ assistant_response_semantics(terminal_activity, snapshotted_at_turn_completed).
 % maps to a typed error, anything else fails loud as unexpected message
 % (the recovery fixture's OUT_OF_ORDER arm pins it).
 pre_accept_head(strict, intentional_fail_loud).
+
+% Terminal-without-assistant-frames (2026-12-12): the daemon publishes
+% turn.completed{success:false} with NO assistant frames on backend failures
+% and commit-time failures (host.py publishes AgentFailed only on those
+% paths), and empty-response successes gate the response frames entirely
+% (if result.response). This is the daemon's NORMAL failure shape, not a
+% protocol violation — the client used to throw a default
+% protocol.malformed wire exception and force-reconnect.
+turn_terminal_without_assistant(legal_daemon_shape, agent_failed_or_empty_response_paths).
+turn_terminal_without_assistant(client_rule, failed_turn_result_empty_text_no_wire_exception).
+turn_terminal_without_assistant(success_semantics, terminal_success_is_authoritative_when_no_completion_recorded).
+
+% Multi-leg non-streaming turns publish one assistant.completed PER LEG with
+% that leg's text (zara/agent/graph.py non-streaming path publishes
+% stream_events.Completed per ainvoke result unconditionally; the streaming
+% path gates tool-call legs out of completion publication). The desktop
+% transcript consumes completions as leg boundaries with prefix-dedup or
+% append merging (zara/desktop/conversation/service.py AssistantComplete
+% arm) — the client mirrors that merge; no duplicate-completion throw
+% remains because no impossible sequence remains.
+assistant_completed_multi_leg(legal_daemon_shape, per_leg_text_leg_boundary).
+assistant_completed_multi_leg(client_rule, prefix_dedup_or_append_merge).
+assistant_completed_multi_leg(authority, desktop_conversation_service_leg_boundary_comment).

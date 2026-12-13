@@ -309,6 +309,7 @@ required = (
     "second_thread_turn_completed",
     "user_message_above_assistant",
     "first_thread_history_intact",
+    "server_fail_typed_failure",
     "voice_turn_completed",
     "malformed_typed_error",
     "diagnostics_v2_primary_failure",

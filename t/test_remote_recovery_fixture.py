@@ -276,6 +276,26 @@ def test_voice_turn_streams_speech_markers_transcript_and_audio(server):
     dealer.close(0)
 
 
+def test_armed_server_fail_sends_failed_terminal_without_assistant_frames(server):
+    dealer = server.client()
+    session = _hello(dealer)
+    server.arm("SERVER_FAIL")
+    _send(dealer, _message("turn.submit", session_id=session, body={"text": "hi"}))
+    accepted = _recv(dealer)
+    assert accepted.type == "turn.accepted"
+    types = []
+    while True:
+        message = _recv(dealer)
+        types.append(message.type)
+        if message.type == "turn.completed":
+            break
+    assert message.body["success"] is False
+    assert "assistant.completed" not in types, types
+    assert "assistant.response" not in types, types
+    assert "tool.completed" in types, types
+    dealer.close(0)
+
+
 def test_armed_malformed_sends_truncated_frame(server):
     dealer = server.client()
     session = _hello(dealer)

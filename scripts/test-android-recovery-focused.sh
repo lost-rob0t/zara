@@ -62,12 +62,20 @@ evidence["first_text_turn"] = True
 recovery.assert_footer_truth(device, "REMOTE")
 recovery.assert_tool_activity_rendered(device)
 evidence["tool_calls_rendered"] = True
+if device.find("Fork conversation") is None:
+    raise AssertionError("Captured hierarchy predates the fork-button UI (stale evidence)")
 device.capture("recovery-tool-activity")
 
 recovery.send_chat_turn(device, "second ping same session", "stock server response")
 evidence["second_text_turn_same_session"] = True
 recovery.assert_footer_truth(device, "REMOTE")
 device.capture("recovery-text-turn")
+
+recovery.arm_fixture(fixture, "SERVER_FAIL")
+recovery.send_chat_turn(device, "trigger server fail", "ASSISTANT ERROR")
+recovery.assert_server_fail_typed_failure(device)
+evidence["server_fail_typed_failure"] = True
+device.capture("recovery-server-fail")
 
 recovery.new_chat_from_drawer(device)
 recovery.send_chat_turn(device, "second thread ping", "stock server response")

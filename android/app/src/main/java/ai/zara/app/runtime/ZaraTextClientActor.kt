@@ -767,16 +767,24 @@ class ZaraTextClientActor(
                             event.conversationId,
                             accepted.conversationId,
                         )
-                        if (assistantCompletion != null) {
-                            throw ZaraWireException("duplicate assistant completion")
+                        val existing = assistantCompletion
+                        if (existing == null) {
+                            assistantCompletion = TextTurnResult(
+                                conversationId = event.conversationId,
+                                turnId = event.turnId,
+                                text = event.text,
+                                success = event.success,
+                                activity = activityTracker.blocks(),
+                            )
+                        } else {
+                            assistantCompletion = existing.copy(
+                                text = when {
+                                    event.text.isEmpty() -> existing.text
+                                    event.text.startsWith(existing.text) -> event.text
+                                    else -> existing.text + event.text
+                                },
+                            )
                         }
-                        assistantCompletion = TextTurnResult(
-                            conversationId = event.conversationId,
-                            turnId = event.turnId,
-                            text = event.text,
-                            success = event.success,
-                            activity = activityTracker.blocks(),
-                        )
                     }
                     is TextServerMessage.TurnCompleted -> {
                         verifyEvent(
@@ -787,11 +795,16 @@ class ZaraTextClientActor(
                             accepted.conversationId,
                         )
                         val completion = assistantCompletion
-                            ?: throw ZaraWireException("turn completed before assistant completion")
-                        if (event.success != completion.success) {
+                        if (completion != null && event.success != completion.success) {
                             throw ZaraWireException("turn completion success mismatch")
                         }
-                        return completion.copy(activity = activityTracker.blocks())
+                        return TextTurnResult(
+                            conversationId = completion?.conversationId ?: accepted.conversationId,
+                            turnId = accepted.turnId,
+                            text = completion?.text ?: "",
+                            success = event.success,
+                            activity = activityTracker.blocks(),
+                        )
                     }
                     is TextServerMessage.AssistantResponse -> {
                         verifySession(event.sessionId, sessionId)

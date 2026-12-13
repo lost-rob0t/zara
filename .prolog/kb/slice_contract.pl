@@ -2047,3 +2047,36 @@ merged_head_gates(recovery_acceptance, 'scripts/test-android-recovery-focused.sh
 merged_head_gates(android_full_gate, 'scripts/test-android.sh exit 0 at 767ab9d89 (fleet gate ok, 15 APKs)').
 merged_head_gates(focused_pytest, '43 passed across the recovery/acceptance/gate contract suites; t/test_prolog_todo_contract.py 4 passed with the merged two-sided ledger').
 merged_head_gates(resolution_rule, 'chat item content stays wrapped in an explicit Column — master newer shapes (fork Row, onCopyCodeSnippet) live INSIDE the wrapper, never outside').
+
+% ---- Milestone: failure-turn terminal shape (2026-12-12) ----------------------
+% Provenance: council seat A flagged the pre-existing misclassification — the
+% client treated the daemon's normal failed-terminal shape (turn.completed
+% with no assistant frames) as protocol.malformed, force-reconnecting instead
+% of rendering a clean failed turn; seat C flagged the changelog contract
+% violation (five post-tag branch entries sat under the dated 0.5.1 section);
+% seat B demanded evidence-freshness remediation (pre-merge screenshots).
+milestone(failure_turn_terminal_2026_12, [
+    slice(9), slice(10)
+]).
+
+slice(9, "Client maps the daemon's failed/empty terminal shape to typed results and merges multi-leg completions").
+slice(10, "Device + fixture layers: SERVER_FAIL arm, typed failure card assertions, evidence-freshness remediation at the merged head").
+
+task(actor_failed_terminal, 9,
+    'turn.completed with no assistant frames returns a typed result (empty text, terminal success, preserved activity) instead of a wire exception; the pre-assistant throw is deleted as unreachable',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorTest').
+task(actor_multi_leg_merge, 9,
+    'duplicate assistant.completed on multi-leg turns merges per-leg text (prefix dedup or append) matching the desktop transcript instead of throwing duplicate assistant completion',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextClientActorTest --tests ai.zara.app.runtime.ZaraTextTurnOrderingTest --tests ai.zara.app.runtime.ZaraTextClientActorFailureReportTest').
+task(fixture_server_fail_arm, 10,
+    'remote_recovery_fixture gains the SERVER_FAIL arm (accepted -> tool.completed -> turn.completed{success:false}, no assistant frames) pinned by t/test_remote_recovery_fixture.py',
+    'nix develop -c python -m pytest -q t/test_remote_recovery_fixture.py').
+task(device_server_fail_card, 10,
+    'the acceptance layers arm SERVER_FAIL and assert the typed ASSISTANT ERROR card with no wire-error card and no reconnect (CONNECTED footer); validator requires server_fail_typed_failure',
+    'nix develop -c python -m pytest -q t/test_android_remote_recovery_settings_navigation.py t/test_android_chat_error_acceptance.py').
+task(changelog_relocation, 10,
+    'the five post-tag branch fix entries move from the dated 0.5.1 section into Unreleased -> Fixed (v0.5.1 ships none of them) and the failure-turn entry joins them',
+    'nix develop -c python -m pytest -q t/test_changelog.py t/test_android_release_notes_ci_regression.py').
+task(evidence_freshness, 10,
+    'all recovery acceptance screenshots and the manifest re-captured at the final merged head with the fork-button UI present in the captured hierarchy (stale pre-merge captures superseded)',
+    'scripts/test-android-recovery-focused.sh on emulator-5554 at the final head (fork conversation node asserted, fresh recovery-message-order.png)').
