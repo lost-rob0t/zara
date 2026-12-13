@@ -2080,3 +2080,33 @@ task(changelog_relocation, 10,
 task(evidence_freshness, 10,
     'all recovery acceptance screenshots and the manifest re-captured at the final merged head with the fork-button UI present in the captured hierarchy (stale pre-merge captures superseded)',
     'scripts/test-android-recovery-focused.sh on emulator-5554 at the final head (fork conversation node asserted, fresh recovery-message-order.png)').
+task(failure_turn_full_gate, 10,
+    'Full Android/Wear gate and the focused pytest sets green at the failure-turn head',
+    'nix develop ./android -c bash scripts/test-android.sh').
+
+% done/3 (2026-12-12, head 812095c0c): RED runs machine-observed pre-fix —
+% failed/empty terminals threw "turn completed before assistant completion"
+% (6 occurrences in the actor test XML) and multi-leg completions threw
+% "duplicate assistant completion"; the device SERVER_FAIL arm exposed a
+% further master bug (UserMessage's fillMaxWidth row starved the fork icon
+% to zero width — no Fork conversation node in the a11y tree, fresh check
+% RED twice). All green after the actor fix + the wrap-content UserMessage
+% fix; fresh screenshots/manifest captured at the final head (22:32-22:37).
+done(actor_failed_terminal, '812095c0c',
+    'ZaraTextClientActorTest green incl. failed-turn-no-frames (typed result with empty text, failed status, preserved tool activity) and empty-successful-terminal; RED pre-fix (turn completed before assistant completion)').
+done(actor_multi_leg_merge, '812095c0c',
+    'multi-leg accumulation test green (prefix dedup + append per the desktop transcript rule); RED pre-fix (duplicate assistant completion); ZaraTextTurnOrderingTest + ZaraTextClientActorFailureReportTest green').
+done(fixture_server_fail_arm, '812095c0c',
+    'nix develop -c python -m pytest -q t/test_remote_recovery_fixture.py green (9/9) incl. the SERVER_FAIL arm pin (accepted -> tool.completed -> turn.completed{success:false}, no assistant frames)').
+done(device_server_fail_card, '812095c0c',
+    'scripts/test-android-recovery-focused.sh on emulator-5554: server_fail_typed_failure=true — ASSISTANT ERROR card rendered in a fresh one-turn conversation, no Remote protocol failed card, CONNECTED footer (no reconnect), recovery-server-fail.png captured').
+done(changelog_relocation, '812095c0c',
+    'the five post-tag branch entries moved from the dated 0.5.1 section into Unreleased -> Fixed beside the new failure-turn entry; t/test_changelog.py + t/test_android_release_notes_ci_regression.py green (5 passed)').
+done(evidence_freshness, '812095c0c',
+    'all recovery screenshots re-captured at 812095c0c (22:32-22:37) on the merged+fixed APK (fork conversation node asserted via reveal; fresh recovery-message-order.png); the pre-merge captures are superseded — correction recorded per seat B').
+done(failure_turn_full_gate, 10,
+    'scripts/test-android.sh exit 0 at 812095c0c (fleet gate ok, 15 APKs) and focused pytest sets 45 passed',
+    'nix develop ./android -c bash scripts/test-android.sh').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(failure_turn_terminal_2026_12).
