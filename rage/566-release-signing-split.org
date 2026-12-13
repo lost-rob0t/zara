@@ -414,3 +414,14 @@ redesign (#499).
   t/test_android_release_contract.py + t/test_org_app_fleet.py. Verified:
   suffixed org-timer debug build passes the check, canonical expectation
   rejected against the same APK.
+
+* Defect 2026-12-13 (continued): the LOCAL_AI permission gate was also canonical-stale
+- Third stale-contract hit, same hydra-only class: the permission gate
+  expected canonical ai.zara.app.permission.LOCAL_AI on the llm-serve debug
+  APKs, but the fleet-suffixed builds declare
+  ai.zara.app.debug.permission.LOCAL_AI (placeholder zaraLocalAiPermission =
+  "ai.zara.app" + fleetIdSuffix + ".permission.LOCAL_AI"), the adversary
+  probe likewise. Gate now greps "ai.zara.app${suffix}.permission.LOCAL_AI"
+  (canonical when unset); pin added in t/test_android_signing_split.py.
+  Verified against a real suffixed llm-serve debug build: aapt2 dump
+  permissions shows ai.zara.app.debug.permission.LOCAL_AI.
