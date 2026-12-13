@@ -797,6 +797,9 @@ task(device_acceptance_second_turn, 7,
 task(activity_blocks_reactive, 7,
     'TurnActivityBlocksState.expanded is Compose-reactive so the collapsed activity chip actually expands into thought/tool rows on device; the recovery acceptance taps the chip and asserts both faked tool names render',
     'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.TurnActivityBlocksTest (plus the live recovery acceptance tapping the chip on emulator-5554)').
+task(chat_turn_order, 7,
+    'Chat turn items wrap their content in an explicit Column so the user bubble renders above the assistant reply inside reverseLayout items; pinned by a device bounds assertion (user_message_above_assistant) and a JVM source contract',
+    'cd android && nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests ai.zara.app.ui.ChatMessageOrderContractTest (plus scripts/test-android-recovery-focused.sh order assertion on emulator-5554)').
 task(android_full_gate, 8,
     'Full Android/Wear gate green at the fix head (semantic parity, JVM suites, stock+recovery interop, pinned native build, APKs, secret inspection)',
     'nix develop ./android -c bash scripts/test-android.sh').

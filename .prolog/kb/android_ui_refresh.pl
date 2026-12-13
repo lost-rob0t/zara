@@ -41,6 +41,16 @@ ui_refresh_gate_evidence("944 unit tests; scripts/test-android.sh full gate ok (
 activity_chip_expansion(toggle_requires_mutableStateOf).
 activity_chip_expansion(jvm_state_test_blind_spot, on_device_tap_path_covers_it).
 
+% Chat transcript ordering (2026-12-12, operator complaint proven by the
+% recovery acceptance screenshots): the chat LazyColumn's reverseLayout also
+% reversed the stacking of direct item children, so each turn's assistant
+% reply rendered ABOVE its user bubble (device bounds: user_top=240,
+% assistant_top=101 on the unfixed build). Items with multiple children must
+% wrap their content in an explicit Column so intra-item order survives the
+% reversed list direction.
+chat_turn_order(user_above_assistant, explicit_column_wrapper_required).
+chat_turn_order(red_green_evidence, device_bounds_240_vs_101_then_fixed).
+
 % CI state at merge time (2026-11-29): Forgejo git.starintel.actor test job is
 % red platform-wide (v17.0.2, actions log APIs absent; ~85% of recent runs
 % failed/cancelled across pushes AND PRs). Master head 7a81bbef itself failed
