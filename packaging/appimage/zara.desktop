@@ -5,5 +5,5 @@ Comment=Local-first hybrid Python/Prolog voice assistant
 Exec=zara --desktop
 Icon=actor.starintel.zara
 Terminal=false
-Categories=Utility;AudioVideo;Speech;
+Categories=Utility;
 StartupWMClass=zara

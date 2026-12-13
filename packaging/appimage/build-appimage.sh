@@ -29,11 +29,12 @@ if [ ! -d "$PAYLOAD" ] || [ ! -d "$SWIPL" ]; then
 fi
 
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends ca-certificates curl file >/dev/null
+apt-get install -y -qq --no-install-recommends ca-certificates curl file squashfs-tools >/dev/null
 
 APPIMAGETOOL="$DIST/appimage/appimagetool"
 if [ ! -x "$APPIMAGETOOL" ]; then
     echo "== fetching appimagetool"
+    mkdir -p "$(dirname "$APPIMAGETOOL")"
     curl -fsSL -o "$APPIMAGETOOL" \
         https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
     chmod +x "$APPIMAGETOOL"
@@ -57,6 +58,8 @@ install -Dm0644 "$SRC/LICENSE" \
     "$APPDIR/usr/share/licenses/zara/LICENSE"
 ln -sf usr/share/icons/hicolor/scalable/apps/actor.starintel.zara.svg \
     "$APPDIR/.DirIcon"
+ln -sf usr/share/icons/hicolor/scalable/apps/actor.starintel.zara.svg \
+    "$APPDIR/actor.starintel.zara.svg"
 
 cat > "$APPDIR/AppRun" <<'EOF'
 #!/bin/sh
