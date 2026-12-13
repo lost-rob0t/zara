@@ -51,7 +51,9 @@ WHEEL=$(ls "$DIST"/wheelhouse/zara-*.whl)
 echo "== wheel: $(basename "$WHEEL")"
 
 echo "== vendoring the dependency tree into payload/lib (this downloads ~2 GB)"
-"$PYTHON" -m pip install --no-compile --target "$PAYLOAD/lib" "$WHEEL" \
+# python-build-standalone's sysconfig defaults to clang; the container has
+# gcc from build-essential.
+CC=gcc CXX=g++ "$PYTHON" -m pip install --no-compile --target "$PAYLOAD/lib" "$WHEEL" \
     > "$DIST/payload-pip.log" 2>&1 || {
     tail -40 "$DIST/payload-pip.log"
     exit 1
