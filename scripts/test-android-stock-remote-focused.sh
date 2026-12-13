@@ -6,7 +6,7 @@
 # hang on this emulator's runtime (reported separately); everything here is
 # real device + real fixture + faked data.
 set -euo pipefail
-repo_root="$(cd "$(dirname "$0")" && pwd)"
+repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 serial="emulator-5554"
 evidence="$repo_root/android/app/build/reports/device"
 mkdir -p "$evidence"
