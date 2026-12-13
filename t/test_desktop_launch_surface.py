@@ -7,6 +7,7 @@ import pytest
 from zara import __main__ as cli
 from zara.desktop import app as desktop_app
 from zara.desktop.control import DesktopControlAlreadyRunning
+from zara.zmq_transport import TransportConfig
 
 
 class FakeController:
@@ -42,9 +43,10 @@ def test_default_desktop_client_uses_canonical_daemon_endpoint(monkeypatch):
         raising=False,
     )
 
-    def fake_create_daemon_client(endpoint, *, config=None):
+    def fake_create_daemon_client(endpoint, *, config=None, transport=None):
         seen["endpoint"] = endpoint
         seen["client_config"] = config
+        seen["transport"] = transport
         return expected_client
 
     monkeypatch.setattr(
@@ -62,11 +64,13 @@ def test_default_desktop_client_uses_canonical_daemon_endpoint(monkeypatch):
     client = desktop_app._default_desktop_client(config)
 
     assert client is expected_client
-    assert seen == {
-        "resolver_config": config,
-        "endpoint": "tcp://127.0.0.1:7731",
-        "client_config": config,
-    }
+    assert seen["resolver_config"] is config
+    assert seen["endpoint"] == "tcp://127.0.0.1:7731"
+    assert seen["client_config"] is config
+    assert isinstance(seen["transport"], TransportConfig)
+    assert seen["transport"].request_timeout == pytest.approx(
+        desktop_app.PACKAGED_REMOTE_BUDGETS_MS[0] / 1000.0
+    )
 
 
 def test_explicit_desktop_start_summons_quick_once(monkeypatch):

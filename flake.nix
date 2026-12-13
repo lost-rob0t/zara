@@ -104,6 +104,155 @@
           androidEnvRepo = builtins.fromJSON
             (builtins.readFile "${androidPkgs.path}/pkgs/development/mobile/androidenv/repo.json");
 
+          # Full Android fleet toolchain for the hydra-built APK derivation.
+          # This mirrors android/flake.nix (CMake + NDK + the pinned trealla
+          # source) because the derivation must run the repository gate
+          # scripts, which live at the flake root next to android/. The
+          # trealla pin is drift-checked by t/test_hydra_distribution_contract.py.
+          treallaRevision = "b25ccfb8e485a697bb47f1947d6fb8e0ad4e6aaf";
+          androidFullNdkVersion = androidEnvRepo.latest.ndk;
+
+          androidFullEnv = androidPkgs.androidenv.composeAndroidPackages {
+            cmdLineToolsVersion = "11";
+            platformVersions = [ "37" ];
+            buildToolsVersions = [ "36.0.0" ];
+            includeCmake = true;
+            cmakeVersions = [ "3.22.1" ];
+            includeEmulator = false;
+            includeNDK = true;
+            ndkVersions = [ androidFullNdkVersion ];
+            includeSources = false;
+            includeSystemImages = false;
+          };
+
+          androidFullSdk = androidPkgs.runCommand "zara-android-full-sdk" { } ''
+            sdk=$out/libexec/android-sdk
+            mkdir -p $sdk/licenses $sdk/build-tools $sdk/platforms $sdk/cmake $sdk/ndk
+
+            ln -s ${androidFullEnv.platform-tools}/libexec/android-sdk/platform-tools $sdk/platform-tools
+
+            ${androidPkgs.lib.concatMapStrings (buildTools: ''
+              for directory in ${buildTools}/libexec/android-sdk/build-tools/*; do
+                ln -s "$directory" $sdk/build-tools/$(basename "$directory")
+              done
+            '') androidFullEnv."build-tools"}
+
+            ${androidPkgs.lib.concatMapStrings (platform: ''
+              for directory in ${platform}/libexec/android-sdk/platforms/*; do
+                ln -s "$directory" $sdk/platforms/$(basename "$directory")
+              done
+            '') androidFullEnv.platforms}
+
+            ${androidPkgs.lib.concatMapStrings (cmake: ''
+              for directory in ${cmake}/libexec/android-sdk/cmake/*; do
+                ln -s "$directory" $sdk/cmake/$(basename "$directory")
+              done
+            '') androidFullEnv.cmake}
+
+            ${androidPkgs.lib.concatMapStrings (ndk: ''
+              ln -s ${ndk}/libexec/android-sdk/ndk/${ndk.version} $sdk/ndk/${ndk.version}
+            '') androidFullEnv.ndk-bundles}
+
+            ${androidPkgs.lib.concatMapStrings (name: ''
+              ln -s ${
+                androidPkgs.writeText "zara-android-full-sdk-license-${name}"
+                  (androidPkgs.lib.concatStringsSep "\n"
+                    (map (text: builtins.hashString "sha1" text)
+                      androidEnvRepo.licenses.${name}))
+              } $sdk/licenses/${name}
+            '') [ "android-sdk-license" ]}
+
+            mkdir -p $out/bin
+            for executable in ${androidFullEnv.platform-tools}/bin/*; do
+              ln -s "$executable" $out/bin
+            done
+          '';
+
+          treallaSource = pkgs.fetchFromGitHub {
+            owner = "trealla-prolog";
+            repo = "trealla";
+            rev = treallaRevision;
+            hash = "sha256-YgyPP7TTAssdoGINUZCmDs2azHTbxgKA0ZZ9G3df2Cw=";
+          };
+
+          # The complete signed Android APK fleet, built by the StarIntel
+          # Hydra control plane (and reproducibly anywhere the update key is
+          # provisioned). Runs the full repository Android gate: pair/QR,
+          # semantic parity, native trealla, compile/assemble phases, JVM
+          # suite, live stock-server interop and recovery fixtures, signer,
+          # installability, secret-scan, and permission checks.
+          #
+          # The build is impure on purpose: gradle resolves AGP dependencies
+          # from Google/Maven Central and reads the update-compatible
+          # signing keystore from the host secret path. The keystore is
+          # consumed in place and never enters the store or the output;
+          # without it the signer gate fails loudly instead of silently
+          # re-keying the fleet. Hydra builds must run on a host where the
+          # queue runner is a trusted nix user so __noChroot is honored.
+          zara-android-apks = androidPkgs.stdenv.mkDerivation {
+            pname = "zara-android-apks";
+            version = "unstable-${self.shortRev or "dirty"}";
+
+            src = ./.;
+            __noChroot = true;
+
+            nativeBuildInputs = [
+              androidFullSdk
+              pkgs.jdk21
+              pkgs.gradle_9
+              pkgs.gnumake
+              pkgs.gcc
+              pkgs.python3
+              pythonLibs
+              pkgs.swi-prolog
+              pkgs.mpv
+              pkgs.ffmpeg-full
+              pkgs.git
+            ];
+
+            env = {
+              ANDROID_HOME = "${androidFullSdk}/libexec/android-sdk";
+              ANDROID_SDK_ROOT = "${androidFullSdk}/libexec/android-sdk";
+              ANDROID_NDK_ROOT = "${androidFullSdk}/libexec/android-sdk/ndk/${androidFullNdkVersion}";
+              JAVA_HOME = "${pkgs.jdk21.home}";
+              ZARA_ANDROID_NDK_VERSION = androidFullNdkVersion;
+              ZARA_TREALLA_SOURCE_DIR = "${treallaSource}";
+              ZARA_ANDROID_PYTHON = "${pythonLibs}/bin/python";
+              # Update-compatible signing identity consumed in place from the
+              # deploy-installed build-accessible host secret; see
+              # hydra-package-mirror docs. The shared secrets directory stays
+              # closed to nixbld, so the keystore lives in its own dir.
+              ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/zara-android/zara-android-debug.keystore";
+              ZARA_SOURCE_SHA = self.rev or self.dirtyRev or "0000000000000000000000000000000000000000";
+            };
+
+            preBuild = ''
+              export HOME=$TMPDIR/home
+              mkdir -p "$HOME"
+              export GRADLE_USER_HOME=$TMPDIR/gradle-home
+              export ANDROID_USER_HOME=$TMPDIR/android-user-home
+              # AGP downloads its own aapt2 binary from Maven, which cannot
+              # start on NixOS (no dynamic loader at the FHS path). Point the
+              # build at the nix-provisioned build-tools aapt2 instead.
+              mkdir -p "$GRADLE_USER_HOME"
+              cat >> "$GRADLE_USER_HOME/gradle.properties" <<AAPT2_OVERRIDE
+android.aapt2FromMavenOverride=$ANDROID_HOME/build-tools/36.0.0/aapt2
+AAPT2_OVERRIDE
+            '';
+
+            buildPhase = ''
+              runHook preBuild
+              bash scripts/test-android.sh
+              runHook postBuild
+            '';
+
+            installPhase = ''
+              runHook preInstall
+              DIST_OUT=$out bash scripts/build-android-apks.sh
+              runHook postInstall
+            '';
+          };
+
           # Build pyswip from GitHub (use the same python toolchain everywhere)
           pyswip = python.pkgs.buildPythonPackage rec {
             pname = "pyswip";
@@ -408,40 +557,82 @@
             exec ${pythonLibs}/bin/python -m zara.desktop.app "$@"
           '';
 
-          checks = {
-            # Run the Python test suite. The source tree is read-only in the
-            # Nix store, so copy it to a writable scratch dir first so pytest
-            # can write ``.pytest_cache`` and ``__pycache__``. Set HOME to a
-            # writable temp dir so tests that resolve ``Path.home()`` work.
-            pytest = pkgs.runCommand "zara-check-pytest"
+          # The Python test suite as flake checks, sharded exactly like the
+          # ci.yml matrix. Under max-jobs = auto (see
+          # scripts/install-nix-portable.sh) nightly run 665 built ten
+          # derivations concurrently inside the git-server runner's
+          # 2 GiB job container (run 425 measurement) and OOM-killed the
+          # fattest builder - the whole suite in one process - at 59%.
+          # The monolithic process fits solo (run 665's deep-regression
+          # passed both hash seeds; ~1.7 GiB peak measured locally) but
+          # leaves no headroom for even one concurrent builder, while
+          # every six-way shard passed the same day (run 670). The
+          # partition mirrors scripts/pytest-shard.py: every
+          # t/test_*.py, sorted, round-robin over six shards, so the
+          # shards exactly partition the suite. ci.yml consumes the same
+          # partition through the script; the nightly flake check
+          # consumes these checks with --max-jobs 1 so only one
+          # shard-grade builder runs at a time
+          # (t/test_nightly_flake_gate_memory_contract.py pins both
+          # sides and the partition equivalence).
+          pytestShardCount = 6;
+          suiteTestFiles = builtins.sort builtins.lessThan (
+            builtins.filter
+              (name:
+                pkgs.lib.hasPrefix "test_" name
+                && pkgs.lib.hasSuffix ".py" name)
+              (builtins.attrNames (builtins.readDir ./t))
+          );
+          pytestShardFiles = index:
+            map (builtins.elemAt suiteTestFiles)
+              (builtins.filter (position:
+                pkgs.lib.mod position pytestShardCount == index)
+                (pkgs.lib.range 0 (builtins.length suiteTestFiles - 1)));
+          mkPytestShardCheck = index:
+            let
+              shardFiles = map (f: "t/${f}") (pytestShardFiles index);
+            in
               {
-                nativeBuildInputs = [ pythonLibs pkgs.swi-prolog pkgs.makeWrapper pkgs.cacert pkgs.bash pkgs.git ];
-                src = ./.;
-                # Skill bridge: the vendored prolog-rlm tree is a check
-                # dependency (tests assert the bridge is active here and
-                # dormant outside the flake).
-                PROLOG_RLM_HOME = prologRlmHome;
-              }
-              ''
-                export HOME=$(mktemp -d)
-                export XDG_CONFIG_HOME=$HOME/.config
-                export XDG_RUNTIME_DIR=$(mktemp -d)
-                export ZARA_DICTATION_PIDFILE=$XDG_RUNTIME_DIR/zara_dictation.pid
-                export ZARA_DICTATION_LOGFILE=$XDG_RUNTIME_DIR/zara_dictation.log
-                export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
-                export NIX_SSL_CERT_FILE=$SSL_CERT_FILE
-                export LANG=C.UTF-8
-                export LC_ALL=C.UTF-8
-                cp -r $src $out-src
-                chmod -R u+w $out-src
-                cd $out-src
-                export PYTHONPATH="$out-src''${PYTHONPATH:+:$PYTHONPATH}"
-                # MCP is an installed runtime contract, not an optional skipped
-                # test dependency. Prove v2 is present before running pytest.
-                ${pythonLibs}/bin/python -c 'import importlib.metadata as m; import mcp; assert int(m.version("mcp").split(".", 1)[0]) >= 2'
-                ${pythonLibs}/bin/python -m pytest -q
-                touch $out
-              '';
+                name = "pytest-${toString index}";
+                value = pkgs.runCommand "zara-check-pytest-${toString index}"
+                  {
+                    nativeBuildInputs = [ pythonLibs pkgs.swi-prolog pkgs.makeWrapper pkgs.cacert pkgs.bash pkgs.git ];
+                    src = ./.;
+                    # Skill bridge: the vendored prolog-rlm tree is a check
+                    # dependency (tests assert the bridge is active here and
+                    # dormant outside the flake).
+                    PROLOG_RLM_HOME = prologRlmHome;
+                    # The shard's exact partition, evaluable without a
+                    # build: nix eval .#checks.<system>."pytest-<i>".PYTEST_FILES
+                    PYTEST_FILES = pkgs.lib.concatStringsSep " " shardFiles;
+                  }
+                  ''
+                    export HOME=$(mktemp -d)
+                    export XDG_CONFIG_HOME=$HOME/.config
+                    export XDG_RUNTIME_DIR=$(mktemp -d)
+                    export ZARA_DICTATION_PIDFILE=$XDG_RUNTIME_DIR/zara_dictation.pid
+                    export ZARA_DICTATION_LOGFILE=$XDG_RUNTIME_DIR/zara_dictation.log
+                    export SSL_CERT_FILE=${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt
+                    export NIX_SSL_CERT_FILE=$SSL_CERT_FILE
+                    export LANG=C.UTF-8
+                    export LC_ALL=C.UTF-8
+                    cp -r $src $out-src
+                    chmod -R u+w $out-src
+                    cd $out-src
+                    export PYTHONPATH="$out-src''${PYTHONPATH:+:$PYTHONPATH}"
+                    # MCP is an installed runtime contract, not an optional
+                    # skipped test dependency. Prove v2 is present before
+                    # running the shard.
+                    ${pythonLibs}/bin/python -c 'import importlib.metadata as m; import mcp; assert int(m.version("mcp").split(".", 1)[0]) >= 2'
+                    ${pythonLibs}/bin/python -m pytest -q -o faulthandler_timeout=300 $PYTEST_FILES
+                    touch $out
+                  '';
+              };
+          pytestShardChecks = builtins.listToAttrs
+            (map mkPytestShardCheck
+              (pkgs.lib.range 0 (pytestShardCount - 1)));
+
+          checks = {
 
             # Compile every Python module to catch syntax errors. The source
             # tree is read-only in the Nix store, so copy it to a writable
@@ -576,6 +767,7 @@
             zara-wake = zara-wake;
             zara-dictate = zara-dictate;
             zarathushtra = zarathushtra;
+            zara-android-apks = zara-android-apks;
             default = zarathushtra;
           };
 
@@ -676,16 +868,35 @@
             '';
           };
 
-          checks = checks;
+          checks = checks // pytestShardChecks;
         };
 
       perSystemOutputs = eachSystem mkSystem;
+
+      # The hydra build surface consumed by the StarIntel control plane.
+      # Only x86_64-linux is declared: the source-build host has no aarch64
+      # builder, and a silently queued aarch64 fleet would stay unbuilt
+      # forever. The pytest shard checks are excluded: they run the
+      # network-bound test suite, which the hydra build sandbox cannot
+      # serve (CI owns that gate inside nix develop). The android APK
+      # fleet derivation carries the update-key secret path and gradle
+      # network access (__noChroot), so it builds only on hosts where the
+      # hydra queue runner is a trusted nix user and the daemon sandbox is
+      # relaxed.
+      hydraJobs = {
+        "x86_64-linux" = {
+          packages = removeAttrs perSystemOutputs."x86_64-linux".packages [ "default" ];
+          checks = removeAttrs perSystemOutputs."x86_64-linux".checks [ "pytest-0" "pytest-1" "pytest-2" "pytest-3" "pytest-4" "pytest-5" ];
+          android-apks = perSystemOutputs."x86_64-linux".packages.zara-android-apks;
+        };
+      };
     in
     {
       packages = nixpkgs.lib.mapAttrs (_: v: v.packages) perSystemOutputs;
       apps = nixpkgs.lib.mapAttrs (_: v: v.apps) perSystemOutputs;
       devShells = nixpkgs.lib.mapAttrs (_: v: v.devShells) perSystemOutputs;
       checks = nixpkgs.lib.mapAttrs (_: v: v.checks) perSystemOutputs;
+      hydraJobs = hydraJobs;
 
       flakeouts = eachSystem (system: {
         packages = builtins.attrNames self.packages.${system};

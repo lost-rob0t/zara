@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 import uuid
 from typing import Annotated, Any, Dict, List, Literal, Optional, TypedDict
 
+from langchain_core.tools import ToolException
 from langchain_core.messages import AIMessage, BaseMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
@@ -22,6 +24,7 @@ from .approval import (
     ApprovalRequest,
     MAX_TOOL_RUN_ID_LENGTH,
     ToolApprovalController,
+    approval_inputs_preview,
     valid_tool_name,
 )
 from . import stream_events
@@ -107,6 +110,21 @@ def _tool_call_name(tool_call: Any) -> Optional[str]:
     if isinstance(tool_call, dict):
         return tool_call.get("name")
     return getattr(tool_call, "name", None)
+
+
+def _tool_call_metadata_error(
+    tool_name: Any,
+    tool_run_id: Any,
+    seen_ids: set,
+) -> Optional[str]:
+    """Return the per-call rejection reason for malformed metadata, else None."""
+    if not valid_tool_name(tool_name):
+        return "Tool call metadata is invalid."
+    if not tool_run_id or len(tool_run_id) > MAX_TOOL_RUN_ID_LENGTH:
+        return "Tool call metadata is invalid."
+    if tool_run_id in seen_ids:
+        return f"Duplicate tool call id {tool_run_id}."
+    return None
 
 
 def validate_and_clean_messages(messages: List[BaseMessage]) -> List[BaseMessage]:
@@ -225,12 +243,6 @@ def _streamed_response(
             first_sentence_recorded = True
 
     def publish_delta(text: str) -> None:
-        runtime_bridge.model_streaming(
-            label="llm",
-            text=text,
-            turn_id=turn_id,
-            conversation_id=conversation_id,
-        )
         publish(stream_events.TextDelta(text=text))
 
     async def consume():
@@ -316,7 +328,12 @@ def _streamed_response(
             trace.flush()
 
         full_text = _content_text(aggregated.content) if aggregated is not None else ""
-        publish(stream_events.Completed(full_text=full_text))
+        leg_has_tool_calls = bool(getattr(aggregated, "tool_calls", None))
+        if not leg_has_tool_calls:
+            # A leg that ends in tool calls is not a turn terminal: publishing
+            # a completion here makes surfaces treat the turn as finished and
+            # clear the active turn before the tools run.
+            publish(stream_events.Completed(full_text=full_text))
         if aggregated is None:
             return AIMessage(content="")
         return AIMessage(
@@ -341,9 +358,39 @@ def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_
         turn_id = state.get("turn_id")
         conversation_id = state.get("conversation_id")
         msgs = state.get("messages", [])
-        assert isinstance(msgs, list), "state['messages'] must be a list"
-        from .context import check_provider_context
-        check_provider_context(msgs)
+        from .context import (
+            ContextBudgetError,
+            StaleContextTurn,
+            check_provider_context,
+            trim_provider_context,
+        )
+        try:
+            assert isinstance(msgs, list), "state['messages'] must be a list"
+            try:
+                check_provider_context(msgs)
+            except ContextBudgetError:
+                # Tool legs append provider-visible messages after the turn was
+                # built to fit, so a follow-up leg can exceed the budget through
+                # no user fault. Trim this leg's view instead of killing the
+                # turn; give up loudly when nothing can fit.
+                trimmed = trim_provider_context(msgs)
+                if trimmed is None:
+                    raise
+                logger.warning(
+                    "[AgentNode] provider context exceeded budget mid-turn; "
+                    "trimmed %d to %d messages for this leg",
+                    len(msgs),
+                    len(trimmed),
+                )
+                msgs = trimmed
+                check_provider_context(msgs)
+        except asyncio.CancelledError:
+            raise
+        except StaleContextTurn:
+            raise
+        except Exception as error:
+            _signal_turn_entry_failure(error, turn_id, conversation_id, stream_publisher)
+            raise
         runtime_bridge.model_started(
             label="llm",
             turn_id=turn_id,
@@ -455,31 +502,33 @@ def create_approval_node(tool_registry):
             raise ValueError("approval gate requires a pending assistant tool call")
 
         tool_calls = messages[-1].tool_calls
-        tool_run_ids = [_tool_call_id(tool_call) for tool_call in tool_calls]
-        tool_names = [_tool_call_name(tool_call) for tool_call in tool_calls]
         conversation_id = state.get("conversation_id")
-        if (
-            any(
-                not tool_run_id or len(tool_run_id) > MAX_TOOL_RUN_ID_LENGTH
-                for tool_run_id in tool_run_ids
-            )
-            or len(set(tool_run_ids)) != len(tool_run_ids)
-            or any(not valid_tool_name(tool_name) for tool_name in tool_names)
-        ):
-            raise ValueError("tool call metadata is invalid")
-
         decisions: Dict[str, Dict[str, str]] = {}
+        seen_ids: set = set()
         for tool_call in tool_calls:
             tool_name = _tool_call_name(tool_call)
+            tool_run_id = _tool_call_id(tool_call)
+            if _tool_call_metadata_error(tool_name, tool_run_id, seen_ids) is not None:
+                logger.warning(
+                    "[ApprovalNode] invalid tool call metadata name=%r id=%r",
+                    tool_name,
+                    tool_run_id,
+                )
+                if tool_run_id:
+                    seen_ids.add(tool_run_id)
+                continue
+            seen_ids.add(tool_run_id)
             if not tool_name or not tool_registry.requires_approval(
-                tool_name, conversation_id=conversation_id
+                tool_name,
+                conversation_id=conversation_id,
+                args=tool_call.get("args"),
             ):
                 continue
-            tool_run_id = _tool_call_id(tool_call)
             resolution = interrupt(
                 {
                     "tool_run_id": tool_run_id,
                     "tool_name": tool_name,
+                    "inputs": approval_inputs_preview(tool_call.get("args")),
                 }
             )
             if not isinstance(resolution, dict):
@@ -493,6 +542,69 @@ def create_approval_node(tool_registry):
         return {"tool_decisions": decisions}
 
     return approval_node
+
+
+_TOOL_ERROR_TEXT_LIMIT = 400
+MODEL_HISTORY_TOOL_RESULT_CHARS = 16000
+_SECRET_PATTERN = re.compile(
+    r"(?i)\b(bearer|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization)\b(\s*[=:]\s*|\s+)\S+"
+)
+
+
+def _redact_secrets(text: str) -> str:
+    return _SECRET_PATTERN.sub(
+        lambda match: f"{match.group(1)}{match.group(2)}<redacted>", text
+    )
+
+
+def _bounded_error_text(text: Any) -> str:
+    collapsed = " ".join(str(text).split())
+    redacted = _redact_secrets(collapsed)
+    if len(redacted) > _TOOL_ERROR_TEXT_LIMIT:
+        redacted = redacted[: _TOOL_ERROR_TEXT_LIMIT - 3] + "..."
+    return redacted
+
+
+def _bounded_tool_result_text(text: str) -> str:
+    limit = MODEL_HISTORY_TOOL_RESULT_CHARS
+    if len(text) > limit:
+        return text[: limit - 3] + "..."
+    return text
+
+
+def _signal_turn_entry_failure(
+    error: Exception,
+    turn_id: Optional[str],
+    conversation_id: Optional[str],
+    stream_publisher,
+) -> None:
+    reason = _bounded_error_text(f"{type(error).__name__}: {error}")
+    logger.error(
+        "[AgentNode] turn entry failed turn_id=%s: %s",
+        turn_id,
+        reason,
+    )
+    if stream_publisher is not None:
+        stream_publisher(stream_events.Failed(error_type=type(error).__name__))
+    runtime_bridge.turn_failed(
+        reason=reason,
+        label="agent",
+        turn_id=turn_id,
+        conversation_id=conversation_id,
+    )
+
+
+def _tool_error_summary(error: BaseException) -> str:
+    message = " ".join(str(error).split())
+    if not message:
+        return type(error).__name__
+    return _redact_secrets(f"{type(error).__name__}: {message}")
+
+
+def _tool_failure_detail(tool_name: str, detail: Any) -> str:
+    if not detail:
+        return f"Tool {tool_name} failed"
+    return _bounded_error_text(f"Tool {tool_name} failed: {detail}")
 
 
 def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
@@ -519,14 +631,59 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
         results: List[ToolMessage] = []
         turn_id = state.get("turn_id")
         conversation_id = state.get("conversation_id")
-        for tool_call in messages[-1].tool_calls:
+        assistant_message = messages[-1]
+        removed_calls = False
+        kept_calls: List[Any] = []
+        seen_ids: set = set()
+
+        def fail_tool(tool_name, tool_run_id, detail: str, *, keyed: bool = True) -> None:
+            publish(
+                events.ToolFailed(
+                    turn_id=turn_id,
+                    conversation_id=conversation_id,
+                    label=tool_name,
+                    tool_run_id=tool_run_id,
+                    tool_name=tool_name,
+                    reason=detail,
+                )
+            )
+            if not keyed or not tool_run_id:
+                return
+            results.append(
+                ToolMessage(
+                    content=_bounded_tool_result_text(detail),
+                    name=tool_name,
+                    tool_call_id=tool_run_id,
+                    status="error",
+                )
+            )
+            publish_tool_result(tool_name or "", tool_run_id)
+
+        for tool_call in assistant_message.tool_calls:
             tool_name = _tool_call_name(tool_call)
             tool_run_id = _tool_call_id(tool_call)
-            if not tool_name or not tool_run_id:
-                raise ValueError("tool call metadata is invalid")
+            metadata_error = _tool_call_metadata_error(tool_name, tool_run_id, seen_ids)
+            if metadata_error is not None:
+                logger.warning(
+                    "[ToolsNode] invalid tool call metadata name=%r id=%r",
+                    tool_name,
+                    tool_run_id,
+                )
+                if not tool_run_id or tool_run_id in seen_ids:
+                    removed_calls = True
+                    fail_tool(tool_name, tool_run_id, metadata_error, keyed=False)
+                else:
+                    kept_calls.append(tool_call)
+                    seen_ids.add(tool_run_id)
+                    fail_tool(tool_name, tool_run_id, metadata_error)
+                continue
+            seen_ids.add(tool_run_id)
+            kept_calls.append(tool_call)
 
             if tool_registry.requires_approval(
-                tool_name, conversation_id=conversation_id
+                tool_name,
+                conversation_id=conversation_id,
+                args=tool_call.get("args"),
             ):
                 decision = decisions.get(tool_run_id, {}).get("decision")
                 if decision != "approve":
@@ -552,25 +709,7 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                 )
 
             if tool_registry.get_tool(tool_name) is not bindings.get(tool_name):
-                publish(
-                    events.ToolFailed(
-                        turn_id=turn_id,
-                        conversation_id=conversation_id,
-                        label=tool_name,
-                        tool_run_id=tool_run_id,
-                        tool_name=tool_name,
-                        reason="tool is no longer available",
-                    )
-                )
-                results.append(
-                    ToolMessage(
-                        content=f"Tool {tool_name} is no longer available.",
-                        name=tool_name,
-                        tool_call_id=tool_run_id,
-                        status="error",
-                    )
-                )
-                publish_tool_result(tool_name, tool_run_id)
+                fail_tool(tool_name, tool_run_id, f"Tool {tool_name} is no longer available.")
                 continue
 
             publish(
@@ -600,23 +739,40 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                     )
                 )
                 raise
-            except Exception:
-                publish(
-                    events.ToolFailed(
-                        turn_id=turn_id,
-                        conversation_id=conversation_id,
-                        label=tool_name,
-                        tool_run_id=tool_run_id,
-                        tool_name=tool_name,
-                        reason="tool execution failed",
-                    )
-                )
-                raise RuntimeError(f"tool {tool_name} execution failed") from None
+            except ToolException as error:
+                output = {
+                    "messages": [
+                        ToolMessage(
+                            content=str(error),
+                            name=tool_name,
+                            tool_call_id=tool_run_id,
+                            status="error",
+                        )
+                    ]
+                }
+            except Exception as error:
+                detail = _tool_failure_detail(tool_name, _tool_error_summary(error))
+                logger.warning("[ToolsNode] %s", detail)
+                fail_tool(tool_name, tool_run_id, detail)
+                continue
 
             tool_messages = output.get("messages", [])
             if len(tool_messages) != 1 or not isinstance(tool_messages[0], ToolMessage):
-                raise RuntimeError("tool executor returned an invalid result")
+                detail = f"Tool {tool_name} returned an invalid result."
+                logger.warning("[ToolsNode] %s", detail)
+                fail_tool(tool_name, tool_run_id, detail)
+                continue
             result = tool_messages[0]
+            if isinstance(result.content, str):
+                total_chars = len(result.content)
+                result.content = _bounded_tool_result_text(result.content)
+                if len(result.content) < total_chars:
+                    message_kwargs = dict(result.additional_kwargs or {})
+                    message_kwargs["zara_truncated"] = {
+                        "shown": len(result.content),
+                        "total": total_chars,
+                    }
+                    result.additional_kwargs = message_kwargs
             results.append(result)
             publish_tool_result(tool_name, tool_run_id)
             if getattr(result, "status", "success") == "error":
@@ -627,7 +783,9 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                         label=tool_name,
                         tool_run_id=tool_run_id,
                         tool_name=tool_name,
-                        reason="tool execution failed",
+                        reason=_tool_failure_detail(
+                            tool_name, _content_text(result.content)
+                        ),
                     )
                 )
             else:
@@ -641,6 +799,19 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                         success=True,
                     )
                 )
+        if removed_calls and getattr(assistant_message, "id", None):
+            results.insert(
+                0,
+                AIMessage(
+                    content=assistant_message.content,
+                    additional_kwargs=assistant_message.additional_kwargs,
+                    tool_calls=kept_calls,
+                    id=assistant_message.id,
+                    response_metadata=getattr(
+                        assistant_message, "response_metadata", None
+                    ),
+                ),
+            )
         return {"messages": results, "tool_decisions": {}}
 
     return gated_tools_node
@@ -702,6 +873,35 @@ def create_agent_graph(
     workflow.add_edge("tools", "agent")
 
     return workflow.compile(checkpointer=checkpointer)
+
+
+def _synthesize_budget_tool_results(messages, stream_publisher):
+    """Close unanswered tool calls left when the step budget ends the turn.
+
+    Ending the turn on max_steps can leave the final AIMessage carrying
+    tool_calls that never executed; committing that history is rejected as
+    an incomplete tool-call/result group and discards the whole turn. One
+    error ToolMessage per pending call id completes the group so the turn
+    commits and the graceful stuck-loop response stays reachable.
+    """
+    last = messages[-1]
+    if not (isinstance(last, AIMessage) and getattr(last, "tool_calls", None)):
+        return
+    for tool_call in last.tool_calls:
+        call_id = _tool_call_id(tool_call)
+        call_name = _tool_call_name(tool_call)
+        messages.append(
+            ToolMessage(
+                content="step budget exhausted",
+                name=call_name,
+                tool_call_id=call_id,
+                status="error",
+            )
+        )
+        if stream_publisher is not None:
+            stream_publisher(
+                stream_events.ToolResult(name=call_name or "", id=call_id or "")
+            )
 
 
 async def run_conversation_loop(
@@ -781,7 +981,9 @@ async def run_conversation_loop(
                 turn_id=turn_id,
                 conversation_id=conversation_id,
             )
-            resolution = await approval_controller.wait_for_decision(request)
+            resolution = await approval_controller.wait_for_decision(
+                request, inputs=str(value.get("inputs") or "")
+            )
             if resolution.decision == "cancel":
                 raise asyncio.CancelledError
             result = await graph.ainvoke(
@@ -798,6 +1000,7 @@ async def run_conversation_loop(
         return result
 
     last = messages[-1]
+    _synthesize_budget_tool_results(messages, stream_publisher)
 
     # Prefer a final AIMessage without tool_calls
     if isinstance(last, AIMessage) and not getattr(last, "tool_calls", None):

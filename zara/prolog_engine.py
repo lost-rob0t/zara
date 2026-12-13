@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import logging
 import math
@@ -334,6 +335,7 @@ class PrologEngine:
 
     _runtime_lock = threading.Lock()
     _load_hook_installed = False
+    _shutdown_hook_installed = False
 
     def __init__(self, main_file: Optional[Path] = None):
         self.prolog = Prolog()
@@ -343,9 +345,60 @@ class PrologEngine:
         # SWI interactive toplevel on an error (that blocks the process on
         # stdin). Errors print and fail instead.
         self._run_internal_query("set_prolog_flag(debug_on_error, false)")
+        self._install_shutdown_hook()
 
         if main_file is not None:
             self.consult(main_file)
+
+    def _install_shutdown_hook(self) -> None:
+        if type(self)._shutdown_hook_installed:
+            return
+        atexit.register(self.shutdown)
+        type(self)._shutdown_hook_installed = True
+
+    def shutdown(self, lock_timeout: float = 2.0) -> Optional[str]:
+        """Stop the prolog-rlm async workers before interpreter exit.
+
+        pyswip cleans up the one process-wide SWI runtime through an
+        atexit handler, but prolog-rlm's detached async workers survive
+        that cleanup (issue #416), so the registered hook delivers the
+        workers' own stop message through
+        ``skill_rlm_bridge:shutdown_rlm_async/1`` first. atexit runs in
+        reverse registration order and pyswip registers its cleanup at
+        import time, so this hook always runs before ``PL_cleanup``.
+        Returns the bridge status string (``inactive``, ``stopped(N)``,
+        ``timeout([...])``); ``None`` means the bridge (or the engine)
+        has no shutdown predicate available, which is the normal state
+        outside the flake environment. The serialized runtime lock is
+        acquired with ``lock_timeout`` and a daemon thread still
+        mid-query at exit makes the hook give up quietly instead of
+        hanging the interpreter. Safe to call repeatedly; a later
+        submit lazily recreates the async runtime.
+        """
+        if not self._runtime_lock.acquire(timeout=lock_timeout):
+            self.logger.warning(
+                "Prolog engine shutdown skipped: SWI runtime busy"
+            )
+            return None
+        try:
+            try:
+                rows = self._run_internal_query(
+                    "current_predicate(skill_rlm_bridge:shutdown_rlm_async/1), "
+                    "skill_rlm_bridge:shutdown_rlm_async(Status)"
+                )
+            except Exception as error:
+                self.logger.warning("Prolog engine shutdown failed: %s", error)
+                return None
+        finally:
+            self._runtime_lock.release()
+        if not rows:
+            return None
+        status = str(rows[0].get("Status"))
+        if status.startswith("timeout"):
+            self.logger.warning(
+                "Prolog engine shutdown left rlm async workers: %s", status
+            )
+        return status
 
     def consult(self, filepath: Path) -> None:
         """Load a Prolog file or raise a typed startup error."""

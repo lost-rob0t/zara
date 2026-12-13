@@ -723,3 +723,321 @@ def test_heartbeat_defaults_tolerate_loaded_hosts():
     config = TransportConfig()
     assert config.heartbeat_interval_ms >= 10_000
     assert config.heartbeat_timeout_ms >= 30_000
+
+
+# ---------------------------------------------------------------------------
+# Handshake-window submit queue (issue #475): user actions taken between
+# start() and hello.ok must be delivered once the handshake completes, not
+# lost with ClientNotReady.
+# ---------------------------------------------------------------------------
+
+
+def receive_routed(socket: zmq.Socket, *, timeout_ms: int = 1000):
+    poller = zmq.Poller()
+    poller.register(socket, zmq.POLLIN)
+    assert dict(poller.poll(timeout_ms)).get(socket) == zmq.POLLIN
+    frames = socket.recv_multipart()
+    return frames[0], decode_message(frames[1:]).message
+
+
+def test_submit_during_handshake_is_delivered_after_ready(zmq_context, transport_config):
+    endpoint = unique_endpoint("handshake-queue")
+    router = zmq_context.socket(zmq.ROUTER)
+    apply_socket_options(router, transport_config, router=True)
+    router.bind(endpoint)
+    client = ZmqZaraClient(endpoint, context=zmq_context, config=transport_config)
+    client.start()
+    try:
+        assert client.state is ZaraClientState.STARTING
+
+        future = client.submit(
+            SubmitTurn(
+                request_id="queued-submit",
+                text="early",
+                conversation_id="conversation-a",
+            )
+        )
+        assert not future.done()
+
+        route, hello = receive_routed(router)
+        assert hello.type == "hello"
+        router.send_multipart(
+            [
+                route,
+                *encode_message(
+                    ProtocolMessage(
+                        type="hello.ok",
+                        id="hello-ok",
+                        reply_to=hello.id,
+                        session_id="session-1",
+                        timestamp_ns=2,
+                        payload_count=0,
+                        body={
+                            "audio_output_format": dict(
+                                transport._DEFAULT_AUDIO_OUTPUT_FORMAT
+                            )
+                        },
+                    )
+                ),
+            ]
+        )
+
+        submitted_route, submitted = receive_routed(router)
+        assert submitted.type == "turn.submit"
+        assert submitted.session_id == "session-1"
+        assert submitted.conversation_id == "conversation-a"
+        assert submitted.body == {"text": "early", "context_ids": []}
+        router.send_multipart(
+            [
+                submitted_route,
+                *encode_message(
+                    ProtocolMessage(
+                        type="turn.accepted",
+                        id="accepted-1",
+                        reply_to="queued-submit",
+                        session_id="session-1",
+                        conversation_id="conversation-a",
+                        turn_id="turn-early",
+                        timestamp_ns=4,
+                        payload_count=0,
+                    )
+                ),
+            ]
+        )
+
+        receipt = future.result(timeout=1.0)
+        assert receipt == CommandReceipt(request_id="queued-submit", turn_id="turn-early")
+        assert client.state is ZaraClientState.READY
+    finally:
+        client.close(timeout=1.0)
+        router.close(0)
+
+
+def test_queued_submit_and_cancel_replay_in_fifo_order_after_ready(zmq_context, transport_config):
+    endpoint = unique_endpoint("handshake-queue-order")
+    router = zmq_context.socket(zmq.ROUTER)
+    apply_socket_options(router, transport_config, router=True)
+    router.bind(endpoint)
+    client = ZmqZaraClient(endpoint, context=zmq_context, config=transport_config)
+    client.start()
+    try:
+        submit_future = client.submit(
+            SubmitTurn(
+                request_id="queued-submit",
+                text="early",
+                conversation_id="conversation-a",
+            )
+        )
+        cancel_future = client.submit(
+            CancelTurn(request_id="queued-cancel", turn_id="turn-early")
+        )
+        assert not submit_future.done()
+        assert not cancel_future.done()
+
+        route, hello = receive_routed(router)
+        assert hello.type == "hello"
+        router.send_multipart(
+            [
+                route,
+                *encode_message(
+                    ProtocolMessage(
+                        type="hello.ok",
+                        id="hello-ok",
+                        reply_to=hello.id,
+                        session_id="session-1",
+                        timestamp_ns=2,
+                        payload_count=0,
+                        body={
+                            "audio_output_format": dict(
+                                transport._DEFAULT_AUDIO_OUTPUT_FORMAT
+                            )
+                        },
+                    )
+                ),
+            ]
+        )
+
+        submitted_route, submitted = receive_routed(router)
+        assert submitted.type == "turn.submit"
+        assert submitted.body == {"text": "early", "context_ids": []}
+        cancelled_route, cancelled = receive_routed(router)
+        assert cancelled.type == "turn.cancel"
+        assert cancelled.turn_id == "turn-early"
+
+        router.send_multipart(
+            [
+                submitted_route,
+                *encode_message(
+                    ProtocolMessage(
+                        type="turn.accepted",
+                        id="accepted-1",
+                        reply_to="queued-submit",
+                        session_id="session-1",
+                        conversation_id="conversation-a",
+                        turn_id="turn-early",
+                        timestamp_ns=4,
+                        payload_count=0,
+                    )
+                ),
+            ]
+        )
+        router.send_multipart(
+            [
+                cancelled_route,
+                *encode_message(
+                    ProtocolMessage(
+                        type="turn.cancel.accepted",
+                        id="cancel-ok",
+                        reply_to="queued-cancel",
+                        session_id="session-1",
+                        conversation_id="conversation-a",
+                        turn_id="turn-early",
+                        timestamp_ns=5,
+                        payload_count=0,
+                    )
+                ),
+            ]
+        )
+
+        assert submit_future.result(timeout=1.0) == CommandReceipt(
+            request_id="queued-submit", turn_id="turn-early"
+        )
+        assert cancel_future.result(timeout=1.0) == CommandReceipt(
+            request_id="queued-cancel", turn_id="turn-early"
+        )
+    finally:
+        client.close(timeout=1.0)
+        router.close(0)
+
+
+def test_submit_during_handshake_fails_typed_when_handshake_expires(zmq_context):
+    config = TransportConfig(
+        sndhwm=8,
+        rcvhwm=8,
+        max_message_bytes=1024 * 1024,
+        linger_ms=0,
+        request_timeout=0.2,
+        poll_interval_ms=5,
+    )
+    endpoint = unique_endpoint("handshake-expiry")
+    router = zmq_context.socket(zmq.ROUTER)
+    router.setsockopt(zmq.LINGER, 0)
+    router.bind(endpoint)
+    client = ZmqZaraClient(endpoint, context=zmq_context, config=config)
+    client.start()
+    try:
+        future = client.submit(SubmitTurn(request_id="queued-expiry", text="early"))
+        assert not future.done()
+        with pytest.raises(ClientNotReady, match="handshake"):
+            future.result(timeout=2.0)
+        assert client.state is ZaraClientState.FAILED
+    finally:
+        client.close(timeout=1.0)
+        router.close(0)
+
+
+def test_handshake_queue_overflows_with_backpressure(zmq_context):
+    config = TransportConfig(
+        sndhwm=8,
+        rcvhwm=8,
+        max_message_bytes=1024 * 1024,
+        linger_ms=0,
+        request_timeout=5.0,
+        poll_interval_ms=5,
+        pending_request_limit=1,
+    )
+    endpoint = unique_endpoint("handshake-overflow")
+    router = zmq_context.socket(zmq.ROUTER)
+    router.setsockopt(zmq.LINGER, 0)
+    router.bind(endpoint)
+    client = ZmqZaraClient(endpoint, context=zmq_context, config=config)
+    client.start()
+    try:
+        queued = client.submit(SubmitTurn(request_id="queued-first", text="one"))
+        assert not queued.done()
+        with pytest.raises(transport.ClientBackpressureError, match="handshake queue"):
+            client.submit(SubmitTurn(request_id="queued-second", text="two"))
+        assert client.state is ZaraClientState.STARTING
+    finally:
+        client.close(timeout=1.0)
+        router.close(0)
+
+
+# ---------------------------------------------------------------------------
+# ZARA/1 protocol version 2 negotiation: turn-event wait budgets.
+#
+# Backwards compatibility contract:
+#   - a v1-only client gets hello.ok version=1 with no extension fields;
+#   - the turn_event_wait_ms extension only appears when version 2 is
+#     negotiated, so strict old clients never observe unknown keys;
+#   - invalid client offers are ignored, never fatal.
+# ---------------------------------------------------------------------------
+
+
+def _negotiate_hello(zmq_context, transport_config, versions, wait_ms=None):
+    endpoint = unique_endpoint("gateway-negotiate")
+    supervisor = FakeSupervisor()
+    gateway = ZaraZmqGateway(
+        endpoint,
+        supervisor=supervisor,
+        principal=PrincipalContext("local-owner"),
+        context=zmq_context,
+        config=transport_config,
+    )
+    gateway.start().result(timeout=1.0)
+    dealer = zmq_context.socket(zmq.DEALER)
+    try:
+        dealer.setsockopt(zmq.IDENTITY, f"route-{versions}".encode())
+        apply_socket_options(dealer, transport_config, router=False)
+        dealer.connect(endpoint)
+        body: dict = {"versions": list(versions)}
+        if wait_ms is not None:
+            body["turn_event_wait_ms"] = wait_ms
+        dealer.send_multipart(
+            encode_message(
+                ProtocolMessage(
+                    type="hello",
+                    id="hello-negotiate",
+                    timestamp_ns=1,
+                    payload_count=0,
+                    body=body,
+                )
+            )
+        )
+        return receive_message(dealer)
+    finally:
+        dealer.close(0)
+        gateway.close(timeout=1.0)
+
+
+def test_hello_negotiates_version_two_and_echoes_turn_event_wait(zmq_context, transport_config):
+    reply = _negotiate_hello(zmq_context, transport_config, [1, 2], wait_ms=45_000)
+    assert reply.type == "hello.ok"
+    assert reply.body["version"] == 2
+    assert reply.body["turn_event_wait_ms"] == 45_000
+
+
+def test_hello_version_two_without_offer_omits_the_extension(zmq_context, transport_config):
+    reply = _negotiate_hello(zmq_context, transport_config, [1, 2])
+    assert reply.type == "hello.ok"
+    assert reply.body["version"] == 2
+    assert "turn_event_wait_ms" not in reply.body
+
+
+def test_hello_clamps_excessive_turn_event_wait(zmq_context, transport_config):
+    reply = _negotiate_hello(zmq_context, transport_config, [1, 2], wait_ms=10**9)
+    assert reply.body["version"] == 2
+    assert reply.body["turn_event_wait_ms"] == transport.MAX_TURN_EVENT_WAIT_MS
+
+
+def test_hello_ignores_invalid_turn_event_wait(zmq_context, transport_config):
+    reply = _negotiate_hello(zmq_context, transport_config, [1, 2], wait_ms="soon")
+    assert reply.body["version"] == 2
+    assert "turn_event_wait_ms" not in reply.body
+
+
+def test_hello_version_one_stays_free_of_extension_fields(zmq_context, transport_config):
+    reply = _negotiate_hello(zmq_context, transport_config, [1])
+    assert reply.type == "hello.ok"
+    assert reply.body["version"] == 1
+    assert "turn_event_wait_ms" not in reply.body

@@ -14,6 +14,7 @@ Important behavior:
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import uuid
@@ -24,6 +25,7 @@ from typing import Any, Dict, Optional
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from .approval import ToolApprovalController
+from .approval_policy import ChatApprovalPolicy
 from .conversation import ConversationManager
 from .context import (
     ContextConfig, ContextError, ContextManager, SummaryWork, TransientContext,
@@ -34,11 +36,12 @@ from .graph import run_conversation_loop
 from .hooks import AgentLoopAdviceRegistry, HookDiagnostic
 from .loops import AgentLoopBackendOverrideDisabled, AgentLoopDiagnostic, AgentLoopRegistry
 from .prompting import build_agent_system_prompt
+from .reply_format import normalize_org_reply
 from .tools.registry import ToolRegistry
 from .tools.file_access import FileAccessPolicy, bind_file_access_scope
 from .user_hooks import UserHookLoader
 from ..config import ZaraConfig, get_config
-from ..memory import build_memory_manager, memory_provider_plugin, MemoryManager
+from ..memory import build_memory_manager, format_memory_stamp, memory_provider_plugin, MemoryManager
 from ..latency import LatencyTrace
 
 
@@ -82,6 +85,20 @@ class AgentManager:
         self.memory_top_k = int(memory_config.get("top_k", 5))
 
         self.tool_registry = ToolRegistry(prolog_engine, self.config)
+        approval_policy_config = getattr(self.config, "get_approval_policy_config", None)
+        if callable(approval_policy_config):
+            approvals_enabled = approval_policy_config()["approvals_enabled"]
+            config_dir = getattr(self.config, "config_dir", None)
+            self.tool_registry.attach_approval_policy(
+                ChatApprovalPolicy(
+                    default_enabled=approvals_enabled,
+                    store_path=(
+                        Path(config_dir) / "approval_policies.json"
+                        if config_dir
+                        else None
+                    ),
+                )
+            )
         file_access_config = getattr(self.config, "get_file_access_config", None)
         if callable(file_access_config):
             access = file_access_config()
@@ -97,7 +114,10 @@ class AgentManager:
                     ),
                 )
             )
-        self.tool_registry.load_builtin_tools(self.memory_manager)
+        self.tool_registry.load_builtin_tools(
+            self.memory_manager,
+            context_skills_provider=lambda: getattr(self, "skill_registry", None),
+        )
 
         for plugin_dir in self.config.get_module_search_paths():
             self.tool_registry.load_user_tools(str(plugin_dir))
@@ -149,7 +169,7 @@ class AgentManager:
         self.approval_controller.bind_event_publisher(publisher)
 
     def replace_memory_manager(self, memory_manager) -> None:
-        from .tools.builtin_tools import (
+        from .tools.memory_tools import (
             build_forget_tool, build_memory_list_tool, build_recall_tool, build_remember_tool,
         )
         from .tool_cancellation import original_tool
@@ -245,6 +265,23 @@ class AgentManager:
         reply_format = str(result.get("Format", "")).strip().lower()
         return reply_format or None
 
+    def _normalize_org_reply(self, response):
+        """Apply the bounded org markup guard when the kb reply format is org."""
+
+        if self._reply_format() != "org" or not isinstance(response, str):
+            return response
+        normalized, artifacts = normalize_org_reply(response)
+        if artifacts:
+            import logging
+
+            summary = " ".join(
+                f"{kind}={count}" for kind, count in sorted(artifacts.items())
+            )
+            logging.getLogger(__name__).info(
+                "[ReplyFormat] org normalization applied %s", summary
+            )
+        return normalized
+
     def _create_llm_client(self, llm_config: Dict[str, Any]):
         provider = llm_config.get("provider", "ollama")
         model = llm_config.get("model")
@@ -321,6 +358,7 @@ class AgentManager:
         conversation_history: Optional[list] = None,
         extra_system_context: Optional[str] = None,
         attachment_context: Optional[str] = None,
+        regenerate_of_turn: Optional[str] = None,
     ) -> Dict[str, Any]:
         import logging
         logger = logging.getLogger(__name__)
@@ -377,6 +415,7 @@ class AgentManager:
             "_zara_context_owner": context_owner,
             "_zara_context_lease": lease,
             "_zara_context_transients": [],
+            "_zara_context_regenerate": regenerate_of_turn is not None,
         }
         if extra_system_context:
             state["_zara_context_transients"].append(TransientContext("runtime", extra_system_context))
@@ -413,26 +452,48 @@ class AgentManager:
                         stream_publisher=stream_publisher,
                     )
             context_owner.commit_result(lease, result.get("messages", []))
-        except BaseException:
-            context_owner.cancel_turn(turn_id)
+        except BaseException as error:
+            committed = False
+            if not isinstance(error, asyncio.CancelledError):
+                try:
+                    committed = context_owner.commit_failed_turn(lease)
+                except BaseException:
+                    logger.warning(
+                        "[AgentManager] interrupted turn commit failed turn_id=%s", turn_id
+                    )
+            if not committed:
+                context_owner.cancel_turn(turn_id)
             raise
 
         return {
-            "response": result.get("response", "I'm not sure how to respond to that."),
+            "response": self._normalize_org_reply(
+                result.get("response", "I'm not sure how to respond to that.")
+            ),
             "tool_results": result.get("tool_results", []),
             "turn_id": turn_id,
             "conversation_id": conversation_id,
         }
 
+    def _model_context_limit(self) -> Optional[int]:
+        profile = getattr(getattr(self, "llm_client", None), "profile", None)
+        if not isinstance(profile, dict):
+            return None
+        limit = profile.get("max_input_tokens")
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            return None
+        return limit
+
     def _new_context_manager(self) -> ContextManager:
         if not hasattr(self, "_context_summary_work"):
             self._context_summary_work = SummaryWork()
         values = self.config.get_section("context")
+        model_limit = None if "max_tokens" in values else self._model_context_limit
         return ContextManager(
             system_prompt=self._build_system_prompt,
             config=ContextConfig(**{key: values[key] for key in (
                 "strategy", "max_tokens", "preserve_recent_turns", "summary_max_tokens", "skill_max_tokens",
             ) if key in values}),
+            model_limit=model_limit,
             summarizer=self._summarize_context,
             summary_work=self._context_summary_work,
         )
@@ -486,6 +547,7 @@ class AgentManager:
             state["_zara_context_lease"], state["user_input"],
             transients=state["_zara_context_transients"],
             skill_context=state.get("_zara_skill_context"),
+            regenerate=state.get("_zara_context_regenerate", False),
         )
         state["messages"] = list(build.messages)
         state["_zara_context_prepared"] = True
@@ -570,7 +632,9 @@ class AgentManager:
             if isinstance(metadata, dict):
                 kind = metadata.get("kind", "")
             prefix = f"[{kind}] " if kind else ""
-            lines.append(f"- {prefix}{text}")
+            stamp = format_memory_stamp(metadata)
+            suffix = f" {stamp}" if stamp else ""
+            lines.append(f"- {prefix}{text}{suffix}")
 
         if not lines:
             return None

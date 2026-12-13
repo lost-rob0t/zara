@@ -16,14 +16,24 @@ from zara.runtime import events
 from zara.runtime.bridge import EventEnvelope
 from zara.runtime.commands import (
     AcquireTextContext,
+    AllowToolAlways,
     ApproveTool,
     CancelTurn,
+    ChatListReceipt,
+    ChatRecordReceipt,
+    FetchApprovalInputs,
+    FetchChatApprovalPolicy,
+    FetchFileAccess,
+    ListPeerChats,
     PluginCatalogReceipt,
+    ReadPeerChat,
     RejectTool,
     RevokeTextContext,
     RequestPluginCatalog,
     RunPrologQuery,
     RuntimeCommand,
+    SetChatApprovalPolicy,
+    SetFileAccess,
     SubmitTurn,
 )
 
@@ -62,6 +72,12 @@ def _wire_tool_text(name: str, value: Any) -> str:
     if any(ord(character) < 0x20 or ord(character) == 0x7F for character in value):
         raise RuntimeCodecError(f"wire tool event {name} contains control characters")
     return value
+
+
+def _wire_tool_result(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value[: events.MAX_TOOL_RESULT_CHARS]
 
 
 def _closed_body(
@@ -108,17 +124,25 @@ def command_from_message(message: ProtocolMessage) -> RuntimeCommand:
     if message.type == "turn.submit":
         body = _closed_body(
             message,
-            allowed=frozenset({"text", "context_ids"}),
+            allowed=frozenset({"text", "context_ids", "regenerate_of_turn"}),
             required=frozenset({"text"}),
         )
         text = body["text"]
         if not isinstance(text, str) or not text.strip():
             raise RuntimeCodecError("turn.submit text must be a non-empty string")
+        regenerate_of_turn = body.get("regenerate_of_turn")
+        if regenerate_of_turn is not None and (
+            not isinstance(regenerate_of_turn, str) or not regenerate_of_turn.strip()
+        ):
+            raise RuntimeCodecError(
+                "turn.submit regenerate_of_turn must be a non-empty string when present"
+            )
         return SubmitTurn(
             request_id=message.id,
             text=text,
             conversation_id=message.conversation_id,
             context_ids=_context_ids(body.get("context_ids")),
+            regenerate_of_turn=regenerate_of_turn,
         )
 
     if message.type == "turn.cancel":
@@ -170,6 +194,70 @@ def command_from_message(message: ProtocolMessage) -> RuntimeCommand:
             reason=reason,
         )
 
+    if message.type == "approval.policy":
+        conversation_id = message.conversation_id
+        if not isinstance(conversation_id, str) or not conversation_id:
+            raise RuntimeCodecError("approval.policy conversation_id must be a non-empty string")
+        body = _closed_body(message, allowed=frozenset({"policy"}))
+        policy = body.get("policy")
+        if policy is None:
+            return FetchChatApprovalPolicy(
+                request_id=message.id,
+                conversation_id=conversation_id,
+            )
+        if policy not in ("ask", "allow_all"):
+            raise RuntimeCodecError("approval.policy policy must be ask or allow_all")
+        return SetChatApprovalPolicy(
+            request_id=message.id,
+            conversation_id=conversation_id,
+            policy=policy,
+        )
+
+    if message.type == "approval.always":
+        conversation_id = message.conversation_id
+        if not isinstance(conversation_id, str) or not conversation_id:
+            raise RuntimeCodecError("approval.always conversation_id must be a non-empty string")
+        body = _closed_body(
+            message,
+            allowed=frozenset({"tool_name", "tool_run_id"}),
+            required=frozenset({"tool_name"}),
+        )
+        tool_name = body["tool_name"]
+        tool_run_id = body.get("tool_run_id")
+        if not isinstance(tool_name, str) or not tool_name:
+            raise RuntimeCodecError("approval.always tool_name must be a non-empty string")
+        if tool_run_id is not None and (not isinstance(tool_run_id, str) or not tool_run_id):
+            raise RuntimeCodecError("approval.always tool_run_id must be a non-empty string")
+        return AllowToolAlways(
+            request_id=message.id,
+            conversation_id=conversation_id,
+            tool_name=tool_name,
+            tool_run_id=tool_run_id,
+        )
+
+    if message.type == "file.access":
+        conversation_id = message.conversation_id
+        if not isinstance(conversation_id, str) or not conversation_id:
+            raise RuntimeCodecError("file.access conversation_id must be a non-empty string")
+        body = _closed_body(message, allowed=frozenset({"mode"}))
+        mode = body.get("mode")
+        if mode is None:
+            return FetchFileAccess(request_id=message.id, conversation_id=conversation_id)
+        if not isinstance(mode, str) or mode not in ("readonly", "ask", "sandbox", "full"):
+            raise RuntimeCodecError("file.access mode must be one of readonly, ask, sandbox, full")
+        return SetFileAccess(
+            request_id=message.id,
+            conversation_id=conversation_id,
+            mode=mode,
+        )
+
+    if message.type == "approval.inputs":
+        body = _closed_body(message, allowed=frozenset({"tool_run_id"}), required=frozenset({"tool_run_id"}))
+        tool_run_id = body["tool_run_id"]
+        if not isinstance(tool_run_id, str) or not tool_run_id:
+            raise RuntimeCodecError("approval.inputs tool_run_id must be a non-empty string")
+        return FetchApprovalInputs(request_id=message.id, tool_run_id=tool_run_id)
+
     if message.type == "prolog.query":
         body = _closed_body(
             message,
@@ -199,6 +287,28 @@ def command_from_message(message: ProtocolMessage) -> RuntimeCommand:
             health=PluginCatalogHealth(health),
         )
 
+    if message.type == "chats.list":
+        body = _closed_body(message, allowed=frozenset({"device_id"}))
+        device_id = body.get("device_id")
+        if device_id is not None and (
+            not isinstance(device_id, str) or not device_id.strip()
+        ):
+            raise RuntimeCodecError("chats.list device_id must be a non-empty string")
+        return ListPeerChats(request_id=message.id, device_id=device_id)
+
+    if message.type == "chats.read":
+        body = _closed_body(
+            message,
+            allowed=frozenset({"conversation_id"}),
+            required=frozenset({"conversation_id"}),
+        )
+        conversation_id = body["conversation_id"]
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise RuntimeCodecError("chats.read conversation_id must be a non-empty string")
+        if len(conversation_id.encode("utf-8")) > 128:
+            raise RuntimeCodecError("chats.read conversation_id exceeds the byte limit")
+        return ReadPeerChat(request_id=message.id, conversation_id=conversation_id)
+
     raise RuntimeCodecError("unsupported runtime command message")
 
 
@@ -225,7 +335,7 @@ def runtime_event_to_message(
         message_type, body = "turn.cancelled", {"reason": event.reason}
     elif type(event) is events.AgentCompleted:
         message_type, body = "turn.completed", {"success": event.success}
-    elif type(event) is events.AgentFailed:
+    elif type(event) in {events.AgentFailed, events.TurnFailed}:
         message_type, body = "turn.completed", {"success": False}
     elif type(event) is events.AssistantStarted:
         message_type, body = "assistant.started", {}
@@ -295,9 +405,11 @@ def runtime_event_to_message(
             if type(event.success) is not bool:
                 raise RuntimeCodecError("wire tool event success must be boolean")
             body["success"] = event.success
+            body["result"] = _wire_tool_result(event.result)
         elif type(event) is events.ToolFailed:
             message_type = "tool.failed"
             body["reason"] = _wire_tool_text("reason", event.reason)
+            body["result"] = _wire_tool_result(event.result)
         elif type(event) is events.ToolCancelled:
             message_type = "tool.cancelled"
             body["reason"] = _wire_tool_text("reason", event.reason)
@@ -413,6 +525,118 @@ def plugin_catalog_entries_from_wire(body: dict[str, Any]) -> tuple:
         except ValueError as error:
             raise RuntimeCodecError(f"plugin catalog entry is invalid: {error}") from error
     return tuple(decoded)
+
+
+def chat_list_body(receipt) -> dict[str, Any]:
+    """Serialize a ChatListReceipt into a bounded wire body."""
+
+    from zara.chat_records import ChatSummary
+
+    if not isinstance(receipt, ChatListReceipt):
+        raise RuntimeCodecError("chat list response requires a chat list receipt")
+    chats = []
+    for summary in receipt.chats[:MAX_WIRE_CATALOG_ENTRIES]:
+        if not isinstance(summary, ChatSummary):
+            raise RuntimeCodecError("chat list entries must be chat summaries")
+        chats.append(chat_summary_entry(summary))
+    return {"chats": chats, "truncated": bool(receipt.truncated)}
+
+
+def chat_summary_entry(summary) -> dict[str, Any]:
+    return {
+        "conversation_id": _wire_tool_text("conversation_id", summary.conversation_id),
+        "title": _wire_tool_text("title", summary.title),
+        "principal_id": _wire_tool_text("principal_id", summary.principal_id),
+        "device_id": _wire_tool_text("device_id", summary.device_id),
+        "started_at": _wire_tool_text("started_at", summary.started_at),
+        "updated_at": _wire_tool_text("updated_at", summary.updated_at),
+        "message_count": int(summary.message_count),
+    }
+
+
+def chat_record_body(receipt) -> dict[str, Any]:
+    """Serialize a ChatRecordReceipt into a bounded wire body."""
+
+    from zara.chat_records import ChatRecord
+
+    if not isinstance(receipt, ChatRecordReceipt):
+        raise RuntimeCodecError("chat record response requires a chat record receipt")
+    record = receipt.record
+    if not isinstance(record, ChatRecord):
+        raise RuntimeCodecError("chat record response requires a chat record")
+    body = chat_summary_entry(record)
+    body["messages"] = [
+        {
+            "role": _wire_tool_text("role", message.role),
+            "text": _wire_tool_text("text", message.text),
+            "timestamp": _wire_tool_text("timestamp", message.timestamp),
+        }
+        for message in record.messages
+    ]
+    return {"chat": body}
+
+
+def chat_list_from_wire(body: dict[str, Any]) -> tuple:
+    """Decode a chats.list.completed body back into typed chat summaries."""
+
+    from zara.chat_records import ChatSummary
+
+    raw_chats = body.get("chats")
+    if not isinstance(raw_chats, list):
+        raise RuntimeCodecError("chat list response requires a chats list")
+    decoded = []
+    for raw in raw_chats[:MAX_WIRE_CATALOG_ENTRIES]:
+        if not isinstance(raw, dict):
+            raise RuntimeCodecError("chat summary must be an object")
+        try:
+            decoded.append(
+                ChatSummary(
+                    conversation_id=raw["conversation_id"],
+                    title=raw.get("title", ""),
+                    principal_id=raw.get("principal_id", ""),
+                    device_id=raw.get("device_id", ""),
+                    started_at=raw.get("started_at", ""),
+                    updated_at=raw.get("updated_at", ""),
+                    message_count=int(raw.get("message_count", 0)),
+                )
+            )
+        except KeyError as error:
+            raise RuntimeCodecError(f"chat summary is missing {error}") from error
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(f"chat summary is invalid: {error}") from error
+    return tuple(decoded)
+
+
+def chat_record_from_wire(body: dict[str, Any]) -> object:
+    """Decode a chats.read.completed body back into a typed chat record."""
+
+    from zara.chat_records import ChatMessage, ChatRecord
+
+    raw = body.get("chat")
+    if not isinstance(raw, dict):
+        raise RuntimeCodecError("chat record response requires a chat object")
+    try:
+        messages = tuple(
+            ChatMessage(
+                role=message["role"],
+                text=message["text"],
+                timestamp=message["timestamp"],
+            )
+            for message in raw.get("messages", ())
+        )
+        return ChatRecord(
+            conversation_id=raw["conversation_id"],
+            title=raw.get("title", ""),
+            principal_id=raw.get("principal_id", ""),
+            device_id=raw.get("device_id", ""),
+            started_at=raw.get("started_at", ""),
+            updated_at=raw.get("updated_at", ""),
+            messages=messages,
+        )
+    except KeyError as error:
+        raise RuntimeCodecError(f"chat record is missing {error}") from error
+    except (TypeError, ValueError) as error:
+        raise RuntimeCodecError(f"chat record is invalid: {error}") from error
 
 
 def protocol_error_from_exception(

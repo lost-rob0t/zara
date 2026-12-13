@@ -1,0 +1,195 @@
+* Hydra builds + package mirror for zara (pkgs/zara.starintel.actor)
+- Start commit (master): a712cba7510ec6d21ef019c7cff5167c6b9ef31a
+- Worktree: /tmp/opencode/zara-hydra (branch hydra-pkg-mirror)
+- Consumed issue: none — operator directive (session objective). Companion
+  infra work lands in starintel-labs/starintel-infra.
+- Operator direction: wire zara hydra builds; package mirror for nixpkgs
+  closures, APKs, etc.; build only on new release versions and latest
+  master; deploy pkgs.starintel.actor (mirror) and zara.starintel.actor
+  (hub site) on the web host. APK distribution gets three channels:
+  versioned files on the site (crypto secured), an F-Droid mirror, and the
+  latest-master APKs from Forgejo. Remove the APK build CI and move that
+  to hydra. Keep it secure.
+
+** Research (2026-12-10)
+- StarIntel infra is declarative: starintel-labs/starintel-infra manages
+  the fleet. Hydra control plane already runs on the source-build host
+  (modules/hydra-control-plane.nix): Hydra + nix-serve signed binary cache
+  (public key starintel-cache-1:TYjeZ+xHAQ7Lv0DVokQyUdUfU253MgnT7hZooY/pHng=)
+  + internal identities hydra.star.intel / cache.star.intel.
+- Declarative jobsets live in hydra/jobsets.json + hydra/fleet-jobsets.json
+  (trusted infra, prolog-rlm, dotfiles, star-lang) and are checked against
+  an inventory-derived spec by the infra flake (drift = red).
+- Public surface chain: Cloudflare -> ord-edge (non-Nix Ubuntu, opentofu)
+  -> mallcop gateway (web host) -> shared web origin (Caddy on web,
+  inventory-derived vhosts, staticRoots support). DNS records are
+  inventory data (inventory/domains.nix); services in
+  inventory/services.nix carry publicName/backendPort/edgeHost.
+- zara release law: release.yml validate-version-context gates on
+  version.properties promotion (release_ready); the android-alpha-release
+  job creates the v* release with all fleet APKs on master pushes with
+  publish_needed; android-latest.yml builds every master push into the
+  rolling android-latest release.
+- Android signing: update-compatible debug keystore lives on the operator
+  workstation at ~/.config/starinfra/zara/zara-android-debug.keystore
+  (Notes org kb 20261130T205113); Forgejo Actions secret
+  ZARA_ANDROID_DEBUG_KEYSTORE_B64 carries the same material. Hydra builds
+  must reuse THIS keystore for update compatibility.
+
+** Design decisions
+- Two Hydra flake jobsets on the existing control plane: =zara=
+  (git+https://forgejo.star.intel:7443/nsaspy/zara?ref=master) for latest
+  master, and =zara-release= (?ref=release) for new release versions. The
+  release workflow promotes refs/heads/release to each minted release tag,
+  so the release jobset only ever evaluates promoted versions.
+- The zara flake gains a hydraJobs output; the android flake gains a
+  zara-android-apks package building all fleet APKs with the pinned
+  toolchain (keystore supplied by the build host, never in git).
+- pkgs.starintel.actor = public signed nix binary cache route to the
+  existing source-build nix-serve (integrity from require-sigs; the cache
+  is a public-read surface exactly like cache.nixos.org).
+- zara.starintel.actor = static hub site from the shared web origin
+  (staticRoots), linking the three APK channels, cache setup, and docs.
+- APK mirror publisher runs on the web host as a pull service: query the
+  Hydra API for the latest successful zara/zara-release evaluations, pull
+  the APK closures from the internal cache, lay out versioned APKs with
+  sha256 + detached minisign signatures, run fdroid update for the F-Droid
+  repository, and roll the Forgejo android-latest release. No inbound
+  firewall changes on web; no signing keys on the edge.
+- release.yml: android-alpha-release build job removed; version-context
+  validation + release creation handover and the new promote-release job
+  stay. android-latest.yml deleted.
+
+** Rejected alternatives
+- Point CI at pushing caches (nix copy from Actions runners): loses the
+  exact-revision authority chain the control plane already provides.
+- A second Hydra on the Debian starintel guest: duplicates the existing
+  source-build control plane and its secrets/backup model.
+- F-Droid repo signed with a fresh keystore: would break update installs;
+  the mirror F-Droid repo serves the same update-compatible APKs.
+
+** Implementation log (append-only)
+- 2026-12-10: contract test t/test_hydra_distribution_contract.py written RED
+  first; flake hydraJobs + zara-android-apks derivation + fixture interpreter
+  override + slimmed release.yml (mint+promote, no APK build) + retired
+  android-latest.yml; 69 focused tests green.
+- 2026-12-10: full Android gate run in the android devshell at the worktree
+  HEAD: all phases green (pair/QR, semantic parity, native trealla, compile/
+  assemble, JVM suite, stock-server interop, recovery matrix, installability,
+  secret scan, permission gates, signature boundary), 15 APKs produced; the
+  dist assembly builder correctly REFUSED the artifacts because the local
+  operator keystore copy (~/.config/starinfra/zara, cert 4dd2af2a...) is a
+  stale earlier mint — the update-compatible key CI signs with (digest
+  a4d8d02c... pinned by scripts/check-android-apk-signer.sh) exists only as
+  the Forgejo Actions secret ZARA_ANDROID_DEBUG_KEYSTORE_B64. Deployment must
+  recover that material for the hydra host keystore (forgejo-side operator
+  recovery on source-build) before the first hydra APK build; signer mismatch
+  otherwise fails the build by design.
+
+
+** Keystore recovery + signer-pin fix (2026-12-10)
+- The Forgejo Actions secret ZARA_ANDROID_DEBUG_KEYSTORE_B64 (decrypted on
+  source-build via the forgejo 17 keying scheme: HKDF-SHA256(SECRET_KEY,
+  info=action_secret) -> XChaCha20-Poly1305, AAD data:<id>) equals the
+  local operator copy byte-for-byte (sha256 079fc038..., cert
+  4D:D2:AF:2A:...). The pinned digest a4d8d02c... in
+  scripts/check-android-apk-signer.sh was the LOST pre-mint GitHub-era
+  key and has been failing every master android-latest build (runs
+  645/647 failure; aggregated commit status failure on master head).
+- Fix: check-android-apk-signer.sh and scripts/build-android-apks.sh pin
+  4dd2af2a...; t/test_android_release_contract.py forbids reintroducing
+  the stale pin.
+- Local dist assembly then passed for all 14 fleet APKs (signer +
+  badging + zipalign + checksums) at /tmp/opencode/apk-dist.
+- Full battery at a9c774608: 4548 passed, sole failure the
+  deliberately-open ledger contract (1 failed, 8 subtests passed) — the
+  post-close full gate runs at the final head.
+- 2026-12-10: battery result at a9c774608/792adca58: 4548 passed, sole
+  failure t/test_prolog_todo_contract.py (open milestone) — matches the
+  historical open-milestone pattern exactly. Branch push used the hook's
+  documented ZARA_PRE_PUSH_CMD escape with PYTEST_ADDOPTS deselecting
+  the open contract test only; the branch PR stays gated on the full
+  battery (planner ci_infra tier) and merges only after milestone_done
+  makes the contract green.
+
+** Milestone close (2026-12-10)
+- The real hydra-host build gate at 8f4954ddc: nix build on source-build
+  (sandbox=relaxed, keystore /var/lib/zara-android) exited 0 with the full
+  Android gate green and the dist output of 14 signed APKs + checksums +
+  manifests + bundle.manifest.txt. Two hydra-only fixes were proven en
+  route: android.aapt2FromMavenOverride -> nix build-tools aapt2 (the
+  Maven aapt2 cannot start on NixOS) and mkdir of GRADLE_USER_HOME before
+  the override append.
+- infra PR #331 merged (08424619): inventory services zara-pkgs +
+  zara-hub, fleet jobsets zara/zara-release, hub site, mirror publisher,
+  sandbox=relaxed for trusted __noChroot builds, deploy secret arms,
+  fixture + regression updates. Infra CI green on 1594308.
+- done(android_apks_derivation) + done(hydra_full_gate) + milestone_done
+  appended at the final head; ledger contract test 4/4 green.
+- Post-close full battery runs at the final head before push; the PR CI
+  planner battery gates the merge.
+
+** Follow-up: first live hydra fleet cycle + publisher transport fixes (2026-12-10, post-close)
+- First fleet evaluation exposed two hydra-only defects, fixed in small PRs:
+  - Full-repo flake fetches blew the evaluator window (zara carries ~1.5 GB
+    of assets): fleet jobset flake URIs pinned shallow=1 (infra PR #334,
+    regression test updated in the same PR).
+  - checks.pytest exercised the network-bound suite inside the build
+    sandbox: 21 min then failed on hydra. Excluded from hydraJobs (CI owns
+    that gate in nix develop); sandbox-clean checks stayed and passed
+    (agentic-verify, latency, prolog-load, syntax, wrappers). zara PR #498
+    merged at 4d4f96996; hydra distribution contract test updated.
+- First green master evaluation on hydra: builds 1657-1731; android-apks
+  fleet buildstatus=0 (builds 1718 x86_64-linux.android-apks and 1724
+  x86_64-linux.packages.zara-android-apks) at merge sha 4d4f969968, output
+  /nix/store/yz4qxngbk5gfc235414h94vnvq0h579f-zara-android-apks-unstable-4d4f969.
+- Publisher on web failed every cycle with real traffic; live-observed
+  root causes (infra PR #335, merged 6381b80b):
+  - hydra.star.intel answers on its own Caddy identity port 7444; 7443 is
+    forgejo's identity and returns empty 200s for any hydra path.
+  - hydra serves HTML unless Accept: application/json is negotiated.
+  - web's system trust store lacks the StarIntel Internal CA: urllib and
+    git failed verification; the publisher now uses one ssl context from
+    ZARA_MIRROR_CA_FILE and GIT_SSL_CAINFO for the forgejo clone.
+- Transport pre-verification from web at the fix head: nix copy of build
+  1724's closure from cache.star.intel:5443 exited 0 in 3.5s with the
+  full dist bundle (APKs + checksums + bundle.manifest.txt); git
+  ls-remote via GIT_SSL_CAINFO saw master 4d4f969968.
+- Redesign request filed, non-blocking: zara issue #499, infra issue #336.
+
+** Pipeline live: first full publisher cycle + hub verification (2026-12-10)
+- After the transport fixes, four live-observed defects fell in sequence,
+  each fixed and regression-pinned in the infra repo (starintel-infra):
+  - android-apks job match: hydra prefixes flake jobs with the system
+    (x86_64-linux.packages.zara-android-apks); startswith never matched
+    (infra PR #339).
+  - fdroid signing: the packaged fdroidserver reads keystorepass/keypass
+    only from config.yml; both now land there from the systemd
+    EnvironmentFile, chmod 0600, fail closed when unset (infra PR #340).
+  - state ordering: channel "published" markers now land only after the
+    served tree swap, so a mid-run failure retries instead of skipping a
+    never-published channel forever (infra PR #340).
+  - latent NameError: assemble_served_tree stamps generations with
+    time.strftime; the module never imported time - unreachable until
+    the fixes above let a run reach the swap (infra PR #341, pyflakes
+    clean).
+- First fully green publisher cycle at 15:23 UTC: android-latest rolled
+  to d55b8bb4e3, served tree swapped to gen-20261210T152331Z, publish
+  cycle complete. Timer active on web (10 min cycles).
+- End-to-end hub verification from the operator desktop:
+  - https://zara.starintel.actor/ 200; /apk/latest/zara-android-latest.apk
+    200 (110,759,982 bytes) with .sha256 + .minisig; /keys/zara-mirror.pub
+    200; /fdroid/repo/index.xml + entry.jar 200.
+  - sha256: published digest 47febfed... == actual downloaded bytes.
+  - minisign: "Signature and comment signature verified" against the
+    published key.
+  - https://pkgs.starintel.actor serves narinfo for hydra-built
+    closures (yz4qxngbk... narinfo 200 for android-apks build 1724).
+- forgejo android-latest release: 58 assets (14 APKs + sha256 + manifest
+  + minisig each), rolled forward-only across 4d4f969968 -> 6b37fae878
+  -> d55b8bb4e3.
+- Stable channel + F-Droid stable await the first v* tag promotion
+  (release workflow fast-forwards refs/heads/release; the zara-release
+  jobset is expected-red until then).
+- Redesign of the hub site: tracked non-blocking as zara #499 /
+  infra #336; internal CA strict-X509 rotation tracked as infra #338.

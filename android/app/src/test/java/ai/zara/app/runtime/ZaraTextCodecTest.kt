@@ -1,18 +1,51 @@
 package ai.zara.app.runtime
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class ZaraTextCodecTest {
 
     @Test fun `hello is canonical ZARA1 multipart`() {
-        val frames = ZaraTextCodec.encodeHello("hello-1", 1)
+        val frames = ZaraTextCodec.encodeHello("hello-1", 1, turnEventWaitMillis = 60_000)
         assertEquals("ZARA/1", frames[0].decodeToString())
         assertEquals(
-            "{\"body\":{\"versions\":[1]},\"id\":\"hello-1\",\"payload_count\":0,\"timestamp_ns\":1,\"type\":\"hello\"}",
+            "{\"body\":{\"turn_event_wait_ms\":60000,\"versions\":[1,2]},\"id\":\"hello-1\",\"payload_count\":0,\"timestamp_ns\":1,\"type\":\"hello\"}",
             frames[1].decodeToString(),
         )
+    }
+
+    @Test fun `hello ok protocol two carries an optional turn event budget`() {
+        val negotiated = ZaraTextCodec.decode(
+            frames(
+                "{\"body\":{\"max_payload_bytes\":4194304,\"max_payload_frame_bytes\":1048576,\"max_payload_frames\":16,\"turn_event_wait_ms\":45000,\"version\":2},\"id\":\"hello-ok\",\"payload_count\":0,\"reply_to\":\"hello-1\",\"session_id\":\"session-1\",\"timestamp_ns\":2,\"type\":\"hello.ok\"}"
+            )
+        )
+        val hello = negotiated as TextServerMessage.HelloOk
+        assertEquals(2, hello.version)
+        assertEquals(45_000, hello.turnEventWaitMillis)
+    }
+
+    @Test fun `hello ok protocol two without a budget leaves the field absent`() {
+        val negotiated = ZaraTextCodec.decode(
+            frames(
+                "{\"body\":{\"max_payload_bytes\":4194304,\"max_payload_frame_bytes\":1048576,\"max_payload_frames\":16,\"version\":2},\"id\":\"hello-ok\",\"payload_count\":0,\"reply_to\":\"hello-1\",\"session_id\":\"session-1\",\"timestamp_ns\":2,\"type\":\"hello.ok\"}"
+            )
+        )
+        val hello = negotiated as TextServerMessage.HelloOk
+        assertEquals(2, hello.version)
+        assertEquals(null, hello.turnEventWaitMillis)
+    }
+
+    @Test fun `hello ok protocol one rejects turn event budget extension`() {
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames(
+                    "{\"body\":{\"max_payload_bytes\":4194304,\"max_payload_frame_bytes\":1048576,\"max_payload_frames\":16,\"turn_event_wait_ms\":45000,\"version\":1},\"id\":\"hello-ok\",\"payload_count\":0,\"reply_to\":\"hello-1\",\"session_id\":\"session-1\",\"timestamp_ns\":2,\"type\":\"hello.ok\"}"
+                )
+            )
+        }
     }
 
     @Test fun `capability snapshot is closed sorted and session bound`() {
@@ -71,6 +104,37 @@ class ZaraTextCodecTest {
         assertEquals(
             "{\"body\":{\"text\":\"say \\\"hi\\\"\\nnow\"},\"conversation_id\":\"conversation-1\",\"id\":\"req-1\",\"payload_count\":0,\"session_id\":\"session-1\",\"timestamp_ns\":9,\"type\":\"turn.submit\"}",
             frames[1].decodeToString(),
+        )
+    }
+
+    @Test fun `turn submit carries the replay turn only when set`() {
+        val withRegenerate = ZaraTextCodec.encodeTurnSubmit(
+            requestId = "req-2",
+            sessionId = "session-1",
+            conversationId = "conversation-1",
+            text = "retry me",
+            timestampNs = 9,
+            regenerateOfTurn = "turn-41",
+        )
+        assertEquals(
+            "{\"body\":{\"regenerate_of_turn\":\"turn-41\",\"text\":\"retry me\"},\"conversation_id\":\"conversation-1\",\"id\":\"req-2\",\"payload_count\":0,\"session_id\":\"session-1\",\"timestamp_ns\":9,\"type\":\"turn.submit\"}",
+            withRegenerate[1].decodeToString(),
+        )
+
+        // v1-compatible: a plain submit omits the field entirely.
+        val without = ZaraTextCodec.encodeTurnSubmit(
+            requestId = "req-3",
+            sessionId = "session-1",
+            conversationId = null,
+            text = "fresh question",
+            timestampNs = 9,
+            regenerateOfTurn = null,
+        )
+        val envelope = without[1].decodeToString()
+        assertFalse(envelope.contains("regenerate_of_turn"))
+        assertEquals(
+            "{\"body\":{\"text\":\"fresh question\"},\"id\":\"req-3\",\"payload_count\":0,\"session_id\":\"session-1\",\"timestamp_ns\":9,\"type\":\"turn.submit\"}",
+            envelope,
         )
     }
 

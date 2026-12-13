@@ -1,0 +1,77 @@
+* Run identity
+- Consumed issue :: #441 (git.starintel.actor/nsaspy/zara) — "desktop chat Org rendering incomplete: tables render as plain text, src blocks have no syntax highlighting"
+- Branch :: =slice-1-org-render=
+- RAGE start commit :: =c46af5e63= (master merge head)
+- Parity obligation :: Android mirror in the same branch per AGENTS.md Desktop/Android UI Mirroring (#458 checklist).
+
+* Iteration 1 — 2026-12-09
+
+** Research (evidence)
+- =zara/desktop/org_markup.py= verified at c46af5e63:
+  - =detect_markup= (:29) recognizes =#+= blocks, =*= headings, =[[]][link]= syntax only. A table-only reply matches none → returns ="markdown"= → renders through the markdown path as plain text. This is THE reported bug.
+  - =split_org_blocks= (:46) carves only =#+BEGIN_SRC/=#+END_SRC= into =("code", body, lang)= segments; every other Org block stays a =("text", …)= segment.
+  - =_render_text_segment= (:105) renders =|…|= lines as =<table>= but every row becomes =<td>= cells: separator rows (=|---+---|=) become junk cells, the first row never becomes =<th>=, and no drawer (=:PROPERTIES:= … =:END:=) or =#+RESULTS:= handling exists.
+  - =org_to_html= src-block path emits plain =<pre>= (escaped); existing test =t/test_reply_format.py::test_org_to_html_renders_src_blocks_as_code= depends on it.
+- =zara/desktop/chat_widgets.py= verified: =_add_code_block= (:722) wires container (objectName =zaraCodeBlock=) + header (language =QLabel= + "Copy" =QPushButton= hooked to =copy_code(index)= / =self.code_blocks=) + a read-only =QPlainTextEdit= (objectName =zaraCodeEditor=, height clamped 72–260). No highlighting.
+- Theme QSS styles =QPlainTextEdit#zaraCodeEditor= (panel background, mono font) — the replacement body must keep that objectName for styling parity.
+- =_MessageBody(QTextBrowser)= (:37) is the existing document-height-fitting pattern (timer + =documentSizeChanged=, =setFixedHeight= capped at =maximum_height=).
+- Pygments 2.20.0 importable in the nix develop env (verified: =python -c "import pygments"= → 2.20.0). NOT declared in =flake.nix pythonLibs= (transitive). Per mission: no new dependency declaration; =highlight_code= guards the import and falls back to a plain escaped =<pre>=.
+- Android =android/app/src/main/java/ai/zara/app/ui/ZaraApp.kt=: =AssistantMessage= (:1693) renders assistant text as a single plain =Text(text)=; no org block parsing anywhere in the app module.
+- Clipboard callback pattern: =MainActivity.kt::copyChatErrorDetails= (:1457) = (String) -> Boolean via =ClipboardManager.setPrimaryClip=, threaded =MainActivity(:1058) → ZaraApp root param (:341) → ChatSurface (:1269) → ChatErrorDetailsAction (:1370).
+- Contract-test pattern: =android/.../ui/AgentSteeringContractTest.kt= reads =File("src/main/java/...")= source text and asserts contains — the model for =OrgRenderParityTest.kt=.
+
+** Design (decided — implement exactly this)
+- =org_markup.py=:
+  - =detect_markup=: a line matching =^\s*\|.+\|\s*$= → "org" (fixes the table-only-reply bug).
+  - =_render_text_segment= table rendering: skip separator rows (all cells matching =^[-+ :]*$=); first non-separator row renders =<tr><th>…</th></tr>=; subsequent rows keep =<td>=; inline markup applies inside cells.
+  - Drawers: =^:\w+:$= open line through =^:END:$= line hidden entirely.
+  - =#+RESULTS:= opens a preformatted block (content until a blank-line-delimited end or next block marker) rendered as escaped =<pre>=; =#+BEGIN_EXAMPLE= … =#+END_EXAMPLE= likewise (markers excluded, content escaped).
+  - =org_to_html= src-block path stays plain =<pre>=.
+  - New public =highlight_code(code, language) -> str=: pygments =HtmlFormatter(noclasses=True, style="default")=, lexer by language name; unknown/empty/failed/missing-pygments → plain escaped =<pre>=. Deterministic. Exported in =__all__=.
+- =chat_widgets.py= =_add_code_block=: keep container/header/copy-button wiring exactly; replace =QPlainTextEdit= with a =QTextBrowser= code body (objectName =zaraCodeEditor= preserved), scrollbars off, fixed height fitted to document (no cap → grows with content), monospace font, HTML from =highlight_code(code, language)=. Bodies exposed for tests via =self.code_bodies=. No copy-behavior, bubble-width, or role-label changes.
+- Android mirror (same branch):
+  - New =android/app/src/main/java/ai/zara/app/ui/OrgMarkup.kt=: deterministic Org block parser (headings by asterisk count, bullet/ordered lists, tables with header row + separator-row skip, src blocks with language capture, example/results blocks preformatted, drawer hiding, inline bold/italic/code markers) + composable renderer with per-language minimal keyword coloring (python, kotlin, bash, json, org; fallback plain); code blocks =Surface= + monospace, horizontal scroll inside code blocks only, no =verticalScroll= in message bodies.
+  - =AssistantMessage= wires the org renderer; per-code-block copy =IconButton= (contentDescription "Copy code") wired through =onCopyCodeSnippet: (String) -> Boolean= threaded MainActivity → ZaraApp → ChatSurface → AssistantMessage, mirroring the =onCopyChatErrorDetails= pattern (=copyCodeSnippet= in MainActivity).
+  - Tests: =OrgMarkupTest.kt= (parser unit) + =OrgRenderParityTest.kt= (source-contract per AgentSteeringContractTest pattern).
+
+** Acceptance criteria → tests
+- Table-only reply detected as org → =test_detect_markup_table_only_reply_is_org=, widget-level =test_message_widget_table_only_org_reply_renders_table=.
+- Separator rows skipped, =<th>= header, =<td>= body, inline markup in cells → =test_org_to_html_table_separator_rows_skipped_and_header_cells=, =test_org_to_html_table_inline_markup_in_cells=.
+- Drawer hidden → =test_org_to_html_drawer_blocks_hidden=.
+- =#+RESULTS:= / =#+BEGIN_EXAMPLE= as escaped =<pre>= → =test_org_to_html_results_block_preformatted=, =test_org_to_html_example_block_preformatted=.
+- =highlight_code= colored spans + text preserved; unknown language → escaped =<pre>=; no =<script>= passthrough → =test_highlight_code_python=, =test_highlight_code_unknown_language_falls_back=, =test_highlight_code_escapes_html=.
+- Empty code → =test_highlight_code_empty_code=; separator/drawer branches covered by the matrix above.
+- Android parser + source contract → =OrgMarkupTest.kt=, =OrgRenderParityTest.kt=.
+- Gate: =nix develop -c python -m pytest -q t/test_desktop_org_render.py t/test_reply_format.py t/test_desktop_mobile_parity.py=; =cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "ai.zara.app.ui.OrgMarkupTest" --tests "ai.zara.app.ui.OrgRenderParityTest"=; then =nix develop -c bash scripts/test-all.sh= at exact head.
+
+** Gate / outcome
+- Rebase :: origin/master moved to =a2e429ead= (kiban triage state, no file overlap with this slice); =git rebase origin/master= clean. New SHAs: red =3dc0d578f=, desktop =8d865fc4d=, android =d2b099f5e=.
+- Changelog :: one user-facing entry added under =## Unreleased → Added= on the rebased head (=3d937cf24=); fetched origin/master first; no pre-existing equivalent entry to dedupe (a2e429ead touched only =.zara/kiban/= files).
+- Focused gate at rebased head :: =nix develop -c python -m pytest -q t/test_desktop_org_render.py t/test_reply_format.py t/test_desktop_mobile_parity.py= → =46 passed=.
+- Full battery :: =nix develop -c bash scripts/test-all.sh= at final head — result recorded below.
+- Full battery result :: first attempt was SIGTERMed by session process management mid-Phase-10 (exit 143; phases 1-9 already green); relaunched detached via =nohup setsid=. Final run at =3d937cf24=: 13/13 phases PASS, =ALL PHASES PASSED=; Phase 10 (full pytest incl. =t/test_prolog_todo_contract.py=) =4408 passed, 183 warnings, 8 subtests passed in 625.22s=. Log: =/tmp/opencode/battery-441.log=.
+- Pre-push hook rejection :: first =git push= was refused — the repo pre-push hook (=core.hooksPath= → =zarathushtra-ci-cd-v2/.githooks=) runs the full battery and reported =Regression gate FAILED at phase 13 (Packaging/Nix checks)= at =8c879417= (tree identical to the passing =3d937cf24= run plus the rage log). All three phase-13 scripts pass in isolation at the new head; treated as environment-transient (nested =nix build= of =zara-desktop= rebuilt slowly under store contention — an isolated =test-entrypoints.sh= probe sat ~25 min inside one =nix build=). Not reproducible as a code failure; no gate weakened.
+- Second rebase :: origin/master advanced again (=ad4d0a8e1=, #477 plugins-settings). Rebased onto it; only =CHANGELOG.md= conflicted. Resolution also fixed a defect in my own changelog commit: its edit had inserted a duplicate =### Changed= header that would misfile the =Unreleased → Added= entries; the resolved file keeps exactly one =### Added= (master's resolver-trace entry + my org entry) and one =### Changed=. Focused gates at the rebased head: =56 passed= (=t/test_desktop_org_render.py t/test_reply_format.py t/test_desktop_mobile_parity.py t/test_desktop_plugins_settings.py=).
+- Final SHAs :: red =14c7e53c9=, desktop =7943446ce=, android =eb78460cf=, changelog =9eda53a0e=, rage log =50bfeec83=.
+- Full battery at pushed head :: rerun required after the unexplained hook failure; result recorded below.
+- Full battery at =88d91c518= :: 13/13 phases PASS, =ALL PHASES PASSED=; Phase 10 =4414 passed, 183 warnings, 8 subtests passed in 595.54s= (now includes #477's plugins-settings tests). Log: =/tmp/opencode/battery-final.log=.
+- Push :: =22510ffc6= pushed to =origin/slice-1-org-render= — the pre-push hook battery ran the full suite again at that exact head: 13/13 phases, =ALL PHASES PASSED=, Phase 10 =4414 passed= (this also confirms the earlier phase-13 hook failure was environment-transient).
+- PR :: #485 (git.starintel.actor/nsaspy/zara, =master...slice-1-org-render=, no conflicts), "feat(desktop): render org tables and highlight src blocks in chat (#441)", body states "Closes #441" and the #458 parity mirror.
+- CI verdict for =22510ffc6= :: Forgejo commit status overall =success= (11 checks): =CI / prolog CI plan (pull_request)= success (50s), =CI / fast regression phases (pull_request)= success (3m1s), =CI / publish result to discord= success; the planner skipped the pytest shards, daemon-lifecycle, and prolog phase gates for this PR tier per =kb/ci_policy.pl= (the authoritative full battery ran locally at the same SHA pre-push).
+- Outcome :: merged green on the exact head. Merge SHA =5cd3a1c0b= on master. Issue #441 acceptance: tables render as real tables (th/td with separator skip), src blocks render syntax-highlighted per language header, representative fixtures for headings/lists/tables/src/results/drawers render in the message widget (=t/test_desktop_org_render.py=, =OrgMarkupTest.kt=, =OrgRenderParityTest.kt=). Android parity mirrored in the same branch per #458.
+
+** TDD / implementation log
+- RED :: t/test_desktop_org_render.py written first against the c46af5e63 implementation; failing run recorded below.
+- RED pytest :: =nix develop -c python -m pytest -q t/test_desktop_org_render.py= → =ImportError: cannot import name 'highlight_code' from 'zara.desktop.org_markup'= (1 error during collection; expected red — the public function does not exist yet).
+- RED per-behavior probe :: inline =python -c= harness over the c46af5e63 implementation, exit evidence: =FAIL detect_markup(table-only) == org= / =FAIL <th>Name</th> in table html= / =FAIL separator junk absent= / =FAIL drawer hidden= / =FAIL results as pre= / =FAIL example as pre= — every mission behavior red for the expected reason before implementation.
+- RED commit :: rage log + t/test_desktop_org_render.py (see git log below).
+- GREEN (string layer) :: implemented =detect_markup= table detection, separator-row skip, =<th>= header row, drawer hiding, =#+RESULTS:=/=#+BEGIN_EXAMPLE= preformatted blocks, =highlight_code= (guarded pygments, plain-pre fallback). Mid-point run: =4 failed, 14 passed= (widget-level tests still red on missing =code_bodies= seam — expected).
+- Implementation bugs caught mid-green :: (1) trailing results block at end-of-segment was never flushed (missing final =flush_pre()=); (2) stray =:END:= line matched the drawer-open regex and would hide following content — close-marker now checked first; (3) results-mode terminator initially switched to =continue= which would drop the terminator line (heading after results vanished) — restored fall-through; regression caught by design review before it reached a test run.
+- GREEN (full) :: =nix develop -c python -m pytest -q t/test_desktop_org_render.py= → =18 passed=, then =28 passed= after branch-completion tests.
+- Adjacent suites :: =nix develop -c python -m pytest -q t/test_reply_format.py t/test_desktop_mobile_parity.py t/test_adaptive_copilot.py= → =30 passed= (note: =t/test_copilot_layout.py= from the mission brief does not exist at this commit; =t/test_adaptive_copilot.py= is the closest copilot suite).
+- Coverage :: =scripts/test-coverage.sh= and =coverage-baseline.json= do not exist at c46af5e63 (mission conditional applies). Measured directly: =--cov=zara.desktop.org_markup= → =225 stmts, 2 miss, 99%=; only uncovered lines are 20-21 (import-time =except ImportError= body, unreachable with pygments installed; its runtime =None= path is covered via =test_highlight_code_without_pygments_falls_back=). New reachable branches covered: separator skip, =<th>= header, drawer hide, blank-line drawer terminator, stray =:END:=, results pre (seed/multi-line/heading-terminated), example pre, stray example close, unknown/empty language fallback, empty code, pygments-missing fallback, highlighter-failure fallback, ordered lists, blank-line paragraphs, non-string =detect_markup=, unterminated src block. =--cov=zara.desktop.chat_widgets= from the focused suites: 51% (the widget module's own suites in the full battery cover the rest; new =_CodeBody= lines covered except =resizeEvent= which mirrors the existing =_MessageBody= gap).
+- GREEN commit :: desktop implementation (see git log below).
+- Android implementation :: =OrgMarkup.kt= (parser =parseOrgDocument= mirroring the desktop state machine including blank-line drawer termination and results =": "= prefix stripping; inline span parser; =tokenizeOrgCode= deterministic keyword tokenizer for python/kotlin/bash/json/org with plain fallback; =OrgDocument= composable with heading/list/table/code/preformatted renderers, =horizontalScroll= inside code blocks only), =ZaraApp.kt= AssistantMessage wired to the renderer, =onCopyCodeSnippet: (String) -> Boolean= threaded MainActivity =copyCodeSnippet= → root → ChatSurface → AssistantMessage with =IconButton= + =CopyIcon= + =contentDescription "Copy code"=.
+- Android parser semantics audited against Python :: Kotlin =Regex.matches()= is a FULL match where Python =re.match= is a prefix match — the =#+= block-directive terminator now uses =containsMatchIn= (anchored search) to preserve desktop semantics; all other regexes were verified full-line equivalents.
+- Android GREEN :: =cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "ai.zara.app.ui.OrgMarkupTest" --tests "ai.zara.app.ui.OrgRenderParityTest"= → =BUILD SUCCESSFUL in 56s=; results XML: OrgMarkupTest =tests="15" failures="0" errors="0"=, OrgRenderParityTest =tests="8" failures="0" errors="0"=.
+- Android commit :: android mirror (see git log below).

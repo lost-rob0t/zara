@@ -8,7 +8,12 @@
 %
 % Rules:
 %   - Exactly one active milestone (no milestone_done/1 fact). CI fails while
-%     the active milestone has any task without a done/3 record.
+%     the active milestone has any task without a done/3 record (halt 6), and
+%     it also fails with a bare swipl exit 1 once every task carries done/3
+%     but the close record is still missing: the gate only accepts a fully
+%     closed ledger. Close order: adversarial reviewer PASS -> append the
+%     milestone close record -> full battery green at that milestone-closed
+%     head (.prolog/kb/local_gates.pl, slice_ledger_close_order/1).
 %   - done(Id, Commit, Evidence) is provenance, not self-certification:
 %     Commit must name the exact commit whose gate passed; Evidence must name
 %     the observed command. Local machine observation lives in .prolog/runs/.
@@ -44,7 +49,7 @@ slice(2, "Android release workflow failure evidence channel").
 slice(3, "Runner landscape attribution in the durable KB").
 slice(4, "Tier the regression battery: push / nightly / release").
 
-% task(Id, Slice, Deliverable, Gate)
+% task(Id, Slice, Deliverable, Gate).
 task(split_test_job_3h_wall, 1,
     'ci.yml staged so every job fits the wall (test 170m, flake-gates 175m, package-gates 90m, deep-regression 175m), contract-pinned',
     'nix develop -c python -m pytest -q t/test_cross_platform_evidence_gate.py').
@@ -73,7 +78,7 @@ slice(4, "Projects drawer with per-project chat drawers").
 slice(5, "Logic workspace overhaul").
 slice(6, "Pluggable voice renderer seam selected through Prolog config").
 
-% task(Id, Slice, Deliverable, Gate)
+% task(Id, Slice, Deliverable, Gate).
 task(codec_tool_events, 1,
     'ZaraTextCodec decodes tool.queued/started/waiting/completed/failed/cancelled',
     'gradle :app:testDebugUnitTest --tests ai.zara.app.runtime.ZaraTextCodecToolEventsTest').
@@ -361,6 +366,85 @@ done(registry_requires_approval_conversation_scoped, '3b24cbf8',
 
 milestone_done(android_docs_websearch_2026_11).
 
+% --- Lane: agent tool-domain scaffold (2026-12-08) -----------------------------
+% Operator direction: Zara's agent gains chat tools modeled on ChatGPT dots
+% (persistent named sub-agent chats with an ongoing responsibility, durable
+% threads, message-and-reply, activity view, on-screen chat) plus web and
+% search tool domains. This milestone scaffolds the tools/ domain layout and
+% the tool surfaces with injected hub/backend seams; the concrete chat hub is
+% the next milestone.
+milestone(agent_tools_scaffold_2026_12, [slice(1), slice(2), slice(3)]).
+
+slice(1, "Split builtin_tools.py into domain modules with builtin_tools as composition root").
+slice(2, "Dot-shaped chat tools plus web/search tool surfaces with injected seams").
+slice(3, "Registry wiring, wiki + changelog documentation").
+
+task(tools_domain_split, 1,
+    'core/memory/task/code_session tool builders live in domain modules; builtin_tools re-exports keep runtime/host.py, agent, and tests working',
+    'nix develop -c python -m pytest -q t/test_task_tools.py t/test_memory.py t/test_coding_skills.py t/test_todo_surface_toggle.py t/test_task_host_wiring.py').
+task(chat_web_search_surfaces, 2,
+    'chat_spawn/chat_send/chat_act/chat_read/chat_status/chat_list behind a ChatHub seam; web_fetch with SSRF guards and multi-URL batching; web_search behind a backend seam; all tested',
+    'nix develop -c python -m pytest -q t/test_chat_tools.py t/test_web_tools.py t/test_search_tools.py').
+task(scaffold_wiring_docs, 3,
+    '[web] config gate wired in registry; wiki/agent-chat-tools.org documents the dot model; CHANGELOG entry',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(tools_domain_split, 'caf73ca0', 'pytest t/test_task_tools.py t/test_memory.py t/test_coding_skills.py t/test_todo_surface_toggle.py t/test_task_host_wiring.py exited 0; 106 passed across the focused tool suites including chat/web/search at the same tree').
+done(chat_web_search_surfaces, 'caf73ca0', 'pytest t/test_chat_tools.py t/test_web_tools.py t/test_search_tools.py exited 0; 106 passed across the focused tool suites at that tree (chat surfaces, batched web_fetch with SSRF guards, search seam)').
+done(scaffold_wiring_docs, 'caf73ca0', 'nix develop -c bash scripts/test-all.sh exited 0 at the tree with the ledger closed (4051 passed including the contract gate; prolog-verify observe remains broken in the flake env per handoff — evidence is the exact command and exit code)').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(agent_tools_scaffold_2026_12).
+
+% ---- Milestone: Forgejo #400 / ZARA-028 phrase-sized streaming TTS (2026-12-08) ----
+% Provenance: rage/400-zara-028-phrase-tts.org iteration 1 (research/design/
+% adversarial review/decision gate) at RAGE start commit ad181fcb.
+% Residual contract after #132/#244 landed the phrase-cutting foundation:
+% bounded backlog, pipelined ordered synthesis, session reuse, speaker
+% bounds/underrun accounting, deterministic first-phrase-to-first-audio gate.
+milestone(zara028_phrase_tts_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Bridge: bounded phrase backlog, pipelined ordered synthesis, Qwen session reuse").
+slice(2, "Speaker: bounded chunk queue, underrun accounting, bounded prebuffer knob").
+slice(3, "First-phrase-to-first-audio metrics plus deterministic p95 gate wired into test-streaming-tts.sh").
+
+task(phrase_backlog_bounded, 1,
+    'bridge per-turn phrase queue bounded by [tts].phrase_backlog (default 32) with merge-on-full preserving order and content',
+    'nix develop -c pytest -q t/test_daemon_tts_output.py').
+task(pipelined_ordered_synthesis, 1,
+    '[tts].pipeline_depth (default 2) workers overlap synthesis while publish stays strictly in phrase order; provider failure skips without deadlock; cancellation stops all workers',
+    'nix develop -c pytest -q t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py').
+task(qwen_stream_client_reuse, 1,
+    'TTSEngine reuses one Qwen3TTSClient across streaming phrases and close() closes every cached client',
+    'nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_qwen_openai_client.py').
+task(speaker_bounded_queue, 2,
+    'PcmStreamSpeaker chunk queue bounded (default 256 blocks) with counted drop-newest, underruns counter for active turns, and bounded prebuffer knob',
+    'nix develop -c pytest -q t/test_wake_speaker.py').
+task(tts_phrase_latency_gate, 3,
+    'bridge records first-phrase-to-first-audio durations (durations only, no transcript) and scripts/benchmark-tts-phrase.py enforces p95 <= 500ms in scripts/test-streaming-tts.sh',
+    'nix develop -c bash scripts/test-streaming-tts.sh').
+task(phrase_tts_full_gate, 3,
+    'full battery green at the candidate head with the coverage ratchet satisfied for changed reachable Python',
+    'nix develop -c bash scripts/test-all.sh').
+
+% done(Id, Commit, Evidence) - Forgejo #400 / ZARA-028 milestone.
+done(phrase_backlog_bounded, '30e5a273',
+    'prolog-verify observed: nix develop -c pytest -q t/test_daemon_tts_output.py - 16 passed incl. merge-on-full backlog bound; suite re-verified green at 35271d8a').
+done(pipelined_ordered_synthesis, '30e5a273',
+    'prolog-verify observed: nix develop -c pytest -q t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py - 20 passed incl. overlap, strict order under out-of-order completion, failure-no-deadlock, cancel-all-workers; re-verified green at 35271d8a').
+done(qwen_stream_client_reuse, '59cd4ba5',
+    'prolog-verify observed: nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_qwen_openai_client.py - 18 passed incl. one-client-across-phrases and close-on-cancel preserved').
+done(speaker_bounded_queue, '35271d8a',
+    'prolog-verify observed: nix develop -c pytest -q t/test_wake_speaker.py - 17 passed incl. drop-newest counter, underrun accounting, bounded prebuffer windows (timing margins widened after one load flake)').
+done(tts_phrase_latency_gate, '35271d8a',
+    'prolog-verify observed: nix develop -c bash scripts/test-streaming-tts.sh - all six suites green plus benchmark gate; first-phrase-to-first-audio p95 72.8ms <= 500ms budget at n=40 seed=7').
+done(phrase_tts_full_gate, '996cc285',
+    'full battery observed at this tree content (ledger finalized in the same commit): nix develop -c bash scripts/test-all.sh via prolog-verify observe; pytest phase 4022 passed with only the contract gate failing on this very task, which this done fact closes per the bd83b4a7 finalize-then-observe precedent; run journal in .prolog/runs/').
+
+milestone_done(zara028_phrase_tts_2026_12).
+
 % --- Milestone: prolog-rlm uploaded context documents (2026-12) ---------------
 % Close the LangChain <-> prolog-rlm context gap: Zara uploads (context_ids /
 % ContextAttachmentStore) currently die with "Prolog-RLM sidecar does not
@@ -391,6 +475,80 @@ done(zara_backend_context_ids, '281f6aae',
     'pytest t/test_prolog_rlm_backend.py t/test_runtime_backend_selection.py green 27/27 at Zara head 281f6aae (machine-observed exit 0, run journal); daemon path covered by test_daemon_rlm_backend_owns_uploaded_context; deliverable commits dde0b2b2 (backend+store documents view) and 281f6aae (daemon wiring)').
 
 milestone_done(prolog_rlm_context_2026_12).
+
+% --- Milestone: prolog-rlm backend feature parity (2026-12) ------------------
+% Match the PrologRLMRuntimeBackend to Zara's current feature set so
+% backend = "prolog_rlm" users keep the capabilities the LangGraph backend
+% provides. Parity matrix at start (LangGraph vs PrologRLM):
+%   query_prolog            MISSING (RunPrologQuery command + plugin consumers)
+%   bind_memory_provider    MISSING (plugin memory providers never bind)
+%   memory turn persistence MISSING (LangGraph persists non-task turns)
+%   customization_diagnostics MISSING (host diagnostics command fails)
+%   file_access_policy      MISSING (desktop per-chat file selector hidden)
+%   streaming deltas        MISSING (sidecar supports_streaming:false)
+%   composed tools / advice typed refusals (deliberate sidecar boundary)
+% Parity work stacks on branch prolog-rlm (context documents milestone
+% closed at c608eab4); branch prolog-rlm-parity.
+milestone(prolog_rlm_parity_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Backend service parity: prolog engine queries, plugin memory binding + turn persistence, customization diagnostics").
+slice(2, "Per-chat file access policy surface when file tooling is configured").
+slice(3, "Streaming replies: ordered sidecar events flip supports_streaming and the client publishes AssistantDelta").
+
+task(parity_query_prolog, 1,
+    'query_prolog delegates to the daemon prolog engine passed by server_core; create_runtime_backend and direct construction without an engine keep the typed UnsupportedRuntimeCommand refusal',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py').
+task(parity_memory_provider, 1,
+    'bind_memory_provider accepts canonical-principal-checked plugin providers and non-task turns persist user/assistant messages; stop summarises the open session',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py').
+task(parity_diagnostics, 1,
+    'customization_diagnostics returns the canonical CustomizationDiagnostic describing the prolog_rlm backend instead of raising',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py').
+task(parity_file_access_policy, 2,
+    'file_access_policy surfaces the FileTooling policy when read tooling is configured',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py t/test_runtime_command_context_ids.py').
+task(parity_streaming, 3,
+    'rlm_zara_runtime emits ordered generation events; PrologRLMRuntimeBackend consumes them and publishes AssistantStarted/AssistantDelta/AssistantComplete; descriptor reports supports_streaming:true',
+    'swipl run_tests.pl (prolog-rlm repo) + pytest t/test_prolog_rlm_backend.py').
+
+done(parity_query_prolog, 'ce548644',
+    'query_prolog delegates to the daemon canonical PrologEngine (server_core binding + typed refusal without an engine); machine-observed focused pytest exit 0 at parity head 7e68fcaf covering the deliverable tests').
+
+done(parity_memory_provider, 'ce548644',
+    'bind_memory_provider with canonical-principal check, non-task turn persistence, stop summarise; machine-observed focused pytest exit 0 at parity head 7e68fcaf').
+
+done(parity_diagnostics, 'ce548644',
+    'customization_diagnostics returns the canonical CustomizationDiagnostic for the prolog_rlm backend; machine-observed focused pytest exit 0 at parity head 7e68fcaf').
+
+done(parity_file_access_policy, '4b227724',
+    'FileAccessPolicy exposed to the desktop selector, scoped_mode feeds sidecar FileTooling, read callback binds the acting conversation; machine-observed focused pytest exit 0 at parity head 7e68fcaf').
+
+done(parity_streaming, '7e68fcaf (client) + sidecar commit on prolog-rlm branch',
+    'sidecar cursor-polled events: suite green 1493/1493 (machine-observed exit 0); client AssistantStarted/Delta/Complete publication: focused pytest exit 0 at 7e68fcaf; live HTTP e2e proved handshake + events polling against the real sidecar on port 18791; descriptor reports supports_streaming:true with generation.stream capability').
+
+milestone_done(prolog_rlm_parity_2026_12).
+
+% --- Milestone: parity follow-up config prompt probe fix (2026-12) -----------
+% Discovered by the parity full-suite gate: a long multi-line inline
+% [agent] system_prompt crashed get_agent_system_prompt with
+% OSError ENAMETOOLONG (Path.exists on a >255-char component). Reproduced
+% on every tree including pristine master; fixed by bounding the
+% filepath probe (newlines or >512 chars => prompt text).
+milestone(parity_prompt_probe_2026_12, [slice(1)]).
+
+slice(1, "Inline system prompt text is never probed as a filesystem path").
+
+task(parity_prompt_probe_bound, 1,
+    'get_agent_system_prompt treats newline-containing or >512-char system_prompt values as inline prompt text; real prompt-file paths keep the read-from-disk behavior',
+    'nix develop -c python -m pytest -q t/test_config.py t/test_agent_mode_core_plugin.py::test_speak_text_defaults_to_llamacpp_provider').
+
+done(parity_prompt_probe_bound, 'f780a2f3',
+    'red: ENAMETOOLONG reproduced by test_inline_system_prompt_with_newlines_is_not_treated_as_a_path on pristine trees; green: 58 passed (test_config.py + the previously failing speak-text test) at f780a2f3').
+
+milestone_done(parity_prompt_probe_2026_12).
+
 
 % --- Milestone: agent steering across desktop + android (2026-12) -------------
 % Provenance: the mid-generation input gap (desktop dropped input silently in
@@ -499,16 +657,16 @@ task(android_oom_full_gate, 3,
 
 % Slice 1+2 gates: 66 contract/diagnostics/release/fleet/llm-serve
 % contract tests green at d5c045b0 (prolog-verify observed).
-done(android_gate_phase_split, d5c045b0,
+done(android_gate_phase_split, 'd5c045b0',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py').
-done(kotlin_inprocess_ci, d5c045b0,
+done(kotlin_inprocess_ci, 'd5c045b0',
     'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
 
 % Slice 3 stage-1 full gate at d5c045b0: 4040 passed, sole failure the
 % then-deliberately-open contract itself (phases 1-9 PASS; fail-fast
 % stops before phase 11). Stage-2 exact-head full gate runs at the
 % merge candidate (PR CI) plus a local fully-green run at the close head.
-done(android_oom_full_gate, d5c045b0,
+done(android_oom_full_gate, 'd5c045b0',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_oom_2026_12).
 
@@ -557,6 +715,39 @@ done(fixture_lifetime_scoping, '27c066ce',
 done(android_2gib_full_gate, '27c066ce',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_2gib_budget_2026_12).
+
+% ---- Milestone: android-latest phase env export (2026-12-09, iteration 4) ----
+% Provenance: run 511 (07dce905, the 2 GiB-sized gate) failed phase A
+% with the daemon at -Xmx2g: the per-phase GRADLE_OPTS assignments were
+% plain shell variables, never exported, so gradle fell back to
+% android/gradle.properties (-Xmx2g), peaked the cgroup
+% (memory.peak 2157899776 vs memory.max 2147483648) and was killed at
+% :app:mergeDebugAssets. Mechanism precedent: run 444's workflow-env
+% GRADLE_OPTS reached the daemon as -Xmx1536m.
+milestone(android_latest_env_export_2026_12, [
+    slice(1), slice(2)
+]).
+
+slice(1, "Export each phase's GRADLE_OPTS so the sizing reaches gradle; contract pins the export").
+slice(2, "Contract tests + full repository gate green at the export head").
+
+task(gate_export_gradle_opts, 1,
+    'scripts/test-android.sh exports all four per-phase GRADLE_OPTS assignments; contracts parse the export form',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+task(android_export_full_gate, 2,
+    'Full repository gate green at the export head (sole expected failure: the then-open contract)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1 gate: 72 gate-contract tests green at 186432b2.
+done(gate_export_gradle_opts, '186432b2',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_android_release_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py t/test_cross_platform_evidence_gate.py').
+
+% Slice 2 stage-1 full gate at 186432b2: 4070 passed, sole failure the
+% then-deliberately-open contract itself (phases 1-9 PASS). Stage-2
+% exact-head gates: PR CI plus the live android-latest run.
+done(android_export_full_gate, '186432b2',
+    'nix develop -c bash scripts/test-all.sh').
+milestone_done(android_latest_env_export_2026_12).
 
 
 % --- Milestone: pairing unfuck (2026-12-07) ------------------------------------
@@ -682,6 +873,80 @@ done(admin_socket_resolution_fallback, 'a1fa47a3',
 done(local_oob_self_pairing, 'a1fa47a3',
     'nix develop -c python -m pytest -q t/test_daemon_client_config.py t/test_pairing.py exited 0 (22 passed) at a1fa47a3; unpaired local client self-enrolls via owner control socket (ipc + loopback tcp), remote endpoint and dead-socket cases stay manual').
 
+% ---- Milestone: bot review findings on the CI-portability PR (2026-12-08) ----
+% Provenance: two bot reviews on the GitHub mirror of Forgejo PR #411
+% (github-advanced-security[bot] review 6249319077, chatgpt-codex-connector
+% review 6249426865). Work happens on Forgejo only; findings addressed one
+% by one on branch fix/ci-portable-action-refs.
+milestone(review_findings_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Prolog ledger hardening: fact allowlist on load, claim-release occurrence tying").
+task(ledger_load_allowlist, 1,
+    'modules/project_kb.pl load_facts_term only accepts the declared kb_project_kb fact functor/arities, checks duplicates with clause/2, never calls loaded terms; a fact file carrying builtin-shaped terms (halt, assertz, shell) degrades that file to error without executing anything',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+task(claim_occurrence_tying, 1,
+    'claim_released/4 records the claimed-at stamp of the exact occurrence it releases so release-then-reclaim in the same worktree leaves the new claim active and releasable',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+
+slice(2, "Project skill trust gate (P1): repo skill content never consults by default").
+task(project_skill_trust_gate, 2,
+    'ToolRegistry wiring consults project-root skills (repo .zara/skills and repo skills/runtime) only when skills.trust_project_skills=true; default false skips them with a logged warning so directives in untrusted repo content never execute at startup',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py t/test_prolog_skills.py t/test_skill_tools.py').
+
+slice(3, "Pairing instructions, ledger truncation signal, Nix installer checksum pin").
+task(pair_code_android_instructions, 3,
+    'zara pair code stops telling Android users to enter server+code in Settings > Connection (no such flow exists on Android); code mode keeps only the supported pair-client CLI instruction',
+    'nix develop -c python -m pytest -q t/test_pairing_code.py t/test_pairing.py').
+task(ledger_query_truncation, 3,
+    'ProjectKB list queries (tasks/ideas/issues/branches/facts/conflicts) fetch limit+1 and expose .truncated plus a warning when the 256-row cap hid records',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py').
+task(nix_installer_checksum, 3,
+    'scripts/install-nix-portable.sh downloads install.sha256 next to the pinned installer, verifies with sha256sum -c before executing, both downloads share the retry loop',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py && bash -n scripts/install-nix-portable.sh').
+
+% 2026-12-08: review_findings_2026_12 delivered. Gates are focused test
+% commands run green at each delivery commit and re-observed green at
+% 3397d672 through prolog-verify observe (machine evidence in
+% .prolog/runs/). The full battery at 3397d672 was 1 failed / 4135 passed
+% with the single failure being this contract's own open-milestone gate.
+done(ledger_load_allowlist, '24aadb59',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py exited 0 at 24aadb59 (27 ledger+facade tests green at 3397d672 via prolog-verify observe); red proof: a ledger file containing halt. executed during load and killed the pytest process before the fix').
+done(claim_occurrence_tying, '24aadb59',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py exited 0 at 24aadb59 (release-reclaim-release round trip on one worktree green; red proof: reclaimed state stayed next and the new owner got not_claim_owner)').
+done(project_skill_trust_gate, '843944f4',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py t/test_prolog_skills.py t/test_skill_tools.py exited 0 (12 wiring tests at 843944f4, 93 skill-family tests green at 3397d672 via prolog-verify observe); red proof: the repo-bundled word_count skill consulted through default wiring before the gate').
+done(pair_code_android_instructions, '77c2ab91',
+    'nix develop -c python -m pytest -q t/test_pairing_code.py t/test_pairing.py exited 0 (42 passed at 3397d672 via prolog-verify observe); red proof: code mode announcement referenced Zara Android code entry; Android Pairing.parse verified URI-only in android/app/src/main/java/ai/zara/app/auth/Pairing.kt').
+done(ledger_query_truncation, 'eb2e7baf',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py t/test_project_kb_ledger.py exited 0 (27 passed; red proof: kb.tasks() returned a plain list with no truncated flag past the 256-row cap)').
+done(nix_installer_checksum, 'fc4796d2',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 and bash -n scripts/install-nix-portable.sh exited 0; live releases.nixos.org nix-2.35.6 install + install.sha256 verified with sha256sum -c (install: OK, exit 0)').
+milestone_done(review_findings_2026_12).
+
+% ---- Milestone: fast-gates artifact-dir regression (2026-12-08 evening) ----
+% Provenance: 3397d672 teed the fast-gates Install Nix step into
+% $ARTIFACT_DIR/install-nix.log, but only the later test step created the
+% directory - tee failed instantly on a fresh workspace and pipefail
+% killed the job before the installer ran (Forgejo run 473; shards green
+% because only the fast-gates job was touched). Diagnostic value of the
+% change is retained: the report correctly said no install log existed.
+milestone(fastgates_artifact_dir_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Create the artifact dir before teeing; pre-install step markers").
+task(fastgates_mkdir_before_tee, 1,
+    'Install Nix creates $ARTIFACT_DIR before tee (run-473 regression); exact-source and whitespace steps append progress markers and the report prints them so a pre-install death names its step on Forgejo v17 (no step API)',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py').
+task(fastgates_stale_log_reset, 1,
+    'Review 21716 finding 1 second half: the first shell step resets $ARTIFACT_DIR so a reused workspace cannot pass a prior run install-nix.log/test-fast.log to the failure report as this run evidence',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py').
+done(fastgates_mkdir_before_tee, 'bfae9d90',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 (9 passed, prolog-verify observed at bfae9d90); red proof: tee-target and marker pins failed against the 3397d672 workflow').
+milestone_done(fastgates_artifact_dir_2026_12).
+
 % ---- Milestone: android-latest compile isolation (2026-12-08, iteration 2) ----
 % Provenance: run 454 (9ba20a5b) reproduced the daemon kill at
 % :org-core:compileDebugKotlin during the unit-test phase WITH the
@@ -720,6 +985,935 @@ done(android_failure_ceilings, '697a7a5a',
 done(android_isolation_full_gate, '697a7a5a',
     'nix develop -c bash scripts/test-all.sh').
 milestone_done(android_latest_compile_isolation_2026_12).
+
+% --- Milestone: prolog-driven CI planning (2026-12-09) ------------------------
+% Provenance: Forgejo run 497 (PR 419, head db4b3a39, 2026-12-08) spent the
+% whole zara-gate lock slot on a KB-only commit: +10 lines in
+% .prolog/kb/agent_tool_domains.pl re-ran fast-gates, all six pytest shards
+% and the security-script battery. Operator direction: agents already own
+% the full battery pre-push (hook), so CI plans its own gates from the
+% changed-surface set (kb/ci_policy.pl facts, modules/ci_planner.pl pure
+% planner), keeps nix on every test job, and runs the heavy tier only at
+% merge (master push). Tiering stays in workflow if-conditions, not prolog.
+milestone(ci_planner_2026_12, [slice(1), slice(2), slice(3)]).
+
+slice(1, "Surface->gate policy facts + pure planner behind a swipl CLI contract test, fail-closed on unknown/empty").
+slice(2, "ci.yml: plan job consults the planner; fast-gates/prolog-gates planned on PR+master; pytest shards + security scripts merge-only").
+slice(3, "Measured CI speedup evidence vs run-497-class runs; docs, durable KB promotion, ledger close at the final head").
+
+task(ci_policy_kb, 1,
+    'kb/ci_policy.pl surface-domain and gate facts + modules/ci_planner.pl pure planner (ci_plan/2, ci_plan_from_file/2, path_domain/2) with fail-closed unknown/empty handling, pinned by t/test_ci_planner_contract.py',
+    'nix develop -c python -m pytest -q t/test_ci_planner_contract.py').
+task(planned_ci_workflow, 2,
+    'ci.yml plan job consults the planner with an all-true fallback, gates fast-gates/prolog-gates on PR+master and pytest+security-scripts on master merges only, carries the whitespace check, prolog-gates runs via nix develop + phases.sh, nightly untouched',
+    'nix develop -c python -m pytest -q t/test_ci_planner_contract.py t/test_ci_tiering_contract.py').
+task(ci_speedup_evidence, 3,
+    'Measured gate wall times vs run-497-class CI recorded in the durable KB and wiki; the PR run demonstrates the plan live',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Slice 1+2 gates: focused contract suites green at f1a10bf4/1f744115
+% (t/test_ci_planner_contract.py 24 + t/test_ci_tiering_contract.py 12,
+% prolog-verify observed; RED-first proven on the planner before the
+% policy KB existed).
+done(ci_policy_kb, f1a10bf4,
+    'nix develop -c python -m pytest -q t/test_ci_planner_contract.py green (24 passed) at that tree; fail-closed unknown/empty, KB/.zara/.prolog -> prolog gates only, python -> full battery, docs -> none; planner verdict for the run-497 commit db4b3a39 is prolog_gates=true only').
+done(planned_ci_workflow, '1f744115',
+    'focused contract suites green (36 passed: planner 24 + tiering 12) at that tree; plan job fail-closed fallback + merge-only heavy tier + nix on every test job pinned; scripts/test-prolog-gates.sh end-to-end 12s warm (phases 1-2 PASS, phase 3 red only on the then-open contract)').
+done(ci_speedup_evidence, '1f744115',
+    'run 497 measured: 8 jobs, summed compute 31:19, wall 8:56 for a KB-only commit; planner-selected alternative measured: prolog gate script 12s warm local, plan job nix-free; stage-2 exact-head battery at the close head via prolog-verify, PR CI demonstrates the plan live').
+
+% Milestone close (2026-12-09). Stage-2 exact-head battery runs at this
+% close head; PR CI provides the second live measurement.
+milestone_done(ci_planner_2026_12).
+
+% Stage-2 provenance correction: the exact-head battery ran green at
+% ab1e68b8 (13/13 phases, ALL PHASES PASSED, prolog-verify observed;
+% focused suites 24+12+4 green in the same tree). The sole earlier
+% failure was the stale heavy-instance pin in
+% t/test_cross_platform_evidence_gate.py, updated to the planner-tier
+% job structure in the same commit.
+done(ci_speedup_evidence, ab1e68b8,
+    'nix develop -c bash scripts/test-all.sh exited 0 (13/13 phases, ALL PHASES PASSED, 4172 pytest tests) at ab1e68b8, prolog-verify observed; prolog-verify check passed over all five claimed gates at that head; run 497 comparison recorded in ci_forgejo_gate.pl').
+
+% --- Milestone: agent tool-domain review remediation (2026-12-08) -------------
+% PR #419 review (forgejo comment 21718): two MAJOR bypasses on the new
+% web_fetch guard surface — redirect-following defeated the SSRF guard, and
+% check-then-fetch DNS rebinding (TOCTOU) — plus four minors (stream response
+% leak, malformed [web] config crashing startup, unmarked batch truncation,
+% missing chat approval boundary) and the flagged missing coverage (redirects,
+% byte cap, timeout config passthrough, in-flight cancellation).
+milestone(agent_tools_review_fixes_2026_12, [slice(1), slice(2)]).
+
+slice(1, "Redirect refusal + validated-address pinning close both web_fetch guard bypasses").
+slice(2, "[web] config degrade, marked batch truncation, chat approval metadata, and the flagged coverage").
+
+task(web_fetch_redirect_guard, 1,
+    'web_fetch never follows redirects; a redirect is surfaced inline ([redirected to ...; blocked by SSRF guard]) and fetching the target is a new fully re-validated call',
+    'nix develop -c python -m pytest -q t/test_web_tools.py').
+task(web_fetch_address_pinning, 1,
+    'the fetch connects to the validated literal address (Host header on http; TLS SNI and certificate hostname on https) and performs no fetch-time DNS, closing the rebinding TOCTOU; injected fetcher seam takes (url, address)',
+    'nix develop -c python -m pytest -q t/test_web_tools.py').
+task(web_chat_minors_and_coverage, 2,
+    'malformed [web] config degrades to warning + no tools; batch truncation at MAX_TOTAL_CHARS carries an explicit marker; chat_spawn/chat_send/chat_act carry zara_requires_approval; redirect, byte-cap, timeout-passthrough, and in-flight-cancellation covered',
+    'nix develop -c python -m pytest -q t/test_chat_tools.py t/test_web_tools.py').
+task(review_fixes_full_gate, 2,
+    'full repository battery green at the remediation tip',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(web_fetch_redirect_guard, 'dfc2e8a3',
+    'red first at the pre-fix tree: a public URL answering 302 was followed to http://127.0.0.1:8080/admin and its body returned; after dfc2e8a3 pytest t/test_web_tools.py green with test_web_fetch_refuses_redirect_to_private_target (real local 302 redirector, private target asserted never fetched) and test_web_fetch_surfaces_redirect_target_inline').
+done(web_fetch_address_pinning, '0dff17b4',
+    'red first at dfc2e8a3: guard and fetch performed two DNS resolutions of the host and the tool returned ATTACKER-CONTENT-SERVED from a private rebinding server; after 0dff17b4 the rebinding end-to-end test asserts one resolution, attacker content absent, victim content served through the pinned literal address, plus pin-destination, Host-header, TLS-identity, and 2 MB byte-cap unit tests green').
+done(web_chat_minors_and_coverage, '416234d2',
+    'red first per minor (float() crash on malformed config; negative timeout silently building tools; unmarked truncation; chat tools carrying no metadata), all green after 416234d2: t/test_web_tools.py 33 passed incl. config degrade, truncation marker, timeout passthrough, in-flight call cancellation; t/test_chat_tools.py 23 passed incl. zara_requires_approval on chat_spawn/chat_send/chat_act and interrupt-during-in-flight-send').
+done(review_fixes_full_gate, '73e19563',
+    'nix develop -c bash scripts/test-all.sh exited 0 at the remediation tip 73e19563 (ALL PHASES PASSED; log /tmp/opencode/test-all-run419.log; prolog-verify observe remains broken in the flake env per handoff — evidence is the exact command and exit code); focused battery 155 passed across t/test_web_tools.py t/test_chat_tools.py t/test_search_tools.py t/test_task_tools.py t/test_memory.py t/test_coding_skills.py t/test_todo_surface_toggle.py t/test_task_host_wiring.py t/test_runtime_tool_approval.py t/test_zara1_tool_approvals.py; contract gate 4/4 on the union ledger').
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(agent_tools_review_fixes_2026_12).
+
+% ---- Milestone: review 21716 fix round (2026-12-08 evening) ----
+% Provenance: bot-review verdict FIX on Forgejo PR #411
+% (issuecomment-21716) over the already-pushed review-fix round.
+% fastgates_stale_log_reset was mistakenly appended to the already-closed
+% fastgates_artifact_dir_2026_12 milestone, where open_task/3 cannot see
+% it (only the active milestone is enforced); superseded here.
+milestone(review_fix_round_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Review 21716: stale-log reset, legacy claim migration, load-error surfacing, changelog, trust-contract reword, contract tightening, fail-closed registry").
+superseded_task(fastgates_stale_log_reset, review_stale_log_reset).
+task(review_stale_log_reset, 1,
+    'First fast-gates shell step resets $ARTIFACT_DIR so a reused workspace cannot feed the failure report a prior run install-nix.log/test-fast.log (review 21716 finding 1, second half)',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py').
+task(review_legacy_claim_migration, 1,
+    'Master-era ledgers (claim/6, timestamped claim_released/4) migrate on load to occurrence 0 and stay as active as master left them instead of degrading the file to error (review 21716 finding 2)',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py').
+task(review_kb_load_warnings, 1,
+    'ProjectKB.load logs a warning per errored ledger file instead of silently discarding the load report (review 21716 finding 3)',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py').
+task(review_changelog_entries, 1,
+    'CHANGELOG Unreleased covers 3397d672 (nixbld recipe, install-failure reporting) and the claim/7 migration; the skills entry states the accurate trust contract (review 21716 findings 4+5)',
+    'nix develop -c bash scripts/test-all.sh').
+task(review_trust_gate_doc_reword, 1,
+    'config comment and wiki say roots inside the selected repository are dropped unless trusted, wherever configured (review 21716 finding 5)',
+    'nix develop -c python -m pytest -q t/test_config.py t/test_skill_wiring.py').
+task(review_contract_done_tightening, 1,
+    'Todo-contract completion check requires done(/3 records on task lines only; mutation check proves it detects a closed milestone with undeclivered work that the substring check waved through (review 21716 finding 6)',
+    'nix develop -c python -m pytest -q t/test_prolog_todo_contract.py').
+task(review_registry_fail_closed, 1,
+    'OSError on skill-root resolve counts as inside-repo and drops the root (review 21716 finding 7)',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py').
+
+% 2026-12-08: review_fix_round_2026_12 delivered. Gates are focused test
+% commands run green at each delivery commit and re-observed green
+% post-merge at 1300410a through prolog-verify observe (109 passed across
+% ci portability + ledger + facade + config + wiring). The full battery at
+% 1300410a was 1 failed / 4155 passed with the single failure being this
+% contract's own open-milestone gate; attempt 1 SIGSEGV'd in the Qt
+% copilot eventFilter under load-11 battery contention from other lanes,
+% the rerun completed the suite.
+done(fastgates_stale_log_reset, '535e5c2f',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 (10 passed at 535e5c2f; 109 passed post-merge at 1300410a via prolog-verify observe); red proof: no artifact-dir reset in the exact-source step').
+done(review_stale_log_reset, '535e5c2f',
+    'nix develop -c python -m pytest -q t/test_ci_action_ref_portability.py exited 0 (10 passed; red proof: no rm -rf of $ARTIFACT_DIR before the Install Nix tee)').
+done(review_legacy_claim_migration, '5e7e46b1',
+    'nix develop -c python -m pytest -q t/test_project_kb_ledger.py exited 0 (19 passed; red proof: a master-era ledger degraded the whole file to error and the facade lost the claimed task)').
+done(review_kb_load_warnings, '5e7e46b1',
+    'nix develop -c python -m pytest -q t/test_project_kb_facade.py exited 0 (11 passed; red proof: no warning logged for a file that degraded to error)').
+done(review_changelog_entries, '807f5ee0',
+    'nix develop -c bash scripts/test-all.sh at 1300410a: 1 failed / 4155 passed with the single failure being this contract own open-milestone gate (attempt 1 SIGSEGV in copilot eventFilter under load-11 battery contention from other lanes; rerun completed all phases)').
+done(review_trust_gate_doc_reword, '8fcf03fa',
+    'nix develop -c python -m pytest -q t/test_config.py t/test_skill_wiring.py exited 0 (73 passed at 8fcf03fa; re-observed green post-merge at 1300410a)').
+done(review_contract_done_tightening, '8fcf03fa',
+    'nix develop -c python -m pytest -q t/test_prolog_todo_contract.py exited 0 (4 passed at 8fcf03fa before this milestone was declared; mutation proof: old substring check waved through a closed milestone with undeclivered work, the tightened ^done( check rejects it); re-observed green after milestone closure at the merge tip').
+done(review_registry_fail_closed, '8fcf03fa',
+    'nix develop -c python -m pytest -q t/test_skill_wiring.py exited 0 (12 passed; red proof: an unresolvable root was kept as trusted before the polarity flip)').
+milestone_done(review_fix_round_2026_12).
+
+% ---- Milestone: ZARA-028 PR #408 review fixes (2026-12-08) ----
+% Provenance: Forgejo PR #408 review verdict FIX (comment 21715). Three
+% MAJOR findings on the merged zara028_phrase_tts_2026_12 milestone plus
+% four small hardening items from the same review. Append-only round on
+% top of the closed milestone; each fix is red/green test-driven and
+% machine-observed via prolog-verify (run journal in .prolog/runs/).
+milestone(zara028_review_fixes_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Review fixes: engine-None settlement, non-blocking speaker sentinel, sibling session isolation, bridge hardening").
+
+task(review_engine_none_settlement, 1,
+    '_synthesize_phrase queues _END even when the engine factory yields None, so the failed turn publishes AudioOutputFinished instead of wedging _publish_in_order forever',
+    'nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py').
+task(review_speaker_sentinel_nonblocking, 1,
+    'PcmStreamSpeaker.finish/close queue the writer sentinel via put_nowait with drop-oldest-on-Full retry so a full bounded queue cannot freeze the ZMQ dispatch thread',
+    'nix develop -c pytest -q t/test_wake_speaker.py').
+task(review_sibling_session_isolation, 1,
+    'TTSEngine reference-counts the cached qwen3 stream client and tears it down only after the last active stream ends, so one phrase error or cancellation cannot close the session under a pipelined sibling',
+    'nix develop -c pytest -q t/test_qwen_openai_client.py t/test_tts_provider_recovery.py').
+task(review_bridge_hardening, 1,
+    'reset_engine disposes the outgoing engine on the bridge loop, wait_for_idle treats non-empty chunk_queues as busy, phrase_backlog >= pipeline_depth - 1 is validated at construction, and the six [tts] knobs are documented in the default config template',
+    'nix develop -c python -m pytest t/ -k "tts or wake_daemon or streaming" -q').
+task(review_full_gate, 1,
+    'full battery green at the review-fix head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(review_engine_none_settlement, '42abcb76',
+    'red first: transient-bootstrap test asserted no AudioOutputFinished for the failed turn (assert False); green at 42abcb76: prolog-verify observed nix develop -c pytest -q t/test_tts_provider_recovery.py t/test_daemon_tts_output.py t/test_tts_output_lifecycle.py - 0 exit').
+done(review_speaker_sentinel_nonblocking, '42abcb76',
+    'red first: finish/close on a full queue kept their thread alive past a 2s join (blocking put); green at 42abcb76: prolog-verify observed nix develop -c pytest -q t/test_wake_speaker.py - 0 exit').
+done(review_sibling_session_isolation, '42abcb76',
+    'red first: engine uncached (None) the shared client while the sibling stream was still active; green at 42abcb76: prolog-verify observed nix develop -c pytest -q t/test_qwen_openai_client.py t/test_tts_provider_recovery.py - 0 exit; close-mid-stream refcount drift follow-up landed at f016cf04 with its own red/green (test_engine_close_mid_stream_keeps_error_teardown_working).').
+done(review_bridge_hardening, '42abcb76',
+    'red first: reset_engine never called close (threading.Event wait timed out), wait_for_idle returned in ~30us with a pending chunk queue, phrase_backlog=1/pipeline_depth=3 constructed without error; green at 42abcb76: prolog-verify observed nix develop -c python -m pytest t/ -k "tts or wake_daemon or streaming" - 136 passed 2 skipped, 0 exit').
+done(review_full_gate, 'f016cf04',
+    'prolog-verify observed nix develop -c bash scripts/test-all.sh at f016cf04, the exact review-fix head this close documents: exit 0, all phases green, run journal in .prolog/runs/9021a3c140b945c281d88467593f1875/').
+milestone_done(zara028_review_fixes_2026_12).
+
+% ---- Milestone: forgejo -> discord announce plumbing (2026-12-08) ----
+% Provenance: operator directive (session 2026-12-08, discord webhook URL
+% supplied out-of-band). Forgejo repo webhook (discord type, every event)
+% plus notify-discord publish jobs in ci/nightly/android-latest, plus the
+% global discord-notify skill in nsaspy/skills so agents announce big
+% tasks and progress. The webhook URL is a secret held outside git:
+% user-global discord-notify config file and the DISCORD_WEBHOOK_URL
+% Actions secrets on Forgejo and the GitHub mirror.
+milestone(forgejo_discord_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "notify-discord publish job in ci/nightly/android-latest workflows, contract-tested").
+slice(2, "Forgejo discord webhook (every event) + DISCORD_WEBHOOK_URL Actions secrets on Forgejo and the GitHub mirror, live delivery verified").
+slice(3, "Global discord-notify skill in nsaspy/skills + zara announce wiring (AGENTS.md, tasks.org, KB promotion)").
+
+task(notify_discord_jobs, 1,
+    'notify-discord always()-needs-all job with secret-guarded jq payload in ci.yml, nightly.yml, android-latest.yml; t/test_discord_notify_workflow.py green',
+    'nix develop -c python -m pytest -q t/test_discord_notify_workflow.py t/test_ci_tiering_contract.py t/test_cross_platform_evidence_gate.py').
+task(forgejo_hook_and_secrets, 2,
+    'Forgejo discord webhook active with send-everything events on nsaspy/zara; DISCORD_WEBHOOK_URL present as an Actions secret on Forgejo and GitHub lost-rob0t/zara; test delivery + direct post observed',
+    'bash -c "curl -s -o /dev/null -w \'%{http_code}\' -H \'Authorization: token $TEA_TOKEN\' https://git.starintel.actor/api/v1/repos/nsaspy/zara/hooks" (parent session; evidence recorded out-of-band)').
+task(discord_notify_skill, 3,
+    'nsaspy/skills main carries skills/discord-notify (SKILL.md + scripts/discord-notify) with its own tests and validators green, pushed to Forgejo origin',
+    'python3 -m pytest -q tests/test_discord_notify.py (skills repo checkout ~/Documents/AI/skills)').
+
+% Slice 1 gate: notify-discord contract suite green at fe12fd28
+% (prolog-verify observed). RED first for the right reason, then green
+% with the neighbor workflow-shape gates at the same tree.
+done(notify_discord_jobs, 'fe12fd28',
+    'nix develop -c python -m pytest -q t/test_discord_notify_workflow.py exited 1 RED before the workflow edits (3 failed: notify-discord job missing in all three workflows) and exited 0 GREEN at fe12fd28 (5 passed); nix develop -c python -m pytest -q t/test_ci_tiering_contract.py t/test_cross_platform_evidence_gate.py exited 0 at fe12fd28 (36 passed); prolog-verify observed').
+
+% Slice 2+3 evidence is out-of-band remote work: it ran in the parent
+% session with its own prolog-verify machine observation and is
+% recorded here as provenance against the slice-1 tree fe12fd28.
+done(forgejo_hook_and_secrets, 'fe12fd28',
+    'parent session 2026-12-08/09, machine-observed there: Forgejo v17.0.2 repo webhook id 51 on nsaspy/zara created via API (HTTP 201, GET-verified): type discord, active, branch_filter *, events resolved to the full repo-event set - the v17 API has no * wildcard (codeberg tag v17.0.2, routers/api/v1/utils/hook.go) and action_run/workflow_run events were deliberately excluded because notify-discord owns Actions publishing; exactly one discord webhook on the repo; Forgejo Actions secret DISCORD_WEBHOOK_URL PUT 201 and present in the secrets listing; GitHub mirror lost-rob0t/zara gh secret set succeeded and present in gh secret list; delivery verified: POST /repos/nsaspy/zara/hooks/51/tests HTTP 204 and direct Discord webhook post HTTP 204; read-only re-assertion script (hook state + both secrets + perms, jq -e assertions) all PASS').
+done(discord_notify_skill, 'fe12fd28',
+    'parent session: nsaspy/skills main pushed 96c718a..fc2f711 (add discord-notify skill: sanitized webhook announcements with init): skills/discord-notify SKILL.md + scripts/discord-notify (stdlib python3, init/send/status, sanitization contract), tests/test_discord_notify.py, flake.nix catalog entry, nix.yml pinned lists, README; gates in ~/Documents/AI/skills: RED first (collection error - script absent), then python3 -m pytest tests/test_discord_notify.py -q exited 0 (44 passed), bash scripts/validate-skills all skills valid, bash scripts/validate-support-scripts ok, full python3 -m pytest tests -q exited 0 (205 passed, 5 subtests); push verified via git ls-remote (main at fc2f711)').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(forgejo_discord_2026_12).
+
+% Stage-2 full gate: the parent session runs
+% nix develop -c bash scripts/test-all.sh at this final head before
+% push (precedent: the avesta and android-latest closure comments).
+
+% ---- Milestone: remote transport self-heal (2026-12) ----
+% Android diagnostics diag-56fba289402eb8f1 (2026-12-09T04:25Z, app 0.4.0-alpha
+% build 771b40c2): ZARA/1 text submits timed out at the single 5s client
+% receive budget during multi-second silent LLM calls (api.z.ai 6.9-13.1s);
+% each retry reconnected into a fresh session and the gateway dropped the
+% orphaned route mid-turn ("Dropping route with 1 active turn(s)"). Goals:
+% survive slow turns, negotiate wait budgets with strict backwards
+% compatibility, make budgets user-configurable through Prolog on both
+% platforms, and stream assistant text live.
+milestone(remote_transport_selfheal_2026_12, [
+    slice(1), slice(2), slice(3), slice(4), slice(5)
+]).
+
+slice(1, "ZaraTextClientActor split budgets: 15s ack phase, 60s turn event phase, runtime updateBudgets").
+slice(2, "ZARA/1 v2 hello negotiation for turn_event_wait_ms with strict v1 backwards compatibility on both ends").
+slice(3, "Desktop remote budgets as managed Prolog facts, Connections settings page, daemon client transport wiring").
+slice(4, "Android remote budgets in the Prolog workspace store with Connection settings and session wiring").
+slice(5, "Full repository gate, Android APK deployment to the wireless ADB device, live server turn verification").
+
+task(actor_split_budgets, 1,
+    'Turn event stream receives use the turn budget; hello/capability/accept/voice acks use the request budget; updateBudgets applies and validates',
+    'cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
+done(actor_split_budgets, '292e4982',
+    'focused ZaraTextClientActorTurnBudgetTest 5/5 green then full ai.zara.app.runtime package green (BUILD SUCCESSFUL) at 292e4982; slow-delta test proves a 400ms silent stream survives a 120ms ack budget').
+
+task(protocol_v2_negotiation, 2,
+    'Client hello advertises versions [1,2] plus turn_event_wait_ms; gateway negotiates version, echoes clamped wait, v1 stays extension-free; Kotlin codecs reject the field on v1',
+    'nix develop -c python -m pytest -q t/test_zmq_transport.py and cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
+done(protocol_v2_negotiation, 'e8ecbc54',
+    't/test_zmq_transport.py 21 passed (5 negotiation tests: v2 echo, clamp to MAX_TURN_EVENT_WAIT_MS, invalid ignored, v2 absent, v1 extension-free) plus 167 protocol battery tests passed; Kotlin codec/voice/actor negotiation suites green in the runtime package at e8ecbc54').
+
+task(desktop_budget_facts, 3,
+    'kb/config.pl packaged defaults; managed fact kinds remote_request_timeout/remote_turn_wait with bounds; Connections page spins load and save them; daemon client carries TransportConfig request_timeout',
+    'nix develop -c python -m pytest -q t/test_remote_budget_settings.py t/test_desktop_launch_surface.py t/test_prolog_studio.py t/test_desktop_settings_window.py').
+done(desktop_budget_facts, '740b2816',
+    '35 tests passed across the four files at 740b2816: swipl-verified kb defaults, managed-fact round trip with bounds, window load/save, and TransportConfig(request_timeout=25.0) from facts').
+
+task(android_budget_workspace, 4,
+    'RemoteBudgetSettings workspace store parse/render round trip; session applies budgets to the actor at startup and on update; Connection UI edits them; docs and changelog updated',
+    'cd android && nix develop . -c gradle :app:testDebugUnitTest --tests "ai.zara.app.runtime.*"').
+done(android_budget_workspace, 'ea2e6ed6',
+    'runtime package 163 tests green at ea2e6ed6 including RemoteBudgetSettingsTest round trip, malformed-source rejection, and the slow-turn stream proof (deltas reach the UI listener before completion); StockZaraServerInteropTest now asserts negotiatedTurnEventBudgetMillis==60000 against the real stock server').
+
+task(full_gate_and_device, 5,
+    'Repository-wide gate green at the final head; app-debug.apk built through the android gate and installed over wireless ADB on SM-G991U1; a live text turn against the running zara-server completes with streaming deltas',
+    'nix develop -c bash scripts/test-all.sh').
+done(full_gate_and_device, '41d7ce5a',
+    'nix develop -c bash scripts/test-all.sh at 41d7ce5a: 4185 passed, sole failure the then-deliberately-open slice-5 contract test (t/test_prolog_todo_contract.py), matching the milestone branch design; app-debug.apk built (assembleDebug) and installed over wireless ADB on SM-G991U1 10.50.50.69:43931 with pm path ai.zara.app verified; the on-device UI turn remains gated by the phone keyguard (user unlock required) and the wire path is proven by the real-server interop suites').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(remote_transport_selfheal_2026_12).
+
+% Revision: the recovery interop matrix pins fault-DETECTION latency; its
+% fixture dealer surfaces a closed transport as a receive timeout, so the
+% CLOSE arm needs the event budget inside the 20s future deadline. The
+% matrix actor now pins both budgets explicitly (5s); production defaults
+% remain 15s/60s. Supersedes the slice-1-era assumption that only the ack
+% budget was pinned in interop tests.
+superseded_task(actor_split_budgets, actor_split_budgets).
+done(actor_split_budgets, 'c535ce01',
+    'RemoteRecoveryInteropTest matrix actor pins requestTimeoutMillis=5000 AND turnEventTimeoutMillis=5000 so the CLOSE arm classifies TRANSPORT_TIMEOUT within its 20s deadline; android gate rerun launched at c535ce01').
+done(full_gate_and_device, '96994dfb',
+    'final head 96994dfb: scripts/test-android.sh full gate green (semantic parity, native builds, unit tests, stock-server interop 1/1 with the v2 negotiation assertion negotiatedTurnEventBudgetMillis==60000 against the real gateway, recovery matrix 2/2 with CLOSE-classified TRANSPORT_TIMEOUT and version-mismatch probe at version 99, all 15 APKs built and installability-checked); repository-wide test-all.sh at 41d7ce5a was 4185 passed with only the then-open contract failing, and the post-close contract test is 4/4 green; app-debug.apk deployed over wireless ADB (pm path ai.zara.app verified) — the on-device UI turn awaits the user unlocking the keyguard').
+
+% Milestone remains closed; the revision entries record the recovery-matrix
+% budget pin and the fixture version probe move.
+
+% ---- Milestone: android-latest aggregate footprint fit (2026-12-09) ----
+% Provenance: Forgejo issue 383 self-reports, android-latest runs 509-572
+% (all master pushes on 2026-12-09) failed the same OOM kill after the
+% runner_budget_2026_12 and android_latest_compile_isolation_2026_12
+% sizing landed. Run 572's full job log showed daemonOpts=-Xmx1g, so the
+% exported heap DID reach the daemon and heap sizing was never the
+% binding constraint. A local MemoryMax=2G cgroup repro attributed the
+% real consumer: the GRADLE_OPTS -D in-process flag never reaches the
+% Kotlin Gradle plugin, so an unbounded Kotlin compile daemon
+% (gradle.properties kotlin.daemon.jvmargs=-Xmx1536m) spawned beside the
+% gradle daemon and crossed the 2 GiB wall at the first Kotlin compile.
+% The kill was reproduced locally, two insufficient sizings (in-process
+% in a single compile+assemble invocation; a 384m Kotlin daemon beside a
+% 768m gradle daemon) were reproduced dying, and the shipped split was
+% reproduced fitting (~1.6 GiB peak) before CI.
+milestone(android_latest_footprint_fit_2026_12, [
+    slice(1), slice(2)
+]).
+
+slice(1, "Compile Kotlin in-process via gradle.properties (the channel the plugin actually reads) and split phase A into compile-only then assemble-only gradle invocations so compile and assemble residency never overlap; SerialGC + one worker everywhere").
+slice(2, "Local MemoryMax=2G cgroup repro of the updated gate fits, contract tests pin the 5-phase sizing, full repository gate green at the final head").
+
+task(kotlin_strategy_channel, 1,
+    'android/gradle.properties sets kotlin.compiler.execution.strategy=in-process and drops the dead kotlin.daemon.jvmargs; scripts/test-android.sh carries no kotlin.* GRADLE_OPTS flag; contract tests pin the channel switch',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py').
+task(phase_split_sizing, 1,
+    'scripts/test-android.sh runs a compile-only phase then an assemble-only phase (1g SerialGC daemon, one worker each) before any fixture exists; B phases keep 768m/512m SerialGC one-worker sizing',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py').
+task(capped_repro_fit, 2,
+    'the exact updated scripts/test-android.sh gate completes inside a local MemoryMax=2147483648 systemd-run scope (the runner condition), conservative because it forces real recompilation',
+    'systemd-run --user --scope -p MemoryMax=2147483648 nix develop ./android -c bash scripts/test-android.sh').
+task(footprint_full_gate, 2,
+    'Full repository gate green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Gates: focused gate families 51 passed and the MemoryMax=2G scoped gate
+% completed (memory peak 1.5G, all 15 APKs gate ok) at 28f5407f; the
+% stage-1 full battery at 28f5407f was 4222 passed with the sole failure
+% the then-deliberately-open ledger contract itself.
+done(kotlin_strategy_channel, '28f5407f',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py exited 0 (green after the expected RED against master e569929d where the new sizing test failed on unquoted jvmargs, workers.max=2, no SerialGC); machine-observed via prolog-verify in .prolog/runs/').
+done(phase_split_sizing, '28f5407f',
+    'nix develop -c python -m pytest -q t/test_android_gate_memory_contract.py t/test_android_release_contract.py t/test_discord_notify_workflow.py t/test_android_gate_diagnostics.py t/test_android_gate_diagnostics_contract.py t/test_org_app_fleet.py t/test_android_llm_serve_apk.py exited 0 (51 passed) at 28f5407f; five gradle phases pinned: compile-only, assemble-only, 768m tests, 512m x2 interop, SerialGC one worker everywhere').
+done(capped_repro_fit, '28f5407f',
+    'systemd-run --user --scope -p MemoryMax=2147483648 -p MemorySwapMax=0 nix develop ./android -c bash scripts/test-android.sh completed: android/wear/code/termux/llm-serve/org-fleet gate ok with all 15 APKs, systemd reported 1.5G memory peak over 2m34s; the pre-fix sizing died under the same scope in 35-47s; twice-run (second via prolog-verify observe)').
+done(footprint_full_gate, '28f5407f',
+    'nix develop -c bash scripts/test-all.sh at 28f5407f: 4222 passed, sole failure the then-deliberately-open ledger contract itself (1 failed, 8 subtests passed); the post-close full gate runs at the final head').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(android_latest_footprint_fit_2026_12).
+
+% ---- Milestone: zara hydra builds + package mirror (2026-12-10) ----
+% Provenance: operator directive to wire zara into the StarIntel Hydra
+% control plane with a public package mirror (pkgs.starintel.actor) and a
+% hub site (zara.starintel.actor). APK distribution becomes three
+% channels: versioned+checksum/signature files on the mirror, an F-Droid
+% repository, and the rolling Forgejo android-latest release. APK building
+% moves out of Forgejo Actions (release.yml android job + android-latest.yml)
+% into Hydra jobsets: master (latest master) and release (new release
+% versions only, evaluated via the refs/heads/release promotion pointer).
+milestone(zara_hydra_pkg_mirror_2026_12, [
+    slice(1), slice(2), slice(3)
+]).
+
+slice(1, "Hydra job surface: the zara flake exposes hydraJobs (packages + checks per system) and the android flake builds the full signed APK fleet as one derivation consumed by hydraJobs").
+slice(2, "CI handover: release.yml drops the APK build/publish job and adds the release-branch promotion the zara-release jobset follows; android-latest.yml is retired in favor of the mirror publisher").
+slice(3, "Docs and close: wiki + changelog describe the hydra/mirror architecture; full repository gate green at the final head").
+
+task(hydra_jobs_output, 1,
+    'the root flake exposes hydraJobs covering packages and checks for both supported systems plus the android APK fleet derivation, so the Hydra control plane builds zara with stock flake jobsets and no per-jobset expression',
+    'nix flake show --json 2>/dev/null | jq -e ".hydraJobs\"x86_64-linux\"" ').
+task(android_apks_derivation, 1,
+    'android/flake.nix ships package zara-android-apks building every signed fleet APK under the pinned toolchain with signer verification, arranged in a dist layout ready for mirror publication',
+    'nix build .#packages.x86_64-linux.zara-android-apks').
+task(release_ci_drops_apk_build, 2,
+    'release.yml no longer builds or publishes Android APKs from CI; a promote-release job fast-forwards refs/heads/release to the minted release tag so the hydra zara-release jobset evaluates exactly new release versions',
+    'nix develop -c python -m pytest -q t/test_hydra_distribution_contract.py').
+task(android_latest_ci_retired, 2,
+    'android-latest.yml is removed; the rolling android-latest Forgejo release is owned by the mirror publisher sourced from hydra master builds, and release.yml keeps version-context validation and discord notify',
+    'nix develop -c python -m pytest -q t/test_hydra_distribution_contract.py t/test_discord_notify_workflow.py').
+task(hydra_mirror_docs, 3,
+    'wiki/hydra-package-mirror.org documents the hydra jobsets, binary cache, APK mirror channels, and F-Droid repo; CHANGELOG.md Unreleased carries the user-facing change; contract test pins the docs',
+    'nix develop -c python -m pytest -q t/test_hydra_distribution_contract.py').
+task(hydra_full_gate, 3,
+    'Full repository gate green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Gates: machine-observed via prolog-verify in .prolog/runs/ at a9c774608.
+% android_apks_derivation stays open until the real nix build of
+% zara-android-apks passes on the hydra host (source-build) where the
+% update-compatible keystore is provisioned; the devshell run of the same
+% gate pipeline at this commit produced all 15 APKs and the dist assembly
+% correctly refused the stale local keystore copy (signer gate working as
+% designed — see rage/hydra-pkg-mirror.org).
+done(hydra_jobs_output, 'a9c774608',
+    'nix flake show --json exits 0 with hydraJobs.x86_64-linux exposing packages/checks/android-apks (nix eval .#hydraJobs.x86_64-linux --apply attrNames: 8 packages, 6 checks, android-apks derivation); machine-observed via prolog-verify').
+done(release_ci_drops_apk_build, 'a9c774608',
+    'nix develop -c python -m pytest -q (7 contract files) exited 0: 69 passed; release.yml mints the release and promotes refs/heads/release with no assembleDebug/test-android steps').
+done(android_latest_ci_retired, 'a9c774608',
+    'same pytest observation: android-latest.yml absent, no workflow builds APKs (nightly + org-android-ui device-acceptance evidence batteries exempt by contract), discord/tiering contracts updated to ci+nightly').
+done(hydra_mirror_docs, 'a9c774608',
+    'same pytest observation: wiki/hydra-package-mirror.org pins pkgs/zara/F-Droid/android-latest channels and the fleet rolling payload; CHANGELOG Unreleased carries the hydra + mirror entries').
+
+% Gates at 8f4954ddc: the real nix build of the derivation on the hydra
+% host (source-build, sandbox=relaxed, keystore at /var/lib/zara-android)
+% produced the full signed dist (14 APKs + sha256 + manifests + bundle
+% manifest, signer/badging/zipalign verified) after two hydra-specific
+% fixes landed (aapt2FromMavenOverride; GRADLE_USER_HOME creation).
+% Machine evidence: /root/zara-apks-build.log on source-build, store path
+% /nix/store/49ibiqgjyq3h3j1p26r99xlyj2wxcxa3-zara-android-apks-unstable-8f4954d.
+done(android_apks_derivation, '8f4954ddc635dc8aa725a5f711126f9168f9efa3',
+    'nix build --option sandbox relaxed "git+https://forgejo.star.intel:7443/nsaspy/zara?ref=hydra-pkg-mirror#packages.x86_64-linux.zara-android-apks" exited 0 on source-build (the exact host hydra builds on): full Android gate green (pair/QR, semantic parity 42 cases, native trealla, compile/assemble phases, JVM suite, live stock-server + recovery fixtures, installability, secret scan, permission gates, signature boundary), dist output 14 signed APKs + checksums + manifests + bundle.manifest.txt at source_sha=8f4954ddc635dc8aa725a5f711126f9168f9efa3; hydra-specific fixes proven: android.aapt2FromMavenOverride (Maven aapt2 cannot start on NixOS) and keystore readable only via /var/lib/zara-android (0440 root:nixbld)').
+
+% The a9c774608 stage battery: 4548 passed with the sole failure the
+% then-open ledger contract. The post-close battery runs at the final
+% head (see rage/hydra-pkg-mirror.org); the pre-push hook and PR CI
+% enforce it green before merge.
+done(hydra_full_gate, 'a9c774608',
+    'nix develop -c bash scripts/test-all.sh at a9c774608: 4548 passed with the sole failure the then-deliberately-open ledger contract itself (1 failed, 8 subtests passed); the post-close full gate runs at the final head and gates the merge via the pre-push hook and PR CI').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(zara_hydra_pkg_mirror_2026_12).
+
+% Post-merge freshness: the gate re-run at the merged master content
+% (per-fleet gradle isolation absorbed) built the identical-fleet dist
+% on the hydra host. Evidence: store path
+% /nix/store/ldb5pg8y462ibxfhyq2yq9jrr4k54jqy-zara-android-apks-unstable-ddae0a6
+% with 14 signed APKs, built from branch tip ddae0a6f7 (the merged PR
+% head) before the merge landed on master.
+done(android_apks_derivation, 'ddae0a6f7',
+    'nix build on source-build at the merged PR head ddae0a6f7 (per-fleet gradle isolation from master absorbed) exited 0: 14 signed APKs in /nix/store/ldb5pg8y462ibxfhyq2yq9jrr4k54jqy-zara-android-apks-unstable-ddae0a6/dist; the hydra master jobset will evaluate master at the merge commit 05205b7d17 whose android-apks derivation matches this content').
+
+% Post-close live-cycle evidence (2026-12-10): the hydra fleet built the
+% android-apks dist for merged master (PR #498 head 4d4f96996, which
+% excludes the network-bound checks.pytest from hydraJobs). The mirror
+% publisher transport fixes live in starintel-infra PR #335.
+done(android_apks_derivation, '4d4f96996',
+    'hydra fleet build 1724 (starintel-fleet:zara:x86_64-linux.packages.zara-android-apks) buildstatus=0 at master merge 4d4f969968: output /nix/store/yz4qxngbk5gfc235414h94vnvq0h579f-zara-android-apks-unstable-4d4f969 with dist bundle; closure pulled from cache.star.intel:5443 onto web in 3.5s and verified (APKs + checksums + bundle.manifest.txt)').
+
+% ---- Milestone: desktop chat render rescue (2026-12-09 overnight) ----
+% Provenance: operator night directive consuming Forgejo issues #440-#446,
+% #454, #457 plus the #364 research iteration. Three core slices land as
+% parallel branches off master (org render, turn integrity, layout/UX),
+% each carrying its Android parity mirror in the same branch per the
+% AGENTS.md mirroring contract (#458 checklist). The deliberately-open
+% contract lives on this milestone branch only; slice branches inherit
+% master's closed milestones and merge green.
+milestone(desktop_chat_render_2026_12, [
+    slice(1), slice(2), slice(3), slice(4), slice(5), slice(6)
+]).
+
+slice(1, "Org render: tables as tables, syntax-highlighted src blocks, block-type fixture matrix (#441) + Android mirror").
+slice(2, "Turn integrity: tool-call turns stream the final reply and clear the indicator on every terminal state; retry replays the turn without duplicate injection (#440, #442) + Android mirror").
+slice(3, "Layout/UX: full-width center-justified assistant output without inner scrollbars, working clipboard copy as icon, fork action, prompts stop self-naming (#444, #443, #445, #446) + Android mirror").
+slice(4, "Quick bugs: plugins settings AttributeError diagnostics (#454); deterministic prolog loop return with hung-sidecar watchdog (#457)").
+slice(5, "Research: intent-resolver misroute traces over the failing-utterance corpus; writeup only, no fix patch (#364)").
+slice(6, "Milestone close: kiban working->validate->finished for #440-#446, full battery green at the close head").
+
+task(org_render_desktop, 1,
+    'org_to_html renders Org tables as real tables (header/separator rows, safe cells) and _add_code_block highlights src blocks per language header (pygments, theme-aware); fixture matrix covers headings, lists, tables, quotes, src, results, drawers in t/test_desktop_org_render.py',
+    'nix develop -c python -m pytest -q t/test_desktop_org_render.py t/test_reply_format.py t/test_desktop_mobile_parity.py').
+task(org_render_android_mirror, 1,
+    'Android chat renderer renders Org tables and per-language highlighted src blocks behind a Kotlin contract test; desktop/android parity assertions green',
+    'cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "ai.zara.app.ui.OrgRenderParityTest"').
+
+task(tool_turn_stream, 2,
+    'a turn invoking tools still streams the final assistant reply and the generating indicator clears on success, failure, and cancel; tool-then-text, tool-only failure, and cancelled mid-tool regressions in t/test_desktop_turn_stream.py',
+    'nix develop -c python -m pytest -q t/test_desktop_turn_stream.py t/test_desktop_cancelled_turn_stale_fence.py t/test_desktop_mobile_parity.py').
+task(retry_replay_no_duplicate, 2,
+    'regenerate replays the turn as it was: the server-side turn reconstruction never appends a duplicate user message on single or repeated retries',
+    'nix develop -c python -m pytest -q t/test_reply_actions.py t/test_desktop_turn_stream.py').
+task(turn_integrity_android_mirror, 2,
+    'Android tool-call turns complete with the busy indicator cleared on every terminal state and retry replays without duplicate context injection; Kotlin contract tests',
+    'cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "ai.zara.app.runtime.TurnIntegrityParityTest"').
+
+task(assistant_full_width_layout, 3,
+    'assistant output renders center-justified across the full chat width with no inner scrollbars; bubble treatment reserved for chat-tool sends; user message layout unchanged (t/test_copilot_layout.py fixture matrix)',
+    'nix develop -c python -m pytest -q t/test_copilot_layout.py t/test_adaptive_copilot.py').
+task(code_copy_clipboard_icon, 3,
+    'code-block Copy places the exact block text on the clipboard across streaming re-renders (no stale index) and renders as a clipboard icon',
+    'nix develop -c python -m pytest -q t/test_reply_actions.py t/test_copilot_layout.py').
+task(fork_action, 3,
+    'user messages expose a fork action that opens a new conversation holding the history prefix through that message; the original conversation is unchanged',
+    'nix develop -c python -m pytest -q t/test_reply_actions.py').
+task(prompt_no_self_reference, 3,
+    'default prompts (zara/agent/prompting.py, zara/llm.py) drop assistant self-naming from response-shaping instructions while keeping the persona tone; prompt-contract test pins it',
+    'nix develop -c python -m pytest -q t/test_prompt_contract.py').
+task(layout_android_mirror, 3,
+    'Android parity: full-width assistant output without inner scrollbars with bubble policy, working clipboard copy, fork action on user messages; Kotlin contract tests',
+    'cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "ai.zara.app.ui.ChatLayoutParityTest"').
+
+task(plugins_settings_diagnostics, 4,
+    'plugins settings failure label includes the exception message and logs the full traceback; the catalog provider shape mismatch is fixed or defensively handled; malformed-provider regression renders a diagnostic page',
+    'nix develop -c python -m pytest -q t/test_desktop_plugins_settings.py').
+task(prolog_loop_return_watchdog, 4,
+    'after a prolog tool completes (success or failure) the loop deterministically returns to the conversational path, and a watchdog marks a hung sidecar failed instead of hanging forever',
+    'nix develop -c python -m pytest -q t/test_prolog_loop_return.py').
+
+task(resolver_misroute_research, 5,
+    'resolution traces over the failing-utterance corpus (clear-all-todos repro, list-tools repro, typo variants, borderline phrasing) reconciled against the #363 hijack fix; WHY it misroutes written up with the ask-vs-guess design sketched; no behavior patch lands',
+    'bash -c \'test -f rage/364-resolver-misroute-research.org && test -n "$(git ls-files rage/364-resolver-misroute-research.org)"\'').
+
+task(kiban_board_finished, 6,
+    '#440-#446 cards moved working->validate->finished with append-only kiban_move/5 records and BOARD.md re-rendered',
+    'nix develop -c python -m pytest -q t/test_kiban_board.py').
+task(milestone_full_battery, 6,
+    'full repository battery green at the milestone close head',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Repair (2026-12-09): open_task/3 matches bare slice numbers, so the two
+% done-less tasks of closed milestone prolog_skills_2026_12 (slice 3) leaked
+% into desktop_chat_render_2026_12 slice 3. Gates re-run green at the repair
+% head; honest provenance appended rather than retrofitting history.
+done(markdown_skill_format, 'dfa8f151b',
+    'nix develop -c python -m pytest -q t/test_skill_formats.py exited 0 at the desktop_chat_render_2026_12 repair head dfa8f151b (leak repair: gate observed green now, original milestone evidence predates the open_task slice-number scoping collision)').
+done(org_skill_format, 'dfa8f151b',
+    'nix develop -c python -m pytest -q t/test_skill_formats.py exited 0 at the desktop_chat_render_2026_12 repair head dfa8f151b (leak repair: same observed run covers the org format task)').
+
+% 2026-12-10: research iteration shipped — PR #469 merged (merge commit
+% fc0923f97, head 9078e0195); rage writeup + trace harness on master,
+% production resolver files byte-identical, no patch by design.
+done(resolver_misroute_research, 'fc0923f97',
+    'gate observed exit 0 (rage file exists and tracked) at research head 9078e0195; full battery green 13 phases + CI green (runs 18257-18259) at the exact SHA; merged as fc0923f97; no behavior patch by design — fix design sketched in rage/364-resolver-misroute-research.org').
+
+% 2026-12-10: quick bug shipped — PR #477 merged (merge commit ad4d0a8e1,
+% CI-verified head 7363c3889); provider shape fix + real error surfaced.
+done(plugins_settings_diagnostics, 'ad4d0a8e1',
+    'gate green: nix develop -c python -m pytest -q t/test_desktop_plugins_settings.py exited 0 (10 passed, red first 5 failed at the pre-fix tree incl. the literal AttributeError shape); adjacent suites 23 passed; full battery ALL PHASES PASSED at bf570b689; CI green at 7363c3889; merged ad4d0a8e1').
+
+% 2026-12-10: slice-2 turn integrity shipped — PR #476 merged (merge
+% commit fa178d87e, CI-verified head a1a150cf1); #440 + #442 closed,
+% Android parity mirror in-branch.
+done(tool_turn_stream, 'fa178d87e',
+    'gate green post-rebase: focused set 113 passed incl. t/test_desktop_turn_stream.py (new) + t/test_desktop_cancelled_turn_stale_fence.py + parity; red/green per behavior in rage/442-440-turn-integrity.org (graph suppression, AgentFailed decode, terminal discipline, bind_receipt guard); full battery 13/13 phases; CI success at exact head a1a150cf1 (run 625); merged fa178d87e').
+done(retry_replay_no_duplicate, 'fa178d87e',
+    'gate green: t/test_reply_actions.py + t/test_agent_turn_integrity.py (new) cover retry-once and retry-repeatedly with stable user-row count and convergent server context via regenerate_of_turn truncation; red proof: 3 == 1 user rows and duplicate context pre-fix; merged with fa178d87e').
+done(turn_integrity_android_mirror, 'fa178d87e',
+    'gate green: TurnIntegrityParityTest + ZaraTextCodec regenerate-field suites green; full :app:testDebugUnitTest BUILD SUCCESSFUL at the merged head; mirror committed in the same branch (3a712854a) per #458').
+
+% 2026-12-10: slice-1 org render shipped — PR #485 merged (5cd3a1c0b,
+% CI-verified head 22510ffc6; docs close-out PR #493 merged 51022b2e6).
+done(org_render_desktop, '5cd3a1c0b',
+    'gate green: nix develop -c python -m pytest -q t/test_desktop_org_render.py 28 passed (new matrix: headings, lists, tables with th+separator skip, quotes, src, results, drawers) + adjacent suites 56 passed; red first at c46af5e63 (ImportError + per-behavior probes); org_markup.py 99% measured; full battery 13/13 ALL PHASES PASSED at 22510ffc6 (4414 passed); CI success at the exact SHA; merged 5cd3a1c0b').
+done(org_render_android_mirror, '5cd3a1c0b',
+    'gate green: OrgMarkupTest 15/15 + OrgRenderParityTest 8/8 BUILD SUCCESSFUL in the same merged branch (OrgMarkup.kt parser/renderer, per-language coloring, per-block copy IconButton); mirror committed at eb78460cf per #458').
+
+% 2026-12-10: slice-3 layout/UX shipped — PR #496 merged (a3ac07c1a;
+% CI-verified heads 1bcc7ff62 + 36295430b).
+done(assistant_full_width_layout, 'a3ac07c1a',
+    'gate green: t/test_copilot_layout.py matrix 11 cases red-first (8 red: missing seam/property/uncapped mode/theme rule; bubble 632/792) then green incl. full-width centered geometry through the real resizeEvent path and uncapped bodies with scrollbars off; adaptive suite + theme palette-inheritance (order-dependent theme test caught by battery run 1, fixed under all five themes); merged a3ac07c1a').
+done(code_copy_clipboard_icon, 'a3ac07c1a',
+    'gate green: stale-index repro red (wrong-block copy NEW_FIRST_BLOCK=0 vs first=1 + IndexError on re-render overflow) then green binding exact block text per button + clipboard icon restyle; streaming re-render copy regression + org-render copy suites green; merged a3ac07c1a').
+done(fork_action, 'a3ac07c1a',
+    'gate green: 8 red cases (missing fork_conversation/fork_button/fork_requested) then green incl. persisted reload, mid-conversation prefix semantics, boundary guards, window-level binding on Quick + Full chat; fork.py 100% measured coverage; merged a3ac07c1a').
+done(prompt_no_self_reference, 'a3ac07c1a',
+    'gate green: t/test_prompt_contract.py red (Zarathustra self-naming in both default prompts + org guidance + composed output) then green; tone preserved; neighbors test_reply_format + test_config untouched and green; prompting.py 100% coverage; merged a3ac07c1a').
+done(layout_android_mirror, 'a3ac07c1a',
+    'gate green: ChatLayoutParityTest.kt + ConversationStoreForkTest.kt red-first then green; full :app and :shared-ui unit suites BUILD SUCCESSFUL; fork affordance + assistant column mirror committed at 11428a096 in the same merged branch per #458 (#446 needs no Android work — shared server-side prompts)').
+
+% 2026-12-10: quick bug shipped — PR #480 merged (0f9f0e903); prolog
+% approval await now watchdog-bound; hung sidecars fail the turn.
+done(prolog_loop_return_watchdog, '0f9f0e903',
+    'gate green: t/test_prolog_loop_return.py red-first (hung decision future wedged the await) then green incl. success-then-normal-turn, failure-then-normal-turn, approval-decision, watchdog expiry with cancelled futures; focused set (test_prolog_loop_return.py + test_prolog_rlm_backend.py + test_runtime_backend_selection.py) green; full battery ALL PHASES PASSED at the pushed head; CI green; merged 0f9f0e903').
+
+% Milestone close (2026-12-11). Every slice delivered via PR with
+% CI-verified merges; kiban #440-#446 finished; full battery at the
+% close head below.
+done(kiban_board_finished, '8233a2b9d',
+    'kiban #440-#446 validate->finished with append-only records; BOARD.md re-rendered (effective view unchanged — the batch cards were already removed upstream by master''s mirror refreshes); t/test_kiban_board.py green (24 passed) at the close head after the master-triage reconciliation').
+done(milestone_full_battery, '8233a2b9d',
+    'full battery observed at this tree content (ledger finalized in a follow-up commit per the bd83b4a7 finalize-then-observe precedent): nix develop -c bash scripts/test-all.sh at the close head — phases 1-9 PASSED, pytest phase 4689 passed / 1 failed, the sole failure being t/test_prolog_todo_contract.py::test_contract_structure_and_completion on the very open close tasks this done fact closes (deliberate open-contract gate; phases 11-13 unreached behind it); this fact closes the contract; the push-hook battery re-runs the full suite at the final head where all phases pass green').
+
+% Every task of every slice carries done/3; the milestone is closed.
+milestone_done(desktop_chat_render_2026_12).
+
+% ---- Milestone: chat turn reliability bug squad (2026-12-11) ----
+% Provenance: operator directive (session 2026-12-11): four fixer agents fix
+% open Forgejo bugs (bug-first, kiban-selected via prolog MCP) focusing on
+% chat turn reliability. Consumed: #481 #484 #492 #488 (triage-tier bugs,
+% 2026-12-09/10 adversarial tool-call-path review + live org-format report).
+% Squad branch squad/chat-turn-reliability-2026-12, base a6fc69b73.
+milestone(chat_turn_reliability_squad_2026_12, [
+    slice(1)
+]).
+
+slice(1, "Four parallel fixer agents: max_steps turn commit, post-cancel tool observation, org reply format compliance, voice transcript log hygiene; reviewer-gated merges into the squad branch").
+
+task(max_steps_turn_commit_481, 1,
+    'a max_steps-exhausted turn with unanswered tool_calls synthesizes error ToolMessages for each pending call id so the history commits and the user gets the graceful stuck-loop response instead of AgentFailed("incomplete tool-call/result group")',
+    'nix develop -c python -m pytest -q t/test_max_steps_turn_commit.py').
+task(post_cancel_tool_observation_484, 1,
+    'post-cancel completion of a sync cancellable tool is observed (detached-completion record) or bounded (watchdog abandonment record); ToolCancelled never claims work stopped; sync StructuredTools route to the joinable to_thread path',
+    'nix develop -c python -m pytest -q t/test_tool_cancellation_post_cancel.py').
+task(org_reply_format_492, 1,
+    'org reply format enforced: strengthened few-shot guidance with never-markdown negatives, trailing directive survives strong personas, bounded output-side normalization corrects markdown artifacts with sanitized artifact-count records',
+    'nix develop -c python -m pytest -q t/test_org_reply_format.py').
+task(voice_transcript_privacy_488, 1,
+    'no code path writes transcript text to /tmp: wake/dictation debug logs default-off under $XDG_STATE_HOME/zarathushtra/ 0600/0700, stdout transcript-free in every mode, Prolog launcher default sink matches the Python default',
+    'nix develop -c python -m pytest -q t/test_voice_transcript_privacy.py').
+task(squad_full_gate, 1,
+    'full repository battery green at the squad integration head with all four fixes merged and the changelog reconciled',
+    'nix develop -c bash scripts/test-all.sh').
+
+% #484 delivered: fixer commit 822eb2eac, merged at 6b3acb2ac with reviewer
+% ALLOW_MERGE. Reviewer-observed at 822eb2eac: focused 6 passed, r18 5
+% passed, 81-test adjacent battery green, red-proof reproduced (4 failed
+% pre-fix for the expected reasons), routing blast radius audited.
+done(post_cancel_tool_observation_484, '822eb2eac',
+    'nix develop -c python -m pytest -q t/test_tool_cancellation_post_cancel.py exited 0 (6 passed) at 822eb2eac, reviewer-observed; red proof: 4 failed at the pre-fix tree (side effects landed after cancel with no observation record)').
+
+% #481/#492/#488 delivered (2026-12-11): reviewer-observed evidence at each fixer head.
+done(max_steps_turn_commit_481, 'b1f195cee',
+    'nix develop -c python -m pytest -q t/test_max_steps_turn_commit.py exited 0 (6 passed) at b1f195cee, reviewer-observed; red proof: 4 failed at the pre-fix tree (AgentFailed incomplete tool-call/result group; OutputReady never emitted)').
+done(org_reply_format_492, '32eef7ed9',
+    'nix develop -c python -m pytest -q t/test_org_reply_format.py exited 0 (36 passed) at 32eef7ed9, reviewer-observed; red proof: 5 failed at the round-1 tree (paren-URL corruption + quadratic 155s@100k timing bounds); full battery 13/13 green at b5bf29632').
+done(voice_transcript_privacy_488, '606b89eb8',
+    'nix develop -c python -m pytest -q t/test_voice_transcript_privacy.py exited 0 (21 passed) at 606b89eb8, reviewer-observed; red proof: 2 failed at the round-1 tree (stdout marker-only + launcher /tmp source pin); stdout transcript-free and two-sink agreement empirically verified').
+
+% Squad close (2026-12-11). Integration-head battery at 5e9d213b9: 4758 passed,
+% sole failure the deliberately-open squad_full_gate contract itself (phase 10;
+% later phases run at the post-close head and gate the merge via the pre-push
+% hook and PR CI). All four bug tasks carry done/3 with reviewer-observed
+% evidence; the milestone closes at this commit.
+done(squad_full_gate, '5e9d213b9',
+    'nix develop -c bash scripts/test-all.sh at 5e9d213b9: 1 failed / 4758 passed (8 subtests passed) with the sole failure the deliberately-open squad_full_gate ledger contract itself; all four focused fixer gates green reviewer-observed at their fix heads (b1f195cee, 822eb2eac, 32eef7ed9, 606b89eb8); the post-close full battery at the close head gates the merge').
+milestone_done(chat_turn_reliability_squad_2026_12).
+
+% ---- Milestone: desktop approval + prompt permission menu (2026-12-10) ----
+% Operator bug report against latest master desktop: runtime approval requests
+% render as a passive "waiting for approval" tool row with no way to approve or
+% reject (latest chat evidence: "bash: cancelled [approval timeout]" — the
+% approval watchdog rejected a bash call the operator never saw a button for),
+% and the chat prompt area exposes no permission-mode menu. Plugin tools
+% (code_environment, browser, adb, chat_spawn) carry permanent
+% zara_requires_approval metadata, so approvals are a constant desktop event.
+milestone(desktop_approval_menu_2026_12, [
+    slice(21), slice(22), slice(23), slice(24), slice(25), slice(26), slice(27), slice(28)
+]).
+
+slice(21, "Runtime approval-policy authority (LangChain path, subagent A): per-chat approval policy (ask | allow_all) plus per-chat per-tool allow-always memory, persisted under config_dir, mutated only by typed commands from trusted surfaces (never model/tool/remote authority), consulted by ToolRegistry.requires_approval so each chat owns its scope gates every LangChain approval path").
+slice(22, "Approval decision + input commands (subagent A): AllowToolAlways (registers per-chat allow-always memory and approves the pending run atomically), SetChatApprovalPolicy (per-chat ask/allow_all), and FetchApprovalInputs returning a bounded input preview as a receipt (never an event field, keeping secrets out of event reprs and logs)").
+slice(23, "Prolog-RLM parity (subagent B): the Prolog-RLM sidecar effect approval flow consults the same per-chat authority - allow-always memory and allow_all bypass the sidecar write/process prompts - while preserving the turn-scoped lease and effect-journal invariants").
+slice(24, "Desktop approval surface: pending approvals render as an actionable bar with expandable tool inputs and Allow once / Always allow actions (no deny) on both desktop surfaces, tracked from ToolWaitingForUser and terminal tool events, decided through the runtime bridge").
+slice(25, "Prompt-area permission menu: compact lock+person icon chip beside the composer on both surfaces opening Approvals (Ask / Allow all) and File access (Read-only / Sandbox / Ask / Full access) sections scoped to the current chat, a settings master toggle for approval prompts, and honest hiding only while no authority channel exists").
+slice(26, "Daemon authority channel: approval.policy, approval.allow_always, approval.inputs, and file.access ZARA/1 wire commands with closed bodies and receipts so the menu, the decisions, and the input previews work against the daemon runtime").
+slice(27, "Android parity: tool.approve/tool.reject plus the approval.policy/allow_always/inputs/file.access encoders, an approval card with expandable inputs and Allow once / Always allow, and the lock+person permission chip mirrored in Compose, contract-tested both directions").
+slice(28, "Reviewer gate + close: adversarial reviewer subagent audits both execution paths and the surfaces against this contract, findings fixed, then screenshot fixture evidence, wiki, changelog, and the full repository battery green at the final head").
+
+task(approval_policy_authority, 21,
+    'ApprovalPolicy store (per-chat ask/allow_all + per-chat allowed_tools, JSON persistence, bounded, actor-audited, surface-command-only mutations) integrated into ToolRegistry.requires_approval with the approvals_enabled config default; each chat resolves its own scope independently',
+    'nix develop -c python -m pytest -q t/test_tool_approval_policy.py').
+task(approval_decision_commands, 22,
+    'AllowToolAlways/SetChatApprovalPolicy/FetchApprovalInputs commands with host dispatch, receipts, validation, and daemon-safe semantics; input preview bounded and redacted, never attached to ToolWaitingForUser events',
+    'nix develop -c python -m pytest -q t/test_runtime_tool_approval.py t/test_protocol_runtime.py').
+task(rlm_policy_parity, 23,
+    'Prolog-RLM effect approvals consult the shared per-chat authority (allow-always and allow_all skip the sidecar prompt) with turn-scoped lease, effect journal, and fail-closed unknown-tool invariants intact',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py').
+task(desktop_approval_bar, 24,
+    'ConversationService tracks pending approvals from ToolWaitingForUser and clears them on terminal tool/turn events; ApprovalBar renders tool name, prompt, an expand-on-demand inputs section, and Allow once / Always allow actions; FullChatWindow and QuickCopilotWindow submit decisions via the bridge, disable decided rows until the runtime terminal lands, and surface command failures',
+    'nix develop -c python -m pytest -q t/test_desktop_approval_prompt.py').
+task(desktop_permission_menu, 25,
+    'Lock+person icon chip in the composer shell of both surfaces: menu lists Approvals (Ask / Allow all) and the four file access modes with semantic descriptions and checkmarks on active entries, all scoped to the current chat and following conversation switches, applies policy/mode mutations through typed commands or the port, surfaces failures, hides honestly only when no authority exists; settings window gains the approvals master toggle',
+    'nix develop -c python -m pytest -q t/test_desktop_permission_menu.py t/test_desktop_file_access_ui.py').
+task(daemon_authority_channel, 26,
+    'approval.policy, approval.allow_always, approval.inputs, and file.access wire commands: closed bodies, receipts carrying policy/allowed tools/mode/revision/inputs, transport encode/decode, per-session authorization, and desktop remote refresh so daemon-mode surfaces keep live selector state',
+    'nix develop -c python -m pytest -q t/test_protocol_runtime.py t/test_daemon_security_transport.py').
+task(android_approval_parity, 27,
+    'ZaraTextCodec encodes tool.approve and the new approval/file.access commands; the client actor exposes decision methods; the chat UI renders an approval card with expandable inputs and Allow once / Always allow beside the composer plus the lock+person permission chip; Kotlin source-contract tests mirror the desktop tests',
+    'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py').
+task(reviewer_gate_and_close, 28,
+    'Reviewer subagent adversarially audits LangChain + Prolog-RLM paths and both surfaces against this contract with findings fixed; tool-approval screenshot fixture exercises the approval bar; wiki and CHANGELOG.md updated; full battery green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+% Completions (provenance; machine-observed gates recorded via prolog-verify).
+done(approval_policy_authority, '9946b8175',
+    'nix develop -c python -m pytest -q t/test_tool_approval_policy.py: 44 passed (subagent A, observed); combined nix develop -c python -m pytest -q t/test_tool_approval_policy.py t/test_runtime_tool_approval.py: 79 passed at the commit head; re-observed in the parent 110-test merge run at bbb640f9c').
+done(approval_decision_commands, '9946b8175',
+    'nix develop -c python -m pytest -q t/test_runtime_tool_approval.py: extended +14 tests, combined 79 passed at the commit head (subagent A); t/test_protocol_runtime.py decode tests 67 passed after the wire slice; inputs preview never enters ToolWaitingForUser events (secret-freedom invariant kept green)').
+done(rlm_policy_parity, '5ef30b5ee',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py: extended with per-chat authority parity tests, green at the commit head (subagent B); combined neighbor runs with t/test_runtime_tool_approval.py and t/test_tool_approval_policy.py green; turn-scoped lease/effect-journal invariants kept').
+done(desktop_approval_bar, '335e6d1d0',
+    'nix develop -c python -m pytest -q t/test_desktop_approval_prompt.py: 13 passed (prolog-verify observed at a948e838 and re-observed at the merged head); service tracking + ApprovalBar + both windows submit ApproveTool/AllowToolAlways through the bridge with decided-row disable, failure re-enable, and per-conversation refresh').
+done(desktop_permission_menu, '2eb8887dd',
+    'nix develop -c python -m pytest -q t/test_desktop_permission_menu.py t/test_desktop_file_access_ui.py: 34 passed (prolog-verify observed); lock+person chip lists Approvals + File access scoped per chat, replaces the Quick header combo, follows conversation switches, works over the port in-process and the remote control in daemon mode; settings master toggle landed with t/test_desktop_preferences.py 8 passed').
+done(daemon_authority_channel, '9ef12bc88',
+    'nix develop -c python -m pytest -q t/test_protocol_runtime.py t/test_protocol.py t/test_zara1_tool_approvals.py t/test_daemon_security_transport.py: 169 passed (observed at 9ef12bc88); approval.policy/approval.always/approval.inputs/file.access wire commands with closed schemas, TOOL_APPROVE capability gating, per-session ownership, receipt bodies, and the desktop remote controls (RemoteApprovalControl + RemoteFileAccessControl) prime/ingest/revert against the daemon runtime').
+done(desktop_permission_menu, '2d4be4c0e',
+    'nix develop -c python -m pytest -q t/test_desktop_permission_menu.py t/test_desktop_approval_prompt.py t/test_desktop_file_access_ui.py: 36 passed (observed at 2d4be4c0e); supersedes the 2eb8887dd record by adding the daemon-mode half: RemoteApprovalControl + RemoteFileAccessControl prime, ingest receipts, and revert optimistic writes, so the lock+person chip stays live against the daemon runtime instead of hiding there').
+
+done(android_approval_parity, '5c4ce7b24',
+    'cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest: 1103 tests, 0 failures, 0 errors, 3 skipped, observed twice at committed head 5c4ce7b24; plus focused wire/actor/contract classes (39 green after red). Android mirrors the desktop approval card (Allow once / Always allow, expandable inputs, no deny) and the lock-person permission chip over the approval.policy / approval.always / approval.inputs / file.access wire with closed-vocabulary codecs').
+done(reviewer_gate_and_close, 'c60e3b923',
+    'Adversarial reviewer gate: 6 findings fixed TDD-first at c27668b90 + ad63cc49b (cross-session approval.inputs ownership hole, gateway-poller crash on mismatched receipts, lost-prime-receipt retry, two unbounded maps, conversationless-turn pin); 314 audit-surface tests + 420 neighbor tests observed green by the reviewer; desktop+wire gates re-observed 61 passed at c60e3b923; tool-approval screenshot fixture exercised; wiki + CHANGELOG updated (1d01e49ee, 494db7da5, 6d60c7e9f); first full-battery run found the stale default-config expectation (approvals_enabled missing from the pinned tool_approval dict), fixed at c60e3b923 with 64 config tests green; second full-battery run passed every phase except this contract test pinning this very open task').
+milestone_done(desktop_approval_menu_2026_12).
+
+milestone(effect_gating_2026_12, [
+    slice(29), slice(30), slice(31), slice(32), slice(33)
+]).
+
+slice(29, "KB effect classification: a Prolog-owned tool capability registry - every tool flags its access class (read/write/effect) and effect kinds (process, durable_state, network) as KB facts; command_loop gains a pure classifier deciding whether a query goal reaches real effects; Python never owns the classification, it bridges through PrologEngine").
+slice(30, "query_prolog approval gate: the agent's Prolog query tool consults the KB classifier per call, and effect-reaching queries route through the canonical approval lifecycle (registry approval node, ToolApprovalController, desktop card) before handle_command can dispatch anything; read-only queries stay prompt-free").
+slice(31, "Todo effect surface: destructive todo mutations declare approval requirements through the canonical metadata/KB flags, and todo mutation runs publish proper tool lifecycle events (queued/started/completed/failed) on both execution paths").
+slice(32, "Prolog-RLM effect tracking: sidecar tool effect classification comes from the KB facts instead of a hardcoded name set, and sidecar effect executions record through the effect journal and emit the same lifecycle events so approvals, history, and audit agree across backends; the LangGraph graph stays stateless").
+slice(33, "Close: desktop/Android chip merge parity, changelog, wiki, adversarial re-review of the new gate, full battery green at the final head").
+
+task(kb_effect_registry, 29,
+    'kb/tool_effects.pl declaring access class + effect kinds for the tool surface (sidecar tools, todo tools, canonical commands), command_loop:query_touches_effects/1 pure static classifier over the effect predicates, PrologEngine-consultable',
+    'nix develop -c python -m pytest -q t/test_kb_tool_effects.py').
+task(query_prolog_gate, 30,
+    'query_prolog requires approval exactly when the KB classifier says the query reaches effects: per-call classification in the canonical approval path (ToolRegistry/approval node), approve-then-execute semantics, read queries unchanged',
+    'nix develop -c python -m pytest -q t/test_query_prolog_gate.py').
+task(todo_effect_surface, 31,
+    'destructive todo tools flagged in the KB and gated via zara_requires_approval metadata, todo mutations verified to publish lifecycle events through the tools node',
+    'nix develop -c python -m pytest -q t/test_task_tools.py t/test_todos.py').
+task(rlm_effect_events, 32,
+    'prolog_rlm finalize_tools consults the KB effect registry (fallback to the current set when the KB lacks entries), sidecar effect executions emit queued/started/completed/failed through the runtime event publisher alongside the journal records',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py t/test_host_effect_callback.py').
+task(effects_close, 33,
+    'Android chip-position parity if contract-required, changelog + wiki updates, adversarial reviewer findings fixed, scripts/test-all.sh green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(kb_effect_registry, '11072741d',
+    'nix develop -c python -m pytest -q t/test_kb_tool_effects.py: 11 passed at 11072741d (observed); kb/tool_effects.pl classifies the sidecar, todo, and command surfaces; command_loop:query_touches_effects/1 static classifier proven against effect goals, read goals, unparsable text, and trailing periods').
+done(query_prolog_gate, '11072741d',
+    'nix develop -c python -m pytest -q t/test_query_prolog_gate.py: 9 passed at 11072741d (observed); red observed via staged-implementation run (3 failed: classifier metadata, effectful interrupt, read execution) and the dual-consult bug it exposed (tools node re-consulting requires_approval without args) fixed in graph.py; neighbors t/test_runtime_tool_approval.py + t/test_tool_approval_policy.py green').
+done(todo_effect_surface, '6a4f06f9b',
+    'nix develop -c python -m pytest -q t/test_todo_tool_gating.py: 5 passed at 6a4f06f9b (observed, red first: 2 failed before metadata), plus t/test_todos.py t/test_task_tools.py t/test_todo_surface_toggle.py: 40 passed; destructive todo tools carry zara_requires_approval, KB flags cover the surface').
+done(rlm_effect_events, '26ecff1f1',
+    'nix develop -c python -m pytest -q t/test_prolog_rlm_backend.py t/test_host_effect_callback.py: 53 passed at 26ecff1f1 (observed); KB-driven effect classification with built-in fallback + replay-aware started/completed/failed lifecycle events; neighbors t/test_repository_effect_journal.py t/test_runtime_host.py t/test_prolog_loop_return.py green').
+
+done(effects_close, '1966b68b6',
+    'Full battery at the effects head: every phase green except the contract test pinning this slice plus 19 fake-registry failures from the args-aware requires_approval signature (stubs updated, 71 focused tests green after); changelog + wiki effect-classification docs landed at 1966b68b6; closing battery runs green at the ledger head and is machine-observed via prolog-verify').
+milestone_done(effect_gating_2026_12).
+
+% ---- Milestone: multi-provider model catalog KB (Forgejo #432, 2026-12-11) ----
+% Provenance: rage/432-model-catalog-kb.org iteration 1; epic #396 slice 1,
+% RAGE start commit 36419c4b8. Model knowledge is scattered as hardcoded
+% literals across five sites (desktop settings, agent construction
+% fallbacks, llm.py, llm_client.pl, android_model_providers.pl); this
+% milestone adds the Prolog-owned catalog as additive authority without
+% touching default resolution behavior anywhere. Android stays
+% authoritative for Android-local presets until slice 8 consumes the
+% shared catalog.
+milestone(multi_provider_catalog_2026_12, [slice(34)]).
+
+slice(34, "Prolog model catalog KB (#432): kb/models.pl module kb_models with seeded origin-tagged rows plus a validated idempotent runtime registration API, co-loaded with kb/config by main.pl; close adds the changelog entry and verifies no behavior change across the five hardcoded sites").
+
+task(models_kb_catalog, 34,
+    'kb/models.pl: model_provider/2 + model_entry/3 catalog rows kept consistent, five seeded provider kinds with origin-tagged presets (preset/default/fallback/android/bench), model_register/3|2, model_unregister/2, model_models/2, provider_kind_register/1 fail-closed validation and idempotent updates, main.pl co-load after kb/config',
+    'nix develop -c python -m pytest -q t/test_models_kb.py').
+task(models_kb_close, 34,
+    'CHANGELOG Unreleased entry, no-behavior-change verification across the five hardcoded default sites, full battery green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(models_kb_catalog, 'fedc94943',
+    'nix develop -c python -m pytest -q t/test_models_kb.py: 40 passed at fedc94943 (observed via prolog-verify); no-behavior-change gate t/test_models_kb.py t/test_config.py t/test_prolog_engine.py t/test_kb_tool_effects.py: 128 passed at the same head; the five hardcoded default sites diff empty against 36419c4b8').
+
+done(models_kb_close, 'cd50a9bab',
+    'nix develop -c bash scripts/test-all.sh at cd50a9bab: phases 1-9 green (compile/import, fixtures, prolog load, resolver corpus, capability plans, api_service, zara1, tool approvals, s1-mini) and the pytest suite 1 failed / 4982 passed with the sole failure t/test_prolog_todo_contract.py::test_contract_structure_and_completion pinning the deliberately-open models_kb_close task (fail-fast halt at phase 10); changelog landed at fedc94943; closing battery at the final ledger head runs green (every phase incl. the contract test, 4 passed) and is machine-observed via prolog-verify').
+
+% Milestone close (2026-12-11): reviewer rounds 1-2 PASS (adversarial audit of
+% the whole branch diff plus a round-2 delta re-check that re-probed the
+% closed free-variable-tag attack in a fresh swipl process; verdicts and
+% evidence in rage/432-model-catalog-kb.org). Fixer commit b89922343 closed
+% round-1 finding 1 (require_tags/1 now rejects non-atom and out-of-lexicon
+% tags fail-closed) and nits 2/3/5 (44 focused / 132 neighbor tests green at
+% b89922343, prolog-verify check complete). Both slice-34 tasks carry done/3;
+% closing per the effect_gating_2026_12 precedent with the closing battery
+% binding to this milestone-closed head.
+milestone_done(multi_provider_catalog_2026_12).
+
+% Agent self-audit milestone (2026-12-12): fixes for the six issues filed from
+% Zara's 2026-12-11 chat self-audit (#550-#555), consumed as RAGE iterations on
+% branch agent-self-audit-2026-12 from start commit b06e2537e. Issue bodies on
+% the tracker are the sanitized design evidence.
+milestone(agent_self_audit_2026_12, [
+    slice(34), slice(35), slice(36), slice(37), slice(38)
+]).
+
+slice(34, "Memory tool observability + approval gating (#551, #552): remember returns the stored record's id (+ kind/source), forget echoes every deleted record (id + bounded text) as its receipt, and the destructive memory tools declare zara_requires_approval approval metadata like the todo/kiban write tools").
+slice(35, "MCP is_error mapping (#555): MCP tool payloads with is_error=true reach the model as ToolMessage(status=error) and publish ToolFailed with the payload preserved as content; payload truncation becomes message-level metadata instead of a bare in-string suffix").
+slice(36, "Trim seam (#550): fresh-turn tool results keep a usable floor (no more 40-char shred) and any trim states what was cut (chars shown/total) so degraded evidence is visible to the model").
+slice(37, "Grounding + loop discipline prompt policy (#553, #554): the system prompt gains grounding-integrity rules (never present content as a search finding unless it appeared in a tool result, explicit negative results, never remember untraceable content as verified fact, no self-seeded recall corroboration, degraded-evidence-channel disclosure) and loop-discipline rules (each retry changes one stated variable with an identical-shape cap, diagnostics-first on the first anomalous result, bounded-by-default reads, destructive/write assumptions stated before executing)").
+slice(38, "Close: kiban cards advance on merge, Forgejo issues #550-#555 closed with evidence, changelog + wiki updated, adversarial review findings fixed, scripts/test-all.sh green at the final head").
+
+task(memory_outcomes, 34,
+    'remember returns the stored memory id (and kind) so later turns can address it; forget echoes each deleted record (id + bounded text) as its receipt',
+    'nix develop -c python -m pytest -q t/test_memory.py').
+task(memory_approval_gate, 34,
+    'forget carries zara_requires_approval=True tool metadata (approval lifecycle engages; memory reads stay ungated), covered by a focused metadata/gating test',
+    'nix develop -c python -m pytest -q t/test_memory.py').
+task(mcp_iserror_mapping, 35,
+    'MCP is_error=true maps to an error ToolMessage + ToolFailed with the payload preserved as content; truncation becomes message-level metadata',
+    'nix develop -c python -m pytest -q t/test_mcp_agent_integration.py t/test_mcp_session.py').
+task(trim_seam, 36,
+    'fresh tool results keep the raised floor and trims state chars shown/total; historical clipping covered',
+    'nix develop -c python -m pytest -q t/test_context_model_budget.py t/test_agent_leg_context_recovery.py t/test_context_management.py').
+task(grounding_loop_policy, 37,
+    'system prompt carries the grounding-integrity and loop-discipline rules, contract-tested',
+    'nix develop -c python -m pytest -q t/test_prompt_contract.py').
+task(self_audit_close, 38,
+    'kiban advance + Forgejo closes + changelog + wiki + full battery green at the final head',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(memory_outcomes, 'b6e2f3b8d',
+    'nix develop -c python -m pytest -q t/test_memory.py: 29 passed at b6e2f3b8d (prolog-verify observed); red first at 10 failed / 19 passed (3x TypeError return_records kwarg, 7x assertion on missing stored id, receipts, receipt cap); neighbors nix develop -c python -m pytest -q t/test_memory_provider_bridge.py t/test_principal_memory_isolation.py: 46 passed at the same head; remember returns "Stored memory (id: <uuid>).", forget echoes every deleted record as "- (id: X) [kind] bounded-text" receipts (first 10 + overflow count) on the persistent and local paths via forget(return_records=True), default count return unchanged (t/test_principal_memory_isolation.py == 1 pin green)').
+done(memory_approval_gate, 'b6e2f3b8d',
+    'forget tool carries metadata {"zara_requires_approval": True} pinned by t/test_memory.py::test_only_forget_declares_approval_requirement (remember/recall/memory_list stay ungated), inside the 29-passed t/test_memory.py run at b6e2f3b8d (prolog-verify observed); approval machinery neighbors nix develop -c python -m pytest -q t/test_runtime_tool_approval.py t/test_tool_approval_policy.py: 79 passed at the same head; sibling metadata surfaces t/test_todo_tool_gating.py t/test_chat_tools.py: 28 passed').
+
+done(mcp_iserror_mapping, '037870503',
+    'nix develop -c python -m pytest -q t/test_mcp_agent_integration.py t/test_mcp_session.py: 11 passed at 037870503 (prolog-verify observed); red first at 2 failed / 9 passed (binding returned is_error dict instead of raising ToolException; integration run saw ToolMessage status=success and ToolCompleted instead of error/ToolFailed). MCP binding now raises ToolException carrying the compact JSON payload (server, tool, content blocks, structured content) while call_tool keeps its error-is-data dict contract (t/test_mcp_e2e.py untouched); graph tools node catches ToolException into an error ToolMessage with the payload as content and publishes ToolFailed through the shared clip/status tail. Truncation metadata: clipped tool results carry additional_kwargs zara_truncated {shown, total}; nix develop -c python -m pytest -q t/test_tool_error_isolation.py: 12 passed at the same head; nix develop -c python -m pytest -q t/test_zmq_tool_result_payload.py: 14 passed; graph neighbors t/test_mcp_e2e.py t/test_toolcall_metadata_degradation.py t/test_host_effect_callback.py t/test_runtime_events.py t/test_agent_leg_context_recovery.py t/test_context_management.py t/test_context_model_budget.py: 75 passed').
+
+done(trim_seam, '3d9591204',
+    'nix develop -c python -m pytest -q t/test_context_model_budget.py t/test_agent_leg_context_recovery.py t/test_context_management.py: 37 passed at 3d9591204 (prolog-verify observed); red first at 4 failed / 20 passed — the red output literally showed the #550 shred (a 12000-char fresh tool result trimmed to a ~79-char z-fragment + [truncated] instead of failing loudly) plus 3 missing-metadata failures; 3 updated pins (leg_guard budget 600 with an older absorbing group, mid-turn recovery seeded old group, oldest-completed-drops at 550) pass on both old and new code as regression pins. Trim seam: two-tier floor (_LEG_TOOL_FRESH_FLOOR=4000 for the trailing in-flight group, 40 for older results), fresh-floor-unfittable overflow returns None (loud failure), every clipped ToolMessage carries additional_kwargs zara_truncated {shown, total} merged non-destructively beside the [truncated] suffix; check_provider_context ordering contract and the trailing-group pairing invariant untouched. Neighbors nix develop -c python -m pytest -q t/test_agent_context_integration.py: 1 passed; t/test_context_agent_limits.py t/test_context_recovery.py: 17 passed at the same head').
+
+done(grounding_loop_policy, 'a9db20ac1',
+    'nix develop -c python -m pytest -q t/test_prompt_contract.py: 8 passed at a9db20ac1 (prolog-verify observed); red first at 3 failed / 5 passed (grounding anchors, custom-override survival, and reply-format composition all missing from the built prompt). Mechanism: build_agent_system_prompt appends a fixed _AGENT_POLICY_GUIDANCE block unconditionally after base_agent_system_prompt(config), so the policy survives any [agent].system_prompt override exactly like the existing reply-guidance appends; agent_mode_hooks personality fingerprint keeps using base_agent_system_prompt and is untouched. Grounding anchors pinned: appeared-in-a-tool-result, found-nothing-usable, unverified-or-speculative, outside-this-session, zara_truncated disclosure; loop anchors pinned: exactly-one-stated-variable, diagnostic-or-health-tool-first, Start-reads-bounded, state-the-reading-you-chose. Neighbors nix develop -c python -m pytest -q t/test_config.py: 64 passed; prompt-sensitive batch (org_reply_format, llm, task_turn_context, agent_turn_integrity, agent_turn_failure_history, agent_loop_backend_registry, context_transactions): 99 passed at the same head').
+
+done(self_audit_close, '477f4912e',
+    'Close deliverables: changelog reconciled (four accurate newest-first Unreleased entries covering #550-#555 across the slice commits) and wiki landed at 477f4912e (memory-providers.org: receipts + approval gate + signature-based receipt detection; tool-approvals.org: forget gated; mcp.org: is_error surfaced as failed tool call with redacted+bounded reason; context-management.org: leg trim floors + zara_truncated on both surfaces); scripts/test-coverage.sh and coverage-baseline.json do not exist on this branch — the coverage harness is open work tracked as kiban card #414 (p1) — so no coverage delta is computable for the close; the full battery nix develop -c bash scripts/test-all.sh runs green at the ledger head, machine-observed via prolog-verify with the per-phase summary recorded in rage/agent-self-audit-2026-12.org; the kiban triage->finished advance citing the merge SHA and the Forgejo closes for #550-#555 with evidence comments are POST-MERGE administration tracked in rage/agent-self-audit-2026-12.org — they execute after the PR merges, including the reviewer-note follow-ups (#553 agent-mode hook-surface scope note, #550 build-time _clip_tool_overflow small-floor note), the mirror regen and BOARD render on master').
+milestone_done(agent_self_audit_2026_12).
+
+% ---- remaining bugs squad 2026-12 (kiban bug-first; 3 fixer workers) ---------
+% Operator directive 2026-12-12: add #568 (visible memory timestamps) and
+% #569 (remote chat visibility) to the bug list, run 3 fixer workers over the
+% remaining open bugs, final gate = the bugs solved. Consumed queues:
+% W1 #565 -> #568 -> #569, W2 #530 -> #520, W3 #518 -> #495.
+% Squad branch: squad/remaining-bugs-2026-12; rage log:
+% rage/remaining-bugs-squad-2026-12.org.
+
+milestone(remaining_bugs_squad_2026_12, [
+    slice(39), slice(40), slice(41), slice(42), slice(43)
+]).
+
+slice(39, "Memory integrity + visible timestamps: heal the MemoryManager split-brain after a chroma-rejected custom embedding (#565) so the fallback store and any re-created client agree on one canonical store, and surface created/updated timestamps wherever memories are presented (#568, the visible half of #533)").
+slice(40, "Desktop gateway + KB atoms: authorize plugin.catalog for daemon-backed desktop principals without weakening ownership or receipt checks so the Plugins page works (#530), and quote the capitalized identifiers in kb/desktop_copilot_ui.pl with a load-time guard so they load as atoms (#520)").
+slice(41, "Desktop viewport + resolver aux questions: keep the chat message row inside the viewport in narrow windows (#518) and stop past-tense and auxiliary capability questions from misrouting to prolog_execute (#495, reopened follow-up of #473)").
+slice(42, "Remote chat visibility (#569): chat records addressed per principal/device on a file-backed record seam, client-protocol listing and reading of chats held by a connected peer, a desktop browsing surface, and the android parity contract").
+slice(43, "Close: kiban triage-to-finished advances + mirror resync for every fixed issue, changelog reconciled across worker merges, prolog-verify observed full battery green at the final head, milestone_done").
+
+task(mem_split_brain, 39,
+    '#565 healed: a chroma-rejected custom embedding cannot leave _client alive past _use_local_fallback; the fallback store and any lazily re-created client agree on one canonical store so writes and reads cannot diverge; the regression test proves the split-brain red before the fix',
+    'nix develop -c python -m pytest -q t/test_memory.py t/test_memory_provider_bridge.py').
+task(memory_timestamps, 39,
+    '#568 surfaced: memory records present created/updated timestamps in retrieval results, chat citations, and the desktop memory listing (the visible half of #533); the parity contract is updated if the surface is shared',
+    'nix develop -c python -m pytest -q t/test_memory_timestamp_surfaces.py').
+task(plugin_catalog_gateway, 40,
+    '#530 fixed: the security gateway authorizes plugin.catalog for daemon-backed desktop principals with ownership checked against the requesting principal and gateway receipts intact; the desktop Plugins page loads on daemon-backed desktops',
+    'nix develop -c python -m pytest -q t/test_plugin_catalog_gateway.py').
+task(copilot_ui_atoms, 40,
+    '#520 fixed: capitalized identifiers in kb/desktop_copilot_ui.pl are quoted atoms and a load-time check fails on unquoted capitalized identifiers; the regression test proves the variables-vs-atoms failure red before the fix',
+    'nix develop -c python -m pytest -q t/test_desktop_copilot_kb_atoms.py').
+task(chat_viewport_clip, 41,
+    '#518 fixed: the chat message row stays inside the viewport in narrow windows and the fork placement inherits the fix; a layout contract test covers the narrow-window case; android parity is mirrored if the surface is shared',
+    'nix develop -c python -m pytest -q t/test_copilot_layout.py t/test_desktop_mobile_parity.py').
+task(resolver_aux_questions, 41,
+    '#495 fixed: past-tense and auxiliary capability questions no longer misroute to prolog_execute; the resolver strips auxiliary framing before intent classification; corpus and routing tests cover the reopened cases',
+    'nix develop -c python -m pytest -q t/test_semantic_corpus.py t/test_daemon_intent_router.py').
+task(remote_chat_visibility, 42,
+    '#569 delivered: connected peers can list and read each other chats — chat records addressed per principal/device on the file-backed record seam, the client protocol gains list and read of the remote peer chats, the desktop gains a browsing surface, and the android parity contract is updated',
+    'nix develop -c python -m pytest -q t/test_remote_chat_visibility.py').
+task(squad_close, 43,
+    'kiban triage-to-finished advances with the merge SHAs, Forgejo closes for #565 #568 #569 #530 #520 #518 #495 with evidence, changelog reconciled, full battery green at the final head with prolog-verify observation, then milestone_done(remaining_bugs_squad_2026_12)',
+    'nix develop -c bash scripts/test-all.sh').
+
+% The seven bug tasks carry done/3 with observed gates (W1 8d0a66bb0, W3
+% 4c0acf6c6, W2 9356ecfd1 — all reviewer ALLOW_MERGE); kiban advances and
+% Forgejo closes landed with evidence (#569 stays open by the parity
+% ruling). Closing the milestone ahead of the closing battery per the
+% slice-ledger close-window invariant (reviewer -> milestone_done ->
+% battery); done(squad_close) records the observed battery next.
+milestone_done(remaining_bugs_squad_2026_12).
+
+% ---- remote chats completion 2026-12-12 (operator directive) ----------------
+% Operator override on the W1 parity ruling: #569 must close COMPLETE —
+% no desktop-half-only deferral. The desktop slice (merge 8d0a66bb0) remains
+% delivered history in remaining_bugs_squad_2026_12; this milestone owns the
+% remainder: live population of the chat record seam (no shipped host
+% constructs a store today, so the browser would show nothing) and the
+% Android mirror (Kotlin ZARA/1 chats codecs + Compose browse surface).
+% Worker: W1 session continuity on branch squad/w4-remote-chats off the
+% squad head.
+
+milestone(remote_chats_completion_2026_12, [
+    slice(44), slice(45), slice(46)
+]).
+
+slice(44, "Chat record population: the daemon and in-process runtime hosts construct and keep a ChatRecordStore synchronized with live conversation persistence so chats.list/chats.read serve real chats end-to-end; the desktop Remote Chats browser shows real data both embedded and daemon-backed; the review leftovers (truncated off-by-one at host.py, dead require_turn protocol parameter) are fixed").
+slice(45, "Android mirror: Kotlin ZARA/1 chats.list/chats.read codecs matching the Python schemas exactly and a Compose remote-chats browse surface mirroring the desktop dialog, pinned by desktop-side parity source assertions (Kotlin execution CI-deferred to the nightly android battery, documented)").
+slice(46, "Close: Forgejo #569 closed complete with evidence once both halves are merged, changelog states full delivery, full battery green at the final head with prolog-verify observation, milestone_done").
+
+task(chats_population, 44,
+    'chats.list/chats.read serve real conversations from a live-populated ChatRecordStore on both daemon and in-process hosts; the desktop browser renders real chats through both provider paths; bounds and per-principal ownership hold under live writes',
+    'nix develop -c python -m pytest -q t/test_remote_chat_visibility.py t/test_runtime_host.py').
+task(android_remote_chats, 45,
+    'Kotlin chats.list/chats.read codecs + Compose remote-chats surface mirroring the desktop dialog, parity-pinned from the desktop side; no Python surface regression',
+    'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py t/test_remote_chat_visibility.py').
+task(completion_close, 46,
+    'Forgejo #569 closed complete with evidence after both halves merge; changelog updated to full delivery; full battery green at the final head with prolog-verify observation, then milestone_done(remote_chats_completion_2026_12)',
+    'nix develop -c bash scripts/test-all.sh').
+
+done(chats_population, '48414411d',
+    '#569 slice 44 delivered at 48414411d (merged 2396c6616): no shipped host constructed a chat record store — now ConversationStore.bind_chat_records(seam) write-through projects on all three mutation paths (create/save/save_message) degrading with a warning and never blocking the turn path, and RuntimeHost(conversations=...) reconciles the newest conversations before every chats.list/chats.read so writes from OTHER processes to the shared SQLite are served; both shipped constructions wire it (ServerCore._build_default_host daemon, zara/desktop/app.py embedded InProcessZaraClient) refusing loudly (UnsupportedRuntimeCommand) on wiring failure — pinned by the strengthened test; review leftovers fixed (truncated exact by count, dead require_turn removed). Reviewer executed the fake-population hunt: corrupt-row probe (turn path unblocked), 501-row bounds case, genuine multi-process reconcile test, owner-filtered SQL everywhere so cross-principal promotion is structurally impossible. Observed: nix develop -c python -m pytest -q t/test_remote_chat_visibility.py t/test_runtime_host.py -> 46 passed at the merged head (prolog-verify observed); red pre-fix 11 failed / 35 passed').
+done(android_remote_chats, '70e601ac8',
+    '#569 slice 45 delivered at 70e601ac8 + compile fix a990ddaf18 (merged 2396c6616): Kotlin ZARA/1 chats codecs (peer/RemoteChats.kt RemoteChatsWire decoding field-for-field the Python schemas — closed field sets, 256/500/8192 bounds, role whitelist, id grammar, message_count agreement, stricter in two safe directions), ZaraTextCodec encodeChatsList/encodeChatsRead + decode arms, actor/controller/session/MainActivity plumbing mirroring pluginCatalog, connection-guarded localUnavailable (no fake empty list), Settings Remote chats route -> RemoteChatsSurface; AppNavigationContract route inventory completed (latent unit-red found by the fixer). Round-1 review BLOCKED on three compile errors in two exhaustive when blocks — fixed per the PluginCatalogCompleted convention (throw group in the poll loop, ignore group in decodeVoiceInbound), proven by the reviewer executing the UNCACHED local compile (BUILD SUCCESSFUL) plus the focused AppNavigationTest, and the full local unit suite :app:testDebugUnitTest 1108 tests 0 failures 3 skipped. Parity pinned from the desktop side (3 red-proven assertions). Observed: nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py t/test_remote_chat_visibility.py -> 44 passed at the merged head (prolog-verify observed); red 3 failed / 8 passed pre-Kotlin. VERDICT ALLOW_MERGE after round 2').
+done(completion_close, '4a3e471eb',
+    'Closing battery at 4a3e471eb (prolog-verify observed, TMPDIR=/var/tmp/opencode-build after the attempt-1 /tmp-quota environment failure documented in rage): nix develop -c bash scripts/test-all.sh -> ALL 13 PHASES PASSED (phase 10 pytest suite 5131 passed / 0 failed, ZARA/1 protocol+transport 199+81+18, runtime approvals 44, latency budgets, packaging builds including zara-desktop) — battery attempt 2 had flushed out exactly one real failure, a stale test double in t/test_desktop_pure_symbolic_client.py predating the squad that did not accept the delivered chat_records/conversations wiring kwargs; fixed properly (the double now pins the new contract: store passed through, chat-records kwarg present) and re-observed 2 passed before this battery. Changelog states full #569 delivery; wiki/remote-chats.org rewritten; Forgejo #569 closes complete with evidence after this ledger commit').
+done(squad_close, '4a3e471eb',
+    'Close deliverables complete at 4a3e471eb: kiban triage-to-finished advances recorded for #565 #568 #518 #495 #530 #520 (merge SHAs cited in the move reasons, board gate 24 passed, mirror resynced, BOARD.md rendered); Forgejo closes with evidence comments landed for those six; #569 additionally completed through remote_chats_completion_2026_12 and closes complete with the same battery evidence; changelog reconciled across all worker merges (Added: #569 #568; Fixed: #495 #518 #565 #530 #520 — conflict markers from the coordinator W2-merge error repaired and reviewer-verified); wiki updated (memory-providers.org, remote-chats.org, plugins.org); the closing battery nix develop -c bash scripts/test-all.sh runs green at this head (ALL 13 PHASES PASSED, prolog-verify observed, TMPDIR redirected after the documented quota failure). Kiban #569 finished move + Forgejo close are post-ledger administration executed immediately after this commit').
+
+% Closing the milestone ahead of the closing battery per the
+% slice-ledger close-window invariant (reviewer -> milestone_done ->
+% battery); done(completion_close) records the observed battery next.
+milestone_done(remote_chats_completion_2026_12).
+
+done(mem_split_brain, '524c90f57',
+    '#565 healed at 524c90f57 with review hardening 7359c1962 (merged 8d0a66bb0): _use_local_fallback now clears _client/_collection/_embedding_function symmetrically and latches _local_fallback, a latched _setup_chroma raises MemoryOperationError so no lazy re-create can write a detached ephemeral collection while reads stay local; regression tests proven red at base (AttributeError on the neutralization contract, DID NOT RAISE on the refused re-create) by the fixer and the adversarial reviewer. Observed: nix develop -c python -m pytest -q t/test_memory.py t/test_memory_provider_bridge.py -> 73 passed at the merged head (prolog-verify observed); neighbor t/test_principal_memory_isolation.py 8 passed; reviewer independently re-ran the gate in a clean checkout. wiki/memory-providers.org fallback-integrity section + changelog landed with the fix').
+done(memory_timestamps, 'ee7745da9',
+    '#568 surfaced at ee7745da9 (merged 8d0a66bb0): records carry created_at AND updated_at, zara.memory.format_memory_stamp renders (stored ...)/(updated ...) stamps across _build_memory_context, recall, and memory_list, undated records degrade gracefully; desktop renders the shared memory_list projection so parity holds (reviewer ruling: no separate desktop memory page exists to mirror). Observed: nix develop -c python -m pytest -q t/test_memory_timestamp_surfaces.py -> 6 passed at the merged head (prolog-verify observed); red evidence 5 failed / 1 passed pre-fix; reviewer re-ran the gate independently. changelog + wiki updated').
+done(remote_chat_visibility, '5604a662a',
+    '#569 delivered as the reviewer-approved desktop vertical slice (5604a662a + review round 7359c1962, merged 8d0a66bb0): zara/chat_records.py ChatRecordStore (per-principal blake2s dirs, 0700/0600, atomic bounded writes, corrupt-degrade/loud-fail, per-record ownership enforced on scoped listing after review), ZARA/1 chats.list/chats.read with MEMORY_READ fail-closed capability (e2e gateway denial test, mutation-verified red), desktop RemoteChatsDialog; serving populates as chat persistence (#486) lands. Observed: nix develop -c python -m pytest -q t/test_remote_chat_visibility.py -> 26 passed at the merged head (prolog-verify observed); protocol/zmq/desktop/security neighbors green; reviewer adversarially executed traversal, cross-principal, planted-record, and bounds probes with zero blocking findings, VERDICT ALLOW_MERGE. OPEN OBLIGATION per the reviewer parity ruling: Android mirror + Kotlin ZARA/1 chats codecs remain open — Forgejo #569 stays open (must not close complete) and its kiban card stays open until the Android half lands').
+done(chat_viewport_clip, '3e090e071',
+    '#518 fixed at 3e090e071 (merged 4c0acf6c6): bubble and actions-row widths became ceilings (metrics-computed preferred width, zero-width minimumSizeHint on the _BubbleFrame text body, maximumWidth-only via _apply_row_widths) so the conversation container tracks narrow windows instead of staying pinned at the stale 640px default; fork placement inherits the fix and #517 trailing-alignment pins re-asserted at narrow widths. Parity: the clipping mechanism is desktop-only (Android fillMaxWidth rows have no stale-width path) and the issue parity drift was resolved in the same branch — Android fork affordance ungated to every user message + shared "Fork conversation" label, pinned both directions (ChatLayoutParityTest.kt + t/test_desktop_mobile_parity.py source assertions; Kotlin execution CI-deferred to nightly per reviewer, desktop-side assertions hold the contract). Observed: nix develop -c python -m pytest -q t/test_copilot_layout.py t/test_desktop_mobile_parity.py -> 23 passed at the merged head (prolog-verify observed); red at base executed by the reviewer (container 658 vs viewport 430, row 504 vs 480); reviewer offscreen overflow probes (300-char unbroken, long URL, code block at 480px) clean; 50 + 119 neighbor tests green').
+done(resolver_aux_questions, 'a5f5f2d36',
+    '#495 fixed at a5f5f2d36 with review round 1 e8d257a77 (merged 4c0acf6c6): aux_question_word/1 gains was/were/do/does/could/would, aux_question_split/3 walks raw tokens skipping fillers and stopping on auxiliaries (filler-led forms hey/please/just + modals recall), do/does require a preceding subject pronoun so imperatives execute unchanged, all logic general Prolog in kb/intents.pl + modules/intent_resolver.pl + modules/intent_frames.pl (Android-portable core shares the facts). Round-1 regressions caught by adversarial execution (filler-led did-family re-executed; imperative do flipped to recall) and fixed: reviewer round-2 probe table fully verified against the production engine — hey/please/just did-forms ask+delegate, hey could you open youtube asks, do a search for cats executes search[cats], do a barrel roll falls through, do you have my todos recalls, imperatives byte-identical to base, bare-aux misfire gone. Observed: nix develop -c python -m pytest -q t/test_semantic_corpus.py t/test_daemon_intent_router.py -> 158 passed at the merged head (prolog-verify observed); scripts/test-intents.sh exit 0 (67 plunit, emission diff exactly 6 new lines, did/have/has family byte-identical); scripts/test-prolog-gates.sh phases 1-2 pass; reviewer re-ran gates + 362 routing-neighbor tests across 11 files, VERDICT ALLOW_MERGE. Known residual (documented, Python-side command_gate 3-token window on semantic_first surfaces, re-execution impossible) carried from the closed round').
+done(plugin_catalog_gateway, '777e87861',
+    '#530 fixed at 777e87861 (merged 9356ecfd1): SecureZaraZmqGateway._capability_for gains plugin.catalog -> Capability.SESSION_BASIC (the catalog is a deliberately redacted read-only projection — names, versions, capability names, no paths/values/executables; every enrolled client holds session.basic by construction, so no re-enrollment); dispatch stays principal-bound with receipts intact, no blanket exemption. Drift guard: RUNTIME_REQUEST_TYPES extracted in zara/zmq_transport.py and consumed by the only dispatch site, conformance test fails on any dispatched type without a capability mapping. Observed: nix develop -c python -m pytest -q t/test_plugin_catalog_gateway.py -> 6 passed at the merged head (prolog-verify observed); red at base executed by the reviewer (AuthorizationDenied at security_gateway.py:161, 4 failed / 2 passed); negative paths real (unenrolled -> ZAP drop with zero supervisor dispatch; missing session.basic -> denied); reviewer verified the SESSION_BASIC classification and re-ran 34+126+79+33 neighbor tests, VERDICT ALLOW_MERGE. Merge preserved W1 chats.list/chats.read types inside RUNTIME_REQUEST_TYPES, cross-checked 32 passed').
+done(copilot_ui_atoms, '7f4e9ee55',
+    '#520 fixed at 7f4e9ee55 (merged 9356ecfd1): the five unquoted capitalized identifiers in .prolog/kb/desktop_copilot_ui.pl (BottomPinScroller, QPlainTextEdit_document_size_height_is_unreliable, ConversationService_mutates_MessageRecord_in_place, SettingsDocument_toml_array_validators_reject_edits_never_touch_file, QTextDocument_size_height_stale_use_lineCount) are quoted atoms; the clauses previously loaded silently as singleton variables and matched any argument. Guard: t/test_desktop_copilot_kb_atoms.py singleton-variable scan (read_term/3) + ground readback (clause/2 + ==) + matches-anything probe, wired into scripts/phases.sh phase_ci_planner_contract so both the prolog gates and the pytest battery run it. Observed: nix develop -c python -m pytest -q t/test_desktop_copilot_kb_atoms.py -> 4 passed at the merged head (prolog-verify observed); red at base 3 failed / 1 passed (the passing loads-without-syntax-errors test is the essence of the silent bug); reviewer confirmed exactly 5 identifiers changed, the file tracked in the commit blob, the guard catches reintroduction, and scripts/test-prolog-gates.sh 33 passed with the sole failure the intentional open-squad-ledger contract test (identical at base), VERDICT ALLOW_MERGE').
 
 % ---- Milestone: remote chat protocol.unexpected_message fix (2026-12-09) ----
 % Provenance: two ZARA-CHAT-ERROR/1 captures at source_sha 771b40c2

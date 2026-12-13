@@ -21,9 +21,11 @@ def test_default_desktop_client_selects_in_process_pure_symbolic_backend(monkeyp
     seen = {}
     expected_client = object()
 
-    def fake_in_process_client(*, backend_factory=None, config=None):
+    def fake_in_process_client(*, backend_factory=None, config=None, chat_records=None, conversations=None):
         seen["backend_factory"] = backend_factory
         seen["config"] = config
+        seen["chat_records"] = chat_records
+        seen["conversations"] = conversations
         return expected_client
 
     monkeypatch.setattr(desktop_app, "InProcessZaraClient", fake_in_process_client)
@@ -43,6 +45,7 @@ def test_default_desktop_client_selects_in_process_pure_symbolic_backend(monkeyp
 
     assert client is expected_client
     assert seen["config"] is config
+    assert seen["conversations"] is expected_store
     backend = seen["backend_factory"]()
     assert isinstance(backend, PureSymbolicRuntimeBackend)
     assert isinstance(backend._projection_adapter, PureSymbolicProjectionAdapter)

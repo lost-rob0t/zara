@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import pathlib
 import threading
 import time
@@ -42,6 +43,7 @@ class ImmediateBackend(RuntimeBackend):
         conversation_id=None,
         context_ids=(),
     latency_trace=None,
+    regenerate_of_turn=None,
     ) -> RuntimeTurnResult:
         self.turn_thread_id = threading.get_ident()
         return RuntimeTurnResult(response=f"{self.response}:{text}")
@@ -81,6 +83,7 @@ class SwallowCancellationBackend(RuntimeBackend):
         conversation_id=None,
         context_ids=(),
     latency_trace=None,
+    regenerate_of_turn=None,
     ) -> RuntimeTurnResult:
         self.entered.set()
         try:
@@ -95,6 +98,20 @@ class SwallowCancellationBackend(RuntimeBackend):
 class FailingStartBackend(RuntimeBackend):
     async def start(self) -> None:
         raise RuntimeError("startup boom")
+
+
+class FailingSubmitBackend(ImmediateBackend):
+    async def submit_turn(
+        self,
+        text: str,
+        *,
+        turn_id: str,
+        conversation_id=None,
+        context_ids=(),
+        latency_trace=None,
+        regenerate_of_turn=None,
+    ) -> RuntimeTurnResult:
+        raise RuntimeError("provider context exceeds configured budget")
 
 
 class RecordingPublisher:
@@ -208,6 +225,46 @@ def test_cancel_turn_is_idempotent_for_canonical_turn():
             and event.turn_id == receipt.turn_id
         ]
         assert len(cancelled) == 1
+    finally:
+        stop_host(host)
+
+
+def test_failed_submit_turn_publishes_reason_and_logs_traceback(caplog):
+    backend = FailingSubmitBackend()
+    publisher = RecordingPublisher()
+    host = RuntimeHost(lambda: backend, publisher=publisher)
+
+    try:
+        host.start().result(timeout=5)
+        with caplog.at_level(logging.ERROR, logger="zara.runtime.host"):
+            receipt = host.submit(
+                SubmitTurn(text="hello", conversation_id="conversation-1")
+            ).result(timeout=5)
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not any(
+                isinstance(event, events.AgentFailed) for event in publisher.events
+            ):
+                time.sleep(0.01)
+
+        failures = [
+            event for event in publisher.events if isinstance(event, events.AgentFailed)
+        ]
+        assert len(failures) == 1
+        assert failures[0].turn_id == receipt.turn_id
+        assert failures[0].reason == "provider context exceeds configured budget"
+        assert failures[0].conversation_id == "conversation-1"
+        # The server-side log carries the real cause with its traceback:
+        # wire clients only ever see the generic failure because backend
+        # secrets stay server-side.
+        error_records = [
+            record for record in caplog.records if record.levelno >= logging.ERROR
+        ]
+        assert any(
+            "provider context exceeds configured budget" in record.getMessage()
+            and record.exc_info
+            for record in error_records
+        )
+        assert backend.committed == []
     finally:
         stop_host(host)
 
@@ -340,6 +397,80 @@ def test_runtime_package_remains_qt_free():
 
     assert "PySide6" not in source
     assert "PyQt" not in source
+
+
+def test_runtime_host_serves_chat_list_from_live_conversation_persistence(tmp_path):
+    from zara.chat_records import ChatRecordStore
+    from zara.database import DatabaseManager
+    from zara.desktop.conversation.service import ConversationService
+    from zara.desktop.conversation.store import ConversationStore
+    from zara.runtime.commands import ChatListReceipt, ListPeerChats, ReadPeerChat
+
+    database = tmp_path / "conversations.db"
+    seam = ChatRecordStore(tmp_path / "seam")
+    store = ConversationStore(DatabaseManager(database))
+    store.bind_chat_records(seam)
+    service = ConversationService(store)
+    state = service.create_conversation("Host visible chat")
+    service.add_user_message(state.conversation.id, "visible text", request_id="r1")
+
+    host = RuntimeHost(
+        lambda: ImmediateBackend(), chat_records=seam, conversations=store
+    )
+    try:
+        host.start().result(timeout=5)
+        listing = host.submit(ListPeerChats(request_id="chat-list")).result(timeout=5)
+        assert isinstance(listing, ChatListReceipt)
+        assert [chat.title for chat in listing.chats] == ["Host visible chat"]
+
+        reading = host.submit(
+            ReadPeerChat(request_id="chat-read", conversation_id=state.conversation.id)
+        ).result(timeout=5)
+        assert [message.text for message in reading.record.messages] == ["visible text"]
+    finally:
+        if host.state not in {RuntimeHostState.NEW, RuntimeHostState.STOPPED, RuntimeHostState.FAILED}:
+            host.shutdown("test cleanup").result(timeout=5)
+        host.join(timeout=5)
+
+
+def test_runtime_host_chat_list_degrades_when_conversation_persistence_fails(tmp_path):
+    from zara.chat_records import ChatMessage, ChatRecord, ChatRecordStore
+
+    seam = ChatRecordStore(tmp_path / "seam")
+    seam.save(
+        ChatRecord(
+            conversation_id="conv-1",
+            title="Seam only chat",
+            principal_id="user:alice",
+            device_id="phone",
+            started_at="2026-12-12T09:00:00+00:00",
+            updated_at="2026-12-12T10:00:00+00:00",
+            messages=(
+                ChatMessage(role="user", text="seam text", timestamp="2026-12-12T09:00:00+00:00"),
+            ),
+        )
+    )
+
+    class ExplodingConversations:
+        def list_conversations(self, query="", *, limit=100):
+            raise RuntimeError("conversation store unavailable")
+
+    host = RuntimeHost(
+        lambda: ImmediateBackend(),
+        chat_records=seam,
+        conversations=ExplodingConversations(),
+    )
+    try:
+        host.start().result(timeout=5)
+        from zara.runtime.commands import ListPeerChats
+
+        listing = host.submit(ListPeerChats(request_id="degraded-list")).result(timeout=5)
+        assert [chat.title for chat in listing.chats] == ["Seam only chat"]
+        assert listing.truncated is False
+    finally:
+        if host.state not in {RuntimeHostState.NEW, RuntimeHostState.STOPPED, RuntimeHostState.FAILED}:
+            host.shutdown("test cleanup").result(timeout=5)
+        host.join(timeout=5)
 
 
 def test_task_store_initialization_keeps_runtime_loop_dispatchable(monkeypatch):

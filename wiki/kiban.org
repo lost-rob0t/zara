@@ -1,0 +1,128 @@
+#+title: Kiban (internal triage board)
+
+Kiban is the repository's internal kanban: the canonical triage surface for
+issues, shipped as the =.zara/plugins/kiban= plugin with its state under
+=.zara/kiban/=. It exists because the remote Forgejo project board
+(projects/1 "Bug Squash Run") is a stale mirror — Forgejo 17.0.2 exposes no
+project API (every =/api/v1= project endpoint 404s), so the remote board
+cannot be driven programmatically. The internal board is the authority;
+the remote board is scraped once for provenance and otherwise ignored.
+
+* Where things live
+
+- =.zara/plugins/kiban/= — the plugin code: =__init__.py= registers the
+  LangChain tools =kiban_next=, =kiban_status=, =kiban_init= through the
+  =[modules].search_paths= loader; =import_issues.py= (tea/gh → mirror),
+  =render.pl= (deterministic markdown), =init.pl= (idempotent bootstrap).
+- =.zara/kiban/board.pl= — authored, append-only board state.
+- =.zara/kiban/issues.pl= — GENERATED issue mirror (never hand-edit).
+- =.zara/kiban/BOARD.md= — rendered view, committed; the gate fails if it
+  drifts from a fresh render.
+- =.zara/skills/kiban/= — the ZARA-SKILL/1 runtime skill pair
+  (=kiban=, =kiban_next=, =kiban_status=, =kiban_init=) over the same state.
+- =skills/kiban-triage=, =skills/kiban-import-issues= — agent procedure
+  skills (query-first rule, triage rubric, import/render/gate workflow).
+- =t/test_kiban_board.py= — the CI gate.
+
+Layout direction: =.zara/= is becoming the unified agent-state root
+(=.zara/skills=, =.zara/plugins=, expert packs); =.prolog/= migrates under
+=.zara/= in a later slice, so new durable agent-facing state lands under
+=.zara/= now.
+
+* The board
+
+Eight columns mirroring the remote project (remote board ids recorded in
+=kiban_remote_column/2=) plus two internal-only ranking tiers:
+
+| column   | label           | remote id |
+|----------+-----------------+-----------|
+| =triage=   | Triage          | 1         |
+| =update=   | update issues   | 4         |
+| =p0=       | P0 backlog      | 2         |
+| =p1=       | P1 backlog      | (none)    |
+| =p2=       | P2 backlog      | (none)    |
+| =working=  | Working on now  | 3         |
+| =validate= | validate        | 12        |
+| =finished= | Finished        | 5         |
+
+p1/p2 are the sorting improvement over the remote board: explicit tiers,
+rank-ordered cards, bug-first selection.
+
+* Predicates
+
+#+begin_src prolog
+kiban_issue(Index, State, Title, Labels).     % generated mirror, all states
+issues_synced(Source, Repo, Stamp, Total).    % mirror provenance
+kiban_card(Issue, Column, Rank, Reason).      % authored card, one per open issue
+kiban_move(Stamp, Issue, From, To, Note).     % append-only history
+kiban_current_card(Issue, Column, Rank, Reason). % authored card replayed through moves
+kiban_card_labels(Issue, Labels).             % content-derived labels
+kiban_remote_column(Column, RemoteId).
+kiban_remote_card(Column, Issue).             % 2026-12-08 scrape provenance
+kiban_select_next(Issue).                     % bug-first pick
+kiban_bugs_first(Ordered).
+kiban_order(Column, Ordered).                 % effective rank order within a column
+kiban_summary(Summary).
+kiban_init_into(Dir, Force).                  % idempotent skeleton bootstrap
+#+end_src
+
+State changes are append-only: re-triage appends =kiban_move/5= records
+(=kiban_card/4= facts are appended only when a newly open issue gets carded
+for the first time); cards are never deleted or rewritten. The current
+position of a card is its authored position replayed through =kiban_move/5=
+(=kiban_current_card/4=): the latest record for an issue decides its
+column, a displaced card ranks after the target column's authored cards,
+and a move back to the authored column restores the authored rank.
+Selection, ordering, =BOARD.md= and the tools read the effective view.
+
+* Selection (bug-first)
+
+=kiban_select_next/1= picks, in order:
+
+1. resume the =working= head;
+2. the first open bug — tier weight =p0 < p1 < p2 < triage=, rank within
+   the tier (=kiban_is_bug/1= reads mirror labels (=kiban_issue/4=) plus
+   =kiban_card_labels/2=);
+3. the tier heads p0 → p1 → p2 → triage;
+4. =none= when everything is empty.
+
+Parked columns (=update=, =validate=, =finished=) are never selected.
+Report the pick in a PR/commit footer as =kiban: #NNN=.
+
+* Workflow
+
+#+begin_src text
+import    python3 .zara/plugins/kiban/import_issues.py --source forgejo
+triage    skills/kiban-triage rubric -> append kiban_card/4 + kiban_move/5
+render    swipl .zara/plugins/kiban/render.pl > .zara/kiban/BOARD.md
+gate      nix develop -c python -m pytest -q t/test_kiban_board.py
+#+end_src
+
+The gate fails while the mirror drifts, cards cite unknown issues/columns,
+ranks are non-contiguous, triage coverage is incomplete (every open issue
+carded exactly once), the bug-first contract breaks, the committed view
+drifts, or =kiban_init_into/2= stops being idempotent.
+
+* Enforcement
+
+Agents query triage, issue, and slice state through the prolog MCP server
+(=prolog.create_session= consulting =.zara/kiban/board.pl= +
+=.zara/kiban/issues.pl=, then =prolog.run_goal=) — never from chat memory,
+never by scraping tracker HTML. Resolve the pick with =kiban_select_next/1=
+and the slice ledger with =open_task/3= before claiming any issue. Issue
+authority is split: the Forgejo tracker is the source of truth;
+=planning/backlog.pl= is the executable priority/work-queue mirror
+(=forgejo_issue/2= maps migrated GitHub-era ids); the kiban mirror
+(=kiban_issue/4=) is triage-board state only.
+
+* Importer provenance
+
+- Forgejo 17: no project API; =tea= caps output at 50 rows per page (always
+  paginate until a short/empty page) and emits =labels= as a comma string.
+- GitHub: =gh issue list= has no =--page= flag, so the importer uses
+  =gh api repos/<repo>/issues --paginate --slurp= and drops PR records.
+- Drift detection (=--check=) is manual: no CI phase regenerates the
+  mirror, so run =--check= after tracker changes that matter (state flips,
+  label edits) before trusting triage coverage.
+- Initial import: 2026-12-08 — 194 issues (108 open, 86 closed), all 108
+  open issues carded (12 p0, 44 p1, 38 p2, 5 update, 8 triage, 1 validate).

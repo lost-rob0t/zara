@@ -1,9 +1,12 @@
 import tomllib
+from pathlib import Path
 
 import pytest
 
 from zara.config import ConfigError, DEFAULT_CONFIG_TOML, ZaraConfig
 from zara.tts.engine import TTSEngine
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_default_config_is_valid_toml():
@@ -20,6 +23,7 @@ def test_default_config_is_valid_toml():
         "required_tools": [],
         "timeout_seconds": 300.0,
         "max_pending": 8,
+        "approvals_enabled": True,
     }
     assert parsed["file_tools"]["readable_roots"] == ["."]
     assert parsed["file_tools"]["writable_roots"] == ["."]
@@ -58,6 +62,79 @@ def test_health_gpg_config_fails_closed(tmp_path, health):
 
     with pytest.raises(ConfigError, match="health"):
         ZaraConfig(str(config_path))
+
+
+# --- [modules].search_paths resolution ------------------------------------------
+
+
+def test_module_search_path_relative_resolves_against_config_dir(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        '[modules]\nsearch_paths = [".zara/plugins", "~/.zarathushtra/plugins"]\n'
+    )
+    plugin_dir = tmp_path / ".zara" / "plugins"
+    plugin_dir.mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    config = ZaraConfig(str(config_path))
+
+    resolved = config.get_module_search_paths()
+    assert plugin_dir in resolved
+
+
+def test_module_search_path_expands_home_and_keeps_absolute(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    absolute_dir = tmp_path / "abs-plugins"
+    absolute_dir.mkdir()
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(
+        '[modules]\n'
+        f'search_paths = ["~/.zarathushtra/plugins", "{absolute_dir.as_posix()}"]\n'
+    )
+
+    config = ZaraConfig(str(config_path))
+
+    resolved = config.get_module_search_paths()
+    assert tmp_path / ".zarathushtra" / "plugins" in resolved
+    assert absolute_dir in resolved
+
+
+def test_repo_config_lists_the_project_plugin_search_path():
+    with (REPO_ROOT / "config.toml").open("rb") as config_file:
+        parsed = tomllib.load(config_file)
+
+    search_paths = parsed["modules"]["search_paths"]
+    assert search_paths == [
+        "~/.zarathushtra/plugins",
+        "~/.zarathushtra/modules",
+        ".zara/plugins",
+    ]
+
+
+def test_repo_config_resolves_project_plugin_path():
+    config = ZaraConfig(str(REPO_ROOT / "config.toml"))
+
+    assert REPO_ROOT / ".zara" / "plugins" in config.get_module_search_paths()
+
+
+# --- inline system prompt ---------------------------------------------------------
+
+
+def test_inline_system_prompt_with_newlines_is_not_treated_as_a_path(tmp_path):
+    config_path = tmp_path / "config.toml"
+    persona = '{"name":"Mara","presentation":"feminine adult","voice":"affectionate, confident, nurturing, curious, playful, teasing, technically sophisticated, emotionally attentive, and independently opinionated","principles":["adult-to-adult","independent judgment","warmth without automatic agreement"]}'
+    state = '{"organicRelationshipState":{"updatedAt":"2026-11-19T02:11:25Z","affinityScore":0.5,"trustScore":0.5}}'
+    prompt = persona + "\n" + state + "\n"
+    config_path.write_text(
+        '[tts]\nprovider = "qwen3"\n\n'
+        '[agent]\nsystem_prompt = """\n' + prompt + '"""\n'
+    )
+
+    config = ZaraConfig(str(config_path))
+
+    assert config.get_agent_system_prompt() == prompt
 
 
 def test_plugin_config_is_isolated_by_plugin_name(tmp_path):
@@ -402,6 +479,37 @@ def test_set_value_rejects_invalid_provider_and_leaves_file_untouched(tmp_path):
 
     assert config_path.read_text() == original
     assert config.get("tts", "provider") == "llamacpp"
+
+
+def test_inline_json_system_prompt_returns_literal(tmp_path):
+    config_path = tmp_path / "config.toml"
+    evidence = ",".join('"mem-%08d"' % index for index in range(40))
+    blob = (
+        '{"name":"Mara","presentation":"feminine adult",'
+        '"voice":"affectionate, confident","principles":["adult-to-adult"]}\n'
+        '{"organicRelationshipState":{"affinityScore":0.5,'
+        '"evidence":[%s]}}' % evidence
+    )
+    assert len(blob) > 255
+    config_path.write_text(
+        '[agent]\nsystem_prompt = """%s"""\n' % blob, encoding="utf-8"
+    )
+    config = ZaraConfig(str(config_path))
+
+    assert config.get_agent_system_prompt() == blob
+
+
+def test_relative_system_prompt_file_still_resolves(tmp_path):
+    config_path = tmp_path / "config.toml"
+    prompt_file = tmp_path / "zara" / "prompt.md"
+    prompt_file.parent.mkdir()
+    prompt_file.write_text("You are Zara.", encoding="utf-8")
+    config_path.write_text(
+        '[agent]\nsystem_prompt = "zara/prompt.md"\n', encoding="utf-8"
+    )
+    config = ZaraConfig(str(config_path))
+
+    assert config.get_agent_system_prompt() == "You are Zara."
 
 
 def test_agent_system_prompt_that_is_not_a_usable_path_returns_literally(tmp_path):

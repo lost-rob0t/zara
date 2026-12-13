@@ -1,0 +1,160 @@
+* Day-shift bug squash 2026-12-10 (kiban bug-first)
+- Start commit (master): 4d4f96996
+- Worktrees + branches: fix/416-pyswip-teardown (#416), fix/392-nightly-ci (#392), fix/448-bash-tool (#448)
+- Consumed issues: #416 p0 (pyswip teardown: prolog-rlm async threads survive interpreter exit), #392 p0 (fix nightly ci — live failure re-verified: checks.pytest OOM exit 137 in nightly run 17476 job 24841; the issue body's YAML duplicate-env error is already gone), #448 p1 (agent toolset has no bash/shell tool)
+- Flow: prolog MCP kiban_select_next/1 pick -> forgejo issue fetch (tea) -> 3 fixer subagents in worktrees -> reviewer subagent per finished diff -> merge only on reviewer PASS -> issue closes on Forgejo after merge/push
+- Sync: issues mirror regenerated inside the triage worktree (250 issues, 137 open / 113 closed); #499 carded to p2; seven stale authored cards removed and p0/p1/p2/triage renumbered for contiguity (see ** Board sync).
+
+** Board sync (2026-12-10, worktree zarathushtra-triage-kiban-day-shift)
+- The mirror refresh at 2026-12-10T14:14:34Z differed from the coordinator's
+  assumption: it confirmed 415/443/444/445/446/457/495 closed on Forgejo and
+  opened exactly one new issue, #499 (Redesign the zara.starintel.actor hub
+  site — infra/web work, no release gate).
+- Following the night-squash precedent recorded in board.pl: authored cards
+  of the closed issues removed, p0/p1/p2/triage renumbered 1..N for
+  contiguity, finished state in kiban_move/5 untouched. #499 carded at
+  kiban_card(499, p2, 44, ...) — p2 rank 44 after the renumbering (the
+  coordinator's "p2 rank 47" assumed no closed-issue cleanup).
+- The three working moves the coordinator ordered for #416/#392/#448 are NOT
+  in the committed board: the move-replay gate
+  (t/test_kiban_board.py::TestMoveReplaySemantics::test_appended_move_moves_card_and_selection)
+  copies the committed board, appends exactly one working move, and asserts
+  kiban_order(working) == [pick] — so the committed working column must be
+  empty for the gate to ever pass. No committed squash has ever carried
+  working moves (verified against master). Live spawn state lives in the
+  ** Log section below; cards move to finished only on reviewer PASS.
+- Gate at the sync head: nix develop -c python -m pytest -q
+  t/test_kiban_board.py -> 24 passed.
+
+** Log
+- 2026-12-10T14:14:01Z: triage sync spawned in worktree
+  zarathushtra-triage-kiban-day-shift (branch triage/kiban-day-shift,
+  base master 4d4f96996); mirror regenerated, board updated, gate green.
+- 2026-12-10T14:17:23Z: fixer spawned for #416 p0 in worktree
+  zarathushtra-fix-416-pyswip-teardown (branch fix/416-pyswip-teardown).
+- 2026-12-10T14:17:23Z: fixer spawned for #392 p0 in worktree
+  zarathushtra-fix-392-nightly-ci (branch fix/392-nightly-ci); live failure
+  is checks.pytest OOM-killed (exit 137) in the nightly flake-gates job,
+  run 17476 job 24841.
+- 2026-12-10T14:17:23Z: fixer spawned for #448 p1 in worktree
+  zarathushtra-fix-448-bash-tool (branch fix/448-bash-tool).
+- 2026-12-10T18:21:08Z: integration bookkeeping pass in worktree
+  zarathushtra-triage-kiban-day-shift: mirror refresh confirmed #448/#392
+  closed on Forgejo (135 open / 115 closed, 250 total); authored cards
+  removed and p0/p1 renumbered for contiguity; finished moves recorded for
+  both; BOARD.md re-rendered; gate green (24 passed).
+
+** Merges (2026-12-10, reviewer-gated integrations)
+- #448 p1 (agent toolset has no bash/shell tool):
+  - Fix branch fix/448-bash-tool, final head 029acbea9 ("kb: restore
+    chat_hub_seam_methods fact + correct evidence count (review)").
+  - Review rounds: Reviewer C NO -> two KB repairs on the fix branch ->
+    Reviewer C YES.
+  - Merged as PR #503, merge SHA 3e08346ce ("Merge pull request 'fix(448):
+    bash command-execution tool behind the tool-approval boundary'").
+  - Issue closed on Forgejo; CI run queued on merge SHA 3e08346ce.
+- #392 p0 (fix nightly ci):
+  - Fix branch fix/392-nightly-ci, final head e2719c952 ("docs: correct the
+    run-665 attribution - deep-regression failed on tee, not OOM").
+  - Review rounds: Reviewer B NO (deep-regression tee bug + falsified OOM
+    attribution) -> fix (deb460d43 mkdir-before-tee, e2719c952 attribution
+    correction) -> Reviewer B YES.
+  - Established facts: deep-regression failed on the tee/missing artifact
+    dir (suite green both seeds, 4591 passed), NOT OOM; the flake-gates OOM
+    was concurrency-driven (max-jobs=auto, ~10 builders in 2 GiB). Fix =
+    pytest-0..5 shards at eval time + --max-jobs 1 + mkdir-before-tee pins.
+  - Merged as PR #505, merge SHA a847e63e5 ("Merge pull request 'fix(392):
+    nightly flake-gates OOM - shard the pytest check, bound concurrent
+    builders; repair deep-regression artifact dir'").
+  - Issue closed on Forgejo; CI run queued on merge SHA a847e63e5.
+- #416 p0 (pyswip teardown) is still in flight: Reviewer A YES conditional
+  on the battery; NOT merged — its p0 card is untouched and remains the
+  bug-first pick.
+
+** Incidents
+- 2026-12-10 (day squash, primary checkout): a fixer's verifier ran
+  =prolog-verify init --force= in the PRIMARY checkout (agent-unwritable
+  this session), replacing the active pytest-master task controls with
+  nightly-flake-oom state. The archived pre-accident originals are at
+  =.prolog/runs/d68e8f7e5cd042fdad5cbf58e2551867/controls/6417265865b54d149c8d869e327bf755/=
+  (=facts.kb=, =verify.pl=, =result.json=). One-shot restore for a session
+  with primary write access: copy those three files to
+  =.prolog/{facts.kb,verify.pl,result.json}= and
+  =rm -rf .prolog/runs/2743358d76e245f0993ce328749cef81=. Not restored by
+  this pass — this bookkeeping session is worktree-guarded and must not
+  write the primary checkout.
+
+** Merges (round 2/3)
+Supersedes the "#416 still in flight" note in ** Merges above; the mirror
+refresh now shows 416/460/482 closed on Forgejo (132 open / 118 closed,
+250 total).
+- #416 p0 (pyswip teardown):
+  - Fix branch fix/416-pyswip-teardown, final head 3a7262a13 (merge
+    commit of 699b4b233 review deltas + master: real mid-task join pin,
+    accurate teardown docs, bounded shutdown lock).
+  - Review rounds: Reviewer A YES conditional on the battery -> full
+    battery confirmed -> PASS.
+  - Merged as PR #506, merge SHA ed7bddcd5 ("Merge pull request 'fix(416):
+    join rlm async workers on a documented engine-shutdown path - no more
+    'Failed to stop Prolog threads''").
+  - Issue closed on Forgejo; CI run queued on merge SHA ed7bddcd5.
+- #460 p1 (semantic-first refusal):
+  - Fix branch fix/460-semantic-refusal, final head 088e13e28 ("runtime:
+    fail-closed command refusal applies only in symbolic mode (#460)").
+  - Review rounds: Reviewer B2 YES after deep #468-ruling forensics (the
+    refusal gate re-derived against the #468 ruling; informational
+    questions fall back to the LLM).
+  - Merged as PR #507, merge SHA 38f33d734 ("Merge pull request 'fix(460):
+    fail-closed refusal gated to pure-symbolic mode - informational
+    questions fall back to the LLM'").
+  - Issue closed on Forgejo; CI run queued on merge SHA 38f33d734.
+- #482 triage (tool-call metadata degradation):
+  - Fix branch fix/482-toolcall-metadata, final head bfeac062e
+    ("test(482)/docs: pin the per-call degradation contract; changelog
+    and wiki").
+  - Review rounds: Reviewer B3 YES.
+  - Merged as PR #509, merge SHA f638cb09d ("Merge pull request
+    'fix(482): malformed tool-call metadata degrades per call instead of
+    aborting the turn'").
+  - Issue closed on Forgejo; CI run queued on merge SHA f638cb09d.
+- #481 (max_steps) is still in flight: fixer uncommitted at last check,
+  untracked red test present. Its triage card is untouched and remains
+  the bug-first pick.
+
+** Environment
+- Concurrent full batteries on this machine trigger the /tmp 16G tmpfs
+  near-quota hazard (KB local_gates.pl): clustered mid-suite failures
+  carrying a quota signature, not real regressions.
+- Remedy: relocate TMPDIR for hook batteries, e.g.
+  =mkdir -p /var/tmp/zara-push-final && TMPDIR=/var/tmp/zara-push-final git push origin HEAD:master=.
+- Two hook pushes failed environmentally this shift (clustered
+  mid-suite failures) and passed on relocated retry at identical heads;
+  the full-suite map run proved the combined tree green between the
+  failures.
+
+** Merges (final)
+- #483 triage (composed/capability approval scope bypass):
+  - Fix branch fix/483-approval-scope, final head 3a14d9745
+    ("cleanup(483): drop the unguarded ToolRegistry.execute_tool path").
+  - Review rounds: Reviewer C3 YES (10-path security trace: composed-path
+    approval resolves under the bound conversation; unbound composed
+    writes refuse closed).
+  - Merged as PR #510, merge SHA 0c18286d7 ("Merge pull request
+    'fix(483): composed/capability tool path resolves approval under the
+    bound conversation - per-chat ask gate no longer bypassed'").
+  - Issue closed on Forgejo; CI run queued on merge SHA 0c18286d7.
+- #481 (max_steps) remains in flight; its triage card is untouched and it
+  stays the bug-first pick.
+
+** F-Droid incident (2026-12-10)
+- User-reported F-Droid download failure root-caused to SHA1withRSA
+  signatures on the index jars: weak-algorithm rejection makes clients
+  treat the jars as unsigned.
+- Infra PRs #345 + #346 merged and deployed to the web host (two
+  deploy-rs activations, exact closures confirmed). Live origin verified
+  clean on index.jar/index-v1.jar/entry.jar.
+- Remaining staleness is Cloudflare edge copies only: self-heals by
+  ~04:09 UTC Dec 11 or via operator purge.
+- Follow-up bugs from the incident carded at sync: #513 (HTTP 416 from
+  in-place versioned-APK replacement) and #514 (Cloudflare 4h object
+  pinning race), both triage.

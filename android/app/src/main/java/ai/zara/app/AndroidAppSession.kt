@@ -33,10 +33,12 @@ import ai.zara.app.model.AndroidCloudModelStorage
 import ai.zara.app.model.CloudModelConfig
 import ai.zara.app.model.CloudModelState
 import ai.zara.app.runtime.AndroidTextSessionController
+import ai.zara.app.runtime.ApprovalReceipt
 import ai.zara.app.runtime.AssistantRole
 import ai.zara.app.runtime.AudioOutputFormat
 import ai.zara.app.runtime.ClientStateStore
 import ai.zara.app.runtime.ConnectedTextSession
+import ai.zara.app.runtime.RemoteBudgetSettings
 import ai.zara.app.runtime.EnrollmentReadiness
 import ai.zara.app.runtime.JeroMqTextDealerFactory
 import ai.zara.app.runtime.LocalQueryResult
@@ -198,6 +200,15 @@ class AndroidAppSession(context: Context) : AutoCloseable {
             audioOutputFormats = listOf(AudioOutputFormat.pcmS16leMono(24_000)),
             deviceCapabilities = deviceActionHandler::availableCapabilities,
             deviceActionHandler = deviceActionHandler,
+        )
+        val storedBudgets = RemoteBudgetSettings.fromWorkspace(prologWorkspace) ?: RemoteBudgetSettings.DEFAULTS
+        actor.updateBudgets(storedBudgets.requestTimeoutMillis, storedBudgets.turnWaitMillis)
+        diagnostics.record(
+            "remote_budgets.applied",
+            mapOf(
+                "request_timeout_ms" to storedBudgets.requestTimeoutMillis,
+                "turn_wait_ms" to storedBudgets.turnWaitMillis,
+            ),
         )
         controller = AndroidTextSessionController(initial, actor)
         controller.setConnectionLossListener { code, reason ->
@@ -363,6 +374,107 @@ class AndroidAppSession(context: Context) : AutoCloseable {
             )
         }
         return controller.pluginCatalog()
+    }
+
+    /**
+     * List the chats the connected peer holds (issue #569). Local mode has no
+     * peer to browse and reports an explicit unavailable state instead of
+     * pretending otherwise.
+     */
+    fun remoteChats(): CompletableFuture<ai.zara.app.peer.RemoteChatsState> {
+        val remoteConnected = state().server is ServerConnection.Connected
+        if (!remoteConnected) {
+            return CompletableFuture.completedFuture(
+                ai.zara.app.peer.RemoteChatsState.localUnavailable()
+            )
+        }
+        return controller.remoteChats()
+    }
+
+    /** Read one chat the connected peer holds (issue #569). */
+    fun readRemoteChat(conversationId: String): CompletableFuture<ai.zara.app.peer.RemoteChatRecord> {
+        val remoteConnected = state().server is ServerConnection.Connected
+        if (!remoteConnected) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Remote chat reading needs a connected remote runtime"),
+            )
+        }
+        return controller.readRemoteChat(conversationId)
+    }
+
+    /**
+     * Approval + file-access authority over the ZARA/1 approval.* and
+     * file.access channels (ledger slice 27). The local on-device runtime has
+     * no authority port, so local mode fails honestly instead of inventing
+     * receipts.
+     */
+    private fun requireApprovalAuthority(): Boolean = state().server is ServerConnection.Connected
+
+    fun approveTool(toolRunId: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Tool approval needs a connected remote runtime"),
+            )
+        }
+        return controller.approveTool(toolRunId)
+    }
+
+    fun allowToolAlways(
+        conversationId: String,
+        toolName: String,
+        toolRunId: String? = null,
+    ): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Allow always needs a connected remote runtime"),
+            )
+        }
+        return controller.allowToolAlways(conversationId, toolName, toolRunId)
+    }
+
+    fun setApprovalPolicy(conversationId: String, policy: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Approval policy needs a connected remote runtime"),
+            )
+        }
+        return controller.setApprovalPolicy(conversationId, policy)
+    }
+
+    fun fetchApprovalPolicy(conversationId: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Approval policy needs a connected remote runtime"),
+            )
+        }
+        return controller.fetchApprovalPolicy(conversationId)
+    }
+
+    fun fetchApprovalInputs(toolRunId: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Approval inputs need a connected remote runtime"),
+            )
+        }
+        return controller.fetchApprovalInputs(toolRunId)
+    }
+
+    fun fetchFileAccess(conversationId: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("File access needs a connected remote runtime"),
+            )
+        }
+        return controller.fetchFileAccess(conversationId)
+    }
+
+    fun setFileAccess(conversationId: String, mode: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("File access needs a connected remote runtime"),
+            )
+        }
+        return controller.setFileAccess(conversationId, mode)
     }
 
     fun runtimeMode(): RuntimeMode = runtimeMode
@@ -750,6 +862,22 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         controller.serverTrustChanged()
     }
 
+    fun remoteBudgetSettings(): RemoteBudgetSettings =
+        RemoteBudgetSettings.fromWorkspace(prologWorkspace) ?: RemoteBudgetSettings.DEFAULTS
+
+    fun updateRemoteBudgetSettings(requestTimeoutMillis: Int, turnWaitMillis: Int): RemoteBudgetSettings {
+        val settings = RemoteBudgetSettings(requestTimeoutMillis, turnWaitMillis).saveTo(prologWorkspace)
+        actor.updateBudgets(settings.requestTimeoutMillis, settings.turnWaitMillis)
+        diagnostics.record(
+            "remote_budgets.updated",
+            mapOf(
+                "request_timeout_ms" to settings.requestTimeoutMillis,
+                "turn_wait_ms" to settings.turnWaitMillis,
+            ),
+        )
+        return settings
+    }
+
     fun connect(endpoint: String): CompletableFuture<ConnectedTextSession> {
         val profile = ServerProfile.create(endpoint.trim())
         stateStore.save(
@@ -768,6 +896,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         cloudHistory: CloudModelHistory? = null,
         onText: (String) -> Unit = {},
         onTurnStream: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)? = null,
+        regenerateOfTurn: String? = null,
     ): CompletableFuture<TextTurnResult> {
         val remoteConnected = state().server is ServerConnection.Connected
         val cloudEnabled = cloudAi.state().config.enabled
@@ -790,7 +919,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
             RuntimeMode.Local -> return submitLocalText(text, localConversationId)
             RuntimeMode.Remote -> {
                 if (remoteConnected) {
-                    return submitRemoteText(text, remoteConversationId, onTurnStream)
+                    return submitRemoteText(text, remoteConversationId, onTurnStream, regenerateOfTurn)
                 }
                 if (cloudEnabled) {
                     return submitCloudModelText(text, localConversationId, cloudHistory, onText)
@@ -805,6 +934,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
                 localConversationId = localConversationId,
                 remoteConversationId = remoteConversationId,
                 onTurnStream = onTurnStream,
+                regenerateOfTurn = regenerateOfTurn,
             )
         }
     }
@@ -815,6 +945,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         localConversationId: String = "local-device",
         remoteConversationId: String? = null,
         onTurnStream: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)? = null,
+        regenerateOfTurn: String? = null,
     ): CompletableFuture<TextTurnResult> {
         val query = text.trim()
         val explicitSymbolic =
@@ -832,7 +963,7 @@ class AndroidAppSession(context: Context) : AutoCloseable {
                 "auto.remote_preferred",
                 mapOf("remote_connected" to true),
             )
-            return submitRemoteText(text, remoteConversationId, onTurnStream)
+            return submitRemoteText(text, remoteConversationId, onTurnStream, regenerateOfTurn)
         }
 
         diagnostics.record(
@@ -894,9 +1025,10 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         text: String,
         conversationId: String? = null,
         onTurnStream: ((streamedText: String, activity: List<TurnActivityBlock>) -> Unit)? = null,
+        regenerateOfTurn: String? = null,
     ): CompletableFuture<TextTurnResult> {
         controller.setTurnStreamListener(onTurnStream)
-        val future = controller.submitText(text, conversationId)
+        val future = controller.submitText(text, conversationId, regenerateOfTurn)
         future.whenComplete { result, error ->
             if (error != null) {
                 val failure = ZaraFailures.classify(error, ZaraOperation.SUBMIT)

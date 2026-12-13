@@ -69,14 +69,19 @@ jobs:
 
           publish_needed=false
           if [[ "${GITHUB_REF}" == "refs/heads/master" && "$release_ready" == "true" ]]; then
-            if ! gh release view "$tag" >/dev/null 2>&1; then
+            api_base="${GITHUB_API_URL:-${GITHUB_SERVER_URL%/}/api/v1}"
+            api_base="${api_base%/api/v1}/api/v1"
+            status="$(curl -s -o /dev/null -w '%{http_code}' \
+              -H "Authorization: token ${GH_TOKEN}" \
+              "$api_base/repos/${GITHUB_REPOSITORY}/releases/tags/${tag}")"
+            if [[ "$status" != "200" ]]; then
               publish_needed=true
             fi
           fi
           echo "publish_needed=$publish_needed" >> "$GITHUB_OUTPUT"
 
-  android-alpha-release:
-    name: build and publish Android alpha
+  publish-release:
+    name: mint immutable release and promote the hydra release branch
     if: >-
       github.ref_type == 'tag' ||
       (github.ref == 'refs/heads/master' &&
@@ -85,7 +90,7 @@ jobs:
     needs:
       - validate-version-context
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 15
 
     steps:
       - name: Check out repository
@@ -93,259 +98,83 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install Nix
-        run: bash scripts/install-nix-portable.sh
-
-      - name: Load update-compatible Android signing key
+      - name: Resolve canonical version context
+        id: version
         shell: bash
-        env:
-          ZARA_ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ZARA_ANDROID_DEBUG_KEYSTORE_B64 }}
         run: |
           set -euo pipefail
-          if [[ -z "$ZARA_ANDROID_DEBUG_KEYSTORE_B64" ]]; then
-            echo "Zara Android signing secret is unavailable." >&2
-            exit 1
-          fi
-          keystore="$RUNNER_TEMP/zara-android-debug.keystore"
-          printf '%s' "$ZARA_ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > "$keystore"
-          chmod 600 "$keystore"
-          echo "ZARA_ANDROID_DEBUG_KEYSTORE=$keystore" >> "$GITHUB_ENV"
+          python scripts/version-context.py --format github-output >> "$GITHUB_OUTPUT"
 
-      - name: Load optional approved Samsung Health SDKs
+      - name: Write the fleet release asset manifest
         shell: bash
         env:
-          ZARA_SAMSUNG_HEALTH_DATA_AAR_B64: ${{ secrets.ZARA_SAMSUNG_HEALTH_DATA_AAR_B64 }}
-          ZARA_SAMSUNG_HEALTH_DATA_AAR_SHA256: ${{ secrets.ZARA_SAMSUNG_HEALTH_DATA_AAR_SHA256 }}
-          ZARA_SAMSUNG_HEALTH_SENSOR_AAR_B64: ${{ secrets.ZARA_SAMSUNG_HEALTH_SENSOR_AAR_B64 }}
-          ZARA_SAMSUNG_HEALTH_SENSOR_AAR_SHA256: ${{ secrets.ZARA_SAMSUNG_HEALTH_SENSOR_AAR_SHA256 }}
-        run: |
-          set -euo pipefail
-          install_sdk() {
-            local payload="$1" expected="$2" destination="$3"
-            if [[ -z "$payload" ]]; then
-              return 0
-            fi
-            test -n "$expected" || { echo "Samsung SDK checksum secret is required." >&2; exit 1; }
-            printf '%s' "$payload" | base64 --decode > "$destination"
-            chmod 600 "$destination"
-            printf '%s  %s\n' "$expected" "$destination" | sha256sum --check
-          }
-          install_sdk "$ZARA_SAMSUNG_HEALTH_DATA_AAR_B64" "$ZARA_SAMSUNG_HEALTH_DATA_AAR_SHA256" \
-            android/app/libs/samsung-health-data-api-1.1.0.aar
-          install_sdk "$ZARA_SAMSUNG_HEALTH_SENSOR_AAR_B64" "$ZARA_SAMSUNG_HEALTH_SENSOR_AAR_SHA256" \
-            android/wear-app/libs/samsung-health-sensor-api-1.4.1.aar
-
-      - name: Run Android release gate
-        run: nix develop ./android -c bash scripts/test-android-release.sh
-
-      - name: Prepare APK and checksum
-        id: artifact
-        shell: bash
-        env:
-          VERSION: ${{ needs.validate-version-context.outputs.version }}
-          VERSION_CODE: ${{ needs.validate-version-context.outputs.version_code }}
+          VERSION: ${{ steps.version.outputs.version }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          apk="dist/zara-android-${VERSION}.apk"
-          code_editor_apk="dist/zara-code-editor-${VERSION}.apk"
-          llm_serve_apk="dist/zara-llm-serve-${VERSION}.apk"
-          cp android/app/build/outputs/apk/debug/app-debug.apk "$apk"
-          cp android/code-editor/build/outputs/apk/debug/code-editor-debug.apk "$code_editor_apk"
-          cp android/llm-serve/build/outputs/apk/debug/llm-serve-debug.apk "$llm_serve_apk"
-          sha256sum "$apk" > "${apk}.sha256"
-          sha256sum "$code_editor_apk" > "${code_editor_apk}.sha256"
-          sha256sum "$llm_serve_apk" > "${llm_serve_apk}.sha256"
-          {
-            echo "schema=1"
-            echo "source_sha=${GITHUB_SHA}"
-            echo "version_name=${VERSION}"
-            echo "version_code=${VERSION_CODE}"
-            echo "apk=$(basename "$apk")"
-            echo "apk_sha256=$(sha256sum "$apk" | awk '{print $1}')"
-          } > "dist/zara-android-${VERSION}.manifest.txt"
-          {
-            echo "schema=1"
-            echo "source_sha=${GITHUB_SHA}"
-            echo "version_name=${VERSION}"
-            echo "version_code=${VERSION_CODE}"
-            echo "apk=$(basename "$code_editor_apk")"
-            echo "apk_sha256=$(sha256sum "$code_editor_apk" | awk '{print $1}')"
-          } > "dist/zara-code-editor-${VERSION}.manifest.txt"
-          {
-            echo "schema=1"
-            echo "source_sha=${GITHUB_SHA}"
-            echo "version_name=${VERSION}"
-            echo "version_code=${VERSION_CODE}"
-            echo "apk=$(basename "$llm_serve_apk")"
-            echo "apk_sha256=$(sha256sum "$llm_serve_apk" | awk '{print $1}')"
-          } > "dist/zara-llm-serve-${VERSION}.manifest.txt"
-
-          extra_modules=("termux-bridge" "wear" "wear-voice")
-          extra_sources=("termux-bridge/build/outputs/apk/debug/termux-bridge-debug.apk" "wear-app/build/outputs/apk/debug/wear-app-debug.apk" "wear-voice/build/outputs/apk/debug/wear-voice-debug.apk")
-          extra_application_ids=("ai.zara.termux.bridge" "ai.zara.app" "ai.zara.wear.voice")
-          for index in "${!extra_modules[@]}"; do
-            module="${extra_modules[$index]}"
-            source="${extra_sources[$index]}"
-            application_id="${extra_application_ids[$index]}"
-            extra_apk="dist/zara-${module}-${VERSION}.apk"
-            cp "android/${source}" "$extra_apk"
-            sha256sum "$extra_apk" > "${extra_apk}.sha256"
-            {
-              echo "schema=1"
-              echo "source_sha=${GITHUB_SHA}"
-              echo "version_name=${VERSION}"
-              echo "version_code=${VERSION_CODE}"
-              echo "application_id=${application_id}"
-              echo "apk=$(basename "$extra_apk")"
-              echo "apk_sha256=$(sha256sum "$extra_apk" | awk '{print $1}')"
-            } > "dist/zara-${module}-${VERSION}.manifest.txt"
-          done
-
+          # The APK binaries are no longer built by CI. The StarIntel Hydra
+          # control plane builds the zara-release jobset (it follows
+          # refs/heads/release, promoted below) and the pkgs.starintel.actor
+          # mirror publisher attaches the verified APK fleet, its SHA-256
+          # checksums, per-APK provenance manifests, and detached signatures
+          # to this release. CI mints the immutable expectation contract the
+          # publisher verifies against the hydra build.
           org_modules=("org-app" "org-editor" "org-todo" "org-reminder" "org-timer" "org-roam" "org-graph" "org-home")
           org_application_ids=("ai.zara.org.app" "ai.zara.org.editor" "ai.zara.org.todo" "ai.zara.org.reminder" "ai.zara.org.timer" "ai.zara.org.roam" "ai.zara.org.graph" "ai.zara.org.home")
-          for index in "${!org_modules[@]}"; do
-            module="${org_modules[$index]}"
-            application_id="${org_application_ids[$index]}"
-            org_apk="dist/zara-${module}-${VERSION}.apk"
-            cp "android/${module}/build/outputs/apk/debug/${module}-debug.apk" "$org_apk"
-            sha256sum "$org_apk" > "${org_apk}.sha256"
-            {
-              echo "schema=1"
-              echo "source_sha=${GITHUB_SHA}"
-              echo "version_name=${VERSION}"
-              echo "version_code=${VERSION_CODE}"
-              echo "application_id=${application_id}"
-              echo "apk=$(basename "$org_apk")"
-              echo "apk_sha256=$(sha256sum "$org_apk" | awk '{print $1}')"
-            } > "dist/zara-${module}-${VERSION}.manifest.txt"
-          done
+          extra_modules=("termux-bridge" "wear" "wear-voice")
+          {
+            echo "schema=1"
+            echo "channel=versioned"
+            echo "source_sha=${GITHUB_SHA}"
+            echo "version_name=${VERSION}"
+            echo "version_code=${VERSION_CODE}"
+            echo "phone_apk=zara-android-${VERSION}.apk"
+            echo "code_editor_apk=zara-code-editor-${VERSION}.apk"
+            echo "llm_serve_apk=zara-llm-serve-${VERSION}.apk"
+            for module in "${extra_modules[@]}"; do
+              echo "extra_${module}_apk=zara-${module}-${VERSION}.apk"
+            done
+            for index in "${!org_modules[@]}"; do
+              module="${org_modules[$index]}"
+              echo "org_${module}_apk=zara-${module}-${VERSION}.apk"
+              echo "org_${module}_application_id=${org_application_ids[$index]}"
+            done
+            echo "org_namespace=zara-org-<app>"
+            echo "assets=zara-android-${VERSION}.apk zara-code-editor-${VERSION}.apk zara-llm-serve-${VERSION}.apk $(for module in "${extra_modules[@]}"; do printf 'zara-%s-%s.apk ' "$module" "$VERSION"; done)$(for module in "${org_modules[@]}"; do printf 'zara-%s-%s.apk ' "$module" "$VERSION"; done)"
+          } > dist/release-assets.manifest.txt
+          cat dist/release-assets.manifest.txt
 
-          echo "apk=$apk" >> "$GITHUB_OUTPUT"
-          echo "manifest=dist/zara-android-${VERSION}.manifest.txt" >> "$GITHUB_OUTPUT"
-          echo "code_editor_apk=$code_editor_apk" >> "$GITHUB_OUTPUT"
-          echo "code_editor_manifest=dist/zara-code-editor-${VERSION}.manifest.txt" >> "$GITHUB_OUTPUT"
-          echo "llm_serve_apk=$llm_serve_apk" >> "$GITHUB_OUTPUT"
-          echo "llm_serve_manifest=dist/zara-llm-serve-${VERSION}.manifest.txt" >> "$GITHUB_OUTPUT"
-
-      - name: Verify update-compatible Android signing certificates
-        env:
-          APK: ${{ steps.artifact.outputs.apk }}
-          CODE_EDITOR_APK: ${{ steps.artifact.outputs.code_editor_apk }}
-          LLM_SERVE_APK: ${{ steps.artifact.outputs.llm_serve_apk }}
-        run: |
-          nix develop ./android -c bash scripts/check-android-apk-signer.sh "$APK"
-          nix develop ./android -c bash scripts/check-android-apk-signer.sh "$CODE_EDITOR_APK"
-          nix develop ./android -c bash scripts/check-android-apk-signer.sh "$LLM_SERVE_APK"
-          for extra_apk in \
-            "dist/zara-termux-bridge-${{ needs.validate-version-context.outputs.version }}.apk" \
-            "dist/zara-wear-${{ needs.validate-version-context.outputs.version }}.apk" \
-            "dist/zara-wear-voice-${{ needs.validate-version-context.outputs.version }}.apk"; do
-            nix develop ./android -c bash scripts/check-android-apk-signer.sh "$extra_apk"
-          done
-          for org_apk in dist/zara-org-*-*.apk; do
-            case "$org_apk" in *.sha256) continue ;; esac
-            nix develop ./android -c bash scripts/check-android-apk-signer.sh "$org_apk"
-          done
-
-      - name: Verify fleet APKs are installable under their own identities
-        run: |
-          for entry in dist/zara-org-*-*.manifest.txt \
-            "dist/zara-termux-bridge-${{ needs.validate-version-context.outputs.version }}.manifest.txt" \
-            "dist/zara-wear-${{ needs.validate-version-context.outputs.version }}.manifest.txt" \
-            "dist/zara-wear-voice-${{ needs.validate-version-context.outputs.version }}.manifest.txt"; do
-            application_id="$(sed -n 's/^application_id=//p' "$entry")"
-            apk_name="$(sed -n 's/^apk=//p' "$entry")"
-            nix develop ./android -c bash scripts/check-android-apk-installable.sh "dist/$apk_name" "$application_id"
-          done
-
-      - name: Publish GitHub prerelease
+      - name: Mint the immutable release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.validate-version-context.outputs.tag }}
           VERSION: ${{ needs.validate-version-context.outputs.version }}
           VERSION_CODE: ${{ needs.validate-version-context.outputs.version_code }}
-          APK: ${{ steps.artifact.outputs.apk }}
-          MANIFEST: ${{ steps.artifact.outputs.manifest }}
-          CODE_EDITOR_APK: ${{ steps.artifact.outputs.code_editor_apk }}
-          CODE_EDITOR_MANIFEST: ${{ steps.artifact.outputs.code_editor_manifest }}
-          LLM_SERVE_APK: ${{ steps.artifact.outputs.llm_serve_apk }}
-          LLM_SERVE_MANIFEST: ${{ steps.artifact.outputs.llm_serve_manifest }}
         shell: bash
         run: |
           set -euo pipefail
 
-          org_modules=("org-app" "org-editor" "org-todo" "org-reminder" "org-timer" "org-roam" "org-graph" "org-home")
-          org_assets=()
-          for module in "${org_modules[@]}"; do
-            org_assets+=("dist/zara-${module}-${VERSION}.apk" "dist/zara-${module}-${VERSION}.apk.sha256" "dist/zara-${module}-${VERSION}.manifest.txt")
-          done
-          extra_modules=("termux-bridge" "wear" "wear-voice")
-          extra_assets=()
-          for module in "${extra_modules[@]}"; do
-            extra_assets+=("dist/zara-${module}-${VERSION}.apk" "dist/zara-${module}-${VERSION}.apk.sha256" "dist/zara-${module}-${VERSION}.manifest.txt")
-          done
+          api_base="${GITHUB_API_URL:-${GITHUB_SERVER_URL%/}/api/v1}"
+          api_base="${api_base%/api/v1}/api/v1"
+          auth="Authorization: token ${GH_TOKEN}"
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            if [[ "${GITHUB_REF_TYPE}" == "branch" ]]; then
-              existing_sha="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${TAG}" --jq '.sha')"
+          release_status="$(curl -s -o /dev/null -w '%{http_code}' \
+            -H "$auth" \
+            "$api_base/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
+          if [[ "$release_status" == "200" ]]; then
+            if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == "$TAG" ]]; then
+              echo "Release $TAG already exists; keeping the immutable release untouched."
+            else
+              existing_sha="$(curl -s -H "$auth" "$api_base/repos/${GITHUB_REPOSITORY}/commits/${TAG}" \
+                | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')"
               if [[ "$existing_sha" != "$GITHUB_SHA" ]]; then
                 echo "Release $TAG already exists at $existing_sha; expected promoted source $GITHUB_SHA." >&2
                 exit 1
               fi
-
-              assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
-              for required in \
-                "$(basename "$APK")" \
-                "$(basename "${APK}.sha256")" \
-                "$(basename "$MANIFEST")" \
-                "$(basename "$CODE_EDITOR_APK")" \
-                "$(basename "${CODE_EDITOR_APK}.sha256")" \
-                "$(basename "$CODE_EDITOR_MANIFEST")" \
-                "$(basename "$LLM_SERVE_APK")" \
-                "$(basename "${LLM_SERVE_APK}.sha256")" \
-                "$(basename "$LLM_SERVE_MANIFEST")" \
-                "${extra_assets[@]##*/}" \
-                "${org_assets[@]##*/}"
-              do
-                if ! grep -Fxq "$required" <<< "$assets"; then
-                  echo "Release $TAG is missing required asset $required." >&2
-                  exit 1
-                fi
-              done
-
-              existing_dir="$RUNNER_TEMP/existing-release-${TAG}"
-              mkdir -p "$existing_dir"
-              gh release download "$TAG" \
-                --dir "$existing_dir" \
-                --pattern "*.manifest.txt"
-              for manifest_entry in \
-                "$(basename "$MANIFEST")" \
-                "$(basename "$CODE_EDITOR_MANIFEST")" \
-                "$(basename "$LLM_SERVE_MANIFEST")" \
-                "${extra_assets[@]##*/}" \
-                "${org_assets[@]##*/}"; do
-                case "$manifest_entry" in *.manifest.txt) ;; *) continue ;; esac
-                existing_manifest="$existing_dir/$manifest_entry"
-                grep -Fxq "source_sha=${GITHUB_SHA}" "$existing_manifest" || {
-                  echo "Release $TAG manifest $manifest_entry source_sha does not match $GITHUB_SHA." >&2
-                  exit 1
-                }
-                grep -Fxq "version_name=${VERSION}" "$existing_manifest" || {
-                  echo "Release $TAG manifest $manifest_entry version_name does not match $VERSION." >&2
-                  exit 1
-                }
-                grep -Fxq "version_code=${VERSION_CODE}" "$existing_manifest" || {
-                  echo "Release $TAG manifest $manifest_entry version_code does not match $VERSION_CODE." >&2
-                  exit 1
-                }
-              done
-
-              echo "Release $TAG already exists and matches canonical promotion $GITHUB_SHA."
-              exit 0
+              echo "Release $TAG already exists at canonical promotion $GITHUB_SHA."
             fi
-            echo "Release $TAG already exists; refusing to overwrite it." >&2
-            exit 1
+            exit 0
           fi
 
           if git rev-parse --verify --quiet "refs/tags/${TAG}^{commit}" >/dev/null; then
@@ -356,18 +185,50 @@ jobs:
             fi
           fi
 
-          gh release create "$TAG" \
-            "$APK" \
-            "${APK}.sha256" \
-            "$MANIFEST" \
-            "$CODE_EDITOR_APK" \
-            "${CODE_EDITOR_APK}.sha256" \
-            "$CODE_EDITOR_MANIFEST" \
-            "$LLM_SERVE_APK" \
-            "${LLM_SERVE_APK}.sha256" \
-            "$LLM_SERVE_MANIFEST" \
-            "${extra_assets[@]}" \
-            "${org_assets[@]}" \
-            --target "$GITHUB_SHA" \
-            --title "Zara $TAG" \
-            --notes "Zara Android release containing every installable app: phone, Code Editor, LLM Serve, Termux bridge, Wear, Wear Voice, and one standalone APK per Org app system (Org flagship, Editor, Todo, Reminder, Timer, Roam, Graph, Home). These are debug-signed APKs intended for direct sideloading/testing, not production Play Store builds. Verify each APK with its accompanying SHA-256 file and provenance manifest. Source commit: $GITHUB_SHA"
+          notes="Zara $TAG release. Every installable app is published as a debug-signed APK: phone, Code Editor, LLM Serve, Termux bridge, Wear, Wear Voice, and one standalone APK per Org app system (Org flagship, Editor, Todo, Reminder, Timer, Roam, Graph, Home). The APK fleet, its SHA-256 checksums, provenance manifests, and detached signatures are attached by the pkgs.starintel.actor mirror publisher once the Hydra zara-release build of this exact source passes; they are also mirrored at https://zara.starintel.actor/apk/stable/${VERSION}/ and through the F-Droid repository at https://zara.starintel.actor/fdroid/repo. Verify each APK with its accompanying checksum, manifest, and signature. Source commit: $GITHUB_SHA"
+
+          payload="$(TAG="$TAG" SHA="$GITHUB_SHA" NOTES="$notes" python3 -c 'import json, os; print(json.dumps({"tag_name": os.environ["TAG"], "target_commitish": os.environ["SHA"], "name": os.environ["TAG"], "body": os.environ["NOTES"]}))')"
+          create_status="$(curl -s -o "$RUNNER_TEMP/release.json" -w '%{http_code}' \
+            -X POST -H "$auth" -H 'Content-Type: application/json' \
+            -d "$payload" \
+            "$api_base/repos/${GITHUB_REPOSITORY}/releases")"
+          if [[ "$create_status" != "201" ]]; then
+            echo "Release mint failed (HTTP $create_status):" >&2
+            cat "$RUNNER_TEMP/release.json" >&2
+            exit 1
+          fi
+          release_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$RUNNER_TEMP/release.json")"
+          upload_status="$(curl -s -o /dev/null -w '%{http_code}' \
+            -X POST -H "$auth" -H 'Content-Type: application/octet-stream' \
+            --data-binary "@dist/release-assets.manifest.txt" \
+            "$api_base/repos/${GITHUB_REPOSITORY}/releases/${release_id}/assets?name=release-assets.manifest.txt")"
+          if [[ "$upload_status" != "201" ]]; then
+            echo "Release manifest attachment failed (HTTP $upload_status)" >&2
+            exit 1
+          fi
+          echo "Minted $TAG at $GITHUB_SHA with the fleet asset manifest."
+
+      - name: Promote refs/heads/release to the release source
+        env:
+          TAG: ${{ needs.validate-version-context.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "zara-release-bot"
+          git config user.email "release@starintel.actor"
+          git fetch origin master --tags --force
+          if git ls-remote --exit-code --heads origin release >/dev/null 2>&1; then
+            previous="$(git rev-parse origin/release)"
+            if [[ "$previous" != "$GITHUB_SHA" ]]; then
+              if git merge-base --is-ancestor "$GITHUB_SHA" "$previous"; then
+                echo "refs/heads/release already points at a newer release; keeping it there."
+                exit 0
+              fi
+              if ! git merge-base --is-ancestor "$previous" "$GITHUB_SHA"; then
+                echo "Refusing divergent refs/heads/release history." >&2
+                exit 1
+              fi
+            fi
+          fi
+          git push origin "${GITHUB_SHA}:refs/heads/release"
+          echo "refs/heads/release promoted to ${GITHUB_SHA} (hydra zara-release jobset follows this ref)."

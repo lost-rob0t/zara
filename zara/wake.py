@@ -12,6 +12,7 @@ contract. Daemon unavailability fails closed (issue #244).
 import os
 import math
 import logging
+import stat
 import sys
 import time
 import asyncio
@@ -76,7 +77,42 @@ PENDING_DIALOGUE_TEMPLATES: dict[str, DialogueTemplate] = {
 }
 
 PIDFILE = "/tmp/zara_wakeword.pid"
-LOGFILE = "/tmp/zara_wakeword.log"
+
+VOICE_DEBUG_LOG_ENV = "ZARA_VOICE_DEBUG_LOG"
+LOG_DIR_MODE = 0o700
+LOG_FILE_MODE = 0o600
+
+
+def debug_logfile() -> pathlib.Path:
+    """Debug-log sink: 0600 file inside a 0700 XDG state directory."""
+    state_home = os.getenv("XDG_STATE_HOME") or str(
+        pathlib.Path.home() / ".local" / "state"
+    )
+    return pathlib.Path(state_home) / "zarathushtra" / "zara_wakeword.log"
+
+
+def debug_log_enabled(wake_cfg=None) -> bool:
+    """File-logging gate; off by default ([wake] debug_log or env override)."""
+    flag = os.getenv(VOICE_DEBUG_LOG_ENV, "").strip().lower()
+    if flag in {"1", "true", "yes", "on"}:
+        return True
+    if isinstance(wake_cfg, dict):
+        return bool(wake_cfg.get("debug_log", False))
+    return False
+
+
+def _append_private_log(path: pathlib.Path, line: str) -> None:
+    """Append one line enforcing 0700 directory and 0600 file modes."""
+    path.parent.mkdir(mode=LOG_DIR_MODE, parents=True, exist_ok=True)
+    if stat.S_IMODE(path.parent.lstat().st_mode) != LOG_DIR_MODE:
+        os.chmod(path.parent, LOG_DIR_MODE)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, LOG_FILE_MODE)
+    try:
+        os.fchmod(fd, LOG_FILE_MODE)
+        os.write(fd, (line + "\n").encode("utf-8"))
+    finally:
+        os.close(fd)
 
 
 def load_tts_config():
@@ -93,6 +129,15 @@ def load_tts_config():
         "qwen3_url": qwen3_url,
         "qwen3_voice": qwen3_voice,
     }
+
+
+def build_pcm_speaker(tts_cfg: dict) -> PcmStreamSpeaker:
+    """Build the client playback speaker from the [tts] config section."""
+    return PcmStreamSpeaker(
+        chunk_queue_blocks=int(tts_cfg.get("speaker_queue_blocks", 256)),
+        prebuffer_blocks=int(tts_cfg.get("speaker_prebuffer_blocks", 1)),
+        prebuffer_timeout=float(tts_cfg.get("speaker_prebuffer_timeout", 0.25)),
+    )
 
 
 class WakeWordListener:
@@ -134,6 +179,7 @@ class WakeWordListener:
         wake_cfg = self.config.get_section("wake")
         stt_cfg = self.config.get_section("stt")
         daemon_cfg = self.config.get_section("daemon") or {}
+        self.debug_log_enabled = debug_log_enabled(wake_cfg)
         raw_stop_phrases = wake_cfg.get("stop_phrases") or []
         if isinstance(raw_stop_phrases, str):
             raw_stop_phrases = [raw_stop_phrases]
@@ -207,7 +253,7 @@ class WakeWordListener:
         self._turn_finished = threading.Event()
         self._active_daemon_turn_id: Optional[str] = None
         self._active_stream_id: Optional[str] = None
-        self.speaker = PcmStreamSpeaker()
+        self.speaker = build_pcm_speaker(self.config.get_section("tts") or {})
         self.daemon = WakeDaemonClient(
             endpoint=endpoint,
             curve_client=curve_client,
@@ -317,9 +363,11 @@ class WakeWordListener:
 
     def log(self, msg):
         ts = time.strftime("%H:%M:%S")
-        with open(LOGFILE, "a") as f:
-            f.write(f"[{ts}] {msg}\n")
-        print(f"[{ts}] {msg}", flush=True)
+        line = f"[{ts}] {msg}"
+        print(line, flush=True)
+        if not getattr(self, "debug_log_enabled", False):
+            return
+        _append_private_log(debug_logfile(), line)
 
     def _parse_float(self, value: Any, default: float) -> float:
         try:
@@ -889,7 +937,8 @@ class WakeWordListener:
         self.daemon.on_turn_cancelled.append(self._on_turn_cancelled)
 
     def _on_transcript_partial(self, event) -> None:
-        self.log(f"… {event.text}")
+        text = event.text or ""
+        self.log(f"partial transcript chars={len(text)}")
 
     def _on_transcript_final(self, event) -> None:
         trace = getattr(self, "current_latency_trace", None)
@@ -949,7 +998,7 @@ class WakeWordListener:
             return
 
         text = await self.transcribe_async(chunk, wake_mode=True)
-        self.log(f"Passive transcript: {text!r}")
+        self.log(f"passive transcript received chars={len(text or '')}")
         command = self._wake_command(text)
 
         if command is not None:

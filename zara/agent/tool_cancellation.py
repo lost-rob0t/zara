@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Optional
 
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, StructuredTool
 from pydantic import PrivateAttr
 
+logger = logging.getLogger(__name__)
+
 _CANCELLATION_METADATA_KEY = "zara_supports_cancellation"
+
+_POST_CANCEL_JOIN_TIMEOUT_S = 2.0
+_POST_CANCEL_JOIN_POLL_S = 0.05
 _ACTIVE_CANCELLATION: ContextVar[Optional["ToolCancellation"]] = ContextVar(
     "zara_tool_cancellation",
     default=None,
@@ -26,28 +33,47 @@ _BOUND_CANCELLATION_SIGNAL: ContextVar[Optional["_CancellationSignal"]] = Contex
 class ToolCancellation:
     """Read-only cancellation state for one exact tool invocation."""
 
-    __slots__ = ("__event",)
+    __slots__ = ("__event", "__signal")
 
-    def __init__(self, event: threading.Event) -> None:
+    def __init__(
+        self,
+        event: threading.Event,
+        signal: Optional["_CancellationSignal"] = None,
+    ) -> None:
         self.__event = event
+        self.__signal = signal
 
     @property
     def cancelled(self) -> bool:
-        return self.__event.is_set()
+        cancelled = self.__event.is_set()
+        if cancelled and self.__signal is not None:
+            self.__signal.mark_observed()
+        return cancelled
 
     def wait(self, timeout: Optional[float] = None) -> bool:
-        return self.__event.wait(timeout=timeout)
+        observed = self.__event.wait(timeout=timeout)
+        if observed and self.__signal is not None:
+            self.__signal.mark_observed()
+        return observed
 
 
 class _CancellationSignal:
-    __slots__ = ("_event", "view")
+    __slots__ = ("_event", "view", "_observed")
 
     def __init__(self) -> None:
         self._event = threading.Event()
-        self.view = ToolCancellation(self._event)
+        self._observed = False
+        self.view = ToolCancellation(self._event, self)
 
     def cancel(self) -> None:
         self._event.set()
+
+    def mark_observed(self) -> None:
+        self._observed = True
+
+    @property
+    def observed(self) -> bool:
+        return self._observed
 
 
 def _new_tool_cancellation_signal() -> _CancellationSignal:
@@ -101,6 +127,8 @@ def tool_supports_cancellation(tool: Any) -> bool:
 def _has_native_async(tool: BaseTool) -> bool:
     if getattr(tool, "coroutine", None) is not None:
         return True
+    if isinstance(tool, StructuredTool):
+        return False
     return type(tool)._arun is not BaseTool._arun
 
 
@@ -130,6 +158,20 @@ async def _invoke_async(
         return await tool.ainvoke(tool_input, config=config, **kwargs)
     finally:
         _ACTIVE_CANCELLATION.reset(token)
+
+
+def _invoke_sync_tracked(
+    tool: BaseTool,
+    tool_input: Any,
+    config: Optional[RunnableConfig],
+    cancellation: ToolCancellation,
+    kwargs: dict[str, Any],
+    finished: threading.Event,
+) -> Any:
+    try:
+        return _invoke_sync(tool, tool_input, config, cancellation, kwargs)
+    finally:
+        finished.set()
 
 
 class CancellationTransportTool(BaseTool):
@@ -177,32 +219,91 @@ class CancellationTransportTool(BaseTool):
     ) -> Any:
         call_kwargs = dict(kwargs)
         with _claim_tool_cancellation_signal() as signal:
+            finished: Optional[threading.Event] = None
             if _has_native_async(self._inner):
                 execution = asyncio.create_task(
                     _invoke_async(self._inner, input, config, signal.view, call_kwargs)
                 )
             else:
+                finished = threading.Event()
                 execution = asyncio.create_task(
                     asyncio.to_thread(
-                        _invoke_sync,
+                        _invoke_sync_tracked,
                         self._inner,
                         input,
                         config,
                         signal.view,
                         call_kwargs,
+                        finished,
                     )
                 )
 
             try:
                 return await asyncio.shield(execution)
             except asyncio.CancelledError:
+                completed_before_cancel = execution.done() and not execution.cancelled()
                 signal.cancel()
                 execution.cancel()
-                try:
-                    await execution
-                except asyncio.CancelledError:
-                    pass
+                if not completed_before_cancel:
+                    await self._observe_post_cancel_completion(
+                        execution,
+                        finished,
+                        signal,
+                    )
                 raise
+
+    async def _observe_post_cancel_completion(
+        self,
+        execution: "asyncio.Task[Any]",
+        finished: Optional[threading.Event],
+        signal: _CancellationSignal,
+    ) -> None:
+        started = time.monotonic()
+        join_timeout = _POST_CANCEL_JOIN_TIMEOUT_S
+        completed = False
+        if finished is None:
+            try:
+                await asyncio.wait_for(
+                    asyncio.shield(execution),
+                    timeout=join_timeout,
+                )
+            except asyncio.TimeoutError:
+                completed = False
+            except asyncio.CancelledError:
+                return
+            else:
+                completed = True
+        else:
+            try:
+                await execution
+            except asyncio.CancelledError:
+                pass
+            while True:
+                if finished.is_set():
+                    completed = True
+                    break
+                remaining = join_timeout - (time.monotonic() - started)
+                if remaining <= 0:
+                    completed = finished.is_set()
+                    break
+                await asyncio.sleep(min(_POST_CANCEL_JOIN_POLL_S, remaining))
+        if not completed:
+            logger.warning(
+                "[ToolCancellation] abandoned after watchdog: tool=%s, timeout_ms=%d"
+                " (side effects unverified)",
+                self.name,
+                int(join_timeout * 1000),
+            )
+            return
+        if finished is not None and signal.observed:
+            return
+        waited_ms = int((time.monotonic() - started) * 1000)
+        logger.warning(
+            "[ToolCancellation] detached completion observed after cancellation:"
+            " tool=%s, waited_ms=%d (work landed after cancel)",
+            self.name,
+            waited_ms,
+        )
 
     def _run(self, *args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("cancellation wrapper must execute through invoke()")

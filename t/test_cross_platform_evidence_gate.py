@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import pytest
+import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -233,18 +234,72 @@ def test_ci_dual_surface_validation_does_not_depend_on_artifact_transport() -> N
     assert "- evidence" not in agentic_gate
 
 
-def test_ci_artifact_steps_are_best_effort_on_forgejo() -> None:
-    # upload-artifact@v4 aborts with GHESNotSupportedError on Forgejo after
-    # every test has passed, silently vetoing green runs. Every artifact
-    # action must therefore be continue-on-error, in every workflow.
-    for workflow_path in (WORKFLOW, NIGHTLY):
-        workflow = workflow_path.read_text(encoding="utf-8")
-        lines = workflow.splitlines()
-        for number, line in enumerate(lines):
-            if "actions/upload-artifact@v4" in line or "actions/download-artifact@v4" in line:
-                window = "\n".join(lines[number + 1:number + 3])
-                assert "continue-on-error: true" in window, (
-                    f"artifact action at {workflow_path.name}:{number + 1} must be continue-on-error"
+def test_ci_artifact_steps_upload_on_forgejo() -> None:
+    # upload-artifact@v4 / download-artifact@v4 (@actions/artifact v2) abort
+    # with GHESNotSupportedError on every non-github.com host before even
+    # contacting the server: the client's isGhes() reads GITHUB_SERVER_URL.
+    # The Forgejo instance serves the artifact v4 API (probe run 504: manual
+    # client upload exit 0), but act_runner does not propagate user step env
+    # into JS-action processes (probe run 508: a run: step override is
+    # honored while a JS action still sees the runner's own URL), so no env
+    # override can neutralize the check in real artifact steps. The artifact
+    # steps therefore use the vendored Gitea-compatible v4 fork as local
+    # actions: local paths resolve on both gate hosts without mirroring, and
+    # the fork drops the GHES abort. Steps stay continue-on-error so a
+    # transient transport failure can never veto a green run.
+    upload_action = ROOT / ".github" / "actions" / "gitea-upload-artifact"
+    download_action = ROOT / ".github" / "actions" / "gitea-download-artifact"
+    for action in (upload_action, download_action):
+        assert (action / "action.yml").is_file(), f"{action} must be vendored"
+        assert (action / "dist" / "index.js").is_file(), f"{action} must carry its compiled bundle"
+        assert (action / "LICENSE").is_file(), f"{action} must keep the upstream license"
+        assert (action / "README.md").is_file(), f"{action} must document its provenance"
+    for label, action in (
+        ("gitea-upload-artifact", upload_action),
+        ("gitea-download-artifact", download_action),
+    ):
+        bundle = (action / "dist" / "index.js").read_text(encoding="utf-8", errors="replace")
+        assert re.search(r"function isGhes\(\)\s*\{\s*return false;", bundle), (
+            f"the vendored {label} bundle must patch isGhes() to permit non-github hosts"
+        )
+        assert "CreateArtifact" in bundle, f"the vendored {label} bundle must be the real v4 twirp client"
+        gitattributes = (ROOT / ".gitattributes").read_text(encoding="utf-8")
+        assert f"{action.relative_to(ROOT)}/dist/index.js -diff" in gitattributes, (
+            f"{action.relative_to(ROOT)}/dist/index.js must be marked -diff in "
+            ".gitattributes: the generated bundle carries whitespace-only lines "
+            "that git diff --check rejects in CI's whitespace gate (run 523)"
+        )
+    for workflow_path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+        doc = yaml.safe_load(workflow_path.read_text(encoding="utf-8"))
+        for job_name, job in (doc.get("jobs") or {}).items():
+            steps = job.get("steps") or []
+            checked_out = False
+            for step in steps:
+                uses = str(step.get("uses", ""))
+                if "actions/checkout@" in uses:
+                    checked_out = True
+                if "upload-artifact" not in uses and "download-artifact" not in uses:
+                    continue
+                label = f"{workflow_path.name}:{job_name}: {uses}"
+                assert uses in (
+                    "./.github/actions/gitea-upload-artifact",
+                    "./.github/actions/gitea-download-artifact",
+                ), (
+                    f"{label}: must use the vendored Forgejo-compatible fork; "
+                    "upstream @v4 aborts on Forgejo and a step env override "
+                    "never reaches JS-action processes"
+                )
+                assert checked_out, (
+                    f"{label}: local actions only resolve after actions/checkout "
+                    "runs earlier in the job"
+                )
+                assert "GITHUB_SERVER_URL" not in (step.get("env") or {}), (
+                    f"{label}: the env override is dead (act_runner drops step "
+                    "env for JS actions); do not resurrect it"
+                )
+                assert step.get("continue-on-error") is True, (
+                    f"{label}: must stay continue-on-error; a diagnostic upload "
+                    "failure must never veto a green run"
                 )
 
 
@@ -253,12 +308,32 @@ def test_ci_runs_one_heavy_instance_per_change() -> None:
     # event with different concurrency groups, which duplicated every
     # suite and self-contended the shared runner (the transient test-job
     # failures of 2026-11-28). Branch CI is covered by the PR run; master
-    # keeps direct push runs. The push tier has exactly three gated jobs:
-    # fast-gates, pytest, integration-scripts.
+    # keeps direct push runs. The planner tier (plan, fast-gates,
+    # prolog-gates) is gated to PR||master; the heavy jobs (pytest
+    # shards, daemon-lifecycle security scripts) are merge-only on top of
+    # the planner's selection.
     workflow = WORKFLOW.read_text(encoding="utf-8")
-    assert workflow.count(
-        "if: github.event_name == 'pull_request' || github.ref == 'refs/heads/master'"
-    ) == 3
+    pr_or_master = (
+        "github.event_name == 'pull_request' || github.ref == 'refs/heads/master'"
+    )
+    merge_only = "github.event_name == 'push' && github.ref == 'refs/heads/master'"
+    for job in ("plan", "fast-gates", "prolog-gates"):
+        assert pr_or_master in _job_block(workflow, job), (
+            f"{job} must stay gated to PR runs and master pushes"
+        )
+    for job in ("pytest", "integration-scripts"):
+        block = _job_block(workflow, job)
+        assert merge_only in block, f"{job} must run only when a merge lands on master"
+        assert pr_or_master not in block, (
+            f"{job} must not run per-PR iteration anymore"
+        )
+
+
+def _job_block(workflow: str, name: str) -> str:
+    start = workflow.index(f"\n  {name}:")
+    rest = workflow[start + len(f"\n  {name}:"):]
+    nxt = re.search(r"\n  [A-Za-z][\w-]*:", rest)
+    return rest[: nxt.start()] if nxt else rest
 
 
 def test_ci_jobs_fit_runner_time_budget() -> None:

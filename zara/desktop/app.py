@@ -23,9 +23,12 @@ from zara.desktop.conversation import ConversationService, ConversationStore
 from zara.desktop.conversation.symbolic_runtime import PureSymbolicProjectionAdapter
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.theme import apply_desktop_theme
+from zara.zmq_transport import TransportConfig
 from zara.runtime.host import RuntimeHost
 from zara.runtime.pure_symbolic_backend import PureSymbolicRuntimeBackend
 from zara.server import ServerLease
+
+from zara.desktop.prolog_studio import PACKAGED_REMOTE_BUDGETS_MS, read_remote_budgets
 
 _CONTROLLER_ATTR = "_zara_desktop_controller"
 _CONTROL_ATTR = "_zara_desktop_control_server"
@@ -74,6 +77,16 @@ def _configured_conversation_policy(config: Optional[ZaraConfig]) -> str:
     ).strip().lower()
 
 
+def _remote_transport_config(config: Optional[ZaraConfig]) -> "TransportConfig":
+    """Resolve ZARA/1 wait budgets from the managed Prolog facts."""
+    config_dir = getattr(config, "config_dir", None)
+    if config_dir is None:
+        request_ms, _turn_ms = PACKAGED_REMOTE_BUDGETS_MS
+    else:
+        request_ms, _turn_ms = read_remote_budgets(Path(config_dir) / "config.pl")
+    return TransportConfig(request_timeout=request_ms / 1000.0)
+
+
 def _default_desktop_client(
     config: Optional[ZaraConfig] = None,
     *,
@@ -89,13 +102,22 @@ def _default_desktop_client(
     """
     if _configured_conversation_policy(config) == "pure_symbolic":
         store = conversation_store or ConversationStore()
+        from zara.chat_records import bind_live_chat_records
+
+        chat_records = bind_live_chat_records(store)
         return InProcessZaraClient(
             backend_factory=lambda: PureSymbolicRuntimeBackend(
                 projection_adapter=PureSymbolicProjectionAdapter(store),
             ),
             config=config,
+            chat_records=chat_records,
+            conversations=store,
         )
-    return create_daemon_client(_default_daemon_endpoint(config), config=config)
+    return create_daemon_client(
+        _default_daemon_endpoint(config),
+        config=config,
+        transport=_remote_transport_config(config),
+    )
 
 
 def create_application(
@@ -148,10 +170,23 @@ def create_application(
             service = _default_desktop_client(active_config)
     bridge = QtRuntimeBridge(service, parent=app)
     from zara.desktop.file_access import file_access_control_for_host
+    from zara.desktop.permissions import (
+        RemoteApprovalControl,
+        RemoteFileAccessControl,
+        approval_control_for_host,
+    )
 
     file_access = file_access_control_for_host(service)
+    approvals = approval_control_for_host(service)
+    if not isinstance(service, InProcessZaraClient):
+        if approvals is None:
+            approvals = RemoteApprovalControl(service)
+        if file_access is None:
+            file_access = RemoteFileAccessControl(service)
     if conversation_service is None:
-        controller = DesktopController(app, service, bridge, file_access=file_access)
+        controller = DesktopController(
+            app, service, bridge, file_access=file_access, approvals=approvals
+        )
     else:
         controller = DesktopController(
             app,
@@ -159,6 +194,7 @@ def create_application(
             bridge,
             conversation_service=conversation_service,
             file_access=file_access,
+            approvals=approvals,
         )
     setattr(app, _CONTROLLER_ATTR, controller)
     return app, controller

@@ -5,10 +5,9 @@ from __future__ import annotations
 from enum import Enum
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QRect, QSettings, Qt, Signal
+from PySide6.QtCore import QRect, QSettings, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -22,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from zara.desktop.conversation import ConversationService
 from zara.desktop.file_access import FileAccessControl
+from zara.desktop.permissions import ApprovalControl
 from zara.desktop.icons import make_icon_button
 from zara.desktop.inspector import InspectorDrawer
 from zara.desktop.qt_bridge import QtRuntimeBridge
@@ -69,6 +69,7 @@ class CopilotWindow(QuickCopilotWindow):
         initial_conversation_id: Optional[str] = None,
         settings: Optional[QSettings] = None,
         file_access: Optional[FileAccessControl] = None,
+        approvals: Optional[ApprovalControl] = None,
         prolog_query: Optional[object] = None,
         fact_store=None,
         parent: Optional[QWidget] = None,
@@ -79,6 +80,7 @@ class CopilotWindow(QuickCopilotWindow):
             initial_conversation_id=initial_conversation_id,
             settings=settings,
             file_access=file_access,
+            approvals=approvals,
             parent=parent,
         )
         self._presentation = CopilotPresentation.COMPACT
@@ -214,9 +216,10 @@ class CopilotWindow(QuickCopilotWindow):
             Qt.ShortcutContext.WidgetWithChildrenShortcut
         )
         self.history_escape_shortcut.activated.connect(self._dismiss_history_palette)
-        application = QApplication.instance()
-        if application is not None:
-            application.installEventFilter(self)
+        # No application-wide event filter: an app-level filter dereferences
+        # widgets from the dispatching thread and segfaults when a concurrent
+        # thread tears those widgets down (monolithic-suite crash). Palette
+        # dismissal stays on the Escape shortcut and the header/toggle paths.
 
         self.search_edit.textChanged.connect(self.refresh_history)
         self.history_list.itemActivated.connect(self._activate_history_item)
@@ -385,26 +388,6 @@ class CopilotWindow(QuickCopilotWindow):
             self.toggle_presentation()
         else:
             self.toggle_history_palette()
-
-    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt API
-        if (
-            self._history_palette_open
-            and self._presentation is CopilotPresentation.EXPANDED
-            and event.type() == QEvent.Type.MouseButtonPress
-        ):
-            target = watched if isinstance(watched, QWidget) else None
-            inside_palette = target is not None and self.history_panel.isAncestorOf(
-                target
-            )
-            if not inside_palette and target is not self.expand_button:
-                self._dismiss_history_palette()
-        return super().eventFilter(watched, event)
-
-    def prepare_for_quit(self) -> None:
-        application = QApplication.instance()
-        if application is not None:
-            application.removeEventFilter(self)
-        super().prepare_for_quit()
 
     def _inspector_persisted_visible(self) -> bool:
         return bool(self._settings.value(_INSPECTOR_VISIBLE_KEYS[self._presentation], False, type=bool))

@@ -1,8 +1,17 @@
 from __future__ import annotations
 
+import dataclasses
+import json
+
 import pytest
 
-from zara.protocol import ProtocolMessage, encode_message
+from zara import protocol as zara_protocol
+from zara.protocol import (
+    ProtocolMessage,
+    ProtocolValidationError,
+    decode_message,
+    encode_message,
+)
 from zara.protocol_runtime import (
     RuntimeCodecError,
     command_from_message,
@@ -12,10 +21,18 @@ from zara.protocol_runtime import (
 from zara.runtime import events
 from zara.runtime.bridge import EventEnvelope
 from zara.runtime.commands import (
+    AllowToolAlways,
     ApproveTool,
+    ApprovalInputsReceipt,
+    ApprovalPolicyReceipt,
     CancelTurn,
+    FetchApprovalInputs,
+    FetchChatApprovalPolicy,
+    FetchFileAccess,
     RejectTool,
     RunPrologQuery,
+    SetChatApprovalPolicy,
+    SetFileAccess,
     SubmitTurn,
 )
 
@@ -52,6 +69,30 @@ def test_turn_submit_maps_to_existing_runtime_command_and_preserves_ids():
         conversation_id="conv-9",
         context_ids=("ctx-a", "ctx-b"),
     )
+
+
+def test_turn_submit_regenerate_field_is_optional_and_parsed():
+    message = protocol_message(
+        "turn.submit",
+        conversation_id="conv-9",
+        body={"text": "retry me", "regenerate_of_turn": "turn-41"},
+    )
+    command = command_from_message(message)
+    assert command == SubmitTurn(
+        request_id="req-123",
+        text="retry me",
+        conversation_id="conv-9",
+        regenerate_of_turn="turn-41",
+    )
+
+
+def test_turn_submit_regenerate_field_is_rejected_when_malformed():
+    for body in (
+        {"text": "ok", "regenerate_of_turn": ""},
+        {"text": "ok", "regenerate_of_turn": 7},
+    ):
+        with pytest.raises(RuntimeCodecError):
+            command_from_message(protocol_message("turn.submit", body=body))
 
 
 def test_turn_cancel_preserves_canonical_turn_id():
@@ -141,6 +182,15 @@ def test_runtime_command_codec_fails_closed_on_unsupported_or_invalid_messages(m
         ),
         (
             events.AgentFailed(
+                turn_id="t1",
+                conversation_id="c1",
+                reason="backend secret must stay server-side",
+            ),
+            "turn.completed",
+            {"success": False},
+        ),
+        (
+            events.TurnFailed(
                 turn_id="t1",
                 conversation_id="c1",
                 reason="backend secret must stay server-side",
@@ -264,6 +314,24 @@ def test_runtime_events_have_explicit_allowlisted_wire_mapping(event, expected_t
                 "tool_run_id": "tool-call-1",
                 "tool_name": "reviewed_effect",
                 "success": True,
+                "result": "",
+            },
+        ),
+        (
+            events.ToolCompleted(
+                turn_id="turn-1",
+                conversation_id="conversation-1",
+                tool_run_id="tool-call-1",
+                tool_name="reviewed_effect",
+                success=True,
+                result="42\nlines survive",
+            ),
+            "tool.completed",
+            {
+                "tool_run_id": "tool-call-1",
+                "tool_name": "reviewed_effect",
+                "success": True,
+                "result": "42\nlines survive",
             },
         ),
         (
@@ -279,6 +347,24 @@ def test_runtime_events_have_explicit_allowlisted_wire_mapping(event, expected_t
                 "tool_run_id": "tool-call-1",
                 "tool_name": "reviewed_effect",
                 "reason": "tool execution failed",
+                "result": "",
+            },
+        ),
+        (
+            events.ToolFailed(
+                turn_id="turn-1",
+                conversation_id="conversation-1",
+                tool_run_id="tool-call-1",
+                tool_name="reviewed_effect",
+                reason="tool execution failed",
+                result="boom detail",
+            ),
+            "tool.failed",
+            {
+                "tool_run_id": "tool-call-1",
+                "tool_name": "reviewed_effect",
+                "reason": "tool execution failed",
+                "result": "boom detail",
             },
         ),
         (
@@ -479,3 +565,290 @@ def test_internal_exception_wire_error_is_sanitized():
     assert "abc123" not in serialized
     assert "/home/unseen" not in serialized
     assert "\\xff" not in serialized
+
+
+def tool_event_message(event: events.RuntimeEvent) -> ProtocolMessage:
+    message = runtime_event_to_message(
+        envelope(event, sequence=12),
+        message_id="tool-event",
+        timestamp_ns=1001,
+    )
+    return dataclasses.replace(
+        message,
+        session_id="session-1",
+        turn_id=message.turn_id or "turn-1",
+    )
+
+
+def test_max_tool_result_chars_is_pinned_identically_across_protocol_layers():
+    assert zara_protocol.MAX_TOOL_RESULT_CHARS == 280
+    assert zara_protocol.MAX_TOOL_RESULT_CHARS == events.MAX_TOOL_RESULT_CHARS
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        events.ToolCompleted(
+            turn_id="turn-1",
+            conversation_id="conversation-1",
+            tool_run_id="tool-call-1",
+            tool_name="reviewed_effect",
+            success=True,
+            result="result-1\nsecond line",
+        ),
+        events.ToolFailed(
+            turn_id="turn-1",
+            conversation_id="conversation-1",
+            tool_run_id="tool-call-1",
+            tool_name="reviewed_effect",
+            reason="tool execution failed",
+            result="failure-1\nsecond line",
+        ),
+    ],
+)
+def test_tool_result_payload_survives_full_wire_round_trip(event):
+    frames = encode_message(tool_event_message(event))
+    decoded = decode_message(frames)
+
+    assert decoded.message.body["result"] == event.result
+
+    republished = dataclasses.replace(
+        event, result=decoded.message.body["result"]
+    )
+    assert republished == event
+
+
+def test_tool_result_payload_truncates_at_the_in_process_bound_when_encoded():
+    event = events.ToolCompleted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="reviewed_effect",
+        success=True,
+        result="x" * (events.MAX_TOOL_RESULT_CHARS + 500),
+    )
+    message = runtime_event_to_message(
+        envelope(event),
+        message_id="tool-event",
+        timestamp_ns=1001,
+    )
+
+    assert event.result == "x" * events.MAX_TOOL_RESULT_CHARS
+    assert message.body["result"] == "x" * events.MAX_TOOL_RESULT_CHARS
+
+
+def test_old_format_tool_frames_without_result_still_validate():
+    old_completed_body = {
+        "type": "tool.completed",
+        "id": "evt-old-1",
+        "timestamp_ns": 1,
+        "payload_count": 0,
+        "session_id": "session-1",
+        "conversation_id": "conversation-1",
+        "turn_id": "turn-1",
+        "seq": 4,
+        "body": {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "success": True,
+        },
+    }
+    old_failed_body = {
+        "type": "tool.failed",
+        "id": "evt-old-2",
+        "timestamp_ns": 2,
+        "payload_count": 0,
+        "session_id": "session-1",
+        "conversation_id": "conversation-1",
+        "turn_id": "turn-1",
+        "seq": 5,
+        "body": {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "reason": "tool execution failed",
+        },
+    }
+
+    completed = decode_message([b"ZARA/1", json.dumps(old_completed_body).encode("utf-8")])
+    failed = decode_message([b"ZARA/1", json.dumps(old_failed_body).encode("utf-8")])
+
+    assert completed.message.body == old_completed_body["body"]
+    assert failed.message.body == old_failed_body["body"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "success": True,
+            "result": "x" * 281,
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "success": True,
+            "result": 7,
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "success": True,
+            "result": None,
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "success": True,
+            "arguments": {"secret": "value"},
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "reason": "tool execution failed",
+            "result": "y" * 281,
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "reviewed_effect",
+            "reason": "tool execution failed",
+            "result": ["not", "a", "string"],
+        },
+    ],
+)
+def test_wire_rejects_oversized_non_string_or_unknown_tool_result_fields(body):
+    message_type = "tool.completed" if "success" in body else "tool.failed"
+    message = dataclasses.replace(
+        tool_event_message(
+            events.ToolCompleted(
+                turn_id="turn-1",
+                conversation_id="conversation-1",
+                tool_run_id="tool-call-1",
+                tool_name="reviewed_effect",
+            )
+        ),
+        type=message_type,
+        body=body,
+    )
+
+    with pytest.raises(ProtocolValidationError):
+        encode_message(message)
+
+
+def test_approval_policy_fetch_maps_without_body_policy():
+    message = protocol_message(
+        "approval.policy",
+        conversation_id="conv-11",
+        body={},
+    )
+
+    command = command_from_message(message)
+
+    assert command == FetchChatApprovalPolicy(
+        request_id="req-123",
+        conversation_id="conv-11",
+    )
+
+
+def test_approval_policy_set_maps_and_preserves_ids():
+    message = protocol_message(
+        "approval.policy",
+        conversation_id="conv-11",
+        body={"policy": "allow_all"},
+    )
+
+    command = command_from_message(message)
+
+    assert command == SetChatApprovalPolicy(
+        request_id="req-123",
+        conversation_id="conv-11",
+        policy="allow_all",
+    )
+
+
+@pytest.mark.parametrize("body", [{"policy": "chaos"}, {"policy": 3}, {"policy": None, "extra": 1}])
+def test_approval_policy_rejects_malformed_bodies(body):
+    message = protocol_message(
+        "approval.policy",
+        conversation_id="conv-11",
+        body=body,
+    )
+
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(message)
+
+
+def test_approval_policy_requires_conversation_id():
+    message = protocol_message("approval.policy", body={})
+
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(message)
+
+
+def test_approval_allow_always_maps_with_optional_run_id():
+    message = protocol_message(
+        "approval.always",
+        conversation_id="conv-12",
+        body={"tool_name": "bash", "tool_run_id": "call-7"},
+    )
+
+    command = command_from_message(message)
+
+    assert command == AllowToolAlways(
+        request_id="req-123",
+        conversation_id="conv-12",
+        tool_name="bash",
+        tool_run_id="call-7",
+    )
+
+    minimal = command_from_message(
+        protocol_message("approval.always", conversation_id="conv-12", body={"tool_name": "bash"})
+    )
+    assert minimal == AllowToolAlways(
+        request_id="req-123",
+        conversation_id="conv-12",
+        tool_name="bash",
+        tool_run_id=None,
+    )
+
+
+def test_approval_allow_always_requires_conversation_and_tool_names():
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(
+            protocol_message("approval.always", body={"tool_name": "bash"})
+        )
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(
+            protocol_message("approval.always", conversation_id="conv-12", body={})
+        )
+
+
+def test_approval_inputs_maps_to_fetch_command():
+    message = protocol_message("approval.inputs", body={"tool_run_id": "call-9"})
+
+    command = command_from_message(message)
+
+    assert command == FetchApprovalInputs(request_id="req-123", tool_run_id="call-9")
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(protocol_message("approval.inputs", body={}))
+
+
+def test_file_access_fetch_maps_without_body_mode():
+    message = protocol_message("file.access", conversation_id="conv-21", body={})
+
+    command = command_from_message(message)
+
+    assert command == FetchFileAccess(request_id="req-123", conversation_id="conv-21")
+
+
+def test_file_access_set_maps_and_validates_mode():
+    message = protocol_message("file.access", conversation_id="conv-21", body={"mode": "readonly"})
+
+    command = command_from_message(message)
+
+    assert command == SetFileAccess(request_id="req-123", conversation_id="conv-21", mode="readonly")
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(protocol_message("file.access", conversation_id="conv-21", body={"mode": "chaos"}))
+    with pytest.raises(RuntimeCodecError):
+        command_from_message(protocol_message("file.access", body={"mode": "ask"}))

@@ -770,6 +770,12 @@ QFrame#zaraMessageBubble[messageKind="activity"] {{
     border-radius: 12px;
 }}
 
+QFrame#zaraMessageBubble[bubblePolicy="column"] {{
+    background: transparent;
+    border: none;
+    border-radius: 0px;
+}}
+
 QLabel#zaraMessageRole,
 QPushButton#zaraMessageAction {{
     background: transparent;
@@ -882,6 +888,102 @@ QPushButton#zaraSteeringRemove {{
 QPushButton#zaraSteeringRemove:hover {{
     background: {colors["panel_deep"]};
     color: {colors["danger"]};
+}}
+
+QPushButton#zaraSteeringSendNow {{
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    color: {colors["text_muted"]};
+    font-size: 13px;
+    min-width: 20px;
+    max-width: 20px;
+    min-height: 20px;
+    max-height: 20px;
+}}
+
+QPushButton#zaraSteeringSendNow:hover {{
+    background: {colors["panel_deep"]};
+    color: {colors["primary"]};
+}}
+
+QFrame#zaraApprovalBar {{
+    background: {colors["panel_deep"]};
+    border: 1px solid {colors["line"]};
+    border-radius: 10px;
+}}
+
+QLabel#zaraApprovalGlyph {{ background: transparent; border: none; }}
+
+QLabel#zaraApprovalTool {{
+    color: {colors["text"]};
+    font-family: "Adwaita Mono", monospace;
+    font-size: 11px;
+    font-weight: 600;
+}}
+
+QLabel#zaraApprovalPrompt {{ color: {colors["text_muted"]}; font-size: 11px; }}
+
+QLabel#zaraApprovalInputs {{
+    color: {colors["text_muted"]};
+    font-family: "Adwaita Mono", monospace;
+    font-size: 11px;
+    padding-left: 8px;
+    border-left: 1px solid {colors["line"]};
+}}
+
+QPushButton#zaraApprovalExpand {{
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    min-width: 20px;
+    max-width: 20px;
+    min-height: 20px;
+    max-height: 20px;
+}}
+
+QPushButton#zaraApprovalAllow, QPushButton#zaraApprovalAlways {{
+    min-height: 24px;
+    max-height: 24px;
+    padding: 0 10px;
+    border-radius: 7px;
+    font-size: 11px;
+}}
+
+QPushButton#zaraApprovalAllow {{
+    background: {colors["primary"]};
+    border: 1px solid {colors["primary"]};
+    color: {colors["panel_deep"]};
+    font-weight: 600;
+}}
+
+QPushButton#zaraApprovalAlways {{
+    background: transparent;
+    border: 1px solid {colors["line_strong"]};
+    color: {colors["text"]};
+}}
+
+QPushButton#zaraApprovalAllow:hover {{
+    border: 1px solid {colors["text"]};
+}}
+
+QPushButton#zaraApprovalAlways:hover {{
+    background: {colors["panel_lift"]};
+}}
+
+QPushButton#zaraPermissionChip {{
+    background: transparent;
+    border: none;
+    min-width: 28px;
+    max-width: 28px;
+    min-height: 28px;
+    max-height: 28px;
+    padding: 0;
+}}
+
+QPushButton#zaraPermissionChip:hover {{
+    background: {colors["panel_lift"]};
+    border-radius: 8px;
 }}
 
 QFrame#zaraConversationEmptyState {{

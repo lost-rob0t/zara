@@ -107,6 +107,48 @@ def test_tool_activity_starts_collapsed_and_toggles_manually():
         qt_app.processEvents()
 
 
+def test_completed_tool_row_with_result_renders_the_result_and_stays_expandable():
+    qt_app = app()
+    widget = MessageWidget(
+        tool_record(
+            status=MessageStatus.COMPLETE,
+            content="calc: The answer is 4.",
+        )
+    )
+    try:
+        assert widget._content_available
+        assert widget.expand_toggle.isVisibleTo(widget)
+        widget.expand_toggle.click()
+        qt_app.processEvents()
+        assert widget.content_widget.isVisibleTo(widget)
+        assert "The answer is 4." in widget.body_text
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_completed_tool_row_with_long_result_stays_bounded_and_expandable():
+    qt_app = app()
+    result_line = "x" * 280
+    widget = MessageWidget(
+        tool_record(
+            status=MessageStatus.COMPLETE,
+            content=f"calc: {result_line}",
+        )
+    )
+    try:
+        assert widget._content_available
+        widget.expand_toggle.click()
+        qt_app.processEvents()
+        assert widget.content_widget.isVisibleTo(widget)
+        body = widget.content_layout.itemAt(0).widget()
+        assert body.height() <= 220
+        assert "x" * 280 in widget.body_text
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
 def test_non_tool_messages_have_no_expand_toggle():
     qt_app = app()
     assistant = MessageWidget(
@@ -265,5 +307,54 @@ def test_new_tool_activity_follows_current_global_mode(tmp_path):
         assert window.thoughts_button.text() == ""
         assert not window.thoughts_button.icon().isNull()
         assert window.thoughts_button.accessibleName() == "Collapse all tool activity"
+    finally:
+        dispose(window)
+
+
+def test_tool_card_renders_between_text_segments_at_the_call_position(tmp_path):
+    qt_app, bridge, _service, window = make_window(FullChatWindow, tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        _service.add_user_message(conversation_id, "what is 2+2?", request_id="req-order")
+        for event in [
+            events.TurnStarted(conversation_id=conversation_id, turn_id="turn-order"),
+            events.AssistantStarted(conversation_id=conversation_id, turn_id="turn-order"),
+            events.AssistantDelta(
+                conversation_id=conversation_id, turn_id="turn-order", text="Let me check. "
+            ),
+            events.ToolStarted(
+                conversation_id=conversation_id,
+                turn_id="turn-order",
+                tool_run_id="run-order",
+                tool_name="calc",
+            ),
+            events.ToolCompleted(
+                conversation_id=conversation_id,
+                turn_id="turn-order",
+                tool_run_id="run-order",
+                tool_name="calc",
+            ),
+            events.AssistantDelta(
+                conversation_id=conversation_id, turn_id="turn-order", text="The answer is 4."
+            ),
+            events.AssistantComplete(
+                conversation_id=conversation_id,
+                turn_id="turn-order",
+                text="Let me check. The answer is 4.",
+            ),
+        ]:
+            emit(bridge, event)
+
+        rendered_roles = []
+        for index in range(window.message_layout.count()):
+            widget = window.message_layout.itemAt(index).widget()
+            if isinstance(widget, MessageWidget):
+                rendered_roles.append((widget.message.role, widget.message.content))
+        assert rendered_roles == [
+            (MessageRole.USER, "what is 2+2?"),
+            (MessageRole.ASSISTANT, "Let me check. "),
+            (MessageRole.TOOL, "calc: completed"),
+            (MessageRole.ASSISTANT, "The answer is 4."),
+        ]
     finally:
         dispose(window)

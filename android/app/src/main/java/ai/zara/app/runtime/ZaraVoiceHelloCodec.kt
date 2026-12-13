@@ -20,7 +20,12 @@ data class AudioOutputFormat(
     }
 }
 
-data class VoiceHelloOk(val replyTo: String, val sessionId: String, val audioOutputFormat: AudioOutputFormat)
+data class VoiceHelloOk(
+    val replyTo: String,
+    val sessionId: String,
+    val audioOutputFormat: AudioOutputFormat,
+    val turnEventWaitMillis: Int? = null,
+)
 
 object ZaraVoiceHelloCodec {
     private val marker = "ZARA/1".encodeToByteArray()
@@ -31,16 +36,23 @@ object ZaraVoiceHelloCodec {
         "timestamp_ns", "trace_id", "content_type", "payload_count", "flags", "body",
     )
 
-    fun encodeHello(requestId: String, timestampNs: Long, audioOutputFormats: List<AudioOutputFormat>): List<ByteArray> {
+    fun encodeHello(
+        requestId: String,
+        timestampNs: Long,
+        audioOutputFormats: List<AudioOutputFormat>,
+        turnEventWaitMillis: Int,
+    ): List<ByteArray> {
         val id = token("id", requestId)
         require(timestampNs >= 0) { "timestamp must be non-negative" }
+        require(turnEventWaitMillis > 0) { "turn event wait must be positive" }
         require(audioOutputFormats.isNotEmpty()) { "voice hello requires an audio output offer" }
         require(audioOutputFormats.size <= 8) { "audio output offer exceeds format limit" }
         require(audioOutputFormats.distinct() == audioOutputFormats) { "audio output offer contains duplicates" }
         val formats = audioOutputFormats.joinToString(separator = ",", prefix = "[", postfix = "]") { format ->
             "{\"channels\":${format.channels},\"codec\":\"pcm_s16le\",\"sample_rate\":${format.sampleRate}}"
         }
-        val envelope = "{\"body\":{\"audio_output_formats\":$formats,\"versions\":[1]}," +
+        val envelope = "{\"body\":{\"audio_output_formats\":$formats," +
+            "\"turn_event_wait_ms\":$turnEventWaitMillis,\"versions\":[1,2]}," +
             "\"id\":\"$id\",\"payload_count\":0,\"timestamp_ns\":$timestampNs,\"type\":\"hello\"}"
         return listOf(marker.copyOf(), envelope.encodeToByteArray())
     }
@@ -58,21 +70,31 @@ object ZaraVoiceHelloCodec {
         val sessionId = token("session_id", requireString(envelope, "session_id", maxTokenBytes))
         rejectAbsent(envelope, "conversation_id", "turn_id", "stream_id", "seq", "trace_id", "content_type", "flags")
         val body = requireObject(envelope, "body")
-        rejectUnknown(body, setOf("version", "max_payload_frames", "max_payload_frame_bytes", "max_payload_bytes", "audio_output_format"), "hello.ok body")
         val version = body["version"] as? Long
             ?: throw ZaraWireException(
                 "version must be integer",
                 code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_VERSION_MISMATCH,
             )
-        if (version != 1L) {
+        if (version != 1L && version != 2L) {
             throw ZaraWireException(
                 "server protocol version $version is not supported",
                 code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_VERSION_MISMATCH,
             )
         }
+        val allowedBodyKeys = if (version >= 2L) {
+            setOf("version", "max_payload_frames", "max_payload_frame_bytes", "max_payload_bytes", "audio_output_format", "turn_event_wait_ms")
+        } else {
+            setOf("version", "max_payload_frames", "max_payload_frame_bytes", "max_payload_bytes", "audio_output_format")
+        }
+        rejectUnknown(body, allowedBodyKeys, "hello.ok body")
         positiveInt(body, "max_payload_frames")
         positiveInt(body, "max_payload_frame_bytes")
         positiveInt(body, "max_payload_bytes")
+        val turnEventWaitMillis = if (version >= 2L) {
+            optionalPositiveInt(body, "turn_event_wait_ms")
+        } else {
+            null
+        }
         val selected = requireObject(body, "audio_output_format")
         rejectUnknown(selected, setOf("codec", "sample_rate", "channels"), "audio output format")
         val codec = requireString(selected, "codec", 32)
@@ -80,7 +102,7 @@ object ZaraVoiceHelloCodec {
         val sampleRate = positiveInt(selected, "sample_rate")
         val channels = positiveInt(selected, "channels")
         if (channels != 1) throw ZaraWireException("Android audio output requires mono")
-        return VoiceHelloOk(replyTo, sessionId, AudioOutputFormat(codec, sampleRate, channels))
+        return VoiceHelloOk(replyTo, sessionId, AudioOutputFormat(codec, sampleRate, channels), turnEventWaitMillis)
     }
 
     private fun decodeUtf8(bytes: ByteArray): String = try {
@@ -119,6 +141,13 @@ object ZaraVoiceHelloCodec {
     private fun positiveInt(value: Map<String, Any?>, key: String): Int {
         val raw = requireLong(value, key, minimum = 1)
         if (raw > Int.MAX_VALUE) throw ZaraWireException("$key is too large")
+        return raw.toInt()
+    }
+
+    private fun optionalPositiveInt(value: Map<String, Any?>, key: String): Int? {
+        val raw = value[key] ?: return null
+        if (raw !is Long) throw ZaraWireException("$key must be integer")
+        if (raw < 1 || raw > Int.MAX_VALUE) throw ZaraWireException("$key is out of range")
         return raw.toInt()
     }
 

@@ -12,6 +12,7 @@ from zara.client import ZaraClient
 from zara.config import get_config
 from zara.desktop.conversation import ConversationService, ConversationStore
 from zara.desktop.file_access import FileAccessControl
+from zara.desktop.permissions import ApprovalControl
 from zara.desktop.qt_bridge import QtRuntimeBridge
 from zara.desktop.state import (
     DesktopRuntimeState,
@@ -23,7 +24,17 @@ from zara.desktop.prolog_studio import ManagedFactStore
 from zara.desktop.tray import ZaraTray
 from zara.desktop.theme import apply_desktop_theme
 from zara.desktop.windows import CopilotPresentation, CopilotWindow, SettingsWindow
-from zara.runtime.commands import CommandReceipt, RestartRuntime, RunPrologQuery
+from zara.runtime.commands import (
+    CommandReceipt,
+    ListPeerChats,
+    ReadPeerChat,
+    RequestPluginCatalog,
+    RestartRuntime,
+    RunPrologQuery,
+)
+
+_PLUGIN_CATALOG_TIMEOUT_SECONDS = 5.0
+_REMOTE_CHATS_TIMEOUT_SECONDS = 5.0
 
 
 class DesktopController(QObject):
@@ -44,6 +55,7 @@ class DesktopController(QObject):
         settings_factory: Optional[Callable[[], object]] = None,
         conversation_service: Optional[ConversationService] = None,
         file_access: Optional[FileAccessControl] = None,
+        approvals: Optional[ApprovalControl] = None,
     ) -> None:
         super().__init__(app)
         self.app = app
@@ -76,6 +88,7 @@ class DesktopController(QObject):
                 prolog_query=self.prolog_query,
                 fact_store=self._desktop_fact_store(),
                 file_access=file_access,
+                approvals=approvals,
             )
             # Transitional API compatibility only: this is the exact same
             # QWidget, not a second renderer or presentation path.
@@ -103,6 +116,9 @@ class DesktopController(QObject):
             self.tray.toggle_requested.connect(self.window.toggle_visibility)
         if settings_requested is not None:
             settings_requested.connect(self.open_settings)
+        remote_chats_requested = getattr(self.tray, "remote_chats_requested", None)
+        if remote_chats_requested is not None:
+            remote_chats_requested.connect(self.open_remote_chats)
         self.tray.restart_requested.connect(self.restart_runtime)
         self.tray.diagnostics_requested.connect(self.show_diagnostics)
         self.tray.quit_requested.connect(self.request_quit)
@@ -133,8 +149,25 @@ class DesktopController(QObject):
         return ManagedFactStore(config.config_dir / "config.pl")
 
     def _plugin_catalog_provider(self):
-        """Canonical plugin catalog for the settings Plugins page (issue #655)."""
-        return self.bridge.host.plugin_catalog()
+        """Canonical plugin catalog for the settings Plugins page (issues #655, #454).
+
+        Shape-aware: an embedded RuntimeHost seam answers directly, while a
+        ZaraClient boundary answers through the read-only catalog command
+        with a bounded wait. The receipt already carries ``.entries`` (typed
+        PluginCatalogEntry projected client-side from the wire) and
+        ``.truncated``, so the settings page stays transport-agnostic.
+        """
+        direct = getattr(self.bridge.host, "plugin_catalog", None)
+        if callable(direct):
+            return direct()
+        future = self.client.submit(RequestPluginCatalog())
+        try:
+            return future.result(_PLUGIN_CATALOG_TIMEOUT_SECONDS)
+        except concurrent.futures.TimeoutError as error:
+            raise TimeoutError(
+                f"plugin catalog request timed out after "
+                f"{_PLUGIN_CATALOG_TIMEOUT_SECONDS:g}s"
+            ) from error
 
     @property
     def quitting(self) -> bool:
@@ -285,6 +318,46 @@ class DesktopController(QObject):
         """Expose a stable hook until the full diagnostics surface lands in #92."""
         self.window.show_raised()
         self.diagnostics_requested.emit()
+
+    def remote_chat_list_provider(self):
+        """Chat listing for the connected peer (embedded seam or ZARA/1)."""
+
+        direct = getattr(self.bridge.host, "chat_list", None)
+        if callable(direct):
+            return direct()
+        future = self.client.submit(ListPeerChats())
+        try:
+            return future.result(_REMOTE_CHATS_TIMEOUT_SECONDS)
+        except concurrent.futures.TimeoutError as error:
+            raise TimeoutError(
+                f"remote chat list request timed out after "
+                f"{_REMOTE_CHATS_TIMEOUT_SECONDS:g}s"
+            ) from error
+
+    def remote_chat_read_provider(self, conversation_id: str):
+        direct = getattr(self.bridge.host, "chat_record", None)
+        if callable(direct):
+            return direct(conversation_id)
+        future = self.client.submit(ReadPeerChat(conversation_id=conversation_id))
+        try:
+            return future.result(_REMOTE_CHATS_TIMEOUT_SECONDS)
+        except concurrent.futures.TimeoutError as error:
+            raise TimeoutError(
+                f"remote chat read request timed out after "
+                f"{_REMOTE_CHATS_TIMEOUT_SECONDS:g}s"
+            ) from error
+
+    def open_remote_chats(self) -> None:
+        """Browse the chats the connected peer (device/daemon) holds."""
+        from zara.desktop.windows.remote_chats import RemoteChatsDialog
+
+        if getattr(self, "_remote_chats_dialog", None) is None:
+            self._remote_chats_dialog = RemoteChatsDialog(
+                chat_list_provider=self.remote_chat_list_provider,
+                chat_read_provider=self.remote_chat_read_provider,
+            )
+        self._remote_chats_dialog.refresh()
+        self._remote_chats_dialog.show_raised()
 
     def request_quit(self) -> None:
         """Disconnect this desktop client without stopping a shared daemon."""

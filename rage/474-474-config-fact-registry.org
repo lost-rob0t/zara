@@ -1,0 +1,214 @@
+* Run identity
+- Consumed issue :: #474
+- Branch :: =rage/474-config-fact-registry=
+- RAGE start commit :: =ad4d0a8e108e72bd2267c700dbf1e82fc11b4131=
+- Note :: #478 (same root cause) is consumed by this same fix; both acceptance
+  criteria are verified in this run.
+
+* Research (start commit ad4d0a8e)
+
+** The failure chain (verified in code)
+- =main.pl:22= runs =:- initialization(config_loader:load_user_config).=
+  after all =use_module= directives.
+- =modules/config_loader.pl= =read_user_terms/3= reads each user-config term
+  with =read_term(Stream, Term, [syntax_errors(error)])=; on any term for
+  which =validate_user_fact/3= fails it throws
+  =error(domain_error(zarathushtra_user_config_fact, Term), context(Path, Message))=.
+  One unaccepted fact kills the whole consult; =load_user_config= throws out
+  of the initialization goal; =zara/server_core.py:_default_prolog_factory=
+  (line 260) catches, logs at =warning= level ("Prolog engine unavailable …
+  deterministic intent routing is disabled") and returns =None=. The boot
+  "succeeds" with the Prolog backbone silently dead — the worst middle.
+- =kb/config.pl:55-56= declares =remote_request_timeout_ms/1= and
+  =remote_turn_wait_ms/1= dynamic with defaults 15000/60000 (lines 146-147).
+- The desktop writers =zara/desktop/prolog_studio.py:168-171=
+  (=_render_fact=) serialize managed fact kinds =remote_request_timeout= /
+  =remote_turn_wait= as exactly those predicates; bounds live in
+  =REQUEST_TIMEOUT_RANGE_MS=(1000,600000)= and =TURN_WAIT_RANGE_MS=(5000,3600000)=.
+- =zara/desktop/windows/settings.py= has its own copies of the registry:
+  =_FACT_LABELS= (line 111) and hard-coded spin ranges (lines 702-709), plus
+  ={"remote_request_timeout","remote_turn_wait"}= set literals at lines 277
+  and 325.
+- =modules/config_loader.pl= =validate_user_fact/3= (lines 276-323) has no
+  clause for either budget predicate → the #474/#478 domain error.
+
+** Registry drift census (five sites today)
+1. =modules/config_loader.pl= =validate_user_fact/3= clauses (loader scope).
+2. =modules/config_loader.pl= =validate_server_user_fact/3= clauses (server
+   scope; same kinds minus device facts, per issue #158).
+3. =zara/desktop/prolog_studio.py= =FACT_TYPES= + per-kind field validation
+   and =_render_fact= predicate mapping.
+4. =zara/desktop/windows/settings.py= =_FACT_LABELS= + kind-set literals +
+   spin ranges.
+5. =kb/config.pl= =:- dynamic= declarations + packaged defaults.
+
+** Boot topology constraint (drives registry placement)
+- =server_main.pl= (server-safe boot, issue #158) deliberately does NOT
+  consult =kb/config.pl= (module-name collision with the auto-created
+  =kb_config= when pytest mixes scopes). It loads =modules/config_loader=
+  and runs =load_server_config= alone.
+- =main.pl= (desktop boot) loads =kb/config.pl= before =config_loader=.
+- Therefore the authoritative registry cannot live in =kb/config.pl=: the
+  server boot must be able to validate against it without =kb_config=
+  existing. The registry lives in =modules/config_loader.pl=, which both
+  boots load.
+
+* Design decision
+
+** One authoritative registry: =user_config_fact_kind/5= in modules/config_loader.pl
+
+#+begin_example
+user_config_fact_kind(Kind, Module, Sample, Validator, Writer).
+#+end_example
+
+- =Kind=: desktop fact-kind name (e.g. =remote_request_timeout=).
+- =Module=: target module (=kb_config=, =kb_device_providers=,
+  =kb_android_control=, =kb_intents=).
+- =Sample=: a canonical valid fact term; carries functor/arity and doubles as
+  the conformance fixture.
+- =Validator=: selects the validation clause (=text=, =nonempty_text=,
+  =llm_provider=, =todo_context_mode=, =file_repository=, =command_argv=,
+  =atom=, =sound=, =budget_ms(Low,High)=, =android_adb_plan=,
+  =android_app_package=, =android_vision_policy=, =verb_intent=, =app_mapping=).
+- =Writer=: writer scope (=guided= — the desktop Settings fact editor offers
+  the kind; =manual= — loader-accepted, hand-edit only).
+
+Both =validate_user_fact/3= and =validate_server_user_fact/3= are derived
+from the registry; server scope filters to =Module ∈ {kb_config, kb_intents}=.
+This reproduces the current accepted-kind sets exactly (verified clause by
+clause) and ADDS the two budget predicates as =budget_ms= bounded integers —
+that is the #478 fix.
+
+** Failure semantics (choosing the issue's "fail LOUD" option)
+- Loader keeps rage/309's fail-closed =domain_error= containment: an unknown
+  or invalid fact throws with the offending term and file named. Skipping
+  unknown facts would reverse a deliberate prior design and rewrite ~12
+  existing throw-asserting tests.
+- The Python boot side stops being silent:
+  =zara/server_core.py:_default_prolog_factory= escalates from =warning= to
+  =error= with remediation guidance (check the user config path). A dead
+  deterministic router is now a loud boot error, not a quiet info line.
+- Bounded-integer budget validation lands in the registry
+  (=budget_ms(Low,High)=) so a saved budget outside the declared bounds is
+  rejected as a normal contained domain error, not whole-file death.
+
+** Desktop writers derive from the registry
+- =zara/desktop/prolog_studio.py= gains =FactKindSpec= and
+  =fact_kind_specs()=: one =swipl= query against =modules/config_loader.pl=
+  enumerating =user_config_fact_kind/5= (kind, module, predicate name/arity,
+  =budget_ms= bounds), cached per process. No silent fallback list — a
+  fallback would be the drift itself.
+- =FACT_TYPES= is replaced by the derived kind set; =_render_fact= pulls
+  predicate names and budget bounds from the specs; =settings.py= pulls the
+  add-fact combo, budget spin ranges, and kind labels from the specs (labels
+  stay Python UI text; a contract test requires a label for every registry
+  kind).
+- Existing =ManagedFactStore= file format (=% zara-fact:= metadata JSON +
+  rendered term) is unchanged.
+
+** Contract tests (close the loop)
+- Prolog conformance: iterate the registry, require =validate_user_fact=
+  (desktop scope) and =validate_server_user_fact= (server-safe subset)
+  acceptance of every sample; require every =kb_config= target predicate to
+  be declared dynamic in =kb/config.pl= (defaults + override coexistence).
+- Python contract: for every derived spec, render a canonical fact through
+  the writer and require a fresh =swipl= =validate_user_fact= to accept it
+  (the UI may only emit loader-accepted kinds); require a UI label per kind.
+- E2E (#478 repro): isolated =XDG_CONFIG_HOME= with both budget facts in the
+  managed block; =PrologEngine(main.pl)= must boot and apply the saved
+  values.
+
+* RED evidence
+
+** Prolog side (before any implementation; HEAD ad4d0a8e + new tests only)
+Command: =nix develop -c bash scripts/test-prolog-config.sh=
+Result: 6 tests failed, exit non-zero. Exact failures:
+
+#+begin_example
+% [23/34] prolog_config:rem..nd_apply_on_startup .. **FAILED
+ERROR: ... received error: '.../config/zarathushtra/config.pl': Domain error:
+  `zarathushtra_user_config_fact' expected, found `remote_request_timeout_ms(20000)'
+  (unsupported or invalid user configuration fact)
+% [24/34] prolog_config:fac..egistry_is_declared .. **FAILED
+ERROR: Unknown procedure: config_loader:user_config_fact_kind/4
+% [25..28] registry conformance / dynamic-declaration / budget-agreement tests **FAILED
+ERROR: forall/2: Unknown procedure: config_loader:user_config_fact_kind/4
+ERROR: 6 tests failed
+#+end_example
+
+The budget test fails with the exact #474/#478 error signature.
+
+** Python side
+Command: =nix develop -c pytest -q t/test_remote_budget_settings.py::test_fact_kind_specs_derive_from_the_prolog_registry ...=
+- =test_fact_kind_specs_derive_from_the_prolog_registry= →
+  =AttributeError: module 'zara.desktop.prolog_studio' has no attribute 'fact_kind_specs'=.
+- =test_every_writable_fact_kind_renders_a_fact_the_user_config_loader_accepts= →
+  same AttributeError (pre-implementation).
+- =test_saved_budget_facts_apply_on_full_prolog_startup= → verified RED against
+  the UNFIXED loader by temporarily stashing only =modules/config_loader.pl=
+  (=git stash push -- modules/config_loader.pl=):
+  =zara.prolog_engine.PrologStartupError: Failed to consult Prolog file
+  main.pl: load errors reported= — the exact #478 failure; stash popped
+  immediately after.
+- =test_default_prolog_factory_failure_is_loud= → =assert []= — no ERROR-level
+  record because =server_core.py= logged engine loss at =warning= level.
+
+* GREEN evidence (final head)
+
+** Prolog focused gate
+Command: =nix develop -c bash scripts/test-prolog-config.sh= → exit 0.
+34 =prolog_config= tests + 5 =prolog_config_recovery= tests, all passed,
+including the new budget acceptance/application, registry conformance
+(desktop + server scope), dynamic-declaration, and bounded-budget rejection
+tests.
+
+** Server-scope Prolog gates (behavior preservation)
+- =nix develop -c bash scripts/test-api-service.sh= → exit 0 (16 passed).
+- =nix develop -c bash scripts/test-process-safety.sh= → exit 0 (8 passed).
+
+** Python focused gates
+- =nix develop -c pytest -q t/test_remote_budget_settings.py= → exit 0,
+  11 passed.
+- =nix develop -c pytest -q t/test_prolog_studio.py
+  t/test_server.py::test_default_prolog_factory_failure_is_loud
+  t/test_wake_words.py t/test_prolog_engine.py= → exit 0, 37 passed.
+- =nix develop -c pytest -q t/test_desktop_pair_remote.py
+  t/test_desktop_plugins_settings.py= → exit 0, 20 passed.
+- =nix develop -c pytest -q t/test_desktop_pure_symbolic_e2e.py= → exit 0,
+  2 passed (the surface #478 reported failing with PrologStartupError).
+
+* Coverage notes
+
+- New behavior covered: budget facts accepted + applied from user config
+  (Prolog unit + full-boot e2e through =PrologEngine=); registry conformance
+  for every declared kind in both loader scopes; every =kb_config= registry
+  target declared dynamic in =kb/config.pl=; bounded-integer budget
+  validation rejects below-range, above-range, and non-integer values; the
+  desktop writer derives kinds/predicate names/bounds from the registry and
+  its full rendered output must =load_user_config= cleanly in a fresh swipl
+  (UI-contract test); every writable kind has a Settings label; Settings
+  spin ranges derive from registry bounds (window test exercises
+  load/save round trip); a dead Prolog engine logs at ERROR with the user
+  config remediation hint (caplog-asserted).
+- Unknown/invalid-fact semantics stay fail-closed per rage/309: the
+  pre-existing throw-asserting tests (=unsafe_declaration_is_rejected=,
+  =dead_prolog_rlm_facts_fail_closed=, sound/provider/adb rejection tests)
+  all remain green and now document the chosen contained behavior.
+- Not covered by deterministic tests: swipl-absent environments (the
+  desktop and the whole gate suite already hard-require swipl);
+  =read_remote_budgets= behavior when =fact_kind_specs()= raises is
+  unchanged (catches =PrologStudioError= → packaged defaults).
+
+* Outcome
+
+- Implementation commit :: =c6d7211106ec2bcecf4126625a0d75fefcf389ea= —
+  single-slice commit carrying the registry, derived validation, writer
+  derivation, loud-boot escalation, tests, CHANGELOG, and this log.
+- All focused gates green at the implementation head (see exact commands and
+  outputs above) and machine-observed through =prolog-verify= at that head
+  (5 requirements: prolog-config, api-service, process-safety, the
+  config-surface pytest batch, and =t/test_server.py=; =prolog-verify
+  check= passed, =.prolog/result.json= status =pass=; =.prolog/runs/= stays
+  local and untracked).
+- CHANGELOG updated under =Unreleased → Fixed=.
+- No push/merge performed (orchestrator owns merge + full battery).

@@ -58,6 +58,7 @@ def test_failures_are_not_collapsed_into_idle():
         events.RuntimeError(reason="runtime"),
         events.AgentFailed(reason="agent"),
         events.AssistantFailed(reason="model"),
+        events.TurnFailed(reason="turn"),
         events.ToolFailed(reason="tool"),
     ]
 

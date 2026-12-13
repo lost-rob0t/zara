@@ -44,6 +44,7 @@ val ZaraIconRegistry: Map<String, ImageVector> = mapOf(
     "Refresh" to RefreshIcon,
     "Graph" to GraphIcon,
     "Terminal" to TerminalIcon,
+    "CallSplit" to CallSplitIcon,
 )
 
 /** Raw path data per icon name, kept beside the vectors for parity checks. */
@@ -88,4 +89,5 @@ val ZaraIconPathData: Map<String, String> = mapOf(
     "Refresh" to "M17.65 6.35C16.2 4.9 14.21 4 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08c-.82 2.33-3.04 4-5.65 4-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z",
     "Graph" to "M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z",
     "Terminal" to "M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 14H4V8h16v10zm-12-1.5l1.5-1.5L8 13.5 10 12l-2-2 1.5-1.5 3.5 3.5-3.5 3.5z",
+    "CallSplit" to "M11 3h2v18h-2zM12 10L17 5l1.41 1.41-5 5zM15 3h4v4h-4z",
 )

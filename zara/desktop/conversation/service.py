@@ -12,6 +12,7 @@ from zara.runtime import events
 from zara.runtime.commands import CommandReceipt
 
 from .models import (
+    ApprovalRequest,
     ConversationState,
     MessageRecord,
     MessageRole,
@@ -32,6 +33,7 @@ class ConversationUpdate:
     metadata_changed: bool = False
     active_turn_changed: bool = False
     full_reload: bool = False
+    approvals_changed: bool = False
 
 
 class ConversationService:
@@ -111,6 +113,76 @@ class ConversationService:
                 metadata_changed=metadata_changed,
             )
 
+    def resubmit_user_message(
+        self,
+        conversation_id: str,
+        user_message_id: str,
+        *,
+        request_id: str,
+    ) -> tuple[MessageRecord, ConversationUpdate]:
+        """Re-bind an existing user message for a regenerate/replay turn.
+
+        Replay must not insert a duplicate row: the existing message is reset
+        to COMPLETE and the pending request is registered exactly like
+        add_user_message does, so receipt binding and failure marking keep
+        working on the same record.
+        """
+        with self._lock:
+            state = self.get_state(conversation_id)
+            message = state.message_by_id(user_message_id)
+            if message is None or message.role is not MessageRole.USER:
+                raise ValueError("user message not found")
+            message.status = MessageStatus.COMPLETE
+            message.error = ""
+            self.store.save_message(message)
+            self._pending_requests[request_id] = (conversation_id, message.id)
+            self._last_active_conversation_id = conversation_id
+            return message, ConversationUpdate(
+                conversation_id=conversation_id,
+                message_ids=(message.id,),
+            )
+
+    def fork_conversation(self, conversation_id: str, message_id: str) -> ConversationState:
+        """Branch the conversation at one message into a new conversation.
+
+        The new conversation holds the chat-role (USER + ASSISTANT) prefix
+        through ``message_id`` with fresh ids, COMPLETE status, and cleared
+        turn/error/tool markers; tool and system activity rows are process
+        detail, not chat context, and are not copied. The original
+        conversation is untouched, and selection is left alone so the
+        caller's surface binds the fork explicitly.
+        """
+        with self._lock:
+            state = self.get_state(conversation_id)
+            pivot = state.message_by_id(message_id)
+            if pivot is None:
+                raise ValueError("message not found")
+            cutoff = state.messages.index(pivot)
+            prefix = [
+                message
+                for message in state.messages[: cutoff + 1]
+                if message.role in {MessageRole.USER, MessageRole.ASSISTANT}
+            ]
+            title = f"Fork: {state.conversation.title}"
+            if len(title) > 60:
+                title = title[:57].rstrip() + "…"
+            forked = self.create_conversation(title)
+            for message in prefix:
+                now = _now_iso()
+                copy = MessageRecord(
+                    id=uuid.uuid4().hex,
+                    conversation_id=forked.conversation.id,
+                    sequence=self.store.next_sequence(forked.conversation.id),
+                    role=message.role,
+                    content=message.content,
+                    status=MessageStatus.COMPLETE,
+                    created_at=now,
+                    updated_at=now,
+                )
+                forked.messages.append(copy)
+                self.store.save_message(copy)
+            return forked
+
     def owns_request(self, request_id: str) -> bool:
         with self._lock:
             return request_id in self._pending_requests
@@ -139,6 +211,21 @@ class ConversationService:
             state.steering_queue = remaining
             return ConversationUpdate(conversation_id=conversation_id)
 
+    def prioritize_steering(self, conversation_id: str, entry_id: str) -> Optional[SteeringEntry]:
+        """Hoist one queued entry to the front so the next flush delivers it."""
+        with self._lock:
+            state = self.get_state(conversation_id)
+            queue = state.steering_queue
+            index = next(
+                (position for position, entry in enumerate(queue) if entry.id == entry_id),
+                None,
+            )
+            if index is None:
+                return None
+            if index:
+                queue.insert(0, queue.pop(index))
+            return queue[0]
+
     def pop_steering(self, conversation_id: str) -> Optional[SteeringEntry]:
         with self._lock:
             queue = self.get_state(conversation_id).steering_queue
@@ -164,8 +251,20 @@ class ConversationService:
                 message.turn_id = receipt.turn_id
                 self.store.save_message(message)
                 changed_ids.append(message.id)
-                state.active_turn_id = receipt.turn_id
-                active_changed = True
+                # Under load the turn's events can be applied before the
+                # receipt arrives. Binding must not resurrect a turn that
+                # already reached a terminal state.
+                assistant = state.latest_message(
+                    role=MessageRole.ASSISTANT, turn_id=receipt.turn_id
+                )
+                turn_finished = assistant is not None and assistant.status in {
+                    MessageStatus.COMPLETE,
+                    MessageStatus.ERROR,
+                    MessageStatus.CANCELLED,
+                }
+                if not turn_finished:
+                    state.active_turn_id = receipt.turn_id
+                    active_changed = True
             return ConversationUpdate(
                 conversation_id=conversation_id,
                 message_ids=tuple(changed_ids),
@@ -263,6 +362,20 @@ class ConversationService:
 
             if isinstance(event, events.AssistantDelta):
                 message = self._ensure_assistant(state, event.turn_id)
+                if (
+                    event.text
+                    and message.content
+                    and self._tool_follows(state, message)
+                ):
+                    message.status = MessageStatus.COMPLETE
+                    self.store.save_message(message)
+                    message = self._new_message(
+                        state,
+                        role=MessageRole.ASSISTANT,
+                        turn_id=event.turn_id,
+                        content="",
+                        status=MessageStatus.PENDING,
+                    )
                 if event.text:
                     message.content += event.text
                 message.status = MessageStatus.STREAMING
@@ -276,24 +389,32 @@ class ConversationService:
                 )
 
             if isinstance(event, events.AssistantComplete):
-                message = self._ensure_assistant(state, event.turn_id)
+                legs = [
+                    message
+                    for message in state.messages
+                    if message.role is MessageRole.ASSISTANT
+                    and message.turn_id == event.turn_id
+                ]
+                message = legs[-1] if legs else self._ensure_assistant(state, event.turn_id)
                 if event.text:
-                    if not message.content or event.text.startswith(message.content):
+                    prefix = "".join(leg.content for leg in legs[:-1])
+                    if prefix and event.text.startswith(prefix):
+                        message.content = event.text[len(prefix):]
+                    elif not message.content or event.text.startswith(message.content):
                         message.content = event.text
                     elif event.text != message.content:
-                        # Some providers return only a final tail. Preserve the
-                        # deltas already shown and append only the missing tail.
                         message.content += event.text
                 message.status = MessageStatus.COMPLETE if event.success else MessageStatus.ERROR
                 if not event.success and not message.error:
                     message.error = "assistant generation failed"
                 self.store.save_message(message)
-                if state.active_turn_id == event.turn_id:
-                    state.active_turn_id = None
+                # An assistant completion is a leg boundary, not the turn
+                # terminal: the turn's text spans one record per interleaved
+                # tool call, and the active turn is cleared only by genuine
+                # terminals (AgentCompleted/AgentFailed/TurnCancelled).
                 return ConversationUpdate(
                     conversation_id=conversation_id,
                     message_ids=(message.id,),
-                    active_turn_changed=True,
                 )
 
             if isinstance(event, events.ResponseText):
@@ -312,7 +433,7 @@ class ConversationService:
                     message_ids=(message.id,),
                 )
 
-            if isinstance(event, (events.AssistantFailed, events.AgentFailed)):
+            if isinstance(event, (events.AssistantFailed, events.AgentFailed, events.TurnFailed)):
                 message = self._ensure_assistant(state, event.turn_id)
                 reason = event.reason or "assistant failed"
                 message.status = MessageStatus.ERROR
@@ -320,12 +441,14 @@ class ConversationService:
                 if not message.content:
                     message.content = "Zara could not complete this response."
                 self.store.save_message(message)
+                approvals_changed = self._clear_turn_approvals(state, event.turn_id)
                 if state.active_turn_id == event.turn_id:
                     state.active_turn_id = None
                 return ConversationUpdate(
                     conversation_id=conversation_id,
                     message_ids=(message.id,),
                     active_turn_changed=True,
+                    approvals_changed=approvals_changed,
                 )
 
             if isinstance(event, events.TurnCancelled):
@@ -360,18 +483,29 @@ class ConversationService:
 
                 if state.active_turn_id == event.turn_id:
                     state.active_turn_id = None
+                approvals_changed = self._clear_turn_approvals(state, event.turn_id)
                 return ConversationUpdate(
                     conversation_id=conversation_id,
                     message_ids=tuple(changed_ids),
                     active_turn_changed=True,
+                    approvals_changed=approvals_changed,
                 )
 
             if isinstance(event, (events.AgentCompleted, events.OutputReady)):
+                approvals_changed = False
+                if event.turn_id:
+                    approvals_changed = self._clear_turn_approvals(state, event.turn_id)
                 if event.turn_id and state.active_turn_id == event.turn_id:
                     state.active_turn_id = None
                     return ConversationUpdate(
                         conversation_id=conversation_id,
                         active_turn_changed=True,
+                        approvals_changed=approvals_changed,
+                    )
+                if approvals_changed:
+                    return ConversationUpdate(
+                        conversation_id=conversation_id,
+                        approvals_changed=True,
                     )
                 return None
 
@@ -388,6 +522,7 @@ class ConversationService:
                 return ConversationUpdate(
                     conversation_id=conversation_id,
                     message_ids=(message.id,),
+                    approvals_changed=self._track_approval_event(state, event),
                 )
 
             if isinstance(event, events.RuntimeError) and event.turn_id:
@@ -405,6 +540,46 @@ class ConversationService:
                 )
 
             return None
+
+    def _track_approval_event(self, state: ConversationState, event: events.RuntimeEvent) -> bool:
+        tool_run_id = getattr(event, "tool_run_id", None)
+        if isinstance(event, events.ToolWaitingForUser):
+            if not tool_run_id:
+                return False
+            state.pending_approvals[tool_run_id] = ApprovalRequest(
+                tool_run_id=tool_run_id,
+                tool_name=getattr(event, "tool_name", None) or "tool",
+                prompt=getattr(event, "prompt", "") or "",
+                turn_id=getattr(event, "turn_id", None),
+            )
+            return True
+        if isinstance(event, (
+            events.ToolStarted,
+            events.ToolCompleted,
+            events.ToolFailed,
+            events.ToolCancelled,
+        )):
+            if tool_run_id and tool_run_id in state.pending_approvals:
+                state.pending_approvals.pop(tool_run_id)
+                return True
+        return False
+
+    def _clear_turn_approvals(self, state: ConversationState, turn_id: Optional[str]) -> bool:
+        if not turn_id or not state.pending_approvals:
+            return False
+        stale = [
+            tool_run_id
+            for tool_run_id, request in state.pending_approvals.items()
+            if request.turn_id == turn_id
+        ]
+        for tool_run_id in stale:
+            state.pending_approvals.pop(tool_run_id)
+        return bool(stale)
+
+    def pending_approvals(self, conversation_id: str) -> tuple[ApprovalRequest, ...]:
+        with self._lock:
+            state = self.get_state(conversation_id)
+            return tuple(state.pending_approvals.values())
 
     def _ensure_assistant(self, state: ConversationState, turn_id: Optional[str]) -> MessageRecord:
         if turn_id:
@@ -425,12 +600,7 @@ class ConversationService:
 
     def _reduce_tool_event(self, state: ConversationState, event: events.RuntimeEvent) -> MessageRecord:
         tool_run_id = getattr(event, "tool_run_id", None)
-        message = None
-        if tool_run_id:
-            for candidate in reversed(state.messages):
-                if candidate.role is MessageRole.TOOL and candidate.tool_run_id == tool_run_id:
-                    message = candidate
-                    break
+        message = self._find_tool_message(state, event, tool_run_id)
         if message is None:
             message = self._new_message(
                 state,
@@ -442,6 +612,7 @@ class ConversationService:
             )
 
         name = getattr(event, "tool_name", None) or "tool"
+        result = (getattr(event, "result", "") or "").strip()
         if isinstance(event, events.ToolQueued):
             message.content = f"{name}: queued"
             message.status = MessageStatus.PENDING
@@ -456,18 +627,59 @@ class ConversationService:
             message.content = f"{name}: waiting for approval"
             message.status = MessageStatus.PENDING
         elif isinstance(event, events.ToolCompleted):
-            message.content = f"{name}: completed"
+            message.content = f"{name}: {result}" if result else f"{name}: completed"
             message.status = MessageStatus.COMPLETE if event.success else MessageStatus.ERROR
         elif isinstance(event, events.ToolFailed):
-            message.content = f"{name}: failed"
+            message.content = f"{name}: {result}" if result else f"{name}: failed"
             message.status = MessageStatus.ERROR
-            message.error = event.reason
+            message.error = event.reason or message.error
         elif isinstance(event, events.ToolCancelled):
             message.content = f"{name}: cancelled"
             message.status = MessageStatus.CANCELLED
             message.error = event.reason
         self.store.save_message(message)
         return message
+
+    def _tool_follows(self, state: ConversationState, message: MessageRecord) -> bool:
+        following = False
+        for candidate in state.messages:
+            if candidate is message:
+                following = True
+                continue
+            if following and candidate.role is MessageRole.TOOL and candidate.turn_id == message.turn_id:
+                return True
+        return False
+
+    def _find_tool_message(
+        self,
+        state: ConversationState,
+        event: events.RuntimeEvent,
+        tool_run_id: Optional[str],
+    ) -> Optional[MessageRecord]:
+        if tool_run_id:
+            for candidate in reversed(state.messages):
+                if candidate.role is MessageRole.TOOL and candidate.tool_run_id == tool_run_id:
+                    return candidate
+            return None
+        name = getattr(event, "tool_name", None)
+        if not name or not event.turn_id:
+            return None
+        status_only = {
+            f"{name}: queued",
+            f"{name}: running",
+            f"{name}: waiting for approval",
+            f"{name}: completed",
+            f"{name}: failed",
+            f"{name}: cancelled",
+        }
+        for candidate in state.messages:
+            if (
+                candidate.role is MessageRole.TOOL
+                and candidate.turn_id == event.turn_id
+                and candidate.content in status_only
+            ):
+                return candidate
+        return None
 
     def _new_message(
         self,

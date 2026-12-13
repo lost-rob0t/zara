@@ -117,11 +117,14 @@ def test_release_workflow_triggers_on_fleet_build_changes():
 
 
 def test_android_latest_channel_carries_every_fleet_app():
-    latest = (ROOT / ".github/workflows/android-latest.yml").read_text()
+    # The rolling android-latest channel is owned by the hydra master
+    # jobset build and the pkgs.starintel.actor mirror publisher now; the
+    # workflow is retired and the wiki documents the fleet payload.
+    assert not (ROOT / ".github/workflows/android-latest.yml").exists()
+    wiki = (ROOT / "wiki" / "hydra-package-mirror.org").read_text()
     for module in FLEET:
-        assert f'"{module}"' in latest, f"{module} missing from android-latest rolling payload"
-    assert "org_${module}_sha256=" in latest, "fleet manifest entries missing from android-latest"
-    assert "zara-${module}-latest.apk" in latest, "fleet payload naming loop missing"
+        assert module in wiki, f"{module} missing from the android-latest mirror documentation"
+    assert "zara-${module}-latest.apk" in wiki, "fleet payload naming missing from the mirror docs"
 
 
 def test_version_context_is_promoted_for_the_org_fleet_release():

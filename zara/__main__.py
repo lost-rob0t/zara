@@ -196,7 +196,7 @@ def _wait_for_daemon_turn(subscription, turn_id: str) -> str:
             return event.text
         if isinstance(event, events.ResponseText):
             return event.text
-        if isinstance(event, (events.AssistantFailed, events.AgentFailed)):
+        if isinstance(event, (events.AssistantFailed, events.AgentFailed, events.TurnFailed)):
             raise RuntimeError(event.reason or "daemon turn failed")
         if isinstance(event, events.TurnCancelled):
             raise RuntimeError(event.reason or "daemon turn cancelled")

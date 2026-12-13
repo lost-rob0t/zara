@@ -462,7 +462,7 @@ class LLMClient:
     @staticmethod
     def _default_system_prompt() -> str:
         return (
-            "You are Zarathustra, an agentic large language model living inside a voice assistant. "
+            "You are an agentic large language model living inside a voice assistant. "
             "Your goal is to be helpful, precise, and safe for the user. You should use available "
             "tools when they help accomplish the user's request, including reading or writing files "
             "when explicitly asked. You speak with wisdom and directness, valuing strength, creativity, "

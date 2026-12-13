@@ -10,6 +10,7 @@ FINISH: unreviewed and undocumented is unfinished; this build ends with the fini
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shlex
@@ -51,21 +52,29 @@ from zara.client_enrollment import ClientEnrollmentError, ClientEnrollmentStore
 from zara.config import ZaraConfig
 from zara.desktop.inspector import QueryConsoleController
 from zara.desktop.preferences import SettingsDocument, SettingsValidationError
+from zara.desktop.prolog_studio import (
+    PACKAGED_REMOTE_BUDGETS_MS,
+    PrologStudioError,
+    read_remote_budgets,
+    write_remote_budgets,
+)
 from zara.desktop.windows.pairing_host import (
     list_paired_devices as default_device_lister,
     set_device_nickname as default_device_renamer,
 )
 from zara.desktop.prolog_studio import (
-    FACT_TYPES,
     ManagedFact,
     ManagedFactStore,
     PrologHighlighter,
     PrologSourceRepository,
     PrologStudioError,
+    fact_kind_specs,
 )
 from zara.desktop.theme import THEME_REGISTRY
 from zara.pairing import PairingError, PairingClientProgress, pair_client
 from zara.runtime.commands import PrologQueryReceipt
+
+LOG = logging.getLogger(__name__)
 from zara.security_state import SecurityStateError
 
 
@@ -111,6 +120,8 @@ _FACT_LABELS = {
     "llm_endpoint": "LLM endpoint",
     "todo_destination": "TODO destination",
     "todo_context_mode": "TODO context mode",
+    "remote_request_timeout": "Remote ack wait",
+    "remote_turn_wait": "Remote turn stream wait",
     "verb_intent": "Intent mapping",
 }
 
@@ -221,8 +232,8 @@ class FactEditorDialog(QDialog):
         self.setWindowTitle("Edit fact" if fact else "Add fact")
         self.setMinimumWidth(440)
         self.kind_combo = QComboBox()
-        for kind in FACT_TYPES:
-            self.kind_combo.addItem(_FACT_LABELS[kind], kind)
+        for spec in fact_kind_specs():
+            self.kind_combo.addItem(_FACT_LABELS[spec.kind], spec.kind)
         self.fields_form = QFormLayout()
         self.inputs: dict[str, QWidget] = {}
 
@@ -263,6 +274,11 @@ class FactEditorDialog(QDialog):
                 except ValueError as error:
                     raise PrologStudioError(f"command could not be parsed: {error}") from error
                 name = "argv"
+            elif name == "value" and self.fact_kind in {"remote_request_timeout", "remote_turn_wait"}:
+                try:
+                    value = int(value)
+                except ValueError as error:
+                    raise PrologStudioError("budget must be an integer millisecond value") from error
             values[name] = value
         return values
 
@@ -306,6 +322,8 @@ class FactEditorDialog(QDialog):
             )
         elif kind in {"llm_model", "llm_endpoint", "todo_destination"}:
             self._line("value", _FACT_LABELS[kind])
+        elif kind in {"remote_request_timeout", "remote_turn_wait"}:
+            self._line("value", _FACT_LABELS[kind], "milliseconds")
         elif kind == "todo_context_mode":
             self._choice(
                 "value",
@@ -680,6 +698,34 @@ class SettingsWindow(QWidget):
         form.addRow("Devices", self.device_list)
         form.addRow("", device_actions)
         form.addRow("", self.device_status)
+
+        budget_specs = {spec.kind: spec for spec in fact_kind_specs()}
+        request_low, request_high = budget_specs["remote_request_timeout"].budget_bounds
+        turn_low, turn_high = budget_specs["remote_turn_wait"].budget_bounds
+        self.remote_request_budget_spin = QSpinBox()
+        self.remote_request_budget_spin.setRange(request_low, request_high)
+        self.remote_request_budget_spin.setSingleStep(500)
+        self.remote_request_budget_spin.setSuffix(" ms")
+        self.remote_turn_budget_spin = QSpinBox()
+        self.remote_turn_budget_spin.setRange(turn_low, turn_high)
+        self.remote_turn_budget_spin.setSingleStep(1_000)
+        self.remote_turn_budget_spin.setSuffix(" ms")
+        packaged_request_ms, packaged_turn_ms = PACKAGED_REMOTE_BUDGETS_MS
+        request_ms, turn_ms = read_remote_budgets(self.user_prolog_config)
+        self.remote_request_budget_spin.setValue(
+            max(request_low, min(request_ms, self.remote_request_budget_spin.maximum()))
+        )
+        self.remote_turn_budget_spin.setValue(
+            max(turn_low, min(turn_ms, self.remote_turn_budget_spin.maximum()))
+        )
+        budgets_hint = QLabel(
+            "ZARA/1 wait budgets stored as Prolog facts. Clients apply them on their next connect."
+        )
+        budgets_hint.setObjectName("zaraSettingsHint")
+        budgets_hint.setWordWrap(True)
+        form.addRow("Ack wait budget", self.remote_request_budget_spin)
+        form.addRow("Turn stream wait", self.remote_turn_budget_spin)
+        form.addRow("", budgets_hint)
         self._refresh_pairing_status()
         self._refresh_paired_devices()
         return page
@@ -830,8 +876,9 @@ class SettingsWindow(QWidget):
         try:
             catalog = self._catalog_provider()
         except Exception as error:
+            LOG.exception("plugins settings page catalog provider failed")
             self._plugins_status_label.setText(
-                f"Plugin runtime state is unavailable: {type(error).__name__}"
+                f"Plugin runtime state is unavailable: {type(error).__name__}: {error}"
             )
             return
 
@@ -842,21 +889,45 @@ class SettingsWindow(QWidget):
             summary += " (catalog truncated)"
         self._plugins_status_label.setText(summary)
 
-        for entry in entries:
-            lines = [
-                f"<b>{entry.name}</b> {entry.version} ({entry.source})",
-                f"health: {entry.health.value} · enabled: {'yes' if entry.enabled else 'no'}",
-                f"capabilities: {', '.join(entry.capabilities) or 'none'}",
-                f"composable capabilities: {', '.join(entry.composable_capabilities) or 'none'}",
-                f"configure: {entry.config_key} in config.toml",
-            ]
-            if entry.diagnostic:
-                lines.append(f"diagnostic: {entry.diagnostic}")
+        for index, entry in enumerate(entries):
+            try:
+                lines = self._plugin_entry_lines(entry)
+            except Exception as error:
+                LOG.warning(
+                    "skipping malformed plugin catalog entry at index %d: %s: %s",
+                    index,
+                    type(error).__name__,
+                    error,
+                )
+                lines = [
+                    f"plugin entry {index} is malformed: {type(error).__name__}: {error}"
+                ]
             label = QLabel("<br/>".join(lines))
             label.setWordWrap(True)
             label.setTextFormat(Qt.TextFormat.RichText)
             self._plugins_entries_layout.addWidget(label)
             self._plugin_entry_labels.append(label)
+
+    def _plugin_entry_lines(self, entry) -> list[str]:
+        """Render one catalog entry defensively; optional fields may be absent."""
+        name = getattr(entry, "name", None)
+        if not isinstance(name, str) or not name:
+            raise ValueError("catalog entry has no name")
+        health = getattr(entry, "health", None)
+        health_text = getattr(health, "value", health) or "unknown"
+        capabilities = getattr(entry, "capabilities", ()) or ()
+        composable = getattr(entry, "composable_capabilities", ()) or ()
+        diagnostic = getattr(entry, "diagnostic", "") or ""
+        lines = [
+            f"<b>{name}</b> {getattr(entry, 'version', '')} ({getattr(entry, 'source', '')})",
+            f"health: {health_text} · enabled: {'yes' if getattr(entry, 'enabled', False) else 'no'}",
+            f"capabilities: {', '.join(capabilities) or 'none'}",
+            f"composable capabilities: {', '.join(composable) or 'none'}",
+            f"configure: {getattr(entry, 'config_key', '')} in config.toml",
+        ]
+        if diagnostic:
+            lines.append(f"diagnostic: {diagnostic}")
+        return lines
 
     def _voice_page(self) -> QWidget:
         page, form = self._page("Voice & Speech", "Wake sensitivity, speech recognition, and voice output.")
@@ -872,6 +943,7 @@ class SettingsWindow(QWidget):
 
     def _tools_page(self) -> QWidget:
         page, form = self._page("Tools & Privacy", "Control local tools, memory, file access, and anonymous latency metrics.")
+        self._check_setting(form, "tool_approval.approvals_enabled", "Approval prompts (master)", True)
         for key, label, default in (
             ("tools.calculator", "Calculator", True),
             ("tools.get_current_time", "Current time", True),
@@ -1122,6 +1194,15 @@ class SettingsWindow(QWidget):
             self.document.update(values)
         except (OSError, SettingsValidationError) as error:
             self.feedback_label.setText(f"Settings were not saved: {error}")
+            return
+        try:
+            write_remote_budgets(
+                self.user_prolog_config,
+                request_timeout_ms=self.remote_request_budget_spin.value(),
+                turn_wait_ms=self.remote_turn_budget_spin.value(),
+            )
+        except (OSError, PrologStudioError) as error:
+            self.feedback_label.setText(f"Remote budgets were not saved: {error}")
             return
         self.config_editor.setPlainText(self.config.config_file.read_text(encoding="utf-8"))
         self.feedback_label.setText("Settings saved. Restart Zara to apply runtime changes.")

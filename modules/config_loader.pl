@@ -7,7 +7,10 @@
         user_config_path/1,
         user_local_config_path/1,
         search_url/2,
-        command_argv/3
+        command_argv/3,
+        user_config_fact_kind/5,
+        validate_user_fact/3,
+        validate_server_user_fact/3
     ]).
 
 :- use_module(library(filesex)).
@@ -276,50 +279,124 @@ replace_user_config(Facts) :-
 validate_user_fact(Module:Term, Module, Fact) :-
     memberchk(Module, [kb_config, kb_intents, kb_device_providers, kb_android_control]),
     validate_user_fact(Term, Module, Fact).
-validate_user_fact(app_mapping(Name, Command), kb_device_providers, app_mapping(Name, Command)) :-
-    atom(Name),
-    command_argv(Command, _, _).
-validate_user_fact(direct_app(Name), kb_device_providers, direct_app(Name)) :-
-    atom(Name).
-validate_user_fact(dictation_command(Command), kb_device_providers, dictation_command(Command)) :-
-    command_argv(Command, _, _).
-validate_user_fact(timer_sound(Setting), kb_device_providers, timer_sound(Setting)) :-
-    sound_setting(Setting).
-validate_user_fact(alarm_sound(Setting), kb_device_providers, alarm_sound(Setting)) :-
-    sound_setting(Setting).
-validate_user_fact(android_adb_plan(Name, Actions), kb_android_control,
-                   android_adb_plan(Name, Actions)) :-
-    kb_android_control:valid_android_adb_plan(Name, Actions).
-validate_user_fact(android_app_package(Alias, Package), kb_android_control,
-                   android_app_package(Alias, Package)) :-
-    kb_android_control:valid_android_app_package(Alias, Package).
-validate_user_fact(android_vision_policy(Policy), kb_android_control,
-                   android_vision_policy(Policy)) :-
-    kb_android_control:valid_android_vision_policy(Policy).
-validate_user_fact(search_engine(Template), kb_config, search_engine(Template)) :-
-    text_value(Template).
-validate_user_fact(project_name(Name), kb_config, project_name(Name)) :-
-    nonempty_text(Name).
-validate_user_fact(llm_app_name(Name), kb_config, llm_app_name(Name)) :-
-    nonempty_text(Name).
-validate_user_fact(wake_word(Word), kb_config, wake_word(Word)) :-
-    nonempty_text(Word).
-validate_user_fact(llm_provider(Provider), kb_config, llm_provider(Provider)) :-
-    memberchk(Provider, [ollama, openai, openrouter, anthropic]).
-validate_user_fact(llm_model(Model), kb_config, llm_model(Model)) :-
-    text_value(Model).
-validate_user_fact(llm_endpoint(Endpoint), kb_config, llm_endpoint(Endpoint)) :-
-    text_value(Endpoint).
-validate_user_fact(todo_destination(Path), kb_config, todo_destination(Path)) :-
-    text_value(Path).
-validate_user_fact(file_repository(Alias, Path), kb_config, file_repository(Alias, Path)) :-
+validate_user_fact(Term, Module, Fact) :-
+    user_config_fact_kind(_, Module, Sample, Validator, _),
+    registry_sample_shape(Sample, Term),
+    registry_validates(Validator, Term),
+    Fact = Term.
+
+%% user_config_fact_kind(Kind, Module, Sample, Validator, Writer) is det.
+%
+%  The authoritative user-config fact-kind registry. One entry per
+%  user-config-writable fact kind: the desktop fact kind name, the target
+%  module, a canonical valid sample term (its functor is the accepted
+%  predicate), the validation selector, and the writer scope (guided means
+%  the desktop Settings fact editor offers it; manual means loader-accepted
+%  and hand-edit only). validate_user_fact/3 and validate_server_user_fact/3
+%  derive from this table, and the desktop writer enumerates the guided
+%  kinds through zara.desktop.prolog_studio.fact_kind_specs. Adding a
+%  config fact is a single registry entry here.
+user_config_fact_kind(app_mapping, kb_device_providers,
+                      app_mapping(editor, ["code"]), app_mapping, guided).
+user_config_fact_kind(direct_app, kb_device_providers,
+                      direct_app(wireshark), atom, guided).
+user_config_fact_kind(search_engine, kb_config,
+                      search_engine("https://search.brave.com/search?q=~w"), text, guided).
+user_config_fact_kind(dictation_command, kb_device_providers,
+                      dictation_command(["zara-dictate", "small"]), command_argv, guided).
+user_config_fact_kind(timer_sound, kb_device_providers,
+                      timer_sound(disabled), sound, guided).
+user_config_fact_kind(alarm_sound, kb_device_providers,
+                      alarm_sound("/tmp/alarm.wav"), sound, guided).
+user_config_fact_kind(llm_provider, kb_config,
+                      llm_provider(ollama), llm_provider, guided).
+user_config_fact_kind(llm_model, kb_config,
+                      llm_model("llama3.2"), text, guided).
+user_config_fact_kind(llm_endpoint, kb_config,
+                      llm_endpoint("http://localhost:11434/api/chat"), text, guided).
+user_config_fact_kind(todo_destination, kb_config,
+                      todo_destination("~/todo.org"), text, guided).
+user_config_fact_kind(todo_context_mode, kb_config,
+                      todo_context_mode(infer), todo_context_mode, guided).
+user_config_fact_kind(remote_request_timeout, kb_config,
+                      remote_request_timeout_ms(15000), budget_ms(1000, 600000), guided).
+user_config_fact_kind(remote_turn_wait, kb_config,
+                      remote_turn_wait_ms(60000), budget_ms(5000, 3600000), guided).
+user_config_fact_kind(verb_intent, kb_intents,
+                      verb_intent(hello, open, 1), verb_intent, guided).
+user_config_fact_kind(project_name, kb_config,
+                      project_name("Zara"), nonempty_text, manual).
+user_config_fact_kind(llm_app_name, kb_config,
+                      llm_app_name("Zara"), nonempty_text, manual).
+user_config_fact_kind(wake_word, kb_config,
+                      wake_word("jarvis"), nonempty_text, manual).
+user_config_fact_kind(file_repository, kb_config,
+                      file_repository(code, "/tmp/code-repo"), file_repository, manual).
+user_config_fact_kind(android_adb_plan, kb_android_control,
+                      android_adb_plan(open_settings, [open_app(settings), key(home)]),
+                      android_adb_plan, manual).
+user_config_fact_kind(android_app_package, kb_android_control,
+                      android_app_package(settings, "com.android.settings"),
+                      android_app_package, manual).
+user_config_fact_kind(android_vision_policy, kb_android_control,
+                      android_vision_policy(observe_only), android_vision_policy, manual).
+
+registry_sample_shape(Sample, Term) :-
+    functor(Sample, Name, Arity),
+    functor(Term, Name, Arity).
+
+registry_validates(text, Term) :-
+    arg(1, Term, Value),
+    text_value(Value).
+registry_validates(nonempty_text, Term) :-
+    arg(1, Term, Value),
+    nonempty_text(Value).
+registry_validates(atom, Term) :-
+    arg(1, Term, Value),
+    atom(Value).
+registry_validates(llm_provider, Term) :-
+    arg(1, Term, Value),
+    memberchk(Value, [ollama, openai, openrouter, anthropic]).
+registry_validates(todo_context_mode, Term) :-
+    arg(1, Term, Value),
+    memberchk(Value, [infer, infer_with_llm, llm_only]).
+registry_validates(file_repository, Term) :-
+    arg(1, Term, Alias),
+    arg(2, Term, Path),
     file_repository_setting(Alias, Path).
-validate_user_fact(todo_context_mode(Mode), kb_config, todo_context_mode(Mode)) :-
-    memberchk(Mode, [infer, infer_with_llm, llm_only]).
-validate_user_fact(verb_intent(Surface, Intent, Arity), kb_intents,
-                   verb_intent(Surface, Intent, Arity)) :-
+registry_validates(command_argv, Term) :-
+    arg(1, Term, Command),
+    command_argv(Command, _, _).
+registry_validates(app_mapping, Term) :-
+    arg(1, Term, Name),
+    atom(Name),
+    arg(2, Term, Command),
+    command_argv(Command, _, _).
+registry_validates(sound, Term) :-
+    arg(1, Term, Setting),
+    sound_setting(Setting).
+registry_validates(budget_ms(Low, High), Term) :-
+    arg(1, Term, Value),
+    integer(Value),
+    Low =< Value,
+    Value =< High.
+registry_validates(android_adb_plan, Term) :-
+    arg(1, Term, Name),
+    arg(2, Term, Actions),
+    kb_android_control:valid_android_adb_plan(Name, Actions).
+registry_validates(android_app_package, Term) :-
+    arg(1, Term, Alias),
+    arg(2, Term, Package),
+    kb_android_control:valid_android_app_package(Alias, Package).
+registry_validates(android_vision_policy, Term) :-
+    arg(1, Term, Policy),
+    kb_android_control:valid_android_vision_policy(Policy).
+registry_validates(verb_intent, Term) :-
+    arg(1, Term, Surface),
     atom(Surface),
+    arg(2, Term, Intent),
     valid_intent(Intent),
+    arg(3, Term, Arity),
     ( Arity == rest ; integer(Arity), Arity >= 0 ).
 
 text_value(Value) :-
@@ -403,39 +480,25 @@ valid_intent(Intent) :-
 valid_intent(python(Skill)) :-
     atom(Skill).
 
-%% Server scope (issue #158): semantic + intent facts only. Device facts
+%% Server scope (issue #158): semantic + intent facts only, derived from
+%% the same authoritative registry as the desktop scope. Device facts
 %% (app_mapping, direct_app, dictation_command, timer_sound, alarm_sound,
-%% Android ADB plans/packages/vision policy)
-%% intentionally have no clause here, so a server boot fails loudly on
-%% server-inappropriate mappings instead of accepting shell commands.
+%% Android ADB plans/packages/vision policy) are registry entries whose
+%% module fails the server_scope_module/1 filter, so a server boot fails
+%% loudly on server-inappropriate mappings instead of accepting shell
+%% commands.
 validate_server_user_fact(Module:Term, Module, Fact) :-
-    memberchk(Module, [kb_config, kb_intents]),
+    server_scope_module(Module),
     validate_server_user_fact(Term, Module, Fact).
-validate_server_user_fact(search_engine(Template), kb_config, search_engine(Template)) :-
-    text_value(Template).
-validate_server_user_fact(project_name(Name), kb_config, project_name(Name)) :-
-    nonempty_text(Name).
-validate_server_user_fact(llm_app_name(Name), kb_config, llm_app_name(Name)) :-
-    nonempty_text(Name).
-validate_server_user_fact(wake_word(Word), kb_config, wake_word(Word)) :-
-    nonempty_text(Word).
-validate_server_user_fact(llm_provider(Provider), kb_config, llm_provider(Provider)) :-
-    memberchk(Provider, [ollama, openai, openrouter, anthropic]).
-validate_server_user_fact(llm_model(Model), kb_config, llm_model(Model)) :-
-    text_value(Model).
-validate_server_user_fact(llm_endpoint(Endpoint), kb_config, llm_endpoint(Endpoint)) :-
-    text_value(Endpoint).
-validate_server_user_fact(todo_destination(Path), kb_config, todo_destination(Path)) :-
-    text_value(Path).
-validate_server_user_fact(file_repository(Alias, Path), kb_config, file_repository(Alias, Path)) :-
-    file_repository_setting(Alias, Path).
-validate_server_user_fact(todo_context_mode(Mode), kb_config, todo_context_mode(Mode)) :-
-    memberchk(Mode, [infer, infer_with_llm, llm_only]).
-validate_server_user_fact(verb_intent(Surface, Intent, Arity), kb_intents,
-                          verb_intent(Surface, Intent, Arity)) :-
-    atom(Surface),
-    valid_intent(Intent),
-    ( Arity == rest ; integer(Arity), Arity >= 0 ).
+validate_server_user_fact(Term, Module, Fact) :-
+    server_scope_module(Module),
+    user_config_fact_kind(_, Module, Sample, Validator, _),
+    registry_sample_shape(Sample, Term),
+    registry_validates(Validator, Term),
+    Fact = Term.
+
+server_scope_module(kb_config).
+server_scope_module(kb_intents).
 
 search_url(Query, URL) :-
     % 1. Get search template from user config (with default fallback). The

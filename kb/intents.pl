@@ -129,6 +129,38 @@ verb_intent(ask, ask, rest).
 verb_intent(tell, ask, rest).
 verb_intent(explain, ask, rest).
 
+% Auxiliary interrogative openers (issue #495)
+%
+% aux_question_word(Word)
+%
+% A turn that opens with one of these words is a question about prior
+% actions or capabilities ("did you open youtube?", "have you listed
+% my todos?", "could you open youtube?"). The resolvers must route it
+% to ask instead of letting the verb-head scan strip the auxiliary and
+% re-execute the past action. "could"/"would" are normalizer fillers,
+% so the resolvers must probe the pre-filler tokens for them; every
+% word here is non-imperative (no verb_intent fact reuses it).
+aux_question_word(did).
+aux_question_word(have).
+aux_question_word(has).
+aux_question_word(was).
+aux_question_word(were).
+aux_question_word(do).
+aux_question_word(does).
+aux_question_word(could).
+aux_question_word(would).
+
+% do/does read as question auxiliaries only before a subject pronoun
+% ("do you have my todos?", "does it still work?"). "do a search for
+% cats" is an imperative search; "do a barrel roll" is no intent.
+aux_question_subject(i).
+aux_question_subject(you).
+aux_question_subject(it).
+aux_question_subject(he).
+aux_question_subject(she).
+aux_question_subject(they).
+aux_question_subject(we).
+
 % Fun
 verb_intent(say, speak, rest).
 

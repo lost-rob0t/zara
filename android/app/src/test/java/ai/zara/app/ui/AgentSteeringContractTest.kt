@@ -70,4 +70,26 @@ class AgentSteeringContractTest {
         assertTrue(zaraApp.contains("onSteer = onSteerText"))
         assertTrue(zaraApp.contains("onRemoveSteering = onRemoveSteering"))
     }
+
+    @Test fun `send now renders after remove with the desktop accessible name`() {
+        val strip = zaraApp.substringAfter("private fun SteeringQueueStrip(")
+            .substringBefore("private fun CompactComposer(")
+        assertTrue(strip.contains("onSendNow: (String) -> Unit"))
+        assertTrue(strip.contains("testTag(\"zara.steering.send-now\")"))
+        assertTrue(
+            strip.indexOf("onRemove(entry.id)") < strip.indexOf("onSendNow(entry.id)")
+        )
+        assertTrue(
+            strip.indexOf("contentDescription = \"Remove queued message\"") <
+                strip.indexOf("contentDescription = \"Send now queued message ${'$'}{entry.text}\"")
+        )
+    }
+
+    @Test fun `send now hoists the entry and coordinates with the active turn`() {
+        assertTrue(mainActivity.contains("onSendSteeringNow = { entryId ->"))
+        assertTrue(mainActivity.contains("steeringQueue.prioritize(conversationId, entryId)"))
+        assertTrue(mainActivity.contains("fun cancelActiveTextReply()"))
+        assertTrue(mainActivity.contains("onCancelTextReply = { cancelActiveTextReply() }"))
+        assertTrue(mainActivity.contains("cancelActiveTextReply()"))
+    }
 }

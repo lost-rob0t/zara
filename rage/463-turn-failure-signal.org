@@ -1,0 +1,289 @@
+* Run identity
+- Consumed issue :: #463
+- Branch :: =rage/463-turn-failure-signal=
+- RAGE start commit :: =3876077fcbbb0c923e33d328fe58016b6f9687b9=
+
+* Iteration 1
+
+** Research (current head =3876077fcbbb0c923e33d328fe58016b6f9687b9=)
+
+*** Entry path confirmed
+- =zara/agent/graph.py:351-352= — =agent_node= calls =check_provider_context(msgs)=
+  before =runtime_bridge.model_started= (:353), before the three =logger.info=
+  lines (:360-368), and before the guarded LLM try block (:385). Any raise here
+  propagates out of =graph.ainvoke= with zero log lines and zero events.
+- =zara/agent/context.py:39-55= — =check_provider_context= raises
+  =StaleContextTurn= (lease no longer active), =ContextBudgetError=
+  (=manager._count(messages) > config.max_tokens= — the issue's prime suspect),
+  =ContextError= (missing/duplicated =context:base= system prompt;
+  tool-call/result ordering drift), or =ContextError= from a bad token counter.
+  =StaleContextTurn= subclasses =ContextError=.
+
+*** What exists today for failure signaling
+- Stream vocabulary =zara/agent/stream_events.py=: =Completed=, =Cancelled=,
+  =Failed(error_type)=. The agent node publishes =Failed= only inside the LLM
+  try/except (:407-411). There is no turn-level =TurnFailed= runtime event
+  anywhere; =events.AgentFailed(reason)= is the closest runtime event.
+- Runtime bus =zara/runtime/bridge.py= publishes =AssistantFailed= via
+  =model_failed=. Consumers of =AgentFailed/AssistantFailed=: desktop
+  conversation reducer =zara/desktop/conversation/service.py:378= (marks the
+  assistant row ERROR, fills fallback content, clears the active turn), desktop
+  status =zara/desktop/state.py:55-65=, TTS cancel =zara/runtime/tts_output.py:254=,
+  CLI terminal wait =zara/__main__.py:199=, pets adapters.
+- Wire codec =zara/protocol_runtime.py:runtime_event_to_message= is a closed
+  allowlist and RAISES =RuntimeCodecError("unsupported runtime event")= for
+  unmapped types; =AgentFailed= maps to =turn.completed {success: false}=.
+  =zara/zmq_transport.py= pumps bus envelopes through this codec (:1550, :1637),
+  so any new runtime event MUST get an explicit wire mapping or the daemon
+  event pump raises. The zmq client reverse-maps =turn.completed{success:false}=
+  to =AgentFailed= (=zmq_transport.py:2327-2331=), so mapping =TurnFailed= to
+  the same wire shape gives remote surfaces (Android) the failure terminal for
+  free.
+- Daemon stream publisher =zara/runtime/backend.py:565-610= maps only
+  =SentenceReady= and =Completed= stream events; stream =Failed= is invisible on
+  that path. The user-visible failure signal must therefore be a runtime-bus
+  event, with stream =Failed= serving direct stream consumers (=zara/llm.py=
+  parity).
+- Host-level backstop =zara/runtime/host.py:1000-1010= publishes =AgentFailed=
+  when =submit_turn= raises and the turn is still coordinator-active — but the
+  #463 incident proves this backstop did not surface anything for the user
+  (empty complete row, no ERROR). Node-level signaling is the last line of
+  defense and is what the issue demands.
+- =AgentManager.process_async= (:421-423) cancels the context lease and
+  re-raises on any exception; =run_conversation_loop= deletes the checkpoint
+  thread in =finally=. Re-raising after signaling preserves both.
+- #462 composition: =gated_tools_node= converts tool exceptions into paired
+  bounded (400-char, redacted) error ToolMessages and continues; the
+  tools→agent transition now legitimately carries error ToolMessages whose
+  payloads may still be oversized (tool-produced error-status ToolMessages are
+  appended unbounded at graph.py:666-667; successful MCP payloads unbounded
+  too). #476's =leg_has_tool_calls= gate (:320-325) suppresses mid-turn
+  =Completed= events; my fix must not publish any completion on the failure
+  path.
+
+*** Tool payload bound convention
+- =events.MAX_TOOL_RESULT_CHARS = 280= bounds the user-visible =result= field of
+  =ToolCompleted/ToolFailed= events (events.py:204, 245-259). The tool-error
+  text convention in graph.py bounds error detail at 400 with a =...= suffix.
+  Issue directive: bound model-visible ToolMessage content — but oversized only,
+  not everything (see Iteration 2 for the final bound decision).
+
+*** Existing tests to respect
+- =t/test_context_agent_limits.py:28-40= pins that the node still RAISES
+  =ContextBudgetError= on oversized input (my fix keeps the re-raise).
+- =t/test_tool_error_isolation.py= (#462) pins error ToolMessage content ≤400,
+  =endswith("...")=, redaction, recovery e2e — a 280 append-bound composes
+  (280 < 400, suffix preserved).
+- =t/test_desktop_turn_stream.py= has the reducer failure pattern
+  (=test_tool_only_failure_marks_error_and_clears_active_turn=) and the wire
+  decode pattern (=test_wire_failure_completion_decodes_as_agent_failed=).
+- =t/test_protocol_runtime.py:218= has the closed wire-mapping table.
+
+** Design
+
+1. Typed event: =events.TurnFailed(RuntimeEvent)= with =reason: str = ""= in the
+   turn lifecycle section of =zara/runtime/events.py=. Bridge helper
+   =runtime_bridge.turn_failed(...)= following the =model_failed= style.
+2. Entry wrap in =agent_node=: the pre-try region (msg assertion +
+   =check_provider_context=) is guarded:
+   - =asyncio.CancelledError= → re-raise, no signals (unwinding).
+   - =StaleContextTurn= → re-raise silently: this is lifecycle noise from a
+     turn whose context lease was already superseded or cancelled; the desktop
+     already received =TurnCancelled= through the cancel path, and a failure
+     event would resurrect a dead turn. This is the explicit line: genuinely
+     stale turns keep dropping silently (desired), every other pre-try
+     exception is a real turn failure.
+   - Any other exception → log ERROR with turn_id, publish stream
+     =Failed(error_type)=, publish runtime =TurnFailed= with a bounded redacted
+     reason (=_bounded_error_text= convention: collapse, redact secrets,
+     400-char ellipsis), then re-raise so upstream lifecycle (lease cancel,
+     checkpoint cleanup, host accounting) is unchanged.
+3. Truncate-not-abort: =gated_tools_node= bounds every tool-produced
+   ToolMessage content appended to graph state (success results, tool-produced
+   error-status results, and =fail_tool= details) to =MODEL_HISTORY_TOOL_RESULT_CHARS=
+   (16000) with the same =...= suffix convention — a dedicated model-history
+   bound, distinct from the desktop-payload =events.MAX_TOOL_RESULT_CHARS= (280),
+   which stays untouched for UI event payloads. Event reasons keep the #462
+   400-char bound; only model-visible/history content gets the history bound.
+   Oversized MCP payloads can then never blow the provider budget from the
+   tools→agent transition, and normal large tool output (web_fetch's
+   4000-char/URL budget) still reaches the model in full.
+4. Consumers: desktop conversation reducer + desktop status treat =TurnFailed=
+   like =AgentFailed=; wire codec maps =TurnFailed= → =turn.completed
+   {success: false}= (identical to =AgentFailed=, so remote surfaces and
+   Android decode it through the existing failure terminal); CLI terminal wait
+   treats it as a failed turn; TTS cancels the turn audio.
+
+** Acceptance mapping
+- Silent abort repro (budget blow at tools→agent) surfaces typed failure →
+  =t/test_agent_history.py::test_oversized_tool_results_surface_typed_failure_instead_of_silent_abort=
+- Turn completes with truncated results instead of aborting →
+  =t/test_agent_history.py::test_oversized_tool_results_truncate_instead_of_abort=
+- Stale turns still drop silently (the line) →
+  =t/test_agent_history.py::test_stale_context_turn_still_drops_silently=
+- Tool-produced error results also bounded →
+  =t/test_tool_error_isolation.py::test_tool_produced_results_are_bounded_for_history=
+- Desktop reduces =TurnFailed= to a visible error row and clears the active
+  turn → =t/test_desktop_turn_stream.py::test_turn_failed_marks_error_and_clears_active_turn=
+- Wire mapping closed and remote-decodable →
+  =t/test_protocol_runtime.py= allowlist entry + existing
+  =test_wire_failure_completion_decodes_as_agent_failed= covering the decode side.
+
+** Results
+
+*** Red evidence (exact)
+1. First red (missing typed event): =ImportError: cannot import name 'TurnFailed'
+   from 'zara.runtime.events'=.
+2. Behavioral red after adding only =events.TurnFailed= (silent abort reproduced):
+   =assert 0 == 1= / =+  where 0 = len([])= on
+   =failures = [event for event in stream if isinstance(event, Failed)]= — the
+   =ContextBudgetError= abort killed the turn with zero stream terminals, zero
+   runtime events, zero log lines; =llm.calls == 1= held (leg 2 never reached the
+   model). Exact issue mechanism.
+3. Desktop reducer red: =assert failed_update is not None= → =assert None is not
+   None= (=TurnFailed= fell through the reducer).
+4. Wire codec red: =RuntimeCodecError: unsupported runtime event= for
+   =TurnFailed= — proves the daemon event pump would crash without the mapping.
+
+*** Green evidence (exact)
+- =t/test_agent_history.py=: 13 passed (3 new: silent-abort repro now asserts one
+  =Failed(error_type="ContextBudgetError")= stream terminal, one =TurnFailed=
+  runtime event with turn/conversation ids and budget reason, ERROR log carrying
+  =turn-463=, no =Completed=, re-raise preserved; truncate test proves the turn
+  completes with both tool results ≤280 chars ending =...= and the model never
+  sees the oversized payload; stale test pins =StaleContextTurn= → raise with
+  zero events and empty =caplog=).
+- Focused gate batch (27 suites over every touched surface):
+  =346 passed, 9 warnings in 15.62s=, exit 0. Warnings are the pre-existing
+  =RunnableConfig= typing UserWarning (present in pre-fix red runs too) and a
+  known Prolog teardown notice.
+- Machine-observed: =prolog-verify check= → =verification passed=
+  (=.prolog/runs= evidence, worktree digest recorded at final head).
+
+*** Files changed
+- zara/runtime/events.py — typed =TurnFailed= runtime event
+- zara/runtime/bridge.py — =turn_failed= publisher helper
+- zara/agent/graph.py — guarded node entry (log ERROR + stream =Failed= +
+  =TurnFailed=, =StaleContextTurn= silent passthrough, re-raise preserved);
+  =_bounded_tool_result_text= with the dedicated
+  =MODEL_HISTORY_TOOL_RESULT_CHARS = 16000= model-history bound (see Iteration 2)
+  applied to every tool-produced ToolMessage content (success, tool-produced
+  error status, and =fail_tool= detail); event reasons keep the #462 400-char
+  bound
+- zara/protocol_runtime.py — =TurnFailed= → =turn.completed {success: false}=
+  (same as =AgentFailed=; remote clients/Android decode through the existing
+  failure terminal)
+- zara/desktop/conversation/service.py, zara/desktop/state.py — =TurnFailed=
+  handled like =AgentFailed= (error row with reason + fallback content, active
+  turn cleared; status = ERROR)
+- zara/__main__.py — CLI turn wait treats =TurnFailed= as a failed terminal
+- zara/runtime/tts_output.py — =TurnFailed= cancels pending turn audio
+- tests: t/test_agent_history.py, t/test_tool_error_isolation.py,
+  t/test_desktop_turn_stream.py, t/test_protocol_runtime.py,
+  t/test_desktop_state.py, t/test_cli_client_migration.py,
+  t/test_daemon_tts_output.py
+- CHANGELOG.md — one Unreleased user-facing Fixed entry
+
+*** Verification gates (all exit 0)
+1. =nix develop -c pytest -q t/test_agent_history.py= — 13 passed
+2. =nix develop -c pytest -q t/test_desktop_turn_stream.py t/test_protocol_runtime.py
+   t/test_tool_error_isolation.py t/test_agent_history.py= — 79 passed
+3. =nix develop -c pytest -q t/test_llm_streaming.py t/test_desktop_state.py
+   t/test_tts_output_lifecycle.py t/test_daemon_tts_output.py
+   t/test_context_{agent_limits,management,recovery,transactions}.py
+   t/test_desktop_cancelled_turn_stale_fence.py= — 101 passed
+4. =nix develop -c pytest -q t/test_memory.py t/test_agent_context_integration.py
+   t/test_agent_loop_advice_integration.py t/test_mcp_agent_integration.py
+   t/test_file_tool_permissions.py t/test_protocol_failure_boundaries.py= — 113 passed
+5. =nix develop -c pytest -q t/test_backend_turn_services.py
+   t/test_zmq_turn_accept_ordering.py t/test_host_api_service.py
+   t/test_daemon_security_abuse.py= — 15 passed
+6. =nix develop -c pytest -q t/test_conversation_service.py t/test_conversation_flow.py
+   t/test_desktop_mobile_parity.py t/test_zmq_turn_known_conversation_ordering.py
+   t/test_zmq_turn_accept_ordering.py= — 33 passed
+7. Final combined batch of all 27 suites — 346 passed, exit 0
+8. =prolog-verify check= — verification passed
+- scripts/test-all.sh NOT run (orchestrator runs it at push), nothing pushed or
+  merged, =.zara/kiban/= and =.prolog/kb/slice_contract.pl= untouched,
+  =.prolog/= locally excluded.
+
+*** Unmet criteria / risks
+- Desktop pets overlay (=zara/pets/runtime_adapter.py=) intentionally not taught
+  =TurnFailed=: it is a legacy migrating surface, unknown events fall through
+  safely, and host-level =AgentFailed= still reaches it. Node-level =TurnFailed=
+  is additive.
+- When a node-entry failure propagates with the turn still coordinator-active,
+  the host backstop (:1000-1010) may also publish =AgentFailed= for the same
+  turn; the desktop reducer converges both to the same error row, so the
+  duplicate is benign. Not deduplicated to keep host semantics untouched.
+- Coverage ratchet: all newly reachable branches are exercised except the
+  non-str-content guard in the tools node (provider-block tool payloads are not
+  produced by any current tool wrapper) — noted, not tested.
+
+* Iteration 2 — reviewer condition resolved
+
+** Condition (review PASS with one major finding)
+=_bounded_tool_result_text= clipped EVERY successful tool result to 280 chars —
+far below the tools' own designed output budgets (=web_fetch=
+=DEFAULT_MAX_CHARS = 4000= per URL / =MAX_TOTAL_CHARS = 20000= per batch,
+=zara/agent/tools/web_tools.py:38-42=; file-read results unbounded). The issue
+mandates oversized-only truncation; 280 was a capability regression that the
+iteration-1 tests (all small payloads) could not surface.
+
+** Resolution
+1. Dedicated model-history bound constant =MODEL_HISTORY_TOOL_RESULT_CHARS =
+   16000= in =zara/agent/graph.py= (module level, next to
+   =_TOOL_ERROR_TEXT_LIMIT=); =_bounded_tool_result_text= now uses it. The
+   events-side =events.MAX_TOOL_RESULT_CHARS = 280= desktop payload bound is
+   untouched (=zara/runtime/events.py= unchanged; pinned by
+   =t/test_runtime_events.py:298-299=).
+2. Budget grounding verified from the code before pinning:
+   - =check_provider_context= enforces =manager._count(messages) >
+     manager.config.max_tokens= (zara/agent/context.py:44);
+     =ContextConfig.max_tokens= defaults to 32000 (zara/agent/context.py:73);
+     no =[context] max_tokens= override exists in the repository =config.toml=,
+     so 32000 is the live enforced number.
+   - The counter =AgentManager= actually uses is =_default_token_counter=
+     (zara/agent/context.py:668-674): =64 + len(json utf-8 bytes)= per message —
+     a crude byte-based proxy, not a tokenizer.
+   - Rationale: 16000 chars ≈ 4000 tokens under real tokenization — trivially
+     inside 32000 (reviewer's range 8–16k, upper end picked to preserve
+     =web_fetch= 4000/URL verbatim and keep a 20000-char batch as one bounded
+     message). Under the byte-based default counter, one at-bound result costs
+     ≈16.2k units — any single-result turn fits 32000 with wide margin; even the
+     pathological corner (two simultaneous at-bound results ≈ 33k units) now
+     fails LOUDLY through the iteration-1 typed-failure path
+     (=ContextBudgetError= → ERROR log + stream =Failed= + =TurnFailed=), never
+     a silent empty row.
+3. Tests (updated/added in =t/test_agent_history.py=, plus
+   =t/test_tool_error_isolation.py= bound assertion switched to the constant):
+   - =test_oversized_tool_results_truncate_instead_of_abort=: 50000-char
+     payloads truncate to exactly =16000= chars (="x"*15997 + "..."=), turn
+     completes, budget 60000 chosen so two BOUNDED results (~33k default-counter
+     units) fit while two UNBOUNDED ones (~101k) would abort — still proving the
+     abort-prevention property.
+   - =test_web_fetch_style_result_survives_untruncated_into_model_history=: a
+     realistic 4000-char (=web_fetch= per-URL budget) result passes into the
+     model-visible messages UNTRUNCATED (exact equality) and the turn completes.
+     Behavioral red demonstrated first under the old 280 clip: the model
+     received only ~280 chars (pytest diff diverged at the clip point).
+   - =test_tool_batch_at_total_chars_bound_truncates_at_history_bound=: a
+     20000-char (=web_fetch= batch total) result truncates to exactly the 16000
+     bound.
+   - Existing =test_runtime_events.py:298-299= pins the desktop 280 payload
+     bound unchanged.
+4. CHANGELOG entry updated (history bound 16000 documented, desktop payload 280
+   explicitly retained).
+
+** Verification gates (all exit 0, at follow-up head)
+1. Reviewer batch (+events pin):
+   =nix develop -c pytest -q t/test_agent_history.py t/test_tool_error_isolation.py
+   t/test_desktop_turn_stream.py t/test_desktop_state.py t/test_protocol_runtime.py
+   t/test_cli_client_migration.py t/test_daemon_tts_output.py
+   t/test_runtime_events.py= — 131 passed.
+2. Combined batch, now 28 suites (27 prior + =test_runtime_events.py=):
+   =367 passed, 11 warnings in 15.90s=, exit 0.
+3. =prolog-verify check= — verification passed (re-run after the follow-up
+   commit records the new HEAD + worktree digest).
+- Still no push/merge, no kiban/slice-contract touches, no inline comments, no
+  new deps.

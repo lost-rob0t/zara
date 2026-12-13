@@ -6,11 +6,11 @@ import pytest
 from PySide6.QtGui import QTextDocument
 
 from zara.desktop.prolog_studio import (
-    FACT_TYPES,
     ManagedFactStore,
     PrologHighlighter,
     PrologSourceRepository,
     PrologStudioError,
+    fact_kind_specs,
 )
 
 
@@ -32,10 +32,14 @@ def test_fact_store_round_trips_every_loader_supported_fact_and_preserves_manual
         store.add("llm_endpoint", {"value": "http://127.0.0.1:11434/api/chat"}),
         store.add("todo_destination", {"value": "~/notes/todo.org"}),
         store.add("todo_context_mode", {"value": "infer_with_llm"}),
+        store.add("remote_request_timeout", {"value": 20_000}),
+        store.add("remote_turn_wait", {"value": 90_000}),
         store.add("verb_intent", {"phrase": "summon studio", "intent": "open", "arity": 1}),
     ]
 
-    assert tuple(fact.kind for fact in created) == FACT_TYPES
+    assert tuple(fact.kind for fact in created) == tuple(
+        spec.kind for spec in fact_kind_specs()
+    )
     loaded = store.list()
     assert [(fact.id, fact.kind, fact.fields) for fact in loaded] == [
         (fact.id, fact.kind, fact.fields) for fact in created

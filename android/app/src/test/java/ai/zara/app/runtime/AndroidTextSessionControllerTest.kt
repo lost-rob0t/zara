@@ -385,6 +385,7 @@ private class FakeTextSessionClient : TextSessionClient {
         sessionId: String,
         conversationId: String?,
         text: String,
+        regenerateOfTurn: String?,
     ): CompletableFuture<TextTurnResult> {
         lastGeneration = generation
         lastSessionId = sessionId

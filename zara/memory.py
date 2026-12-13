@@ -11,7 +11,7 @@ import urllib.request
 import urllib.error
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +92,23 @@ def _ollama_embed(texts: List[str], base_url: str, model: str) -> List[List[floa
     return vectors
 
 
+def format_memory_stamp(metadata: Optional[Dict[str, Any]]) -> str:
+    """Render a bounded stored/updated stamp for memory presentation surfaces."""
+    if not isinstance(metadata, dict):
+        return ""
+    created_at = str(metadata.get("created_at") or "")
+    updated_at = str(metadata.get("updated_at") or "")
+    if updated_at and updated_at != created_at:
+        return f"(updated {_display_instant(updated_at)} UTC)"
+    if created_at:
+        return f"(stored {_display_instant(created_at)} UTC)"
+    return ""
+
+
+def _display_instant(instant: str) -> str:
+    return instant[:16].replace("T", " ")
+
+
 class MemoryManager:
     """Manage conversational memory sealed to one principal."""
 
@@ -117,7 +134,9 @@ class MemoryManager:
         self.summary_max_chars = int(self.settings.get("summary_max_chars", 4000))
         self._memories: List[Dict[str, Any]] = []
         self._collection = None
+        self._client = None
         self._embedding_function = None
+        self._local_fallback = False
         self.current_session_id: Optional[str] = None
         self.health_status = "disabled" if not self.enabled else "local_fallback"
         self.health_error: Optional[str] = None
@@ -167,15 +186,20 @@ class MemoryManager:
         return f"{self.collection_name}_{digest}"
 
     def _setup_chroma(self, embedding_function: Optional[EmbeddingFunction]) -> None:
+        if self._local_fallback:
+            raise MemoryOperationError(
+                "Persistent memory fell back to the local store; "
+                "refusing to re-create chroma collections"
+            )
         self._embedding_function = embedding_function or self._build_embedding_function()
-        client = self._build_client()
+        self._client = self._build_client()
         if self._embedding_function is not None:
-            self._collection = client.get_or_create_collection(
+            self._collection = self._client.get_or_create_collection(
                 name=self._effective_collection_name,
                 embedding_function=self._embedding_function,
             )
         else:
-            self._collection = client.get_or_create_collection(
+            self._collection = self._client.get_or_create_collection(
                 name=self._effective_collection_name
             )
 
@@ -213,7 +237,9 @@ class MemoryManager:
 
     def _use_local_fallback(self, error: Exception) -> None:
         self._collection = None
+        self._client = None
         self._embedding_function = None
+        self._local_fallback = True
         self.health_status = "local_fallback"
         self.health_error = f"{type(error).__name__}: {error}"
         logger.warning(
@@ -366,8 +392,13 @@ class MemoryManager:
         all_memories: bool = False,
         include_kinds: Optional[Iterable[str]] = None,
         tags: Optional[List[str]] = None,
-    ) -> int:
-        """Permanently delete memories selected by one explicit scope."""
+        return_records: bool = False,
+    ) -> Union[int, List[Dict[str, Any]]]:
+        """Permanently delete memories selected by one explicit scope.
+
+        With ``return_records=True`` the return value is one receipt dict
+        (id, kind, bounded text) per deleted record instead of the count.
+        """
         selectors = sum(
             bool(value)
             for value in (memory_id, (query or "").strip(), session_id, all_memories)
@@ -381,6 +412,7 @@ class MemoryManager:
         tag_list = self._normalize_tags(tags)
         records = self._all_records(require_persistent=True)
         selected_ids = []
+        receipts = []
         for record in records:
             metadata = record.get("metadata", {})
             if not self._matches_filters(metadata, kinds, tag_list):
@@ -392,6 +424,14 @@ class MemoryManager:
             if query and not self._text_matches_query(record.get("text", ""), query):
                 continue
             selected_ids.append(record.get("id"))
+            if return_records:
+                receipts.append(
+                    {
+                        "id": record.get("id"),
+                        "kind": metadata.get("kind", ""),
+                        "text": record.get("text", "")[:120],
+                    }
+                )
 
         selected_ids = [memory_id for memory_id in selected_ids if memory_id]
         if self._collection is not None and selected_ids:
@@ -413,6 +453,8 @@ class MemoryManager:
         if all_memories:
             self.sessions.clear()
             self.current_session_id = None
+        if return_records:
+            return receipts
         return len(selected_ids)
 
     def clear_principal_state(self) -> None:
@@ -559,12 +601,14 @@ class MemoryManager:
         memory_id = str(uuid.uuid4())
         tag_list = self._normalize_tags(tags)
         tag_string = ",".join(tag_list)
+        created_at = datetime.now(timezone.utc).isoformat()
         metadata = {
             "kind": kind,
             "tags": tag_string,
             "session_id": session_id or "",
             "source": source,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": created_at,
+            "updated_at": created_at,
             "principal_id": self.principal_id,
         }
 

@@ -289,7 +289,11 @@ class RecoveryFixture:
                     session=state.session_id,
                     reply_to=message.id,
                     body={
-                        "version": 2,
+                        # A version no client negotiates: 2 is now part of the
+                        # ZARA/1 v2 turn-event budget negotiation, so the
+                        # unsupported probe must stay above every supported
+                        # version.
+                        "version": 99,
                         "max_payload_frames": 16,
                         "max_payload_frame_bytes": 1048576,
                         "max_payload_bytes": 4194304,

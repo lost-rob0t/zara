@@ -14,7 +14,7 @@ from langchain_core.tools import BaseTool as LangChainTool
 
 from ..approval import valid_tool_name
 from ..tool_cancellation import bind_tool_cancellation_transport, original_tool
-from .file_access import FileAccessMode
+from .file_access import FileAccessMode, current_file_access_conversation
 from .file_tools import FILE_WRITE_TOOL_NAMES
 
 logger = logging.getLogger(__name__)
@@ -47,6 +47,7 @@ CODE_SESSION_TOOL_NAMES = frozenset(
 )
 
 _APPROVAL_REQUIRED_METADATA_KEY = "zara_requires_approval"
+_APPROVAL_CLASSIFIER_METADATA_KEY = "zara_approval_classifier"
 
 logger = logging.getLogger(__name__)
 def _tool_requires_approval(tool: LangChainTool) -> bool:
@@ -59,6 +60,16 @@ def _tool_requires_approval(tool: LangChainTool) -> bool:
     return marker
 
 
+def _tool_approval_classifier(tool: LangChainTool):
+    metadata = getattr(tool, "metadata", None)
+    if metadata is None:
+        return None
+    classifier = metadata.get(_APPROVAL_CLASSIFIER_METADATA_KEY)
+    if classifier is not None and not callable(classifier):
+        raise ValueError("zara_approval_classifier tool metadata must be callable")
+    return classifier
+
+
 
 
 def ensure_roots_within_repository(file_tool_config: Dict[str, Any], repo_root: Path) -> None:
@@ -66,6 +77,38 @@ def ensure_roots_within_repository(file_tool_config: Dict[str, Any], repo_root: 
     for root in (*file_tool_config["readable_roots"], *file_tool_config["writable_roots"]):
         if not root.resolve().is_relative_to(repo_root.resolve()):
             raise ValueError("file tool root must remain within the selected repository")
+
+def drop_untrusted_project_skill_roots(roots: List[Path], repo_root: Path) -> List[Path]:
+    """Keep only skill roots outside the repository (review r4847644968).
+
+    Consulting a repo skill executes its Prolog directives, so repo
+    content (<repo>/.zara/skills and <repo>/skills/runtime) is skipped
+    until skills.trust_project_skills is true. Operator-owned roots —
+    the XDG global directory, the installed prefix, and configured
+    prolog_search_paths — live outside the repository and survive.
+    """
+
+    repo_resolved = repo_root.resolve()
+    trusted = []
+    skipped = []
+    for root in roots:
+        try:
+            inside_repo = root.resolve().is_relative_to(repo_resolved)
+        except OSError:
+            # A resolve failure is unknown state for a security gate:
+            # fail closed and treat the root as inside the repository
+            # (review 21716 finding 7).
+            inside_repo = True
+        if inside_repo:
+            skipped.append(root)
+        else:
+            trusted.append(root)
+    if skipped:
+        logger.warning(
+            "Project skill roots skipped (skills.trust_project_skills=false): %s",
+            [str(root) for root in skipped],
+        )
+    return trusted
 
 class ToolRegistry:
     """Central registry for all agent tools."""
@@ -81,6 +124,7 @@ class ToolRegistry:
         )
         self._registered_approval_required: set[str] = set()
         self._file_access_policy = None
+        self._approval_policy = None
 
     def attach_file_access_policy(self, policy) -> None:
         """Bind the single per-chat file access policy authority."""
@@ -90,6 +134,15 @@ class ToolRegistry:
     @property
     def file_access_policy(self):
         return self._file_access_policy
+
+    def attach_approval_policy(self, policy) -> None:
+        """Bind the single per-chat approval policy authority."""
+
+        self._approval_policy = policy
+
+    @property
+    def approval_policy(self):
+        return self._approval_policy
 
     def register_tool(self, tool: LangChainTool):
         if not valid_tool_name(tool.name):
@@ -140,19 +193,52 @@ class ToolRegistry:
         return list(self._tools.values())
 
     def requires_approval(
-        self, name: str, conversation_id: Optional[str] = None
+        self,
+        name: str,
+        conversation_id: Optional[str] = None,
+        args: Optional[Mapping[str, Any]] = None,
     ) -> bool:
+        policy = self._approval_policy
+        if policy is not None and conversation_id:
+            if policy.policy_for(conversation_id) == "allow_all":
+                return False
+            if policy.allows_tool(conversation_id, name):
+                return False
         if (
             name in self._configured_approval_required
             or name in self._registered_approval_required
         ):
             return True
         tool = self._tools.get(name)
-        if tool is not None and _tool_requires_approval(tool):
-            return True
+        if tool is not None:
+            if _tool_requires_approval(tool):
+                return True
+            classifier = _tool_approval_classifier(tool)
+            if classifier is not None:
+                # Args-driven classification: the tool runs only when the
+                # classifier (KB-backed) says this specific call reaches
+                # effects. Without args the answer is unknown, so the gate
+                # fails closed.
+                if args is None:
+                    return True
+                try:
+                    if classifier(dict(args)):
+                        return True
+                except Exception as error:
+                    logger.warning(
+                        "Approval classifier for %s failed; failing closed: %s",
+                        name,
+                        error,
+                    )
+                    return True
         policy = self._file_access_policy
         if policy is not None and name in FILE_WRITE_TOOL_NAMES:
-            return policy.effective_mode(conversation_id) is FileAccessMode.ASK
+            scope = (
+                conversation_id
+                if conversation_id is not None
+                else current_file_access_conversation()
+            )
+            return policy.effective_mode(scope) is FileAccessMode.ASK
         return False
 
     def invoke_composed_tool(self, name: str, request: Mapping[str, Any]) -> Any:
@@ -162,6 +248,16 @@ class ToolRegistry:
         if self.requires_approval(name):
             raise PermissionError(
                 "tool requires canonical interactive approval and cannot be invoked directly"
+            )
+        if (
+            name in FILE_WRITE_TOOL_NAMES
+            and current_file_access_conversation() is None
+        ):
+            # The per-chat policy is the single write authority and this call
+            # has no acting conversation to resolve it against, while the
+            # composed path has no interactive approval channel: fail closed.
+            raise PermissionError(
+                "composed file write has no bound conversation scope to resolve the per-chat policy"
             )
         tool = self.get_tool(name)
         if tool is None:
@@ -191,18 +287,7 @@ class ToolRegistry:
             await self._mcp_manager.shutdown()
             self._mcp_manager = None
 
-    def execute_tool(self, name: str, **kwargs) -> str:
-        tool = self.get_tool(name)
-        if tool is None:
-            raise ValueError(f"Tool '{name}' not found")
-
-        try:
-            result = tool.invoke(kwargs)
-            return str(result)
-        except Exception as e:
-            raise Exception(f"Tool '{name}' execution failed: {str(e)}") from e
-
-    def load_builtin_tools(self, memory_manager=None):
+    def load_builtin_tools(self, memory_manager=None, context_skills_provider=None):
         """Load built-ins and apply subsystem-level capability toggles."""
         from .builtin_tools import get_builtin_tools
         from pathlib import Path
@@ -277,6 +362,9 @@ class ToolRegistry:
         prolog_skills_enabled = skills_config.get("prolog_enabled", True)
         if not isinstance(prolog_skills_enabled, bool):
             raise ValueError("skills.prolog_enabled must be boolean")
+        trust_project_skills = skills_config.get("trust_project_skills", False)
+        if not isinstance(trust_project_skills, bool):
+            raise ValueError("skills.trust_project_skills must be boolean")
         if self.prolog_engine is not None and skills_enabled and prolog_skills_enabled:
             search_paths = skills_config.get("prolog_search_paths", [])
             if not isinstance(search_paths, list) or any(
@@ -300,6 +388,8 @@ class ToolRegistry:
                     resolved = bundled.resolve()
                     if resolved not in roots:
                         roots.append(resolved)
+                if not trust_project_skills:
+                    roots = drop_untrusted_project_skill_roots(roots, repo_root)
                 skill_registry = PrologSkillRegistry(
                     self.prolog_engine,
                     roots,
@@ -358,6 +448,8 @@ class ToolRegistry:
             expert_config=expert_config,
             code_session_manager=code_session_manager,
             skill_registry=skill_registry,
+            context_skills_provider=context_skills_provider,
+            web_config=self.config.get_section("web") if self.config else None,
         )
         if file_skill_names is not None:
             all_tools = [

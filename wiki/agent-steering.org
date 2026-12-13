@@ -42,7 +42,10 @@ conversation, projected directly above the prompt area.
    =QFrame#zaraSteeringQueue= in =zara/desktop/theme.py=); Android
    =SteeringQueueStrip= composable with test tags =zara.steering.*=.
 3. Each entry is removable before it is sent (desktop "×" button;
-   Android chip remove).
+   Android chip remove) and sendable immediately: a send-now button
+   (desktop "➤" placed after the "×"; Android =zara.steering.send-now=
+   after the chip remove) submits that one entry without waiting for
+   the reply in flight.
 4. When the conversation goes idle (no active turn, no pending
    request), the next queued entry starts its own turn through the
    normal submit path — one entry per completed turn, in FIFO order.
@@ -67,6 +70,23 @@ completion of =submitChatText= (after =completeTurn= / =failTurn=),
 which submits the next queued entry while the store accepts a new
 turn. Typing stays enabled mid-reply and the composer's send action
 enqueues while =operationBusy=; the trailing button remains Stop.
+
+* Send-now semantics
+
+When the conversation is idle, send-now removes the entry from the
+queue and submits it through the normal path. When a turn is active,
+the entry is hoisted to the front of the queue
+(=prioritize_steering= / =SteeringQueue.prioritize=) and the in-flight
+turn is interrupted through the same stop mechanism the stop button
+uses (=CancelTurn= on desktop; =cancelActiveTextReply= on Android, the
+one path the stop button also drives). The existing
+post-cancellation flush then delivers the chosen entry first and the
+rest of the queue keeps its order. Submitting the new turn directly
+while the old one was still active was rejected on purpose: the old
+turn's =TurnCancelled= arrives before the new turn's =TurnStarted=, so
+a sibling entry flushed in that window would leave two unbound user
+messages and the reversed =_latest_unbound_user= scan would bind them
+to the wrong turns.
 
 * Why not true mid-turn injection
 

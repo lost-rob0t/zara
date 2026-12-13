@@ -28,7 +28,7 @@ from typing import Callable, Optional
 
 from zara.principals import PrincipalContext
 from zara.runtime import bridge, events
-from zara.runtime.backend import AgentRuntimeBackend
+from zara.runtime.backend import AgentRuntimeBackend, conversation_policy_fail_closed
 from zara.runtime.commands import RuntimeCommand
 from zara.runtime.host import RuntimeHost
 
@@ -198,11 +198,15 @@ class RuntimeSupervisor:
             from zara.runtime.prolog_rlm import PrologRLMRuntimeBackend
 
             endpoint = str(config.get("agent", "prolog_rlm_endpoint", "http://127.0.0.1:18765/zara-runtime/v1"))
+            from zara.runtime.backend import _prolog_rlm_approval_policy
+
+            approval_policy = _prolog_rlm_approval_policy(config)
 
             def backend_factory():
                 read_tooling = None
                 effect_journal = None
                 if config.get_tool_config().get("file_tools", False):
+                    from zara.agent.tools.file_access import FileAccessPolicy
                     from zara.agent.tools.file_tools import FileTooling, FileToolingConfig, resolve_writable_repo
 
                     alias = config.get_section("file_tools").get("repository", "default")
@@ -211,6 +215,17 @@ class RuntimeSupervisor:
                     if not any(row.get("Tool") == "read_file" for row in skills):
                         raise RuntimeError("Prolog file read skill is unavailable")
                     file_config = config.get_file_tool_config(repo_root)
+                    access = config.get_file_access_config()
+                    file_access = FileAccessPolicy(
+                        default_mode=access["default_mode"],
+                        guest_ceiling=access["guest_ceiling"],
+                        store_path=(
+                            Path(config.config_dir) / "file_access_modes.json"
+                            if getattr(config, "config_dir", None)
+                            else None
+                        ),
+                    )
+                    file_config["mode_provider"] = file_access.scoped_mode
                     read_tooling = FileTooling(FileToolingConfig(**file_config))
                 code_config = config.get_plugin_config("code")
                 if code_config.get("enabled") is True:
@@ -225,13 +240,39 @@ class RuntimeSupervisor:
                     principal_id=principal.principal_id,
                     principal=principal,
                     attachment_store=ContextAttachmentStore(principal=principal),
+                    prolog_engine=prolog_engine,
+                    file_access_policy=file_access if read_tooling is not None else None,
                     read_tooling=read_tooling,
                     host_token=os.environ.get("ZARA_RUNTIME_HOST_TOKEN") if read_tooling or effect_journal else None,
                     effect_journal=effect_journal,
                     provider=config.get_section("agent").get("prolog_rlm_provider"),
+                    approval_watchdog_seconds=config.get("agent", "prolog_rlm_approval_watchdog_seconds", 120.0),
+                    approval_policy=approval_policy,
                 )
         else:
-            backend_factory = lambda: AgentRuntimeBackend(manager_factory, router=router)
+            backend_factory = lambda: AgentRuntimeBackend(
+                manager_factory,
+                router=router,
+                fail_closed=conversation_policy_fail_closed(config),
+            )
+
+        conversations = None
+        chat_records = None
+        try:
+            from zara.desktop.conversation.store import ConversationStore
+
+            conversations = ConversationStore()
+            from zara.chat_records import bind_live_chat_records
+
+            chat_records = bind_live_chat_records(conversations)
+        except Exception as error:
+            logger.warning(
+                "[ServerCore] live chat records unavailable for %s: %s",
+                principal.principal_id,
+                error,
+            )
+            conversations = None
+            chat_records = None
 
         return RuntimeHost(
             backend_factory=backend_factory,
@@ -240,6 +281,8 @@ class RuntimeSupervisor:
             shutdown_timeout=self._shutdown_timeout,
             plugin_paths=tuple(config.get_module_search_paths()),
             config=config,
+            chat_records=chat_records,
+            conversations=conversations,
         )
 
     @staticmethod
@@ -255,9 +298,13 @@ class RuntimeSupervisor:
             )
             return PrologEngine(prolog_path)
         except Exception as error:
-            logger.warning(
+            logger.error(
                 "Prolog engine unavailable for principal %s; "
-                "deterministic intent routing is disabled: %s",
+                "deterministic intent routing is disabled: %s. "
+                "Check ~/.config/zarathushtra/config.pl and config.local.pl for "
+                "facts the Prolog loader rejects; the rejected term is named in "
+                "the error above. Zara keeps running without deterministic "
+                "intent routing until the offending fact is fixed.",
                 principal.principal_id,
                 error,
             )
@@ -591,11 +638,14 @@ class ZaraServer:
 
         sample_rate = self._audio_output_sample_rate()
         try:
+            tts_section = self._tts_section()
             self._tts_bridge = TtsOutputBridge(
                 subscription=supervisor.subscribe(principal, maxsize=256),
                 publish=lambda event: supervisor.publish(principal, event),
                 engine_factory=self._build_tts_engine,
                 sample_rate=sample_rate,
+                phrase_backlog=int(tts_section.get("phrase_backlog", 32)),
+                pipeline_depth=int(tts_section.get("pipeline_depth", 2)),
             )
         except AttributeError:
             self._tts_bridge = None
@@ -630,15 +680,21 @@ class ZaraServer:
         except Exception:
             return 24000
 
-    def _build_tts_engine(self):
-        from zara.tts.engine import TTSEngine
-
+    def _tts_section(self) -> dict:
         config = self._config
         if config is None:
             from zara.config import get_config
 
             config = get_config()
-        tts_section = config.get_section("tts") or {}
+        try:
+            return config.get_section("tts") or {}
+        except Exception:
+            return {}
+
+    def _build_tts_engine(self):
+        from zara.tts.engine import TTSEngine
+
+        tts_section = self._tts_section()
         provider = str(tts_section.get("provider", "llamacpp"))
         return TTSEngine(provider=provider, config={"tts": tts_section})
 

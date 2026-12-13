@@ -29,20 +29,33 @@ from .backend import AgentRuntimeBackend, RuntimeBackend, RuntimeTurnResult, Uns
 from .clarification import ClarificationCoordinator, SessionCloseReason
 from .commands import (
     AcquireTextContext,
+    AllowToolAlways,
+    ApprovalInputsReceipt,
+    ApprovalPolicyReceipt,
     ApproveTool,
     CancelTurn,
+    ChatListReceipt,
+    ChatRecordReceipt,
     CommandReceipt,
     ContextAcquiredReceipt,
     ContextRevokedReceipt,
+    FetchApprovalInputs,
+    FetchChatApprovalPolicy,
+    FetchFileAccess,
+    FileAccessReceipt,
+    ListPeerChats,
     MuteSpeech,
     PluginCatalogReceipt,
     PrologQueryReceipt,
+    ReadPeerChat,
     RejectTool,
     RequestPluginCatalog,
     RevokeTextContext,
     RestartRuntime,
     RuntimeCommand,
     RunPrologQuery,
+    SetChatApprovalPolicy,
+    SetFileAccess,
     ShutdownRuntime,
     StartVoice,
     StopVoice,
@@ -107,6 +120,8 @@ class RuntimeHost:
         plugin_paths: Optional[Iterable[Path | str]] = None,
         config=None,
         task_store=None,
+        chat_records=None,
+        conversations=None,
     ) -> None:
         self._backend_factory = backend_factory or (lambda: AgentRuntimeBackend())
         self._publisher = publisher
@@ -116,6 +131,8 @@ class RuntimeHost:
         self._plugin_paths = None if plugin_paths is None else tuple(plugin_paths)
         self._config = config
         self._task_store = task_store
+        self._chat_records = chat_records
+        self._conversations = conversations
 
         self._state_lock = threading.RLock()
         self._state = RuntimeHostState.NEW
@@ -804,6 +821,46 @@ class RuntimeHost:
             config = get_config()
         return config.get_plugin_config
 
+    def _require_chat_records(self):
+        if self._chat_records is None:
+            raise UnsupportedRuntimeCommand(
+                "chat records are unavailable in this runtime"
+            )
+        return self._chat_records
+
+    def _reconcile_chat_records(self) -> None:
+        if self._chat_records is None or self._conversations is None:
+            return
+        self._chat_records.reconcile(self._conversations)
+
+    def _chat_list_receipt(self, command) -> CommandReceipt:
+        from zara.chat_records import MAX_CHAT_LIST
+
+        store = self._require_chat_records()
+        self._reconcile_chat_records()
+        summaries = store.list_chats(device_id=command.device_id, limit=MAX_CHAT_LIST)
+        total = store.count_chats(device_id=command.device_id)
+        return ChatListReceipt(
+            request_id=command.request_id,
+            detail=f"{len(summaries)} chats",
+            chats=tuple(summaries),
+            truncated=total > len(summaries),
+        )
+
+    def _chat_record_receipt(self, command) -> CommandReceipt:
+        store = self._require_chat_records()
+        self._reconcile_chat_records()
+        record = store.read_any(command.conversation_id)
+        if record is None:
+            raise RuntimeHostError(
+                f"chat record not found: {command.conversation_id}"
+            )
+        return ChatRecordReceipt(
+            request_id=command.request_id,
+            detail=record.title,
+            record=record,
+        )
+
     async def _complete_startup_shutdown_requests(
         self,
         requests: list[tuple[ShutdownRuntime, concurrent.futures.Future]],
@@ -889,6 +946,71 @@ class RuntimeHost:
             if isinstance(command, RejectTool):
                 await self._require_backend().reject_tool(command.tool_run_id, command.reason)
                 return CommandReceipt(request_id=command.request_id, detail="tool rejected")
+            if isinstance(command, AllowToolAlways):
+                await self._require_backend().allow_tool_always(
+                    command.conversation_id,
+                    command.tool_name,
+                    tool_run_id=command.tool_run_id,
+                )
+                return CommandReceipt(request_id=command.request_id, detail="tool allowed always")
+            if isinstance(command, SetChatApprovalPolicy):
+                policy, allowed_tools = self._require_backend().set_chat_approval_policy(
+                    command.conversation_id, command.policy
+                )
+                if policy not in ("ask", "allow_all"):
+                    raise RuntimeHostError("runtime backend returned an invalid approval policy")
+                return ApprovalPolicyReceipt(
+                    request_id=command.request_id,
+                    detail="approval policy set",
+                    conversation_id=command.conversation_id,
+                    policy=policy,
+                    allowed_tools=allowed_tools,
+                )
+            if isinstance(command, FetchChatApprovalPolicy):
+                policy, allowed_tools = self._require_backend().chat_approval_policy(
+                    command.conversation_id
+                )
+                if policy not in ("ask", "allow_all"):
+                    raise RuntimeHostError("runtime backend returned an invalid approval policy")
+                return ApprovalPolicyReceipt(
+                    request_id=command.request_id,
+                    detail="approval policy",
+                    conversation_id=command.conversation_id,
+                    policy=policy,
+                    allowed_tools=allowed_tools,
+                )
+            if isinstance(command, FetchApprovalInputs):
+                tool_name, inputs = self._require_backend().approval_inputs(command.tool_run_id)
+                return ApprovalInputsReceipt(
+                    request_id=command.request_id,
+                    detail="approval inputs",
+                    tool_name=tool_name,
+                    inputs=inputs,
+                )
+            if isinstance(command, FetchFileAccess):
+                mode, revision = self._require_backend().file_access_state(
+                    command.conversation_id
+                )
+                return FileAccessReceipt(
+                    request_id=command.request_id,
+                    detail="file access",
+                    conversation_id=command.conversation_id,
+                    mode=mode,
+                    revision=revision,
+                )
+            if isinstance(command, SetFileAccess):
+                mode, revision = self._require_backend().set_file_access(
+                    command.conversation_id,
+                    command.mode,
+                    expected_revision=command.expected_revision,
+                )
+                return FileAccessReceipt(
+                    request_id=command.request_id,
+                    detail="file access set",
+                    conversation_id=command.conversation_id,
+                    mode=mode,
+                    revision=revision,
+                )
             if isinstance(command, RunPrologQuery):
                 solutions = await self._require_backend().query_prolog(
                     command.goal,
@@ -901,6 +1023,10 @@ class RuntimeHost:
                 )
             if isinstance(command, RequestPluginCatalog):
                 return self._plugin_catalog_receipt(command)
+            if isinstance(command, ListPeerChats):
+                return self._chat_list_receipt(command)
+            if isinstance(command, ReadPeerChat):
+                return self._chat_record_receipt(command)
             if isinstance(command, RestartRuntime):
                 return await self._restart(command)
             if isinstance(command, ShutdownRuntime):
@@ -993,10 +1119,16 @@ class RuntimeHost:
                         conversation_id=command.conversation_id,
                         context_ids=command.context_ids,
                         latency_trace=latency_trace,
+                        regenerate_of_turn=command.regenerate_of_turn,
                     )
             except asyncio.CancelledError:
                 raise
             except Exception as error:
+                logger.exception(
+                    "turn %s failed: %s",
+                    turn_id,
+                    error,
+                )
                 if await self._turn_is_active(turn_id):
                     self._publisher(
                         events.AgentFailed(

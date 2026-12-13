@@ -59,6 +59,51 @@ def build_bridge(engine, **kwargs) -> TtsOutputBridge:
     return bridge
 
 
+async def wait_until(predicate, timeout: float = 2.0) -> bool:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        if predicate():
+            return True
+        await asyncio.sleep(0.01)
+    return False
+
+
+class ScriptedStreamEngine:
+    """Per-phrase scripted streaming engine for pipeline behavior tests."""
+
+    def __init__(self, audio_for=None) -> None:
+        self.audio_for = audio_for or (lambda idx: wav_bytes(samples=480 + 160 * idx))
+        self.calls: list[str] = []
+        self.release: dict[int, asyncio.Event] = {}
+        self.fail: set[int] = set()
+        self.started: dict[int, float] = {}
+        self.finished: dict[int, float] = {}
+
+    def phrase_release(self, idx: int) -> asyncio.Event:
+        event = asyncio.Event()
+        self.release[idx] = event
+        return event
+
+    async def synthesize_stream(self, text: str):
+        idx = len(self.calls)
+        self.calls.append(text)
+        loop = asyncio.get_running_loop()
+        self.started[idx] = loop.time()
+        event = self.release.get(idx)
+        if event is not None:
+            await event.wait()
+        self.finished[idx] = loop.time()
+        if idx in self.fail:
+            raise RuntimeError(f"scripted failure for phrase {idx}")
+        yield StreamChunk(
+            provider="fake",
+            audio=self.audio_for(idx),
+            audio_format="wav",
+            first_chunk=True,
+        )
+
+
 def envelope_of(event) -> EventEnvelope:
     bus = RuntimeEventBus()
     return bus.publish(event)
@@ -142,6 +187,30 @@ async def test_turn_cancellation_stops_synthesis():
     )
     await bridge.handle_event(
         events.TurnCancelled(turn_id="turn-0004", reason="cancel command")
+    )
+    gate.set()
+    await asyncio.sleep(0.05)
+    await bridge.wait_for_idle()
+
+    chunks = [event for event in bridge.published if isinstance(event, events.AudioOutputChunk)]
+    assert chunks == []
+    finished = [event for event in bridge.published if isinstance(event, events.AudioOutputFinished)]
+    assert finished == []
+
+
+@pytest.mark.asyncio
+async def test_turn_failure_stops_synthesis():
+    gate = asyncio.Event()
+    engine = FakeEngine(wav_bytes(), delay_event=gate)
+    bridge = build_bridge(engine, sample_rate=24000)
+
+    await bridge.handle_event(
+        events.AssistantDelta(
+            turn_id="turn-0005", conversation_id="conv-1", text="Hello there. "
+        )
+    )
+    await bridge.handle_event(
+        events.TurnFailed(turn_id="turn-0005", reason="context budget exceeded")
     )
     gate.set()
     await asyncio.sleep(0.05)
@@ -440,3 +509,179 @@ def test_gateway_drops_audio_for_non_negotiated_route(zmq_ctx):
     finally:
         dealer.close(0)
         gateway.close(timeout=1.0)
+
+
+def _chunks(bridge):
+    return [e for e in bridge.published if isinstance(e, events.AudioOutputChunk)]
+
+
+@pytest.mark.asyncio
+async def test_pipelined_synthesis_overlaps_phrases():
+    engine = ScriptedStreamEngine()
+    release_first = engine.phrase_release(0)
+    bridge = build_bridge(engine, sample_rate=24000, pipeline_depth=2)
+
+    await bridge.handle_event(
+        events.AssistantDelta(
+            turn_id="turn-pl-1", conversation_id="conv-1", text="One. Two. "
+        )
+    )
+    assert await wait_until(lambda: len(engine.started) == 2)
+    release_first.set()
+
+    assert await wait_until(lambda: 0 in engine.finished)
+    assert await wait_until(lambda: 1 in engine.started)
+    assert engine.started[1] < engine.finished[0]
+
+    await bridge.handle_event(
+        events.AssistantComplete(
+            turn_id="turn-pl-1", conversation_id="conv-1", text=""
+        )
+    )
+    await bridge.wait_for_idle()
+    assert engine.calls == ["One.", "Two."]
+    finished = [
+        e for e in bridge.published if isinstance(e, events.AudioOutputFinished)
+    ]
+    assert len(finished) == 1
+
+
+@pytest.mark.asyncio
+async def test_publish_order_survives_out_of_order_completion():
+    engine = ScriptedStreamEngine()
+    release_first = engine.phrase_release(0)
+    bridge = build_bridge(engine, sample_rate=24000, pipeline_depth=2)
+
+    await bridge.handle_event(
+        events.AssistantDelta(
+            turn_id="turn-pl-2", conversation_id="conv-1", text="Slow. Fast. "
+        )
+    )
+    assert await wait_until(lambda: len(engine.started) == 2)
+    assert await wait_until(lambda: 1 in engine.finished)
+
+    release_first.set()
+    await bridge.handle_event(
+        events.AssistantComplete(
+            turn_id="turn-pl-2", conversation_id="conv-1", text=""
+        )
+    )
+    await bridge.wait_for_idle()
+
+    pcm_sizes = [len(chunk.pcm) for chunk in _chunks(bridge)]
+    assert pcm_sizes[0] < pcm_sizes[-1]
+
+
+@pytest.mark.asyncio
+async def test_phrase_failure_does_not_deadlock_later_phrases():
+    engine = ScriptedStreamEngine()
+    engine.fail.add(1)
+    bridge = build_bridge(engine, sample_rate=24000, pipeline_depth=2)
+
+    await bridge.handle_event(
+        events.AssistantDelta(
+            turn_id="turn-pl-3", conversation_id="conv-1", text="A. B. C. "
+        )
+    )
+    await bridge.handle_event(
+        events.AssistantComplete(
+            turn_id="turn-pl-3", conversation_id="conv-1", text=""
+        )
+    )
+    await bridge.wait_for_idle(timeout=5.0)
+
+    assert engine.calls == ["A.", "B.", "C."]
+    assert len(_chunks(bridge)) == 2
+    finished = [
+        e for e in bridge.published if isinstance(e, events.AudioOutputFinished)
+    ]
+    assert len(finished) == 1
+
+
+@pytest.mark.asyncio
+async def test_cancellation_stops_all_pipeline_workers():
+    engine = ScriptedStreamEngine()
+    engine.phrase_release(0)
+    engine.phrase_release(1)
+    bridge = build_bridge(engine, sample_rate=24000, pipeline_depth=2)
+
+    await bridge.handle_event(
+        events.AssistantDelta(
+            turn_id="turn-pl-4", conversation_id="conv-1", text="One. Two. "
+        )
+    )
+    assert await wait_until(lambda: len(engine.started) == 2)
+
+    await bridge.handle_event(
+        events.TurnCancelled(turn_id="turn-pl-4", conversation_id="conv-1")
+    )
+    for event in engine.release.values():
+        event.set()
+    await bridge.wait_for_idle()
+
+    assert _chunks(bridge) == []
+    finished = [
+        e for e in bridge.published if isinstance(e, events.AudioOutputFinished)
+    ]
+    assert finished == []
+
+
+@pytest.mark.asyncio
+async def test_phrase_backlog_merges_under_pressure():
+    gate = asyncio.Event()
+    engine = FakeEngine(wav_bytes(), delay_event=gate)
+    bridge = build_bridge(
+        engine, sample_rate=24000, phrase_backlog=1, pipeline_depth=1
+    )
+
+    await bridge.handle_event(
+        events.AssistantDelta(
+            turn_id="turn-pl-5", conversation_id="conv-1", text="Alpha. "
+        )
+    )
+    assert await wait_until(lambda: engine.calls == ["Alpha."])
+
+    await bridge.handle_event(
+        events.AssistantDelta(
+            turn_id="turn-pl-5", conversation_id="conv-1", text="Beta. "
+        )
+    )
+    await bridge.handle_event(
+        events.AssistantDelta(
+            turn_id="turn-pl-5", conversation_id="conv-1", text="Gamma. "
+        )
+    )
+
+    state = bridge._turns["turn-pl-5"]
+    assert state.queue.qsize() <= bridge._phrase_backlog
+
+    gate.set()
+    await bridge.wait_for_idle()
+    assert engine.calls == ["Alpha.", "Beta. Gamma."]
+
+
+@pytest.mark.asyncio
+async def test_bridge_records_first_phrase_to_first_audio_durations():
+    engine = FakeEngine(wav_bytes())
+    bridge = build_bridge(engine, sample_rate=24000)
+
+    await bridge.handle_event(
+        events.AssistantDelta(
+            turn_id="turn-lat", conversation_id="conv-1", text="Hello there. "
+        )
+    )
+    await bridge.handle_event(
+        events.AssistantComplete(
+            turn_id="turn-lat", conversation_id="conv-1", text=""
+        )
+    )
+    await bridge.wait_for_idle()
+
+    assert len(bridge.first_audio_samples) == 1
+    sample = bridge.first_audio_samples[0]
+    assert 0.0 <= sample < 5.0
+
+
+def test_bridge_rejects_pipeline_depth_exceeding_phrase_backlog():
+    with pytest.raises(ValueError):
+        build_bridge(ScriptedStreamEngine(), phrase_backlog=1, pipeline_depth=3)

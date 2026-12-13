@@ -129,6 +129,15 @@ sample_rate = 16000
 connect_timeout = 5.0
 read_timeout = 20.0
 total_timeout = 30.0
+# Qwen3 streaming provider (used when provider = "qwen3")
+endpoint = "http://localhost:7860"  # or QWEN3_TTS_URL
+voice = "demo_speaker0"  # or QWEN3_VOICE
+# Streaming phrase pipeline (daemon audio output)
+phrase_backlog = 32         # max phrases queued per turn before merge-on-full
+pipeline_depth = 2          # phrases synthesized concurrently; publish stays ordered
+speaker_queue_blocks = 256  # wake listener playback queue; drops tail when stalled
+speaker_prebuffer_blocks = 1   # blocks held before playback starts
+speaker_prebuffer_timeout = 0.25  # seconds before a partial prebuffer flushes
 
 [llm]
 # LLM provider for agent mode
@@ -151,6 +160,7 @@ history_limit = 20
 backend = "langgraph"
 # Native Prolog-RLM sidecar (when backend = "prolog_rlm").
 prolog_rlm_endpoint = "http://127.0.0.1:18765/zara-runtime/v1"
+prolog_rlm_approval_watchdog_seconds = 120.0  # fail the turn when no tool-approval decision arrives
 conversation_timeout = 3600  # seconds (60 minutes grace window)
 # Short grace period after TTS playback completes before the listener
 # returns to passive mode. Keep small so the user can respond quickly.
@@ -186,6 +196,7 @@ allow_override = false
 # Enable/disable LangChain tools
 calculator = true
 get_current_time = true
+bash = true
 query_prolog = true
 remember = true
 recall = true
@@ -198,6 +209,10 @@ file_tools = false
 required_tools = []
 timeout_seconds = 300.0
 max_pending = 8
+# Master switch for per-chat approval prompts. When false, chats default to
+# running approval-protected tools without prompts unless they carry an
+# explicit per-chat override.
+approvals_enabled = true
 
 [tasks]
 # Long-horizon agent tasks executed as bounded conversation turns.
@@ -265,7 +280,9 @@ default_duration_minutes = 30
 [context]
 # Active inference context. Complete turns are truncated or compressed.
 strategy = "truncate"
-max_tokens = 32000
+# The budget defaults to the running model's context window. Set max_tokens
+# explicitly to pin the budget regardless of the model in use.
+# max_tokens = 32000
 preserve_recent_turns = 8
 summary_max_tokens = 2000
 skill_max_tokens = 6000
@@ -278,6 +295,12 @@ search_paths = []
 # additive fallbacks after the project and global roots.
 prolog_enabled = true
 prolog_search_paths = []
+# Repo skill roots (<repo>/.zara/skills and <repo>/skills/runtime) are
+# repository content: consulting them executes Prolog directives as Zara's
+# user. Keep this false unless you trust the selected repository; roots
+# inside the selected repository are dropped unless trusted, wherever
+# they were configured.
+trust_project_skills = false
 
 [memory]
 # Long-term memory settings
@@ -416,11 +439,15 @@ class ZaraConfig:
         if agent_config.get("backend", "langgraph") in {"prolog_rlm", "prolog-rlm"}:
             from zara.runtime.prolog_rlm import PrologRLMRuntimeBackend
 
+            watchdog = agent_config.get("prolog_rlm_approval_watchdog_seconds", 120.0)
+            if isinstance(watchdog, bool) or not isinstance(watchdog, (int, float)) or watchdog <= 0:
+                raise ConfigError("agent.prolog_rlm_approval_watchdog_seconds must be a positive number")
             try:
                 PrologRLMRuntimeBackend(
                     agent_config.get("prolog_rlm_endpoint", "http://127.0.0.1:18765/zara-runtime/v1"),
                     principal_id="user:validation",
                     provider=agent_config.get("prolog_rlm_provider"),
+                    approval_watchdog_seconds=watchdog,
                 )
             except (TypeError, ValueError) as error:
                 raise ConfigError(f"Invalid agent.prolog_rlm_endpoint or prolog_rlm_provider: {error}") from error
@@ -539,6 +566,8 @@ class ZaraConfig:
             or not 1 <= max_pending <= 64
         ):
             raise ConfigError("tool_approval.max_pending must be an integer from 1 to 64")
+        if not isinstance(approval_config.get("approvals_enabled", True), bool):
+            raise ConfigError("tool_approval.approvals_enabled must be true or false")
 
         tasks_config = config.get("tasks", {})
         if not isinstance(tasks_config, dict):
@@ -837,7 +866,11 @@ class ZaraConfig:
         """
         Get module search paths with expansion.
 
-        Expands ~ and environment variables in paths.
+        Expands ~ and environment variables in paths. Bare relative paths
+        resolve against the directory holding the active config file (the
+        same rule as other config-relative filepaths), so a repository
+        config.toml can reference project-local directories like
+        ".zara/plugins" regardless of the daemon's working directory.
         Only returns existing directories.
 
         Returns:
@@ -851,6 +884,10 @@ class ZaraConfig:
             # Expand ~ and environment variables
             expanded = os.path.expanduser(os.path.expandvars(path_str))
             path = Path(expanded)
+
+            # Bare relative paths anchor at the config file's directory
+            if not path.is_absolute():
+                path = self.config_dir / path
 
             # Only include existing directories
             if path.exists() and path.is_dir():
@@ -955,6 +992,13 @@ class ZaraConfig:
         """Return validated server-side tool approval policy."""
         return self.get_section("tool_approval")
 
+    def get_approval_policy_config(self) -> Dict[str, Any]:
+        """Return the per-chat approval policy master defaults."""
+        approval_config = self.get_section("tool_approval")
+        return {
+            "approvals_enabled": bool(approval_config.get("approvals_enabled", True)),
+        }
+
     def get_experts_config(self) -> Dict[str, Any]:
         """Return ZARA-EXPERT/1 tool policy and extra canonical expert roots."""
         experts_config = self.get_section("experts")
@@ -1006,8 +1050,12 @@ class ZaraConfig:
             return None
 
         expanded = os.path.expanduser(os.path.expandvars(str(prompt_value)))
+        prompt_path = Path(expanded)
+        if "\n" in expanded or "\r" in expanded or len(expanded) > 512:
+            # Inline prompt text, not a filesystem path: probing it as one
+            # crashes on path-length limits instead of falling through.
+            return str(prompt_value)
         try:
-            prompt_path = Path(expanded)
             if not prompt_path.is_absolute():
                 candidate = self.config_dir / expanded
                 if candidate.exists():

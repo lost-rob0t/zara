@@ -71,6 +71,7 @@ private class RecordingProjectTextClient : TextSessionClient {
         sessionId: String,
         conversationId: String?,
         text: String,
+        regenerateOfTurn: String?,
     ): CompletableFuture<TextTurnResult> {
         conversationIds += conversationId
         return CompletableFuture.completedFuture(nextResult)

@@ -24,6 +24,7 @@ _REQUIRED = (
     "stop",
     "copy",
     "regenerate",
+    "fork",
     "chevron-down",
     "chevron-up",
     "close",
@@ -36,6 +37,7 @@ _REQUIRED = (
     "spark",
     "question",
     "plug",
+    "permissions",
 )
 
 
@@ -95,6 +97,20 @@ def _draw_regenerate(painter, rect, color):
     _path(painter, color, lambda p: (
         p.moveTo(rect.right() - 3, rect.top() + 8),
         p.arcTo(QRectF(rect.left() + 3, rect.top() + 3, 10, 10), 0, -270)))
+
+
+def _draw_fork(painter, rect, color):
+    """Branch glyph: trunk line splitting into an upper branch."""
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 5, rect.top() + 3),
+        p.lineTo(rect.left() + 5, rect.bottom() - 3)))
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 5, rect.top() + 10),
+        p.cubicTo(rect.left() + 5, rect.top() + 6,
+                  rect.right() - 6, rect.top() + 8,
+                  rect.right() - 6, rect.top() + 4)))
+    _pen(painter, color, 1.4)
+    painter.drawEllipse(QRectF(rect.right() - 7, rect.top() + 2, 4, 4))
 
 
 def _draw_chevron_down(painter, rect, color):
@@ -242,12 +258,51 @@ def _draw_plug(painter, rect, color):
         p.lineTo(rect.center().x(), rect.top() + 11)))
 
 
+def _draw_permissions(painter, rect, color):
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 4.5, rect.top() + 6),
+        p.lineTo(rect.left() + 4.5, rect.top() + 4.5),
+        p.cubicTo(rect.left() + 4.5, rect.top() + 2.5,
+                  rect.left() + 8.5, rect.top() + 2.5,
+                  rect.left() + 8.5, rect.top() + 4.5),
+        p.lineTo(rect.left() + 8.5, rect.top() + 6)))
+    _path(painter, color, lambda p: p.addRoundedRect(
+        rect.left() + 3, rect.top() + 6, 7, 5.5, 1.5, 1.5))
+    _path(painter, color, lambda p: p.addEllipse(
+        rect.left() + 10.5, rect.top() + 6.5, 3.4, 3.4))
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 10, rect.top() + 13.5),
+        p.cubicTo(rect.left() + 10, rect.top() + 10.5,
+                  rect.right() - 1.5, rect.top() + 10.5,
+                  rect.right() - 1.5, rect.top() + 13.5)))
+
+
+def _draw_shield_check(painter, rect, color):
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 8.5, rect.top() + 1.5),
+        p.lineTo(rect.left() + 14, rect.top() + 3.5),
+        p.lineTo(rect.left() + 14, rect.top() + 8),
+        p.cubicTo(rect.left() + 14, rect.top() + 11.5,
+                  rect.left() + 11, rect.top() + 13.5,
+                  rect.left() + 8.5, rect.top() + 15),
+        p.cubicTo(rect.left() + 6, rect.top() + 13.5,
+                  rect.left() + 3, rect.top() + 11.5,
+                  rect.left() + 3, rect.top() + 8),
+        p.lineTo(rect.left() + 3, rect.top() + 3.5),
+        p.closeSubpath()))
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 6, rect.top() + 8),
+        p.lineTo(rect.left() + 7.8, rect.top() + 9.8),
+        p.lineTo(rect.left() + 11.2, rect.top() + 6)))
+
+
 _GLYPHS = {
     "mic": _draw_mic,
     "send": _draw_send,
     "stop": _draw_stop,
     "copy": _draw_copy,
     "regenerate": _draw_regenerate,
+    "fork": _draw_fork,
     "chevron-down": _draw_chevron_down,
     "chevron-up": _draw_chevron_up,
     "inspector": _draw_inspector,
@@ -260,6 +315,8 @@ _GLYPHS = {
     "spark": _draw_spark,
     "question": _draw_question,
     "plug": _draw_plug,
+    "permissions": _draw_permissions,
+    "shield-check": _draw_shield_check,
 }
 
 _STATE_GLYPHS = {

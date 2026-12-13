@@ -45,23 +45,40 @@ from zara.protocol_runtime import (
     command_from_message,
     plugin_catalog_body,
     plugin_catalog_entries_from_wire,
+    chat_list_body,
+    chat_list_from_wire,
+    chat_record_body,
+    chat_record_from_wire,
     runtime_event_to_message,
 )
 from zara.runtime import bridge, events
 from zara.runtime.commands import (
     AcquireTextContext,
+    AllowToolAlways,
+    ApprovalInputsReceipt,
+    ApprovalPolicyReceipt,
     ApproveTool,
     CancelTurn,
     CommandReceipt,
     ContextAcquiredReceipt,
     ContextRevokedReceipt,
+    ChatListReceipt,
+    ChatRecordReceipt,
+    FetchApprovalInputs,
+    FetchChatApprovalPolicy,
+    FetchFileAccess,
+    FileAccessReceipt,
+    ListPeerChats,
     PluginCatalogReceipt,
     PrologQueryReceipt,
+    ReadPeerChat,
     RejectTool,
     RequestPluginCatalog,
     RevokeTextContext,
     RuntimeCommand,
     RunPrologQuery,
+    SetChatApprovalPolicy,
+    SetFileAccess,
     SubmitTurn,
 )
 from zara.security_transport import CurveClientConfig, configure_curve_client_socket
@@ -69,6 +86,25 @@ from zara.server import PrincipalContext
 
 
 logger = logging.getLogger(__name__)
+
+RUNTIME_REQUEST_TYPES = frozenset(
+    {
+        "turn.submit",
+        "turn.cancel",
+        "tool.approve",
+        "tool.reject",
+        "approval.policy",
+        "approval.always",
+        "approval.inputs",
+        "file.access",
+        "prolog.query",
+        "plugin.catalog",
+        "chats.list",
+        "chats.read",
+        "context.text.acquire",
+        "context.text.revoke",
+    }
+)
 
 _DEFAULT_AUDIO_OUTPUT_FORMAT = {
     "codec": AUDIO_OUTPUT_CODEC,
@@ -204,6 +240,11 @@ def apply_socket_options(socket: zmq.Socket, config: TransportConfig, *, router:
 
 def _message_id() -> str:
     return uuid.uuid4().hex
+
+
+# Server-side ceiling for the ZARA/1 v2 turn_event_wait_ms negotiation. The
+# ack may clamp the client's offer down to this ceiling; it never raises it.
+MAX_TURN_EVENT_WAIT_MS = 600_000
 
 
 def _now_ns() -> int:
@@ -897,16 +938,7 @@ class ZaraZmqGateway:
         }:
             self._handle_audio_input(socket, route, state, message, decoded.payloads)
             return
-        if message.type in {
-            "turn.submit",
-            "turn.cancel",
-            "tool.approve",
-            "tool.reject",
-            "prolog.query",
-            "plugin.catalog",
-            "context.text.acquire",
-            "context.text.revoke",
-        }:
+        if message.type in RUNTIME_REQUEST_TYPES:
             self._dispatch_runtime(socket, route, state, message)
             return
         self._send(
@@ -1092,6 +1124,7 @@ class ZaraZmqGateway:
                 ),
             )
             return
+        negotiated_version = 2 if 2 in versions else 1
 
         selected_audio_output = None
         if "audio_output_formats" in body:
@@ -1158,11 +1191,15 @@ class ZaraZmqGateway:
             )
             return
         response_body = {
-            "version": 1,
+            "version": negotiated_version,
             "max_payload_frames": self._limits.max_payload_frames,
             "max_payload_frame_bytes": self._limits.max_payload_frame_bytes,
             "max_payload_bytes": self._limits.max_payload_bytes,
         }
+        if negotiated_version >= 2:
+            offered_wait = body.get("turn_event_wait_ms")
+            if type(offered_wait) is int and offered_wait > 0:
+                response_body["turn_event_wait_ms"] = min(offered_wait, MAX_TURN_EVENT_WAIT_MS)
         if selected_audio_output is not None:
             response_body["audio_output_format"] = selected_audio_output
         self._send(
@@ -1352,7 +1389,13 @@ class ZaraZmqGateway:
                     ),
                 )
                 return
-            if isinstance(command, (ApproveTool, RejectTool)):
+            allow_always_with_run = isinstance(command, AllowToolAlways) and bool(command.tool_run_id)
+            inputs_fetch = isinstance(command, FetchApprovalInputs)
+            if (
+                isinstance(command, (ApproveTool, RejectTool))
+                or allow_always_with_run
+                or inputs_fetch
+            ):
                 owner = self._approval_owners.get((state.principal_id, command.tool_run_id))
                 if (
                     owner is None
@@ -1371,7 +1414,8 @@ class ZaraZmqGateway:
                         ),
                     )
                     return
-                self._approval_owners.pop((state.principal_id, command.tool_run_id), None)
+                if not inputs_fetch:
+                    self._approval_owners.pop((state.principal_id, command.tool_run_id), None)
             inflight_entry = _InflightEntry(
                 command=command,
                 routes=[request_route],
@@ -1404,13 +1448,29 @@ class ZaraZmqGateway:
                 receipt = done.result()
                 if not isinstance(receipt, CommandReceipt):
                     raise TypeError("runtime returned invalid receipt")
+                approval_receipt_types = {
+                    SetChatApprovalPolicy: ApprovalPolicyReceipt,
+                    FetchChatApprovalPolicy: ApprovalPolicyReceipt,
+                    FetchApprovalInputs: ApprovalInputsReceipt,
+                    FetchFileAccess: FileAccessReceipt,
+                    SetFileAccess: FileAccessReceipt,
+                }
+                expected_receipt = approval_receipt_types.get(type(command))
+                if expected_receipt is not None and not isinstance(receipt, expected_receipt):
+                    raise TypeError("runtime returned invalid receipt")
                 response_types = {
                     "turn.submit": "turn.accepted",
                     "turn.cancel": "turn.cancel.accepted",
                     "tool.approve": "tool.approve.accepted",
                     "tool.reject": "tool.reject.accepted",
+                    "approval.policy": "approval.policy.accepted",
+                    "approval.always": "approval.always.accepted",
+                    "approval.inputs": "approval.inputs.accepted",
+                    "file.access": "file.access.accepted",
                     "prolog.query": "prolog.query.completed",
                     "plugin.catalog": "plugin.catalog.completed",
+                    "chats.list": "chats.list.completed",
+                    "chats.read": "chats.read.completed",
                     "context.text.acquire": "context.text.acquired",
                     "context.text.revoke": "context.text.revoked",
                 }
@@ -1423,10 +1483,31 @@ class ZaraZmqGateway:
                     if not isinstance(receipt, ContextRevokedReceipt) or receipt.context_id != command.context_id:
                         raise TypeError("invalid context revocation receipt")
                     response_body = {"context_id": receipt.context_id, "revoked": receipt.revoked}
+                elif isinstance(receipt, ApprovalPolicyReceipt):
+                    response_body = {
+                        "conversation_id": receipt.conversation_id,
+                        "policy": receipt.policy,
+                        "allowed_tools": list(receipt.allowed_tools),
+                    }
+                elif isinstance(receipt, ApprovalInputsReceipt):
+                    response_body = {
+                        "tool_name": receipt.tool_name,
+                        "inputs": receipt.inputs,
+                    }
+                elif isinstance(receipt, FileAccessReceipt):
+                    response_body = {
+                        "conversation_id": receipt.conversation_id,
+                        "mode": receipt.mode,
+                        "revision": receipt.revision,
+                    }
                 if isinstance(receipt, PrologQueryReceipt):
                     response_body = {"solutions": list(receipt.solutions)}
                 if isinstance(receipt, PluginCatalogReceipt):
                     response_body = plugin_catalog_body(receipt)
+                if isinstance(receipt, ChatListReceipt):
+                    response_body = chat_list_body(receipt)
+                if isinstance(receipt, ChatRecordReceipt):
+                    response_body = chat_record_body(receipt)
                 response = ProtocolMessage(
                     type=response_types[message.type],
                     id=_message_id(),
@@ -1952,6 +2033,8 @@ class ZmqZaraClient(ZaraClient):
         self._started: concurrent.futures.Future = concurrent.futures.Future()
         self._active_voice_outputs: dict[str, dict[str, object]] = {}
         self._cancelled_voice_turns: OrderedDict[str, None] = OrderedDict()
+        self._handshake_queue: list[tuple[RuntimeCommand, concurrent.futures.Future]] = []
+        self._handshake_lock = threading.RLock()
 
     @property
     def state(self) -> ZaraClientState:
@@ -2037,12 +2120,14 @@ class ZmqZaraClient(ZaraClient):
         except BaseException as error:
             if not self._started.done():
                 self._started.set_exception(error)
+            self._fail_handshake_queue(error)
             with self._state_lock:
                 if self._state is not ZaraClientState.STOPPING:
                     self._state = ZaraClientState.FAILED
         finally:
             socket.close(self._config.linger_ms)
             self._fail_pending(ClientDisconnected("client transport stopped"))
+            self._fail_handshake_queue(ClientDisconnected("client transport stopped"))
             with self._state_lock:
                 if self._state is ZaraClientState.STOPPING:
                     self._state = ZaraClientState.STOPPED
@@ -2056,6 +2141,7 @@ class ZmqZaraClient(ZaraClient):
         with self._state_lock:
             self._state = ZaraClientState.FAILED
         self._stop.set()
+        self._fail_handshake_queue(ClientNotReady("client handshake is not ready"))
 
     def _drain_client_outbound(self, socket: zmq.Socket) -> None:
         for _ in range(32):
@@ -2207,6 +2293,7 @@ class ZmqZaraClient(ZaraClient):
             with self._state_lock:
                 self._state = ZaraClientState.READY
             pending.future.set_result(True)
+            self._flush_handshake_queue()
             return
         if pending.kind is _PendingKind.PING:
             if message.type != "pong":
@@ -2234,8 +2321,14 @@ class ZmqZaraClient(ZaraClient):
                 "turn.cancel.accepted",
                 "tool.approve.accepted",
                 "tool.reject.accepted",
+                "approval.policy.accepted",
+                "approval.always.accepted",
+                "approval.inputs.accepted",
+                "file.access.accepted",
                 "prolog.query.completed",
                 "plugin.catalog.completed",
+                "chats.list.completed",
+                "chats.read.completed",
                 "context.text.acquired",
                 "context.text.revoked",
             }:
@@ -2266,6 +2359,64 @@ class ZmqZaraClient(ZaraClient):
                                 solutions=tuple(solutions),
                             )
                         )
+                elif message.type == "approval.policy.accepted":
+                    body = message.body or {}
+                    policy = body.get("policy")
+                    allowed_tools = body.get("allowed_tools")
+                    if not isinstance(policy, str) or not policy or not isinstance(allowed_tools, list):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid approval policy response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ApprovalPolicyReceipt(
+                                request_id=message.reply_to or "",
+                                conversation_id=message.conversation_id or str(body.get("conversation_id", "")),
+                                policy=policy,
+                                allowed_tools=tuple(
+                                    tool for tool in allowed_tools if isinstance(tool, str)
+                                ),
+                            )
+                        )
+                elif message.type == "file.access.accepted":
+                    body = message.body or {}
+                    mode = body.get("mode")
+                    revision = body.get("revision")
+                    conversation_id = body.get("conversation_id")
+                    if (
+                        not isinstance(mode, str)
+                        or not isinstance(conversation_id, str)
+                        or isinstance(revision, bool)
+                        or not isinstance(revision, int)
+                    ):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid file access response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            FileAccessReceipt(
+                                request_id=message.reply_to or "",
+                                conversation_id=conversation_id,
+                                mode=mode,
+                                revision=revision,
+                            )
+                        )
+                elif message.type == "approval.inputs.accepted":
+                    body = message.body or {}
+                    tool_name = body.get("tool_name")
+                    inputs = body.get("inputs")
+                    if not isinstance(tool_name, str) or not isinstance(inputs, str):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid approval inputs response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ApprovalInputsReceipt(
+                                request_id=message.reply_to or "",
+                                tool_name=tool_name,
+                                inputs=inputs,
+                            )
+                        )
                 elif message.type == "plugin.catalog.completed":
                     try:
                         entries = plugin_catalog_entries_from_wire(message.body or {})
@@ -2279,6 +2430,35 @@ class ZmqZaraClient(ZaraClient):
                                 request_id=message.reply_to or "",
                                 entries=entries,
                                 truncated=bool((message.body or {}).get("truncated", False)),
+                            )
+                        )
+                elif message.type == "chats.list.completed":
+                    try:
+                        chats = chat_list_from_wire(message.body or {})
+                    except (RuntimeCodecError, KeyError, TypeError, ValueError) as error:
+                        pending.future.set_exception(
+                            ProtocolValidationError(f"invalid chat list response: {error}")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ChatListReceipt(
+                                request_id=message.reply_to or "",
+                                chats=chats,
+                                truncated=bool((message.body or {}).get("truncated", False)),
+                            )
+                        )
+                elif message.type == "chats.read.completed":
+                    try:
+                        record = chat_record_from_wire(message.body or {})
+                    except (RuntimeCodecError, KeyError, TypeError, ValueError) as error:
+                        pending.future.set_exception(
+                            ProtocolValidationError(f"invalid chat record response: {error}")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ChatRecordReceipt(
+                                request_id=message.reply_to or "",
+                                record=record,
                             )
                         )
                 else:
@@ -2309,7 +2489,10 @@ class ZmqZaraClient(ZaraClient):
         elif message.type == "turn.cancelled":
             event = events.TurnCancelled(reason=str(body.get("reason", "")), **common)
         elif message.type == "turn.completed":
-            event = events.AgentCompleted(success=bool(body.get("success", False)), **common)
+            if bool(body.get("success", False)):
+                event = events.AgentCompleted(success=True, **common)
+            else:
+                event = events.AgentFailed(**common)
         elif message.type == "assistant.started":
             event = events.AssistantStarted(**common)
         elif message.type == "assistant.delta":
@@ -2386,9 +2569,21 @@ class ZmqZaraClient(ZaraClient):
             elif message.type == "tool.started":
                 event = events.ToolStarted(**tool, **common)
             elif message.type == "tool.completed":
-                event = events.ToolCompleted(success=body["success"], **tool, **common)
+                wire_result = body.get("result")
+                event = events.ToolCompleted(
+                    success=body["success"],
+                    result=wire_result if isinstance(wire_result, str) else "",
+                    **tool,
+                    **common,
+                )
             elif message.type == "tool.failed":
-                event = events.ToolFailed(reason=body["reason"], **tool, **common)
+                wire_result = body.get("result")
+                event = events.ToolFailed(
+                    reason=body["reason"],
+                    result=wire_result if isinstance(wire_result, str) else "",
+                    **tool,
+                    **common,
+                )
             else:
                 event = events.ToolCancelled(reason=body["reason"], **tool, **common)
         if event is not None:
@@ -2563,9 +2758,15 @@ class ZmqZaraClient(ZaraClient):
         )
 
     def submit(self, command: RuntimeCommand) -> concurrent.futures.Future:
-        if self.state is not ZaraClientState.READY:
+        state = self.state
+        if state is ZaraClientState.STARTING:
+            return self._enqueue_handshake_command(command)
+        if state is not ZaraClientState.READY:
             raise ClientNotReady("client handshake is not ready")
         if isinstance(command, SubmitTurn):
+            body = {"text": command.text, "context_ids": list(command.context_ids)}
+            if command.regenerate_of_turn is not None:
+                body["regenerate_of_turn"] = command.regenerate_of_turn
             message = ProtocolMessage(
                 type="turn.submit",
                 id=command.request_id,
@@ -2573,7 +2774,7 @@ class ZmqZaraClient(ZaraClient):
                 conversation_id=command.conversation_id,
                 timestamp_ns=_now_ns(),
                 payload_count=0,
-                body={"text": command.text, "context_ids": list(command.context_ids)},
+                body=body,
             )
         elif isinstance(command, (AcquireTextContext, RevokeTextContext)):
             acquire = isinstance(command, AcquireTextContext)
@@ -2613,6 +2814,69 @@ class ZmqZaraClient(ZaraClient):
                 payload_count=0,
                 body={"tool_run_id": command.tool_run_id, "reason": command.reason},
             )
+        elif isinstance(command, AllowToolAlways):
+            body = {"tool_name": command.tool_name}
+            if command.tool_run_id:
+                body["tool_run_id"] = command.tool_run_id
+            message = ProtocolMessage(
+                type="approval.always",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body=body,
+            )
+        elif isinstance(command, SetChatApprovalPolicy):
+            message = ProtocolMessage(
+                type="approval.policy",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={"policy": command.policy},
+            )
+        elif isinstance(command, FetchChatApprovalPolicy):
+            message = ProtocolMessage(
+                type="approval.policy",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={},
+            )
+        elif isinstance(command, FetchApprovalInputs):
+            message = ProtocolMessage(
+                type="approval.inputs",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={"tool_run_id": command.tool_run_id},
+            )
+        elif isinstance(command, FetchFileAccess):
+            message = ProtocolMessage(
+                type="file.access",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={},
+            )
+        elif isinstance(command, SetFileAccess):
+            body = {"mode": command.mode}
+            message = ProtocolMessage(
+                type="file.access",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body=body,
+            )
         elif isinstance(command, RunPrologQuery):
             message = ProtocolMessage(
                 type="prolog.query",
@@ -2637,11 +2901,82 @@ class ZmqZaraClient(ZaraClient):
                 payload_count=0,
                 body=body,
             )
+        elif isinstance(command, ListPeerChats):
+            body = {}
+            if command.device_id is not None:
+                body["device_id"] = command.device_id
+            message = ProtocolMessage(
+                type="chats.list",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body=body,
+            )
+        elif isinstance(command, ReadPeerChat):
+            message = ProtocolMessage(
+                type="chats.read",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={"conversation_id": command.conversation_id},
+            )
         else:
             raise TypeError(
                 "ZmqZaraClient does not support this runtime command in ZARA/1 v1"
             )
         return self._request(message, _PendingKind.COMMAND)
+
+    def _enqueue_handshake_command(
+        self,
+        command: RuntimeCommand,
+    ) -> concurrent.futures.Future:
+        future = concurrent.futures.Future()
+        with self._handshake_lock:
+            if self.state is not ZaraClientState.STARTING:
+                return self.submit(command)
+            if len(self._handshake_queue) >= self._config.pending_request_limit:
+                raise ClientBackpressureError("client handshake queue is full")
+            self._handshake_queue.append((command, future))
+        return future
+
+    def _flush_handshake_queue(self) -> None:
+        with self._handshake_lock:
+            queued = self._handshake_queue
+            self._handshake_queue = []
+        for command, future in queued:
+            self._settle_handshake_command(command, future)
+
+    def _settle_handshake_command(
+        self,
+        command: RuntimeCommand,
+        future: concurrent.futures.Future,
+    ) -> None:
+        try:
+            request_future = self.submit(command)
+        except Exception as error:
+            future.set_exception(error)
+            return
+
+        def relay(done: concurrent.futures.Future) -> None:
+            if future.done():
+                return
+            error = done.exception()
+            if error is not None:
+                future.set_exception(error)
+            else:
+                future.set_result(done.result())
+
+        request_future.add_done_callback(relay)
+
+    def _fail_handshake_queue(self, error: BaseException) -> None:
+        with self._handshake_lock:
+            queued = self._handshake_queue
+            self._handshake_queue = []
+        for _, future in queued:
+            if not future.done():
+                future.set_exception(error)
 
     def subscribe(self, *, maxsize: int = 0) -> bridge.RuntimeEventSubscription:
         subscription = self._bus.subscribe(maxsize=maxsize)
@@ -2729,6 +3064,7 @@ __all__ = [
     "DeviceActionHandle",
     "ProtocolRemoteError",
     "TransportConfig",
+    "RUNTIME_REQUEST_TYPES",
     "ZaraZmqGateway",
     "ZmqZaraClient",
     "apply_socket_options",

@@ -63,7 +63,11 @@ class QtRuntimeBridge(QObject):
 
     def submit(self, command: RuntimeCommand) -> concurrent.futures.Future:
         """Submit without blocking Qt and signal the eventual receipt/error."""
-        future = self._host.submit(command)
+        try:
+            future = self._host.submit(command)
+        except Exception as error:
+            future = concurrent.futures.Future()
+            future.set_exception(error)
         request_id = command.request_id
 
         def completed(done: concurrent.futures.Future) -> None:

@@ -225,6 +225,133 @@ corpus_case(ask_question, "what is the weather", passive, [],
 % deterministic but lossy ('the' removed) until the Unicode-preserving
 % normalizer lands (#122/#172). Pinned as current behavior.
 
+% --- capability recall (issue #495) ----------------------------------------
+%
+% Auxiliary past-tense questions must project conversation.ask recall
+% frames. Base behavior projected complete app.open / skill list_todos
+% frames for these forms because the verb-head scan skipped the auxiliary,
+% which re-executed the past action on the dispatch path.
+
+corpus_case(aux_recall_did_open, "did you open youtube?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall]).
+
+corpus_case(aux_recall_did_open_bare, "did you open youtube", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, punctuation]).
+
+corpus_case(aux_recall_have_listed, "have you listed my todos?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('listed my todos')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall]).
+
+corpus_case(aux_recall_what_did, "what did you just open?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('did open')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall]).
+
+corpus_case(aux_recall_negated, "did you not open youtube", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('not open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, negation]).
+
+corpus_case(aux_recall_unrelated, "did you see the news?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('see news')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall]).
+
+% --- capability recall reopen (#495) ----------------------------------------
+%
+% The closed round stripped did/have/has; the reopened past-tense and
+% modal question family still loses the capability intent. "could"/
+% "would" are normalizer fillers, so the imperative survives filler
+% stripping and the verb-head scan re-projects the action frame
+% (app.open re-executes); was/were/do/does open questions resolved to
+% no frame at all or to the captured-action intent.
+
+corpus_case(aux_recall_could_open, "could you open youtube?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, modal]).
+
+corpus_case(aux_recall_would_open, "would you open youtube?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, modal]).
+
+corpus_case(aux_recall_were_able, "were you able to open it?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('able open it')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, past]).
+
+corpus_case(aux_recall_do_have_todos, "do you have my todos?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('have my todos')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall]).
+
+corpus_case(aux_recall_was_there, "was there an error?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('there error')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, past]).
+
+corpus_case(aux_recall_does_work, "does it still work?", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('it still work')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall]).
+
+% --- capability recall review round 1 (#495) --------------------------------
+%
+% The aux probe must watch past greeting/filler openers ("hey did you
+% ...", "hey could you ..." — could/would are themselves fillers), and
+% do/does are imperatives unless they address a subject pronoun.
+
+corpus_case(aux_recall_hey_did, "hey did you open youtube", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, filler_led]).
+
+corpus_case(aux_recall_please_did, "please did you open youtube", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, filler_led]).
+
+corpus_case(aux_recall_just_did, "just did you see the news", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('see news')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, filler_led]).
+
+corpus_case(aux_recall_hey_could, "hey could you open youtube", passive, [],
+    [frame(intent(ns(conversation), name(ask)),
+        [slot(name(query), value(text('open youtube')), origin(utterance))],
+        complete)],
+    [builtin, conversation, recall, filler_led, modal]).
+
+corpus_case(imperative_do_search, "do a search for cats", passive, [],
+    [frame(intent(ns(web), name(search)),
+        [slot(name(query), value(text('cats')), origin(utterance))],
+        complete)],
+    [builtin, search, imperative]).
+
+corpus_case(imperative_do_fall_through, "do a barrel roll", passive, [], [],
+    [imperative, fallthrough]).
+
 % --- empty / unknown --------------------------------------------------------
 
 corpus_case(empty_input, "", passive, [], [], [boundary, empty]).

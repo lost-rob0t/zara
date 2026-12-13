@@ -1,0 +1,344 @@
+#+TITLE: RAGE — Tool-call turn integrity & regenerate replay (#440, #442)
+#+STARTUP: overview
+#+PROPERTY: header-args :results output
+
+* Iteration 1 — consumed Forgejo issues #440 + #442 (Android parity per #458)
+
+- Start commit: c46af5e63 (master)
+- Worktree: /home/unseen/git/worktrees/zarathushtra-slice-2-turn-integrity
+- Branch: slice-2-turn-integrity
+- Consumed issues: #440 (tool-call turn breaks: stream stops, generating spinner
+  never clears), #442 (retry injects a duplicate user message instead of
+  replaying the turn). #458 requires the Android parity mirror in the same
+  branch; the wire-level fixes are shared, plus Android-side codec/contract
+  tests and the regenerate field pass-through.
+
+** Research (verified defect map, re-verified at start commit)
+
+*** #440 server publishes a turn terminal per LLM leg
+
+1. =zara/agent/graph.py:319= — =_streamed_response.run()= publishes
+   =stream_events.Completed(full_text=...)= after EVERY LLM leg. A leg that ends
+   in tool calls aggregates an AIMessage with non-empty =tool_calls= and empty
+   text, so a =Completed= with =full_text=""= is published mid-turn.
+2. =zara/runtime/backend.py:555-563= — the per-turn stream publisher maps every
+   =stream_events.Completed= → =events.AssistantComplete= on the runtime event
+   bus, so a tool leg produces =AssistantComplete(text="")=.
+3. =zara/desktop/conversation/service.py:278-297= — the AssistantComplete
+   reducer marks the assistant message COMPLETE (empty content renders as the
+   perpetual "..." placeholder) and clears =state.active_turn_id=. Leg-2
+   =AssistantStarted/Delta= re-target the same message via =_ensure_assistant=
+   (service.py:409-424), but the cleared active turn desyncs
+   =_flush_steering_when_idle=, =QuickCopilotWindow._sync_controls=
+   (quick.py:681-692 stop/send button), and can resurrect a dead active turn
+   through =bind_receipt= (service.py:153-173).
+4. Failure invisibility: =zara/protocol_runtime.py:228-229= encodes BOTH
+   =AgentCompleted(success=False)= and =AgentFailed= as wire
+   ="turn.completed"{"success": false}=; =zara/zmq_transport.py:2321-2322=
+   decodes every ="turn.completed"= back as =AgentCompleted(success=...)=. The
+   desktop AgentCompleted reducer (service.py:369-376) no-ops when the turn id
+   does not match =active_turn_id= — after defect 3 it never matches — so a
+   failed tool turn leaves the generating indicator up forever.
+5. Known-dead publishers (NOT touched, out of scope): graph.py:347-351 and
+   graph.py:439-445 call =runtime_bridge.model_started/model_completed= on the
+   module-global bus (zara/runtime/bridge.py:171 =_BUS=) while the daemon
+   gateway subscribes to the per-principal bus (zara/server_core.py:330).
+   Noted for a future slice.
+6. Stale fence preserved: service.py:225-234 + =_turn_is_cancelled=
+   (service.py:501-506) drop all later events of a cancelled turn; pinned by
+   t/test_desktop_cancelled_turn_stale_fence.py — must keep passing.
+
+*** #442 regenerate duplicates the user turn
+
+7. Client duplicate bubble: quick.py:386-396 and chat.py:398-408
+   =regenerate_from_message= → =_submit_turn_text= →
+   =ConversationService.add_user_message= (service.py:74-112) inserts AND
+   persists a brand-new USER row per retry.
+8. Server duplicate context: =zara/agent/context.py:488-523= =_assemble=
+   appends a fresh =HumanMessage(user_input)= onto retained persistent history;
+   :448-466 =commit_result= replaces history with the full result messages;
+   =zara/agent/__init__.py:362-364= clears context only on conversation change.
+   Net effect: a regenerate duplicates the user turn in the LLM context. No
+   regenerate/replay verb exists in =zara/runtime/commands.py= or the ZARA/1
+   command allowlist (=zara/protocol_runtime.py:102-202=).
+
+*** Android surface verification
+
+- Android does NOT suffer the premature-terminal bug the same way:
+  =ZaraTextClientActor.submitTextInternal= (ZaraTextClientActor.kt:355-419)
+  loops until =TurnCompleted= and throws on a SECOND =assistant.completed=
+  ("duplicate assistant completion"). With multiple =assistant.completed=
+  frames per turn (one per leg today), a tool-call turn on Android fails with
+  that wire exception instead of hanging — so the server-side suppression fix
+  repairs Android tool turns too.
+- =turn.completed{success:false}= before any =assistant.completed= raises
+  "turn completed before assistant completion" → surfaces as a classified
+  failure with error details via =recordTurnFailure= (MainActivity.kt:1431).
+- Retry: MainActivity =onRetryTurn= (MainActivity.kt:1046-1050) resubmits the
+  text through =submitChatText=; =TurnFailure= (TurnFailure.kt) carries no turn
+  id, so the regenerate wire field needs threading from the failure card
+  through submitChatText → AndroidAppSession.submitText →
+  AndroidTextSessionController.submitText → TextSessionClient.submitText →
+  ZaraTextClientActor.submitTextInternal → encodeTurnSubmit.
+- =ZaraTextCodec.encodeTurnSubmit= (ZaraTextCodec.kt:201-222) builds the
+  ="turn.submit"= body ={"text": ...}=; gains an optional field omitted when
+  null (v1-compatible: the Python codec parses =turn.submit= bodies with an
+  explicit allowlist that must accept the new optional key).
+
+** Design decisions
+
+- #440a (server): =_streamed_response= computes the leg terminal from the same
+  aggregated message used for =full_text=; a leg whose aggregated message
+  carries =tool_calls= publishes NO =Completed=. The turn's final text leg
+  publishes exactly one. Rejected alternative: suppressing at
+  backend._stream_publisher instead — rejected because stream_events.Completed
+  is also consumed by the wake/console surfaces and the graph is the single
+  authoritative leg boundary. Non-streaming buffered fallback (graph.py
+  ainvoke branch) left publishing per-leg Completed: the desktop service
+  discipline (#440b) makes a mid-turn AssistantComplete non-terminal, and the
+  buffered path only ever sees one leg per process_async in practice.
+- #440a (wire identity): client decode changes only — ="turn.completed"= with
+  =success=false= decodes to =events.AgentFailed= (fields: common turn/
+  conversation ids + =reason=""=; the server encode carries no reason today —
+  no wire format change). success=true stays =AgentCompleted=. Rejected
+  alternative: changing the wire to a distinct ="turn.failed"= type — rejected
+  for Android codec compatibility (Android already decodes
+  turn.completed{success:false} into its failure path; a new type would need a
+  cross-platform wire migration).
+- #440b (desktop service): AssistantComplete stops clearing
+  =active_turn_id=. Terminal ownership moves exclusively to TurnCancelled,
+  AgentFailed/AssistantFailed, AgentCompleted/OutputReady, and
+  mark_command_failed. Leg-2 re-entry (AssistantStarted/Delta on a COMPLETE
+  message of the same turn) flips the message back to STREAMING via the
+  existing =_ensure_assistant= path.
+- #442 (wire): =SubmitTurn.regenerate_of_turn: Optional[str]= — the turn id
+  being replayed; =None= = normal submit. ZARA/1 =turn.submit= body gains an
+  optional =regenerate_of_turn= key; =command_from_message= parses it
+  backwards-compatibly; the zmq client encodes it only when set.
+- #442 (server context): when =regenerate_of_turn= is set, the context
+  manager truncates persistent history at the LAST HumanMessage (dropping that
+  user message and everything after) BEFORE the normal append — replay
+  reconstructs the conversation as it was at that point, so the re-appended
+  user message is the only copy. Repeated retries converge (each replay
+  truncates the same tail). Rejected alternative: unconditional server-side
+  dedupe of repeated user texts — rejected because legitimate repeat questions
+  ("what time is it?") would lose context. Truncation happens on the staged
+  history inside build_messages; commit_result then persists the truncated
+  assembly, and a failed turn leaves the parent history intact for the next
+  retry.
+- #442 (desktop): =ConversationService.resubmit_user_message= re-binds the
+  EXISTING user row (status reset to COMPLETE, pending request registered
+  exactly like add_user_message; no new row). QuickCopilotWindow +
+  FullChatWindow share one helper that submits
+  =SubmitTurn(text=<existing content>, regenerate_of_turn=<MessageRecord.turn_id>)=
+  so both surfaces behave identically. Regenerate stays a no-op while a turn
+  or pending request is active (existing guards).
+- Android mirror: codec gains optional =regenerateOfTurn= (omitted when null);
+  TurnFailure carries =turnId= from ZaraFailure; onRetryTurn threads it
+  through the remote submit chain; parity pinned by
+  TurnIntegrityParityTest.kt in the established source-contract style.
+
+** Acceptance criteria → tests
+
+| Criterion | Test |
+|---|---|
+| Tool leg publishes no Completed; final leg publishes one | graph test (t/test_agent_turn_integrity.py) |
+| turn.completed{success:false} decodes to AgentFailed | t/test_desktop_turn_stream.py::...decode |
+| AssistantComplete no longer clears active turn; terminals do | t/test_desktop_turn_stream.py (a,b) |
+| Leg-2 re-entry restores STREAMING | t/test_desktop_turn_stream.py (b) |
+| Tool-only failure marks ERROR + clears active | t/test_desktop_turn_stream.py (c) |
+| Stale fence intact mid-tool | t/test_desktop_turn_stream.py (e) |
+| Regenerate emits ONE SubmitTurn with regenerate_of_turn, no new user row | t/test_reply_actions.py |
+| Repeated retries stable (one user row, stable SubmitTurn count) | t/test_reply_actions.py |
+| Server context replay truncates last human turn; converges | t/test_agent_turn_integrity.py (context) |
+| Unknown-turn / empty-history truncation edges | t/test_agent_turn_integrity.py |
+| Missing message id resubmit fails closed | t/test_conversation_service.py |
+| Android codec encodes regenerate field; parity contract | TurnIntegrityParityTest.kt + ZaraTextCodec encode test |
+| Desktop/Android parity suite stays green | t/test_desktop_mobile_parity.py |
+
+** Gate
+
+#+BEGIN_SRC bash
+nix develop -c python -m pytest -q \
+  t/test_desktop_turn_stream.py t/test_desktop_cancelled_turn_stale_fence.py \
+  t/test_reply_actions.py t/test_desktop_mobile_parity.py \
+  t/test_conversation_service.py t/test_quick_copilot.py t/test_agent_steering.py
+cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest \
+  --tests "ai.zara.app.runtime.TurnIntegrityParityTest" \
+  --tests "ai.zara.app.runtime.ZaraTextCodecToolEventsTest"
+nix develop -c bash scripts/test-all.sh
+#+END_SRC
+
+** TDD evidence
+
+*** Python slice (commit 69903f32e, rebased from 34e590756)
+
+Behavior 1 — graph suppression (tool legs are not terminals):
+- RED (with fix reverted via stash): t/test_agent_turn_integrity.py::
+  test_tool_leg_publishes_no_completion_final_leg_publishes_exactly_one →
+  =AssertionError: assert [Completed(fu... me check. ')] == [] — Left contains
+  one more item: Completed(full_text='Let me check. ')= (the tool leg
+  published a mid-turn completion).
+- GREEN after graph.py suppression: same test passes; the final text leg
+  publishes exactly [Completed(full_text='The answer is 24.')].
+- Legacy pin updated: t/test_llm_streaming.py A3
+  (test_tool_call_chunks_never_become_text_and_emit_lifecycle_events)
+  asserted the OLD per-leg completion contract =["Let me check. ",
+  "The answer is 24."]=; updated to the corrected one-terminal contract
+  =["The answer is 24."]= while keeping its A3 purpose (no tool fragments in
+  text deltas).
+
+Behavior 2 — failure identity on the wire (client decode):
+- RED: t/test_desktop_turn_stream.py::test_wire_failure_completion_decodes_as_agent_failed
+  → =isinstance(AgentCompleted(turn_id='turn-f', ..., success=False),
+  AgentFailed)= False — the failure decoded as a successful-looking
+  completion.
+- GREEN after zmq_transport decode branch (success=false → AgentFailed;
+  success=true → AgentCompleted). t/test_zmq_transport_turn_completed.py
+  (success=true → AgentCompleted) stays green. Pets consumers audited:
+  pets/actor.py maps AgentCompleted(success=False) and AgentFailed to the
+  same PetState.BLOCKED, so the identity change is behavior-preserving there;
+  host.py only ever publishes success=true.
+
+Behavior 3 — desktop terminal discipline:
+- RED: t/test_desktop_turn_stream.py::test_tool_then_text_turn_has_one_terminal_and_active_turn_survives_the_leg
+  → =assert None == 'turn-a'= (AssistantComplete cleared the active turn).
+- RED: t/test_desktop_turn_stream.py::test_legacy_premature_leg_completion_recovers_to_the_real_terminal
+  → =assert None == 'turn-b'= (legacy premature leg completion detached the
+  turn; leg-2 re-entry then restored STREAMING; final terminal cleared once).
+- GREEN after service.py: AssistantComplete no longer clears active_turn_id;
+  clearing owned by TurnCancelled / AgentFailed+AssistantFailed /
+  AgentCompleted+OutputReady / mark_command_failed. Window-level acceptance
+  pinned by t/test_reply_actions.py::test_action_button_tracks_the_whole_tool_turn
+  (stop mode across the tool leg, send mode after AgentCompleted).
+- Existing tests re-pinned to the new contract (not weakened — their
+  sequences now include the real terminal):
+  - t/test_conversation_service.py::test_streaming_events_append_incrementally_and_persist_final_text
+    (active survives AssistantComplete, cleared by AgentCompleted),
+  - t/test_agent_steering.py complete_turn helper + the stale-receipt race
+    test now apply AgentCompleted as the terminal.
+
+Behavior 4 — late receipt cannot resurrect a finished turn:
+- RED: t/test_desktop_turn_stream.py::test_late_receipt_does_not_resurrect_a_finished_turn
+  → =assert not True ... active_turn_changed=True= from bind_receipt.
+- GREEN after bind_receipt guard: when an assistant message of that turn is
+  already terminal (COMPLETE/ERROR/CANCELLED), the receipt binds the user
+  message but leaves the active turn alone.
+
+Behavior 5 — regenerate replay instead of re-add (#442):
+- RED (windows): =AttributeError: 'SubmitTurn' object has no attribute
+  'regenerate_of_turn'= on both regenerate tests; repeated-retry test →
+  =assert 3 == 1= (three user rows after two retries).
+- RED (codec): turn.submit body with regenerate_of_turn →
+  =RuntimeCodecError: turn.submit body contains unknown fields=.
+- RED (context/backend): =TypeError: build_messages() got an unexpected
+  keyword argument 'regenerate'= (4 tests) and =TypeError:
+  AgentRuntimeBackend.submit_turn() got an unexpected keyword argument
+  'regenerate_of_turn'=.
+- GREEN after: SubmitTurn.regenerate_of_turn (+ validation), ZARA/1 codec
+  parse/encode (backwards compatible), host→backend→AgentManager→context
+  plumbing, context truncation at the last HumanMessage before the append
+  (convergence, empty-history, no-human-history, non-regenerate
+  non-truncation covered), ConversationService.resubmit_user_message
+  (re-binds the existing row; ValueError on unknown/non-user ids), shared
+  windows/regenerate.py replay helper for QuickCopilotWindow + FullChatWindow
+  (no-op while a turn or pending request is active), submit-turn signature
+  extended on the base backend and all four implementations, nine Python
+  test fakes updated to the declared interface.
+- Wire roundtrip: client→gateway→supervisor carries regenerate_of_turn
+  (t/test_agent_turn_integrity.py::test_regenerate_field_survives_the_zara1_roundtrip);
+  a plain submit decodes byte-identically to the v1 shape.
+
+Focused gate (mission set) after the Python slice: 53 passed
+(t/test_agent_steering.py t/test_desktop_turn_stream.py
+t/test_desktop_cancelled_turn_stale_fence.py t/test_reply_actions.py
+t/test_desktop_mobile_parity.py t/test_conversation_service.py
+t/test_quick_copilot.py). Wider sweep: t/test_runtime_host*,
+t/test_runtime_backend_publisher.py, t/test_backend_turn_services.py,
+t/test_qt_runtime_bridge.py, t/test_client.py, t/test_server.py,
+t/test_agent_mode_core_plugin.py, t/test_llm_streaming.py,
+t/test_context_management.py, t/test_zmq_transport.py → all green.
+
+*** Android mirror (commit c8eb48dcd, rebased from ea1e2087b)
+
+- RED (compile): =No parameter with name 'regenerateOfTurn' found= on
+  TurnIntegrityParityTest + ZaraTextCodecTest (codec and actor lacked the
+  parameter).
+- GREEN after: encodeTurnSubmit(regenerateOfTurn) — key-sorted JSON body
+  {"regenerate_of_turn": ...} when set, omitted when null (v1-compatible);
+  TurnFailure.turnId (from ZaraFailure.turnId); onRetryTurn → submitChatText
+  → AndroidAppSession.submitText → submitRemoteText/submitAutoRemoteFirst →
+  AndroidTextSessionController → TextSessionClient → ZaraTextClientActor.
+  Six Kotlin TextSessionClient test fakes updated to the interface; two
+  source-contract tests re-pinned to the new call shape.
+- TurnIntegrityParityTest (8 tests): interleaved tool events complete the
+  turn (actor-level scripted dealer), failed completion returns success=false
+  (error-details path), retry frame carries regenerate_of_turn on the wire,
+  plain submits stay v1-compatible, busy clears exactly once in the
+  whenComplete path, cancel clears busy via failTurn, failed completions
+  surface errorDetails (source contract), retry wiring threads the turn id
+  end to end (source contract). ZaraTextCodecToolEventsTest stays green.
+- Full Android unit suite (:app:testDebugUnitTest) BUILD SUCCESSFUL.
+- First parity-test run failed on invented hello.ok body fields (my scripted
+  fixture, not the codec); fixed by copying the exact known-good helpers
+  from ZaraTextClientActorToolActivityTest — recorded per the no-hidden-
+  failures rule.
+- t/test_desktop_mobile_parity.py green post-rebase (24 passed with the
+  desktop gate).
+
+*** Coverage note
+
+The coverage ratchet harness (scripts/test-coverage.sh,
+coverage-baseline.json) does not exist at this base commit — the floors
+described in AGENTS.md are not materialized in the repository yet, so there
+is no committed floor to lower. New reachable branches are exercised by the
+new tests: suppression predicate (tool leg / text leg), decode branch
+(success=true/false), SubmitTurn field validation (blank / non-string /
+None), truncation edges (empty history, history without HumanMessage,
+non-regenerate pass-through, repeated convergence), resubmit error paths
+(unknown id, non-user id), regenerate no-op guards (pending request, active
+turn, no user message), and the backend plumbing both ways.
+
+*** Rebase
+
+Rebased onto origin/master d540a8e1b (upstream moved only
+.zara/kiban/* — no overlap with this branch). New SHAs: 69903f32e
+(Python slice), c8eb48dcd (Android mirror). Focused gates re-run green
+post-rebase; full battery re-run on the rebased head (see below).
+
+** Gate results (final head)
+
+- Full battery run 1 (head 3db7954ce): FAILED at phase 10 (Pytest suite) —
+  4400 passed, 1 failed:
+  t/test_full_chat.py::test_fake_streaming_updates_one_message_widget_and_code_copy
+  asserted =action_mode == "send"= right after =AssistantComplete= without the
+  production =AgentCompleted= terminal (old contract). Not a flake: the test
+  sequence did not reflect production event ordering. Fixed by adding the
+  terminal event to the sequence (commit 18898da0a); the test's real purpose
+  (streaming widget identity, code-block copy) is unchanged and still green.
+- Full battery run 2 (head 18898da0a): ALL 13 PHASES PASSED
+  (=nix develop -c bash scripts/test-all.sh=, ~10 min; includes the Prolog
+  slice-contract gate, which passes because the branch inherits master's
+  closed milestones; no Qt flake observed on the rerun).
+- Focused gates re-run green after the rebase: desktop mission set (53
+  passed incl. t/test_desktop_mobile_parity.py), Kotlin
+  TurnIntegrityParityTest + ZaraTextCodecTest + ZaraTextCodecToolEventsTest
+  (BUILD SUCCESSFUL) and the full =:app:testDebugUnitTest= suite.
+
+** Outcome
+
+- Branch pushed as slice-2-turn-integrity; PR #476 opened against master
+  (=https://git.starintel.actor/nsaspy/zara/pulls/476=) with =Closes #440= /
+  =Closes #442=.
+- CI on first head c950f519b: the =prolog CI plan= job failed at its
+  whitespace check (new blank line at EOF in this rage log). Fixed (drop the
+  trailing blank line), then master moved (#477 + kiban cards) and the branch
+  was rebased again; only CHANGELOG.md conflicted (both concurrent entries
+  preserved).
+- CI on final head a1a150cf1: =prolog CI plan= success, =fast regression
+  phases= success, =publish result to discord= success (run 625).
+- One pre-push hook battery run failed on the known Qt-under-load flake at
+  ~30% of the pytest phase; the immediate full-suite rerun was green (4402
+  passed, 5 skipped) and the next hook run reported =Phases failed: 0=.
+- Merged: PR #476 merge commit =fa178d87ee059f02f2bd8a3ddd5ac077efb2d2ed=.
+  Issues #440 and #442 verified closed.

@@ -4,7 +4,11 @@ Zara runtime skills are [[file:../skills/runtime/word_count/skill.org][prolog-na
 agent runtimes: the skill logic lives entirely in SWI-Prolog, registered
 through multifile facts, and Python only marshals between the agent tool
 protocol and the Prolog contract. There is exactly one protocol tool pair:
-=skill_list= (catalog JSON) and =skill_run(name, args_json)=.
+=skill_list= (catalog JSON) and =skill_run(name, args_json)=. =skill_list=
+reports the union of this Prolog-native registry and the SKILL.md context
+registry (=zara/agent/skills.py=), labeled by =source=: =prolog= entries are
+invocable through =skill_run=, =skill_md= entries are prompt-context skills
+selected per turn and cannot be run.
 
 This is one step of many toward [[https://github.com/lost-rob0t/prolog-rlm][prolog-rlm]]: skills register the same way
 =rlm_tool_loader:tool_pack/2= packs do, so skill files consult unchanged
@@ -42,6 +46,36 @@ rlm_tool:tool_invoke(Registry, [tool(echo)], echo, _{text:"hi"}, [],
 - *dormant contract*: without =PROLOG_RLM_HOME= the bridge loads cleanly
   and reports inactive; the skill system and =main.pl= are unaffected.
   The gate script pins both modes.
+
+* Engine shutdown (rlm async teardown)
+
+The first =rlm_tool:tool_invoke/7= submits through =rlm_async=, whose
+lazily created runtime is one message queue plus eight detached worker
+threads. SWI's cleanup-time stop cannot kill those detached workers:
+without help, every process that exercised the bridge ended with
+=WARNING: Failed to stop Prolog threads= at interpreter exit. In the
+vendored worker loop, abort-class exceptions (=abort=/=$aborted=) end a
+worker rather than resume it, and the loop's other clean exit is a
+=stop= message that nothing in the pack ever delivers.
+
+The documented shutdown path is =PrologEngine.shutdown()=
+(=zara/prolog_engine.py=), which runs
+=skill_rlm_bridge:shutdown_rlm_async/1=: deliver one =stop= message per
+worker (the worker loop's own poison pill), wait until the detached
+workers exit, destroy the queue and retract the =rlm_async:async_runtime/3=
+fact. It reports =inactive= (no runtime), =stopped(WorkerCount)= or
+=timeout(Remaining)= (workers still alive after the deadline; the runtime
+stays intact for a retry). A later =rlm_async_submit= lazily recreates the
+runtime, so shutdown is safe while the engine stays up.
+
+=PrologEngine= registers =shutdown()= once, at first construction, as a
+Python =atexit= hook. pyswip registers its =PL_cleanup= handler at pyswip
+import time, and =atexit= runs in reverse registration order, so the hook
+always fires before SWI cleanup and the interpreter exits without the
+thread warning. Upstream prolog-rlm has no exported shutdown predicate;
+=shutdown_rlm_async/1= reaches only the pack's own dynamic
+=async_runtime/3= state and the =stop= message the worker loop already
+recognizes, so no vendored code is modified.
 
 * Contract
 
@@ -152,6 +186,17 @@ The same skill name in a higher-precedence root shadows lower roots
 (shadowing is logged). An ambiguous implementation (org + markdown fences
 for one name) fails discovery.
 
+* Trust gate for repository skill content
+
+Consulting a skill executes its Prolog directives, and roots 1 and 4
+are repository content. By default the wiring drops every skill root
+inside the selected repository, so starting Zara inside an untrusted
+checkout cannot run that checkout's skills at all. Set
+=skills.trust_project_skills = true= to consult them (all four roots).
+Any root inside the selected repository is dropped unless trusted,
+wherever it was configured — only roots that live outside the
+repository are unaffected.
+
 * Configuration
 
 #+begin_src toml
@@ -159,6 +204,7 @@ for one name) fails discovery.
 enabled = true
 prolog_enabled = true            # master + prolog switches, both default on
 prolog_search_paths = []         # extra skill roots (additive fallbacks)
+trust_project_skills = false     # consult repo .zara/skills + skills/runtime
 #+end_src
 
 The tool pair is registered by =ToolRegistry.load_builtin_tools= only when

@@ -23,6 +23,7 @@ AUDIO_INPUT_FRAME_BYTES = AUDIO_INPUT_FRAME_SAMPLES * 2
 AUDIO_OUTPUT_CONTENT_TYPE = "audio/pcm;codec=pcm_s16le"
 AUDIO_OUTPUT_CODEC = "pcm_s16le"
 MAX_CONTEXT_WIRE_TEXT_BYTES = 8192
+MAX_TOOL_RESULT_CHARS = 280
 
 CLIENT_MESSAGE_TYPES = frozenset(
     {
@@ -34,8 +35,14 @@ CLIENT_MESSAGE_TYPES = frozenset(
         "turn.cancel",
         "tool.approve",
         "tool.reject",
+        "approval.policy",
+        "approval.always",
+        "approval.inputs",
+        "file.access",
         "prolog.query",
         "plugin.catalog",
+        "chats.list",
+        "chats.read",
         "context.text.acquire",
         "context.text.revoke",
         "capability.snapshot",
@@ -58,8 +65,14 @@ SERVER_MESSAGE_TYPES = frozenset(
         "turn.cancelled",
         "tool.approve.accepted",
         "tool.reject.accepted",
+        "approval.policy.accepted",
+        "approval.always.accepted",
+        "approval.inputs.accepted",
+        "file.access.accepted",
         "prolog.query.completed",
         "plugin.catalog.completed",
+        "chats.list.completed",
+        "chats.read.completed",
         "context.text.acquired",
         "context.text.revoked",
         "tool.queued",
@@ -147,6 +160,10 @@ _TOOL_EVENT_BODY_FIELDS = {
     "tool.completed": frozenset({"tool_run_id", "tool_name", "success"}),
     "tool.failed": frozenset({"tool_run_id", "tool_name", "reason"}),
     "tool.cancelled": frozenset({"tool_run_id", "tool_name", "reason"}),
+}
+_TOOL_EVENT_OPTIONAL_BODY_FIELDS = {
+    "tool.completed": frozenset({"result"}),
+    "tool.failed": frozenset({"result"}),
 }
 _TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
 DEVICE_CAPABILITIES = frozenset({"open_app", "open_uri"})
@@ -521,6 +538,14 @@ def _validate_tool_name(value: Any) -> str:
     return name
 
 
+def _validate_tool_result(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ProtocolValidationError("tool result must be a string")
+    if len(value) > MAX_TOOL_RESULT_CHARS:
+        raise ProtocolValidationError("tool result exceeds character limit")
+    return value
+
+
 def _validate_tool_common(message: ProtocolMessage) -> None:
     if message.payload_count != 0:
         raise ProtocolValidationError(f"{message.type} does not accept payload frames")
@@ -559,6 +584,126 @@ def _validate_tool_envelope(message: ProtocolMessage) -> None:
             raise ProtocolValidationError(f"{message.type} has invalid fields")
         return
 
+    if message.type == "approval.policy":
+        _validate_tool_common(message)
+        if message.session_id is None or not message.conversation_id:
+            raise ProtocolValidationError(f"{message.type} requires session and conversation correlation")
+        if message.reply_to is not None or message.turn_id is not None or message.seq is not None:
+            raise ProtocolValidationError(f"{message.type} accepts only session correlation")
+        body = dict(message.body or {})
+        if set(body) - {"policy"}:
+            raise ProtocolValidationError(f"{message.type} body has invalid fields")
+        if "policy" in body and (
+            not isinstance(body["policy"], str) or body["policy"] not in {"ask", "allow_all"}
+        ):
+            raise ProtocolValidationError(f"{message.type} policy must be ask or allow_all")
+        return
+
+    if message.type == "approval.always":
+        _validate_tool_common(message)
+        if message.session_id is None or not message.conversation_id:
+            raise ProtocolValidationError(f"{message.type} requires session and conversation correlation")
+        if message.reply_to is not None or message.turn_id is not None or message.seq is not None:
+            raise ProtocolValidationError(f"{message.type} accepts only session correlation")
+        body = dict(message.body or {})
+        if set(body) - {"tool_name", "tool_run_id"} or "tool_name" not in body:
+            raise ProtocolValidationError(f"{message.type} body has invalid fields")
+        _bounded_safe_text("tool_name", body["tool_name"], max_bytes=256)
+        if "tool_run_id" in body:
+            _validate_tool_run_id(body["tool_run_id"])
+        return
+
+    if message.type == "approval.inputs":
+        _validate_tool_common(message)
+        if message.session_id is None or message.conversation_id is not None:
+            raise ProtocolValidationError(f"{message.type} requires session correlation only")
+        if message.reply_to is not None or message.turn_id is not None or message.seq is not None:
+            raise ProtocolValidationError(f"{message.type} accepts only session correlation")
+        body = dict(message.body or {})
+        if set(body) != {"tool_run_id"}:
+            raise ProtocolValidationError(f"{message.type} body has invalid fields")
+        _validate_tool_run_id(body["tool_run_id"])
+        return
+
+    if message.type == "approval.policy.accepted":
+        _validate_tool_common(message)
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError(f"{message.type} requires reply and session correlation")
+        if message.turn_id is not None or message.seq is not None:
+            raise ProtocolValidationError(f"{message.type} accepts only reply correlation")
+        body = dict(message.body or {})
+        if set(body) != {"conversation_id", "policy", "allowed_tools"}:
+            raise ProtocolValidationError(f"{message.type} body has invalid fields")
+        if not isinstance(body["conversation_id"], str) or not body["conversation_id"]:
+            raise ProtocolValidationError(f"{message.type} conversation_id must be a non-empty string")
+        if not isinstance(body["policy"], str) or body["policy"] not in {"ask", "allow_all"}:
+            raise ProtocolValidationError(f"{message.type} policy must be ask or allow_all")
+        allowed_tools = body["allowed_tools"]
+        if not isinstance(allowed_tools, list) or len(allowed_tools) > 64:
+            raise ProtocolValidationError(f"{message.type} allowed_tools must be a bounded list")
+        for tool_name in allowed_tools:
+            if not isinstance(tool_name, str) or not tool_name:
+                raise ProtocolValidationError(f"{message.type} allowed_tools entries must be non-empty strings")
+            _bounded_safe_text("allowed_tools entry", tool_name, max_bytes=256)
+        return
+
+    if message.type == "approval.always.accepted":
+        _validate_tool_common(message)
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError(f"{message.type} requires reply and session correlation")
+        if message.turn_id is not None or message.seq is not None:
+            raise ProtocolValidationError(f"{message.type} accepts only reply correlation")
+        if message.body is not None:
+            raise ProtocolValidationError(f"{message.type} does not accept a body")
+        return
+
+    if message.type == "approval.inputs.accepted":
+        _validate_tool_common(message)
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError(f"{message.type} requires reply and session correlation")
+        if message.conversation_id is not None or message.turn_id is not None or message.seq is not None:
+            raise ProtocolValidationError(f"{message.type} accepts only reply correlation")
+        body = dict(message.body or {})
+        if set(body) != {"tool_name", "inputs"}:
+            raise ProtocolValidationError(f"{message.type} body has invalid fields")
+        _bounded_safe_text("tool_name", body["tool_name"], max_bytes=256)
+        _bounded_safe_text("inputs", body["inputs"], max_bytes=1024)
+        return
+
+    if message.type == "file.access":
+        _validate_tool_common(message)
+        if message.session_id is None or not message.conversation_id:
+            raise ProtocolValidationError(f"{message.type} requires session and conversation correlation")
+        if message.reply_to is not None or message.turn_id is not None or message.seq is not None:
+            raise ProtocolValidationError(f"{message.type} accepts only session correlation")
+        body = dict(message.body or {})
+        if set(body) - {"mode"}:
+            raise ProtocolValidationError(f"{message.type} body has invalid fields")
+        if "mode" in body and (
+            not isinstance(body["mode"], str)
+            or body["mode"] not in {"readonly", "ask", "sandbox", "full"}
+        ):
+            raise ProtocolValidationError(f"{message.type} mode must be one of readonly, ask, sandbox, full")
+        return
+
+    if message.type == "file.access.accepted":
+        _validate_tool_common(message)
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError(f"{message.type} requires reply and session correlation")
+        if message.turn_id is not None or message.seq is not None:
+            raise ProtocolValidationError(f"{message.type} accepts only reply correlation")
+        body = dict(message.body or {})
+        if set(body) != {"conversation_id", "mode", "revision"}:
+            raise ProtocolValidationError(f"{message.type} body has invalid fields")
+        if not isinstance(body["conversation_id"], str) or not body["conversation_id"]:
+            raise ProtocolValidationError(f"{message.type} conversation_id must be a non-empty string")
+        if not isinstance(body["mode"], str) or body["mode"] not in {"readonly", "ask", "sandbox", "full"}:
+            raise ProtocolValidationError(f"{message.type} mode must be one of readonly, ask, sandbox, full")
+        revision = body["revision"]
+        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
+            raise ProtocolValidationError(f"{message.type} revision must be a non-negative integer")
+        return
+
     required_body = _TOOL_EVENT_BODY_FIELDS.get(message.type)
     if required_body is None:
         return
@@ -568,10 +713,15 @@ def _validate_tool_envelope(message: ProtocolMessage) -> None:
     if message.reply_to is not None:
         raise ProtocolValidationError(f"{message.type} does not accept reply_to")
     body = dict(message.body or {})
-    if set(body) != required_body:
+    optional = _TOOL_EVENT_OPTIONAL_BODY_FIELDS.get(message.type, frozenset())
+    unknown = set(body) - required_body - optional
+    missing = required_body - set(body)
+    if unknown or missing:
         raise ProtocolValidationError(f"{message.type} body has invalid fields")
     _validate_tool_run_id(body["tool_run_id"])
     _validate_tool_name(body["tool_name"])
+    if "result" in body:
+        _validate_tool_result(body["result"])
     if message.type == "tool.waiting":
         if body["kind"] != "approval":
             raise ProtocolValidationError("tool.waiting kind must be approval")
@@ -801,6 +951,135 @@ def _validate_plugin_catalog_envelope(message: ProtocolMessage) -> None:
                 _validate_ascii_token("plugin capability", name, max_bytes=128)
 
 
+_CHAT_ROLES = frozenset({"user", "assistant", "tool", "system"})
+_MAX_CHAT_SUMMARIES = 256
+_MAX_CHAT_MESSAGES = 500
+_CHAT_SUMMARY_TEXT_FIELDS = (
+    "conversation_id",
+    "title",
+    "principal_id",
+    "device_id",
+    "started_at",
+    "updated_at",
+)
+_CHAT_SUMMARY_FIELDS = set(_CHAT_SUMMARY_TEXT_FIELDS) | {"message_count"}
+
+
+def _is_bounded_conversation_id(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value)
+        and _bounded_safe_text("chat conversation_id", value, max_bytes=128) == value
+    )
+
+
+def _validate_chat_summary_entry(entry: Any, *, allow_messages: bool = False) -> None:
+    if not isinstance(entry, dict):
+        raise ProtocolValidationError("chat summary entry must be an object")
+    allowed = _CHAT_SUMMARY_FIELDS | ({"messages"} if allow_messages else set())
+    unknown = set(entry) - allowed
+    if unknown:
+        raise ProtocolValidationError("chat summary entry has invalid fields")
+    if not _is_bounded_conversation_id(entry.get("conversation_id")):
+        raise ProtocolValidationError("chat summary conversation_id is invalid")
+    for field in ("title", "principal_id", "device_id", "started_at", "updated_at"):
+        _bounded_safe_text(f"chat summary {field}", entry.get(field, ""), max_bytes=256)
+    message_count = entry.get("message_count")
+    if type(message_count) is not int or isinstance(message_count, bool) or not 0 <= message_count <= _MAX_CHAT_MESSAGES:
+        raise ProtocolValidationError("chat summary message_count is invalid")
+
+
+def _validate_chats_envelope(message: ProtocolMessage) -> None:
+    if message.type == "chats.list":
+        if message.session_id is None or message.reply_to is not None:
+            raise ProtocolValidationError("chats.list requires only session correlation")
+        _validate_session_only_envelope(message)
+        body = dict(message.body or {})
+        if set(body) - {"device_id"}:
+            raise ProtocolValidationError("chats.list body has invalid fields")
+        device_id = body.get("device_id")
+        if device_id is not None:
+            _bounded_safe_text("chats.list device_id", device_id, max_bytes=256)
+            if not device_id:
+                raise ProtocolValidationError("chats.list device_id must not be empty")
+        return
+
+    if message.type == "chats.read":
+        if message.session_id is None or message.reply_to is not None:
+            raise ProtocolValidationError("chats.read requires only session correlation")
+        _validate_session_only_envelope(message)
+        body = dict(message.body or {})
+        if set(body) != {"conversation_id"}:
+            raise ProtocolValidationError("chats.read body has invalid fields")
+        if not _is_bounded_conversation_id(body["conversation_id"]):
+            raise ProtocolValidationError("chats.read conversation_id is invalid")
+        return
+
+    if message.type == "chats.list.completed":
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError(
+                "chats.list.completed requires reply and session correlation"
+            )
+        _validate_session_only_envelope(message)
+        body = dict(message.body or {})
+        if set(body) != {"chats", "truncated"} or type(body["truncated"]) is not bool:
+            raise ProtocolValidationError("chats.list.completed body is invalid")
+        chats = body["chats"]
+        if not isinstance(chats, list) or len(chats) > _MAX_CHAT_SUMMARIES:
+            raise ProtocolValidationError("chats.list.completed chats are invalid")
+        for index, entry in enumerate(chats):
+            _validate_chat_summary_entry(entry)
+        return
+
+    if message.type == "chats.read.completed":
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError(
+                "chats.read.completed requires reply and session correlation"
+            )
+        _validate_session_only_envelope(message)
+        body = dict(message.body or {})
+        if set(body) != {"chat"}:
+            raise ProtocolValidationError("chats.read.completed body is invalid")
+        chat = body["chat"]
+        if not isinstance(chat, dict):
+            raise ProtocolValidationError("chats.read.completed chat is invalid")
+        if set(chat) != _CHAT_SUMMARY_FIELDS | {"messages"}:
+            raise ProtocolValidationError("chats.read.completed chat has invalid fields")
+        _validate_chat_summary_entry(chat, allow_messages=True)
+        messages = chat["messages"]
+        if not isinstance(messages, list) or len(messages) > _MAX_CHAT_MESSAGES:
+            raise ProtocolValidationError("chat messages are invalid")
+        if chat["message_count"] != len(messages):
+            raise ProtocolValidationError("chat message_count disagrees with messages")
+        for entry in messages:
+            if not isinstance(entry, dict) or set(entry) != {"role", "text", "timestamp"}:
+                raise ProtocolValidationError("chat message entry is invalid")
+            if entry["role"] not in _CHAT_ROLES:
+                raise ProtocolValidationError("chat message role is invalid")
+            _bounded_safe_text("chat message text", entry["text"], max_bytes=8192)
+            if not entry["text"]:
+                raise ProtocolValidationError("chat message text must not be empty")
+            _bounded_safe_text("chat message timestamp", entry["timestamp"], max_bytes=64)
+            if not entry["timestamp"]:
+                raise ProtocolValidationError("chat message timestamp must not be empty")
+        return
+
+
+def _validate_session_only_envelope(message: ProtocolMessage) -> None:
+    if any(
+        value is not None
+        for value in (
+            message.conversation_id,
+            message.turn_id,
+            message.stream_id,
+            message.seq,
+            message.trace_id,
+            message.content_type,
+        )
+    ) or message.flags or message.payload_count != 0:
+        raise ProtocolValidationError(f"{message.type} has invalid fields")
+
+
 def _validate_device_action_args(capability: str, value: Any) -> None:
     if not isinstance(value, dict):
         raise ProtocolValidationError("device action args must be an object")
@@ -974,6 +1253,7 @@ def _message_from_mapping(data: Mapping[str, Any], limits: ProtocolLimits) -> Pr
     _validate_tool_envelope(message)
     _validate_prolog_envelope(message)
     _validate_plugin_catalog_envelope(message)
+    _validate_chats_envelope(message)
     _validate_context_envelope(message)
     _validate_device_envelope(message)
     return message
@@ -1105,6 +1385,7 @@ __all__ = [
     "CLIENT_MESSAGE_TYPES",
     "DecodedMessage",
     "KNOWN_MESSAGE_TYPES",
+    "MAX_TOOL_RESULT_CHARS",
     "PROTOCOL_MARKER",
     "ProtocolLimits",
     "ProtocolMessage",

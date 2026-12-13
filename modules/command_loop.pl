@@ -2,18 +2,56 @@
     handle_command/1,
     execute_resolved/3,
     advice_command_loop/3,
-    command_handler/2
+    command_handler/2,
+    query_touches_effects/1
 ]).
 
 :- use_module(intent_resolver, [convert_number_atoms/2]).
 :- use_module(llm_client, [llm_query_with_history/2]).
 :- use_module(hooks_loader, [hook_policy/2]).
 :- use_module('../kb/intents').
+:- use_module('../kb/tool_effects').
 :- use_module('commands').
 :- use_module('zara_hooks').
 
+:- use_module(library(terms)).
+
 :- dynamic command_handler/2.
 :- multifile command_handler/2.
+
+% Static classifier: true when the goal text reaches a predicate the KB
+% flags as effecting (kb/tool_effects.pl:effect_predicate/1). Pure term
+% inspection - nothing executes. Parse failures classify as read, since
+% a goal Prolog cannot read cannot execute anything either.
+query_touches_effects(String) :-
+    catch(
+        (   ensure_goal_term(String, Term),
+            term_touches_effects(Term)
+        ),
+        _Error,
+        fail
+    ).
+
+ensure_goal_term(String, Term) :-
+    atom_string(String, Text),
+    (   sub_atom(Text, _, 1, 0, ".")
+    ->  read_term_from_atom(Text, Term, [])
+    ;   string_concat(Text, ".", Padded),
+        read_term_from_atom(Padded, Term, [])
+    ).
+
+term_touches_effects(Term) :-
+    sub_term(Sub, Term),
+    sub_touches_effect(Sub),
+    !.
+
+sub_touches_effect(Goal) :-
+    compound(Goal),
+    functor(Goal, Name, Arity),
+    kb_tool_effects:effect_predicate(Name / Arity).
+sub_touches_effect(Goal) :-
+    atom(Goal),
+    kb_tool_effects:effect_predicate(Goal / 0).
 
 handle_command(String) :-
     zara_hooks:acknowledge,

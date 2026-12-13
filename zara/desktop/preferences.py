@@ -94,6 +94,7 @@ SETTING_VALIDATORS: Mapping[str, Callable[[Any], bool]] = {
     "tools.remember": _boolean,
     "tools.recall": _boolean,
     "tools.file_tools": _boolean,
+    "tool_approval.approvals_enabled": _boolean,
     "file_tools.readable_roots": _string_list,
     "file_tools.writable_roots": _string_list,
     "file_tools.max_bytes": _positive_integer,

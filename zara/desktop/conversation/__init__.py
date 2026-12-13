@@ -7,6 +7,7 @@ from zara.server import PrincipalContext
 
 from .migrations import repair_conversation_schema
 from .models import (
+    ApprovalRequest,
     ConversationRecord,
     ConversationState,
     MessageRecord,
@@ -34,6 +35,7 @@ class ConversationStore(_ConversationStore):
 from .service import ConversationService, ConversationUpdate  # noqa: E402
 
 __all__ = [
+    "ApprovalRequest",
     "ConversationRecord",
     "ConversationService",
     "ConversationState",

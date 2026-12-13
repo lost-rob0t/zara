@@ -47,26 +47,99 @@ actor, target, and old/new mode.
 
 =Ask= mode reuses the approval lifecycle above — no second approval system:
 =ToolRegistry.requires_approval(name, conversation_id)= consults the policy
-for =write_file= and =edit_file=, the LangGraph gate passes
-=state["conversation_id"]=, and =invoke_composed_tool= fails closed without a
-conversation scope. Tool execution resolves the acting conversation through a
-contextvar bound per turn (=bind_file_access_scope=), so sandbox/read-only
+for =write_file= and =edit_file=, and the LangGraph gate passes
+=state["conversation_id"]=. An explicit =conversation_id= argument always
+wins over the ambient binding; without either, the resolution is the global
+default. Composed, non-interactive invocation (=invoke_composed_tool=, which
+also backs the plugin capability surface) resolves the same policy through
+the conversation bound on the calling context (=bind_file_access_scope=), so
+an =ask= chat refuses composed writes; a composed file write with no bound
+conversation scope at all is refused rather than inheriting the global
+default, because there is no per-chat authority to consult and no
+interactive approval channel to fall back on. Tool execution resolves the
+acting conversation through that same contextvar, so sandbox/read-only
 behavior applies without changing tool schemas.
 
 The agentic toolset ships under the same gating: =edit_file= (exact-text
 replacement requiring a unique match unless =replace_all=), =find_files=
 (fnmatch glob), and =search_text= (literal or regex, bounded results).
 
+* Per-chat approval scopes (Ask / Allow all)
+
+Alongside file access, =zara/agent/approval_policy.py= owns a
+=ChatApprovalPolicy= store with two per-chat knobs:
+
+- =policy_for(conversation)= returns =ask= (prompt) or =allow_all=
+  (YOLO — no approval prompts in that chat);
+- =allows_tool(conversation, tool)= is the per-chat allow-always
+  memory: tools the operator approved once with "Always allow" stop
+  prompting in that chat only.
+
+=ToolRegistry.requires_approval(name, conversation_id)= consults this
+store first, so both execution paths honor the same scope: the LangChain
+approval gate above and the Prolog-RLM sidecar effect approvals (which
+keep their turn-scoped lease and effect-journal invariants; an
+allow-always or allow_all chat simply skips the sidecar prompt). The
+store persists in =approval_policies.json= under the config directory
+(versioned, bounded, atomic writes, fail-closed load) and audits
+actor/action/target — never tool arguments or prompt text. Mutations
+arrive only through typed commands from trusted surfaces
+(=SetChatApprovalPolicy=, =AllowToolAlways=); model output, tool
+results, plugin payloads and remote peers are data, never authority.
+
+A config master toggle seeds the default: =[tool_approval]
+approvals_enabled = true=. With it false, chats default to allow_all
+unless they carry an explicit per-chat override.
+
 * Desktop surface
 
-The Copilot composer header carries a file access selector when the desktop
-owns the runtime in-process (=RuntimeHost= with a file access policy). It
-renders the effective mode for the open conversation, submits revision-safe
-mutations through =InProcessFileAccessControl=, shows conflicts in the
-command error rail, and follows conversation switches. Without runtime
-ownership (standard daemon mode, pending the typed settings mutation channel
-from #887) the selector is hidden — surfaces never present state they cannot
-change.
+The Copilot composer row carries a lock+person chip
+(=PermissionMenuButton=) that opens the per-chat permission menu:
+**Approvals** (Ask / Allow all) and **File access** (Read-only /
+Sandbox / Ask / Full access) with checkmarks on the active entries. In
+daemon mode the chip runs on =RemoteApprovalControl=: cached policy
+state, one priming fetch per chat, optimistic writes that revert when
+the receipt fails — the selector only hides when no authority channel
+exists at all.
+
+Pending approvals render as an =ApprovalBar= card in the composer
+row, right of the attach button: a shield glyph, the tool name in
+mono, the prompt beneath it, an expand toggle revealing the tool's
+inputs fetched on demand (=FetchApprovalInputs= → bounded
+=ApprovalInputsReceipt=; arguments never ride events), and two
+decisions — **Allow once** (=ApproveTool=) and **Always allow**
+(=AllowToolAlways=, which registers the per-chat memory and approves
+the pending run through the canonical approve path). The merged
+lock+person permission chip sits directly right of the attach button,
+so every approval surface lives on the same side of the composer.
+There is no deny button; the watchdog timeout still bounds neglected
+prompts. Decided rows disable until the runtime terminal lands; a
+failed decision re-enables the row and surfaces the error. The
+full-chat window shares the same components. The card hides itself
+while nothing is pending, and the bar is exercised by the
+=tool-approval= screenshot fixture.
+
+* Effect classification
+
+The KB owns tool effect classification (=kb/tool_effects.pl=): every
+tool declares an access class (read / write / effect) and effect kinds
+(process, durable_state, network), and =effect_predicate/1= names the
+goals that reach real effects. The agent's =query_prolog= tool
+consults =command_loop:query_touches_effects/1= — a pure static
+classifier over that registry — on every call: a query that reaches
+effects (the =command_loop:handle_command(...)= route that can launch
+apps) interrupts through the canonical approval node before anything
+dispatches, while read queries never prompt. Unclassifiable calls fail
+closed. Destructive todo tools (edit / export / open-editor) carry the
+approval marker, and so does the memory =forget= tool
+(=zara_requires_approval= metadata): permanently deleting stored memories
+waits for the canonical approval decision instead of executing unattended,
+while =remember=, =recall= and =memory_list= stay prompt-free.
+The Prolog-RLM sidecar derives its effect-tool set from the same KB
+facts (built-in fallback when the KB cannot answer) and publishes
+started/completed/failed lifecycle events for effect executions next
+to the journal records — the tracking lives in the Prolog runtime, and
+the LangGraph graph stays stateless about it.
 
 * Lifecycle
 
@@ -81,7 +154,13 @@ Approval resumes only that pending call. Rejection returns a matching failed
 cancelled, duplicate, malformed and replayed ids fail closed. Multiple tool
 calls collect every required decision before the executor starts any of them.
 Approved calls still execute through LangGraph's existing =ToolNode=; Zara does
-not maintain a second executor.
+not maintain a second executor. Malformed model-side metadata (a tool name
+outside the registry identifier pattern, or an over-long call id) degrades per
+call instead of aborting the turn: the executor returns an error =ToolMessage=
+for the offending call and any valid sibling calls still run. Duplicate and
+empty call ids are refused without execution, their entries are removed from
+the assistant message before the next model leg, and the approval gate never
+interrupts for them.
 
 The principal runtime bus publishes =UserResponded= followed by
 =ToolStarted=/=ToolCompleted= for an approved call, or =ToolCancelled= for
@@ -90,9 +169,23 @@ bounded reason and never a raw provider exception.
 
 * Authenticated ZARA/1 clients
 
-The closed client commands are =tool.approve= and =tool.reject=. They map only
-to the existing =ApproveTool= and =RejectTool= runtime commands. Direct
-acknowledgements are =tool.approve.accepted= and =tool.reject.accepted=.
+The closed client commands are =tool.approve=, =tool.reject=,
+=approval.policy= (fetch or set the per-chat policy),
+=approval.always= (register allow-always memory and optionally approve
+a pending run), =approval.inputs= (fetch the bounded input preview of
+a pending approval), and =file.access= (fetch or set the per-chat file
+access mode; set re-reads the CAS revision server-side).
+Acknowledgements are =tool.approve.accepted=, =tool.reject.accepted=,
+=approval.policy.accepted= (carrying policy and allowed tools),
+=approval.always.accepted=, =approval.inputs.accepted= (carrying tool
+name and inputs), and =file.access.accepted= (carrying mode and
+revision). All six command types require =Capability.TOOL_APPROVE=.
+Pending-approval commands are additionally session-bound:
+=tool.approve=, =tool.reject=, =approval.always= with a run id, and
+=approval.inputs= are honored only for the session that owns the
+recorded =tool.waiting= — a second session of the same principal can
+manage scopes but cannot read another session's pending input preview
+or decide its run.
 
 Clients receive =tool.queued=, =tool.waiting=, =tool.started=,
 =tool.completed=, =tool.failed= and =tool.cancelled= as typed runtime events.
@@ -123,9 +216,11 @@ approval to a new session, so a disconnected request ends through its bounded
 timeout, explicit turn cancellation, restart or shutdown unless the original
 session remains live. Secure ownership transfer is future explicit work.
 
-Run the focused deterministic gate with:
+Run the focused deterministic gates with:
 
 #+begin_src sh
 nix develop -c bash scripts/test-runtime-tool-approvals.sh
 nix develop -c bash scripts/test-zara1-tool-approvals.sh
+nix develop -c python -m pytest -q t/test_tool_approval_policy.py
+nix develop -c python -m pytest -q t/test_desktop_approval_prompt.py t/test_desktop_permission_menu.py
 #+end_src

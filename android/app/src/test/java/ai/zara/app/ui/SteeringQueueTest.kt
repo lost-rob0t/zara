@@ -50,4 +50,26 @@ class SteeringQueueTest {
         queue.drainFirst("chat-a")
         assertEquals(listOf("b"), queue.entries("chat-b").map { it.text })
     }
+
+    @Test fun `prioritize hoists the entry to the front`() {
+        val queue = SteeringQueue()
+        val first = queue.enqueue("chat-a", "first")
+        val second = queue.enqueue("chat-a", "second")
+        val third = queue.enqueue("chat-a", "third")
+
+        assertTrue(queue.prioritize("chat-a", third.id))
+        assertEquals(listOf(third.id, first.id, second.id), queue.entries("chat-a").map { it.id })
+    }
+
+    @Test fun `prioritize keeps a front entry in place and rejects missing ids`() {
+        val queue = SteeringQueue()
+        val first = queue.enqueue("chat-a", "first")
+        val second = queue.enqueue("chat-a", "second")
+
+        assertTrue(queue.prioritize("chat-a", first.id))
+        assertEquals(listOf(first.id, second.id), queue.entries("chat-a").map { it.id })
+        assertTrue(!queue.prioritize("chat-a", "missing"))
+        assertTrue(!queue.prioritize("chat-b", first.id))
+        assertEquals(listOf(first.id, second.id), queue.entries("chat-a").map { it.id })
+    }
 }

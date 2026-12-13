@@ -11,6 +11,7 @@ import asyncio
 import logging
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .. import command_gate
@@ -21,13 +22,31 @@ from . import events
 
 logger = logging.getLogger(__name__)
 
-DETERMINISTIC_COMMAND_UNAVAILABLE = (
-    "I couldn't run that command because Zara's deterministic command router "
-    "is unavailable."
+SYMBOLIC_COMMAND_UNAVAILABLE = (
+    "I can't handle commands right now: symbolic mode is active and its "
+    "command handling is unavailable. Try again in a moment, or switch "
+    "Zara's conversation execution policy to standard mode."
 )
-DETERMINISTIC_COMMAND_FAILED = (
-    "I couldn't complete that deterministic command. I did not send it to the LLM."
+SYMBOLIC_COMMAND_REFUSED = (
+    "I couldn't complete that command while symbolic mode is active. Try "
+    "rephrasing it as a direct command, or switch Zara's conversation "
+    "execution policy to standard mode."
 )
+
+
+def conversation_policy_fail_closed(config=None) -> bool:
+    """True when the configured conversation policy forbids the model fallback.
+
+    The fail-closed LLM-fallback refusal applies only to the explicitly
+    configured symbolic mode (``[conversation].execution_policy = "pure_symbolic"``);
+    normal mode falls back to the LLM conversation path on deterministic misses.
+    """
+    if config is None:
+        from zara.config import get_config
+
+        config = get_config()
+    policy = str(config.get("conversation", "execution_policy", "standard"))
+    return policy.strip().lower() == "pure_symbolic"
 
 
 class UnsupportedRuntimeCommand(RuntimeError):
@@ -74,6 +93,7 @@ class RuntimeBackend:
         system_context: Optional[str] = None,
         conversation_history: Optional[list] = None,
         latency_trace: Optional[LatencyTrace] = None,
+        regenerate_of_turn: Optional[str] = None,
     ) -> RuntimeTurnResult:
         raise NotImplementedError
 
@@ -156,6 +176,53 @@ class RuntimeBackend:
     async def reject_tool(self, tool_run_id: str, reason: str = "") -> None:
         raise UnsupportedRuntimeCommand("tool rejection is not available in this runtime backend")
 
+    @property
+    def approval_policy(self):
+        """Per-chat approval policy when this backend owns one; else None."""
+        return None
+
+    async def allow_tool_always(
+        self,
+        conversation_id: str,
+        tool_name: str,
+        tool_run_id: Optional[str] = None,
+    ) -> None:
+        raise UnsupportedRuntimeCommand(
+            "tool allow-always is not available in this runtime backend"
+        )
+
+    def set_chat_approval_policy(
+        self, conversation_id: str, policy: str, actor: str = "desktop"
+    ) -> tuple[str, tuple[str, ...]]:
+        raise UnsupportedRuntimeCommand(
+            "approval policy mutation is not available in this runtime backend"
+        )
+
+    def chat_approval_policy(self, conversation_id: str) -> tuple[str, tuple[str, ...]]:
+        raise UnsupportedRuntimeCommand(
+            "approval policy is not available in this runtime backend"
+        )
+
+    def file_access_state(self, conversation_id: str) -> tuple[str, int]:
+        raise UnsupportedRuntimeCommand(
+            "file access state is not available in this runtime backend"
+        )
+
+    def set_file_access(
+        self,
+        conversation_id: str,
+        mode: str,
+        expected_revision: Optional[int] = None,
+    ) -> tuple[str, int]:
+        raise UnsupportedRuntimeCommand(
+            "file access mutation is not available in this runtime backend"
+        )
+
+    def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
+        raise UnsupportedRuntimeCommand(
+            "approval inputs are not available in this runtime backend"
+        )
+
     async def query_prolog(
         self,
         goal: str,
@@ -191,12 +258,14 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         router=None,
         semantic_first: bool = False,
         attachment_store: Optional[ContextAttachmentStore] = None,
+        fail_closed: bool = False,
     ) -> None:
         self._manager_factory = manager_factory
         self._manager = None
         self._publisher = None
         self._router = router
         self._semantic_first = bool(semantic_first)
+        self._fail_closed = bool(fail_closed)
         self._memory_session: Optional[str] = None
         if attachment_store is not None and not isinstance(attachment_store, ContextAttachmentStore):
             raise TypeError("attachment_store must be a ContextAttachmentStore")
@@ -224,6 +293,91 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         if registry is None:
             return None
         return registry.file_access_policy
+
+    @property
+    def approval_policy(self):
+        manager = self._manager
+        if manager is None:
+            return None
+        registry = getattr(manager, "tool_registry", None)
+        if registry is None:
+            return None
+        return registry.approval_policy
+
+    def _require_approval_policy(self):
+        policy = self.approval_policy
+        if policy is None:
+            raise UnsupportedRuntimeCommand(
+                "approval policy is not available in this runtime backend"
+            )
+        return policy
+
+    def set_chat_approval_policy(
+        self, conversation_id: str, policy: str, actor: str = "desktop"
+    ) -> tuple[str, tuple[str, ...]]:
+        policy_store = self._require_approval_policy()
+        applied = policy_store.set_policy(conversation_id, policy, actor=actor)
+        return applied, policy_store.allowed_tools(conversation_id)
+
+    def chat_approval_policy(self, conversation_id: str) -> tuple[str, tuple[str, ...]]:
+        policy_store = self._require_approval_policy()
+        return policy_store.policy_for(conversation_id), policy_store.allowed_tools(
+            conversation_id
+        )
+
+    async def allow_tool_always(
+        self,
+        conversation_id: str,
+        tool_name: str,
+        tool_run_id: Optional[str] = None,
+    ) -> None:
+        policy_store = self._require_approval_policy()
+        policy_store.allow_tool_always(conversation_id, tool_name, actor="desktop")
+        if tool_run_id:
+            await self.approve_tool(tool_run_id)
+
+    def file_access_state(self, conversation_id: str) -> tuple[str, int]:
+        policy = self.file_access_policy
+        if policy is None:
+            raise UnsupportedRuntimeCommand(
+                "file access is not available in this runtime backend"
+            )
+        return policy.effective_mode(conversation_id).value, policy.revision(conversation_id)
+
+    def set_file_access(
+        self,
+        conversation_id: str,
+        mode: str,
+        expected_revision: Optional[int] = None,
+    ) -> tuple[str, int]:
+        policy = self.file_access_policy
+        if policy is None:
+            raise UnsupportedRuntimeCommand(
+                "file access is not available in this runtime backend"
+            )
+        if expected_revision is None:
+            expected_revision = policy.revision(conversation_id)
+        applied = policy.set_mode(
+            conversation_id, mode, expected_revision=expected_revision, actor="desktop"
+        )
+        return applied.value, policy.revision(conversation_id)
+
+    def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        controller = getattr(manager, "approval_controller", None)
+        if controller is None:
+            raise UnsupportedRuntimeCommand(
+                "approval inputs are not available in this runtime backend"
+            )
+        inputs = controller.pending_inputs(tool_run_id)
+        if inputs is None:
+            from ..agent.approval import ToolApprovalError
+
+            raise ToolApprovalError("tool approval is not pending")
+        tool_name = controller.pending_tool_name(tool_run_id) or ""
+        return tool_name, inputs
 
     def bind_event_publisher(self, publisher) -> None:
         self._publisher = publisher
@@ -309,6 +463,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         system_context: Optional[str] = None,
         conversation_history: Optional[list] = None,
         latency_trace: Optional[LatencyTrace] = None,
+        regenerate_of_turn: Optional[str] = None,
     ) -> RuntimeTurnResult:
         if self._manager is None:
             raise RuntimeError("runtime backend is not started")
@@ -331,6 +486,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 text, turn_id=turn_id, conversation_id=conversation_id,
                 system_context=system_context, conversation_history=conversation_history,
                 latency_trace=latency_trace, attachment_context=attachment_context,
+                regenerate_of_turn=regenerate_of_turn,
             )
         finally:
             if lease is not None:
@@ -346,6 +502,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         conversation_history: Optional[list] = None,
         latency_trace: Optional[LatencyTrace] = None,
         attachment_context: Optional[str] = None,
+        regenerate_of_turn: Optional[str] = None,
     ) -> RuntimeTurnResult:
         if self._manager is None:
             raise RuntimeError("runtime backend is not started")
@@ -358,14 +515,20 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             and self._router is None
             and command_like
         ):
-            logger.error(
-                "Refusing LLM fallback for deterministic command because the "
+            if self._fail_closed:
+                logger.warning(
+                    "Symbolic mode refuses the model fallback because the "
+                    "semantic router is unavailable: %r",
+                    text,
+                )
+                return RuntimeTurnResult(
+                    response=SYMBOLIC_COMMAND_UNAVAILABLE,
+                    metadata={"route": "deterministic_unavailable"},
+                )
+            logger.info(
+                "Command-shaped turn falls back to the model because the "
                 "semantic router is unavailable: %r",
                 text,
-            )
-            return RuntimeTurnResult(
-                response=DETERMINISTIC_COMMAND_UNAVAILABLE,
-                metadata={"route": "deterministic_unavailable"},
             )
 
         if self._router is not None and not task_turn:
@@ -387,6 +550,14 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 await self._rotate_memory_session()
                 return RuntimeTurnResult(response=decision.response)
             if decision.action == "respond":
+                self._commit_symbolic_turn(
+                    text,
+                    decision.response,
+                    turn_id=turn_id,
+                    conversation_id=conversation_id,
+                    conversation_manager=conversation_manager,
+                    in_conversation=in_conversation,
+                )
                 await self._persist_turn(text, decision.response)
                 return RuntimeTurnResult(response=decision.response)
             if (
@@ -394,15 +565,21 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 and decision.action == "delegate"
                 and command_like
             ):
-                logger.error(
-                    "Refusing LLM fallback after deterministic command routing "
-                    "did not complete: %r",
+                if self._fail_closed:
+                    logger.warning(
+                        "Symbolic mode refuses the model fallback after "
+                        "deterministic command routing did not complete: %r",
+                        text,
+                    )
+                    await self._persist_turn(text, SYMBOLIC_COMMAND_REFUSED)
+                    return RuntimeTurnResult(
+                        response=SYMBOLIC_COMMAND_REFUSED,
+                        metadata={"route": "deterministic_failed"},
+                    )
+                logger.info(
+                    "Deterministic command routing did not complete; "
+                    "falling back to the model: %r",
                     text,
-                )
-                await self._persist_turn(text, DETERMINISTIC_COMMAND_FAILED)
-                return RuntimeTurnResult(
-                    response=DETERMINISTIC_COMMAND_FAILED,
-                    metadata={"route": "deterministic_failed"},
                 )
             if not in_conversation:
                 conversation_manager.enter_conversation()
@@ -417,10 +594,16 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             stream_publisher=self._stream_publisher(turn_id, conversation_id),
             conversation_history=conversation_history,
             extra_system_context=system_context,
+            regenerate_of_turn=regenerate_of_turn,
             **attachment_kwargs,
         )
         raw_tool_results = result.get("tool_results", [])
         response = str(result.get("response", ""))
+        self._publish_tool_results(
+            raw_tool_results,
+            turn_id=turn_id,
+            conversation_id=conversation_id,
+        )
         if not task_turn:
             await self._persist_turn(text, response)
         return RuntimeTurnResult(
@@ -430,6 +613,35 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 for item in raw_tool_results
             ),
         )
+
+    def _publish_tool_results(
+        self,
+        raw_tool_results,
+        *,
+        turn_id: str,
+        conversation_id: Optional[str],
+    ) -> None:
+        publisher = self._publisher
+        if publisher is None or not raw_tool_results:
+            return
+        for item in raw_tool_results:
+            if not isinstance(item, dict):
+                continue
+            payload = item.get("result", "")
+            result_text = payload if isinstance(payload, str) else str(payload)
+            tool_name = str(item.get("tool") or "tool")
+            common = {
+                "turn_id": turn_id,
+                "conversation_id": conversation_id,
+                "tool_run_id": None,
+                "tool_name": tool_name,
+            }
+            if item.get("success", True):
+                publisher(
+                    events.ToolCompleted(success=True, result=result_text, **common)
+                )
+            else:
+                publisher(events.ToolFailed(result=result_text, **common))
 
     async def cancel_turn(self, turn_id: str) -> None:
         if self._manager is not None:
@@ -491,6 +703,46 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 raise ValueError("memory provider principal does not match runtime principal")
         finally:
             cls._memory_binding_lock.release()
+
+    def _commit_symbolic_turn(
+        self,
+        text: str,
+        response: str,
+        *,
+        turn_id: str,
+        conversation_id: Optional[str],
+        conversation_manager,
+        in_conversation: bool,
+    ) -> None:
+        if not response:
+            return
+        manager = self._manager
+        if manager is None:
+            return
+        context_owner = getattr(manager, "context_manager", None)
+        if context_owner is None or getattr(context_owner, "busy", False):
+            return
+        try:
+            if not in_conversation:
+                conversation_manager.enter_conversation()
+            if conversation_id != getattr(manager, "_context_conversation_id", None):
+                context_owner.clear()
+            manager._context_conversation_id = conversation_id
+            from langchain_core.messages import AIMessage, HumanMessage
+
+            messages = [
+                *context_owner.history,
+                HumanMessage(content=text),
+                AIMessage(content=response),
+            ]
+            lease = context_owner.begin_turn(turn_id)
+            context_owner.commit_result(lease, messages)
+        except Exception:
+            logger.warning(
+                "History commit failed for deterministic turn %s",
+                turn_id,
+                exc_info=True,
+            )
 
     async def _persist_turn(self, text: str, response: str) -> None:
         memory = self._memory_manager()
@@ -680,7 +932,33 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             manager.exit_conversation()
 
 
-def create_runtime_backend(config=None, *, semantic_first: bool = False) -> RuntimeBackend:
+def _prolog_rlm_approval_policy(config):
+    """Build the per-chat approval authority the sidecar shares with the registry.
+
+    Mirrors the AgentManager registry construction: same config section, same
+    persistent store file, so every surface in the process consults one
+    authority. Backends without the policy config keep the fail-closed
+    always-ask sidecar behavior.
+    """
+
+    approval_config = getattr(config, "get_approval_policy_config", None)
+    if not callable(approval_config):
+        return None
+    from ..agent.approval_policy import ChatApprovalPolicy
+
+    config_dir = getattr(config, "config_dir", None)
+    return ChatApprovalPolicy(
+        default_enabled=approval_config()["approvals_enabled"],
+        store_path=Path(config_dir) / "approval_policies.json" if config_dir else None,
+    )
+
+
+def create_runtime_backend(
+    config=None,
+    *,
+    semantic_first: bool = False,
+    fail_closed: Optional[bool] = None,
+) -> RuntimeBackend:
     """Create Zara's canonical conversational backend."""
 
     if config is None:
@@ -698,6 +976,8 @@ def create_runtime_backend(config=None, *, semantic_first: bool = False) -> Runt
             principal_id=principal.principal_id,
             principal=principal,
             attachment_store=ContextAttachmentStore(principal=principal),
+            approval_watchdog_seconds=config.get("agent", "prolog_rlm_approval_watchdog_seconds", 120.0),
+            approval_policy=_prolog_rlm_approval_policy(config),
         )
     if backend_name != "langgraph":
         raise ValueError(
@@ -712,6 +992,11 @@ def create_runtime_backend(config=None, *, semantic_first: bool = False) -> Runt
     return LangGraphRuntimeBackend(
         manager_factory,
         semantic_first=semantic_first,
+        fail_closed=(
+            conversation_policy_fail_closed(config)
+            if fail_closed is None
+            else bool(fail_closed)
+        ),
     )
 
 
@@ -731,17 +1016,20 @@ class AgentRuntimeBackend(RuntimeBackend):
         config=None,
         router=None,
         semantic_first: bool = True,
+        fail_closed: Optional[bool] = None,
     ) -> None:
         if manager_factory is not None:
             self._delegate: RuntimeBackend = LangGraphRuntimeBackend(
                 manager_factory,
                 router=router,
                 semantic_first=semantic_first,
+                fail_closed=bool(fail_closed) if fail_closed is not None else False,
             )
         else:
             self._delegate = create_runtime_backend(
                 config,
                 semantic_first=semantic_first,
+                fail_closed=fail_closed,
             )
 
     @property
@@ -781,6 +1069,7 @@ class AgentRuntimeBackend(RuntimeBackend):
         system_context: Optional[str] = None,
         conversation_history: Optional[list] = None,
         latency_trace: Optional[LatencyTrace] = None,
+        regenerate_of_turn: Optional[str] = None,
     ) -> RuntimeTurnResult:
         return await self._delegate.submit_turn(
             text,
@@ -790,6 +1079,7 @@ class AgentRuntimeBackend(RuntimeBackend):
             system_context=system_context,
             conversation_history=conversation_history,
             latency_trace=latency_trace,
+            regenerate_of_turn=regenerate_of_turn,
         )
 
     async def cancel_turn(self, turn_id: str) -> None:
@@ -847,6 +1137,40 @@ class AgentRuntimeBackend(RuntimeBackend):
     async def reject_tool(self, tool_run_id: str, reason: str = "") -> None:
         await self._delegate.reject_tool(tool_run_id, reason)
 
+    async def allow_tool_always(
+        self,
+        conversation_id: str,
+        tool_name: str,
+        tool_run_id: Optional[str] = None,
+    ) -> None:
+        await self._delegate.allow_tool_always(
+            conversation_id, tool_name, tool_run_id=tool_run_id
+        )
+
+    def set_chat_approval_policy(
+        self, conversation_id: str, policy: str, actor: str = "desktop"
+    ) -> tuple[str, tuple[str, ...]]:
+        return self._delegate.set_chat_approval_policy(conversation_id, policy, actor=actor)
+
+    def chat_approval_policy(self, conversation_id: str) -> tuple[str, tuple[str, ...]]:
+        return self._delegate.chat_approval_policy(conversation_id)
+
+    def file_access_state(self, conversation_id: str) -> tuple[str, int]:
+        return self._delegate.file_access_state(conversation_id)
+
+    def set_file_access(
+        self,
+        conversation_id: str,
+        mode: str,
+        expected_revision: Optional[int] = None,
+    ) -> tuple[str, int]:
+        return self._delegate.set_file_access(
+            conversation_id, mode, expected_revision=expected_revision
+        )
+
+    def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
+        return self._delegate.approval_inputs(tool_run_id)
+
     async def query_prolog(
         self,
         goal: str,
@@ -864,5 +1188,6 @@ __all__ = [
     "RuntimeBackend",
     "RuntimeTurnResult",
     "UnsupportedRuntimeCommand",
+    "conversation_policy_fail_closed",
     "create_runtime_backend",
 ]

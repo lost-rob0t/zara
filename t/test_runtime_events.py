@@ -263,6 +263,42 @@ async def test_agent_node_emits_turn_correlated_model_events():
     assert all(event.conversation_id == "conversation-7" for event in emitted)
 
 
+def test_tool_completion_events_carry_result_payload():
+    completed = events.ToolCompleted(
+        tool_run_id="run-1",
+        tool_name="calc",
+        result="The answer is 4.",
+    )
+    failed = events.ToolFailed(
+        tool_run_id="run-2",
+        tool_name="shell",
+        reason="exit 1",
+        result="ls: cannot access '/nope': No such file or directory",
+    )
+
+    assert completed.result == "The answer is 4."
+    assert failed.result == "ls: cannot access '/nope': No such file or directory"
+    assert events.ToolCompleted(tool_run_id="run-3", tool_name="calc").result == ""
+    assert events.ToolFailed(tool_run_id="run-4", tool_name="calc", reason="x").result == ""
+
+
+def test_tool_event_result_truncates_at_the_event_payload_boundary():
+    completed = events.ToolCompleted(
+        tool_run_id="run-1",
+        tool_name="calc",
+        result="x" * 500,
+    )
+    failed = events.ToolFailed(
+        tool_run_id="run-2",
+        tool_name="shell",
+        reason="boom",
+        result="y" * 500,
+    )
+
+    assert len(completed.result) == 280
+    assert len(failed.result) == 280
+
+
 def test_agent_graph_no_longer_depends_on_pet_runtime_bridge():
     source = pathlib.Path(__file__).parents[1] / "zara" / "agent" / "graph.py"
     text = source.read_text(encoding="utf-8")

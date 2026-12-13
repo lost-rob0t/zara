@@ -24,7 +24,10 @@ another memory engine. Backend memory persistence remains the existing owner.
 #+begin_src toml
 [context]
 strategy = "truncate" # or "compress"
-max_tokens = 32000
+# max_tokens is optional: the budget defaults to the running model's context
+# window (its profile max_input_tokens). Set it explicitly to pin the budget
+# regardless of the model.
+# max_tokens = 32000
 preserve_recent_turns = 8
 summary_max_tokens = 2000
 skill_max_tokens = 6000
@@ -35,8 +38,31 @@ search_paths = []
 #+end_src
 
 Values are validated without coercing strings or booleans into numeric limits.
-Protected context that cannot fit reports unavailable instead of silently
-discarding a recent turn or calling a provider with an oversized request.
+When =max_tokens= is not configured, the budget derives from the already-built
+chat model's profile (=max_input_tokens=); models without a usable profile keep
+the static 32000 default. Every budget check (turn assembly, compact, commit
+bound, provider leg guard) uses that same effective budget.
+
+Protected context that cannot fit degrades the way the mid-turn leg path
+already does: oversized tool outputs in the assembled turn view are clipped to
+a bounded floor with a =[truncated]= marker before the request, while the
+persisted history keeps the full evidence. The turn still fails with an
+explicit budget error when even clipping cannot fit (for example a base prompt
+larger than the whole budget), or when the user input itself is the overflow.
+
+The mid-turn leg trim itself (a follow-up leg that grew past the budget
+through tool results) recovers in three steps: completed older turn groups
+drop wholesale, the trailing in-flight group's tool results clip only to a
+fresh floor (never below 4000 characters, so fresh evidence is never shredded
+into a fragment), and per-turn transient context drops before the leg fails
+loudly with the budget error when even the fresh floor cannot fit. Every
+clipped tool result — on this trim and on the tools-node history clip —
+carries machine-readable =zara_truncated= metadata (=$additional_kwargs=
+"shown" = final content length including its marker, "total" = original
+length), so degraded evidence is observable instead of a bare suffix. The
+visible markers differ by surface: this trim and the turn-start/commit-time
+clippers append =[truncated]=, while the tools-node history clip appends a
+short =...= suffix.
 
 The default counter is a conservative, local serialized UTF-8 payload estimate
 including tool arguments and message overhead. It is not a measured provider
@@ -50,8 +76,30 @@ Every canonical graph model step checks its current messages, including newly
 returned tool data, before invoking the provider. Context ownership travels in
 task-local scope, outside graph/checkpoint state. Owner/lease objects are not
 serialized. An overlarge current tool turn fails closed rather than splitting
-its calls/results. A completed output cannot expand active history beyond twice
-the configured input budget; the next input assembles within the input budget.
+its calls/results. A completed turn cannot expand active history beyond twice
+the effective input budget; when a finished turn exceeds that commit bound
+(long tool-heavy turns keep every step's full-size output), the commit
+degrades instead of discarding the turn: the oldest tool outputs are clipped
+toward the same bounded floor with a =[truncated]= marker, then the oldest
+complete turn groups are dropped. The canonical summary and the turn's final
+assistant response always survive, so the user-visible reply is never thrown
+away, and the degradation is recorded in the context audit (reason
+=commit_degrade=, clipped tool results, removed groups). Only when even the
+minimal protected content (summary plus final reply) cannot fit does the
+commit raise the budget error — a genuinely unrepresentable state. The next
+input assembles within the input budget.
+
+Regenerate replay assembles with =build_messages(..., regenerate=True)=: the
+staged history is truncated at the last =HumanMessage= (that user message and
+everything after it is dropped, any summary is kept) before the fresh replay
+input is appended, so the replayed message exists exactly once in the assembled
+context. Repeated retries converge because each replay truncates the same tail
+and =commit_result= persists only the truncated assembly. A replay whose turn
+id is not in retained history still replays the latest user turn; history with
+no =HumanMessage= or an empty history assembles unchanged. On the wire this is
+an optional =regenerate_of_turn= field on ZARA/1 =turn.submit=, parsed
+backwards-compatibly (absent = normal submit) and carried through RuntimeHost,
+every runtime backend, and =AgentManager.process_async=.
 
 * Retention and explicit Compact
 

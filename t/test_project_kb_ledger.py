@@ -369,6 +369,159 @@ def test_issue_branch_references(engine: PrologEngine) -> None:
     assert status == "ok", payload
 
 
+def test_release_then_reclaim_same_worktree(engine: PrologEngine) -> None:
+    """A release must cancel only its own claim occurrence (review r4847644989).
+
+    Release-then-reclaim of the same worktree used to leave the new claim
+    inactive forever: the historical release matched the fresh claim, the
+    task stayed ``next``, and the new owner could not release.
+    """
+
+    scope = "'t5b_reclaim'"
+    call(engine, "record_task", [scope, "'t5b_task'", "feature", "'Reclaim'"])
+    call(engine, "promote_next", [scope, "'t5b_task'"])
+    status, payload = call(
+        engine, "start_task",
+        [scope, "'t5b_task'", "'wt-r'", "'agent-1'", "'cc000001'"],
+    )
+    assert status == "ok", payload
+    status, payload = call(engine, "release_claim", [scope, "'t5b_task'", "'wt-r'"])
+    assert status == "ok", payload
+    status, payload = call(
+        engine, "start_task",
+        [scope, "'t5b_task'", "'wt-r'", "'agent-2'", "'cc000002'"],
+    )
+    assert status == "ok", payload
+    row = engine.query_once(f"project_kb:task_state({scope}, 't5b_task', State)")
+    assert row is not None and str(row["State"]) == "strt"
+    status, payload = call(engine, "release_claim", [scope, "'t5b_task'", "'wt-r'"])
+    assert status == "ok", payload
+    row = engine.query_once(f"project_kb:task_state({scope}, 't5b_task', State)")
+    assert row is not None and str(row["State"]) == "next"
+
+
+def test_load_rejects_builtin_shaped_terms_without_executing(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Fact files are data, never goals (review r4847554690).
+
+    ``load_facts_term/1`` used to call each loaded term against
+    ``kb_project_kb`` for duplicate detection, so a ledger line like
+    ``assertz(probe_executed).`` executed during load. Only the declared
+    fact shapes may load; anything else degrades that file to error and
+    leaves no side effect behind.
+    """
+
+    engine = get_engine()
+    project = tmp_path / "hostile"
+    (project / "kb").mkdir(parents=True)
+    (project / "kb" / "hostile.pl").write_text(
+        "assertz(zara_load_probe_executed).\n"
+        "halt.\n"
+        "idea('t14_hostile', 't14_i1', \"Should not load\", "
+        "'2026-01-01T00:00:00Z').\n",
+        encoding="utf-8",
+    )
+    result = engine.query_once(
+        f"project_kb:project_kb_load({_atom(str(project))}, Report)"
+    )
+    assert result is not None
+    report = {str(row["File"]): str(row["Status"]) for row in result["Report"]}
+    assert report["hostile.pl"] == "error"
+    probe = "catch(kb_project_kb:zara_load_probe_executed, _, fail)"
+    assert engine.query_once(probe) is None
+    missing_idea = "catch(kb_project_kb:idea('t14_hostile', 't14_i1', _, _), _, fail)"
+    assert engine.query_once(missing_idea) is None
+
+
+def test_load_deduplicates_declared_facts(tmp_path: pathlib.Path) -> None:
+    """Duplicate allowlisted facts stay deduplicated on reload."""
+
+    engine = get_engine()
+    project = tmp_path / "dupes"
+    (project / "kb").mkdir(parents=True)
+    line = (
+        "idea('t15_dupes', 't15_i1', \"Once only\", "
+        "'2026-01-01T00:00:00Z').\n"
+    )
+    (project / "kb" / "facts.pl").write_text(line + line, encoding="utf-8")
+    result = engine.query_once(
+        f"project_kb:project_kb_load({_atom(str(project))}, Report)"
+    )
+    assert result is not None
+    report = {str(row["File"]): str(row["Status"]) for row in result["Report"]}
+    assert report["facts.pl"] == "ok"
+    rows = engine.query_all(
+        "kb_project_kb:idea('t15_dupes', 't15_i1', _, _)", max_solutions=8
+    )
+    assert len(rows) == 1
+
+
+def test_legacy_master_ledger_loads_with_claims_as_left(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Ledgers written by master survive the claim/7 upgrade (review 21716).
+
+    Master wrote ``claim/6`` and ``claim_released/4`` with an ISO
+    timestamp as the last argument. The claim/7 allowlist rejects those
+    shapes, which degrades the whole file to error and silently drops
+    all persisted history on upgrade. The loader migrates legacy terms
+    on load: a claim/6 maps to occurrence 0 and a timestamped
+    claim_released/4 releases occurrence 0, so every claim is exactly
+    as active as master left it and new occurrences never collide with
+    the migrated sentinel.
+    """
+
+    engine = get_engine()
+    project = tmp_path / "legacy"
+    (project / "kb").mkdir(parents=True)
+    (project / "kb" / "ledger.pl").write_text(
+        "idea('lg_scope', 'lg_i1', \"Legacy idea\", '2026-12-01T00:00:00Z').\n"
+        "task_created('lg_scope', 'lg_open', feature, \"Still claimed\", "
+        "'2026-12-01T00:00:01Z').\n"
+        "promote_next('lg_scope', 'lg_open', '2026-12-01T00:00:02Z').\n"
+        "claim('lg_scope', 'lg_open', 'wt-old', 'agent-7', '0deadbee', "
+        "'2026-12-01T00:00:03Z').\n"
+        "task_created('lg_scope', 'lg_gone', bug, \"Released pre-upgrade\", "
+        "'2026-12-01T00:00:04Z').\n"
+        "promote_next('lg_scope', 'lg_gone', '2026-12-01T00:00:05Z').\n"
+        "claim('lg_scope', 'lg_gone', 'wt-old', 'agent-7', '1deadbee', "
+        "'2026-12-01T00:00:06Z').\n"
+        "claim_released('lg_scope', 'lg_gone', 'wt-old', "
+        "'2026-12-01T00:00:07Z').\n",
+        encoding="utf-8",
+    )
+    result = engine.query_once(
+        f"project_kb:project_kb_load({_atom(str(project))}, Report)"
+    )
+    assert result is not None
+    report = {str(row["File"]): str(row["Status"]) for row in result["Report"]}
+    assert report["ledger.pl"] == "ok", (
+        "a master-era ledger must not degrade to error on load"
+    )
+    open_state = engine.query_once(
+        "project_kb:task_state('lg_scope', 'lg_open', State)"
+    )
+    assert open_state is not None and str(open_state["State"]) == "strt", (
+        "a claim master left active must load active"
+    )
+    gone_state = engine.query_once(
+        "project_kb:task_state('lg_scope', 'lg_gone', State)"
+    )
+    assert gone_state is not None and str(gone_state["State"]) == "next", (
+        "a claim master released must load released"
+    )
+    status, payload = call(
+        engine, "release_claim", ["'lg_scope'", "'lg_open'", "'wt-old'"]
+    )
+    assert status == "ok", payload
+    status, payload = call(
+        engine, "start_task",
+        ["'lg_scope'", "'lg_open'", "'wt-old'", "'agent-8'", "'2deadbee'"],
+    )
+    assert status == "ok", payload
+
+
 def test_load_missing_dir(tmp_path: pathlib.Path) -> None:
     engine = get_engine()
     missing = tmp_path / "nope"
