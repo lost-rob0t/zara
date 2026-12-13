@@ -405,6 +405,10 @@ def main():
         from .pairing import pair_client_main
         sys.exit(pair_client_main(sys.argv[2:], config=config))
 
+    if len(sys.argv) > 1 and sys.argv[1] == "box":
+        from .remote.boxes import main as box_main
+        sys.exit(box_main(sys.argv[2:], config=config))
+
     if len(sys.argv) > 1 and sys.argv[1] == "health":
         from .health_cli import main as health_main
         sys.exit(health_main(sys.argv[2:], config=config))
@@ -428,6 +432,8 @@ def main():
                "  zara pair code                # OTP code pairing on endpoint port + 1\n"
                "  zara pair-client URI          # Pair this desktop to a server\n"
                "  zara pair-client --code CODE --server HOST:PORT   # Pair without a URI\n"
+               "  zara box add home --host home.example --user ops   # Register a remote daemon box\n"
+               "  zara box connect home         # Managed SSH tunnel; saves [daemon].endpoint\n"
                "  zara health status            # Inspect the private health store\n"
                "  zara voice-mode game          # Switch to the low-latency game voice\n"
                "  zara --desktop                # Native desktop / Quick Copilot\n"
