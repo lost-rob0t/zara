@@ -1,0 +1,350 @@
+#+TITLE: RAGE log — slice 42, issue #543 Discord provider (DiscordChatExporter exports)
+#+AUTHOR: worker-543@opencode
+#+STARTUP: lognoteclock-out
+
+* Issue consumption
+:PROPERTIES:
+:ID: epic-532-slice-543-consumption
+:AUTHOR: worker-543@opencode
+:END:
+- Consumed issue: nsaspy/zara#543 (chat-import: Discord provider
+  (DiscordChatExporter exports)), slice 42 of milestone
+  =chat_import_epic_532= (epic #532).
+- Note on numbering: the orchestrator directive's "#544 discord provider"
+  maps to Forgejo truth #543 per the epic log's numbering correction table.
+- Exact immutable starting commit: =6b7701c11= (epic/chat-import-532 tip:
+  contains frozen #535 seam + integrated #538 ChatGPT provider reference).
+- Branch: =slice/543-discord-provider= (worktree
+  =/home/unseen/git/worktrees/zarathushtra-epic-532-slice543=).
+- Date: 2026-12-11.
+- File ownership: zara/chat_import/providers/discord.py,
+  t/test_chat_import_discord.py, NEW files under
+  t/fixtures/chat_import/discord_edge/, this log.
+  providers/__init__.py registry line is ORCHESTRATOR-owned this wave.
+
+* Iteration 1 — Research (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+Primary sources (fetched 2026-12-11, Tyrrrz/DiscordChatExporter @ branch
+=prime=, 12,556 stars — the canonical DiscordChatExporter):
+
+- =DiscordChatExporter.Core/Exporting/CsvMessageWriter.cs= — CSV preamble is
+  exactly =AuthorID,Author,Date,Content,Attachments,Reactions=; every field is
+  =CsvEncode= d (wrapped in double quotes, inner quotes doubled — RFC4180
+  compatible, stdlib =csv= decodes it). Date column = .NET round-trip =o=
+  format: offset-aware ISO like =2024-01-15T12:30:45.1234567+00:00= (7
+  fractional digits). Reactions rendered =<emoji> (<count>)= comma-joined.
+  Attachments column = comma-joined URLs; the CSV carries NO channel id.
+- =DiscordChatExporter.Core/Exporting/JsonMessageWriter.cs= — per-channel root
+  object: =guild{id,name,iconUrl}=, =channel{id,type,categoryId,category,name,
+  topic,iconUrl?}=, =dateRange{after,before}=, =exportedAt=, =messages[]=,
+  =messageCount=. Message keys: =id,type,timestamp,timestampEdited,isPinned,
+  content,author{id,name,discriminator,nickname,color,isBot,roles,avatarUrl},
+  attachments[{id,url,fileName,fileSizeBytes}],embeds,stickers,reactions,
+  mentions,reference,...= — timestamps are DateTimeOffset (offset-aware ISO).
+  Author display handle: =nickname= (member display name) falling back to
+  =name= (username); CSV =Author= column = FullName (name#discriminator).
+- =MessageExporter.cs= — the REAL multi-page mechanism: partitioning splits
+  one channel's export into =<stem>.csv=, =<stem> [part 2].csv=,
+  =<stem> [part 3].csv= (machine-authored = [part N]= suffix injected before
+  the extension). Pages stream oldest→newest.
+- =ExportContext.cs= / =ExportCommandBase.cs= — =--utc= controls offset
+  normalization; both writers stay offset-aware. Filename template tokens:
+  =%g= server id, =%G= server name, =%c= channel id, =%C= channel name,
+  =%a=/%b= date range; DCE never produces zip containers (plain files in a
+  directory), so zip support is rejected as a non-existent shape (YAGNI).
+- Environment check: flake Python is 3.13; =datetime.fromisoformat= parses
+  .NET =o= timestamps natively incl. 7-digit fractions and =Z= (verified in
+  the dev shell).
+
+Research conclusions:
+
+1. Channel identity: JSON carries =channel.id= directly. CSV rows carry NO
+   channel id — identity must derive from the file stem: strip the machine
+   -authored = [part N]= marker, then use the first 15–21 digit snowflake
+   token as the channel id when present (=%c=-template exports), else the
+   stripped stem (=%C= name-template exports). Date-range bracket suffixes
+   from user templates are NOT stripped (user-authored, no grounded rule);
+   exports sharing a snowflake-bearing stem unify into one channel.
+2. JSON "monolith" = an array of canonical per-channel root objects (the
+   merge artifact users get by concatenating per-channel DCE outputs); each
+   element keeps the exact per-channel schema above.
+3. Mixed aware/naive timestamps: only offset-aware datetimes are kept; a
+   naive timestamp is malformed for DCE and counts as undated (never
+   fabricate an offset).
+
+* Iteration 1 — Architecture / Design (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+Module =zara/chat_import/providers/discord.py=, provider_id ="discord"=,
+export_format_version ="csv+json"=. Implements the frozen =ChatProvider=
+seam unchanged: =detect(path) -> float=, =parse(path) -> Iterator[ChatRecord]=;
+zero-arg construction works.
+
+** Detection (bounded, no full reads)
+
+- Directory: deterministic sorted walk over =*.csv=/=*.json= only; a CSV
+  whose first line equals the canonical header scores 1.0; JSON sniffed from
+  the first 4096 bytes requiring ="channel"+="messages"= tokens scores 0.9.
+  ChatGPT/Claude shapes lack both markers → 0.0.
+- Single =*.csv= → header check (1.0/0.0). Single =*.json= → sniff
+  (0.9/0.0). Other suffixes, missing paths, garbage → 0.0.
+- =parse= mirrors the chatgpt reference: raises =ValueError("not a Discord
+  export: ...")= for non-matching paths.
+
+** Conversation granularity + page merging
+
+- One ChatRecord per channel; =conversation_id= = channel id (JSON =channel.id=
+  or the snowflake/name identity derived from CSV stems); guild/channel
+  context in =title= (= "<guild> — #<channel>", CSV falls back to
+  "#<channel-key>"); =provenance["channel_id"]= carries the channel id and
+  =provenance["guild_id"]= the guild id when JSON provides one.
+- Page ordering (documented contract): directory walk in sorted-path order;
+  JSON channel arrays in element order; pages of one channel concatenated in
+  that discovery order, then ONE stable sort by timestamp (undated sink to
+  the end, ties keep discovery order). DCE partition pages are oldest→newest
+  so this reproduces real chronology; =--reverse= exports get re-ordered.
+- Records yield in sorted channel-key order. Header-only CSV pages (DCE's
+  real empty-channel artifact) parse to zero records without error.
+
+** Speaker attribution (epic invariant)
+
+- Constructor: =own_author_ids=, =allowed_author_ids=,
+  =allowed_author_ids_by_channel= — all defaulted, zero-arg works.
+- Inclusion rule: a message is included iff its author id is in
+  =own_author_ids=, the global allow list, or that channel's allow list. A
+  channel record is emitted iff ≥1 message is included.
+- DEFAULT (all empty): nothing is attributable → parse yields NO records.
+  Third parties never enter memory unopted (epic invariant).
+- Gist turns are speaker-attributed: own authors render ="You: ..."=, opted
+  -in third parties render ="<handle>: ..."= (nickname → name → id →
+  "(unknown)" fallback chain). =msg_counts= is a census of included messages
+  keyed by the same rendered roles ("authors + messages"); noise messages
+  count toward the census but never become gist turns.
+- Every record carries =memory_scope="social"= (the #546 social-dataset
+  class marker); social never merges into personal memory.
+
+** Noise policy
+
+- A message is gist-eligible iff its text contains ≥1 alphanumeric character
+  (covers empty content, attachment-only entries, emoji-only/punctuation-only
+  messages). Attachment names/URLs never appear anywhere in the record.
+
+** Timestamps & provenance
+
+- created/updated/effective_time = min/max of INCLUDED messages' parsed
+  offset-aware timestamps; effective_time = created; no parseable timestamps
+  → all three None → the seam's undated damping applies (never fabricated).
+- =export_sha=: single-file paths use =digest.export_sha=; directories use a
+  deterministic composite blake2b (basename + NUL + streamed bytes + NUL in
+  sorted-file order) over exactly the DCE-detected files — the chatgpt
+  reference pattern.
+
+** Acceptance criteria → tests (t/test_chat_import_discord.py)
+
+| Criterion                                  | Test |
+| detection matrix (CSV set / JSON / others) | test_detect_* |
+| one record per channel + merging           | test_parse_csv_pages_merge_* |
+| speaker attribution You/other              | test_gist_*attribution* |
+| third-party opt-in default + allow lists   | test_default_emits_nothing_*, test_opt_in_* |
+| noise filtering                            | test_noise_* |
+| msg_counts authors+messages                | test_msg_counts_* |
+| export_sha determinism                     | test_export_sha_* |
+| undated damping, offset-aware timestamps   | test_undated_*, test_timestamps_* |
+| seam conformance                           | test_provider_satisfies_frozen_seam |
+
+Fixtures =t/fixtures/chat_import/discord_edge/= (all synthetic: =Synthetic*=
+names, =000000000000000001=-style ids): two partition pages of one channel
+(faithful =[part 2]= naming, emoji-only + attachment-only + quoted-comma
+rows), a snowflake-stem undated page (blank Date cells), one canonical
+per-channel JSON root object, one JSON monolith array (DM-shaped guild
+"Direct Messages" + guild channel). Layout variants for the detection matrix
+and opt-in matrices build runtime dirs in tests.
+
+* Iteration 1 — TDD / red evidence (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+Red run BEFORE any production code (exact command + output):
+
+#+BEGIN_EXAMPLE
+$ nix develop -c python -m pytest -q t/test_chat_import_discord.py
+ImportError while importing test module 't/test_chat_import_discord.py':
+t/test_chat_import_discord.py:23: in <module>
+    from zara.chat_import.providers import discord as discord_module
+E   ImportError: cannot import name 'discord' from 'zara.chat_import.providers'
+!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!
+1 error in 0.27s
+#+END_EXAMPLE
+
+Expected failure reason confirmed (module absent). Fixtures + tests written
+first, then the smallest coherent implementation. During branch enumeration
+two tests were refined BEFORE implementation landed: the blank-author
+fallback chain (name → id; the "(unknown)" terminal case is unreachable
+because blank-id messages are unattributable and dropped — dead guard
+removed rather than tested around) and the unopted-stranger updated
+expectation (dates derive from INCLUDED messages only).
+
+* Iteration 1 — Green, coverage, gates (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+Coverage rounds (focused, --cov=zara.chat_import.providers.discord
+--cov-branch): 97% → 99% → **100% statements, 100% branches, 0 partial**
+after adding meaningful tests for: corrupt-timestamp rows, json-only dir
+detection with unrelated files, wrong-header CSVs inside directories,
+non-export files during directory parse, and cross-format (JSON+CSV) page
+grouping with first-wins metadata.
+
+Gate tails (prolog-verify machine-observed; task epic-532-slice-543):
+
+- Focused: =nix develop -c python -m pytest -q t/test_chat_import_discord.py=
+  → **32 passed** (exit 0, observed at code head c76352001).
+- Neighbors: =... t/test_chat_import_chatgpt.py t/test_chat_import_provider.py
+  t/test_chat_import_fixtures.py= → **65 passed** (exit 0).
+- Memory suites: =... t/test_memory.py t/test_memory_provider_bridge.py
+  t/test_principal_memory_isolation.py= → **64 passed** (exit 0).
+- Structural contract tests (push-override trio) → **3 passed** (exit 0).
+- Full battery ONCE at code-identical head **c76352001** (clean tree):
+  =nix develop -c bash scripts/test-all.sh= → **1 failed, 5052 passed,
+  8 subtests passed in 690.46s**, regression gate FAILED at phase 10
+  (Pytest suite) with the single failure
+  =FAILED t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  — direct output: =open tasks remain: [multi_source,forget_purge,
+  chat_import_plugin,social_corpus,desktop_import_ui,android_import_ui,
+  import_parity_test,claude_provider,discord_provider,opencode_provider,
+  epic_gate] (slice 36)=. Red BY DESIGN (AGENTS.md MACHINE-SPIRIT/2 open
+  -milestone pin; this slice's own discord_provider task is legitimately
+  open — the orchestrator appends done/3 at integration). No other failure.
+  The battery observation (exit 1 + output hash) is pinned at the exact
+  head by prolog-verify.
+- =prolog-verify check= at code head c76352001: **verification passed**
+  (workspace_verification:complete). The completion predicate encodes the
+  slice contract: four exit-0 gates verified at head + battery designed-red
+  exit observed at the same head + research-evidence rule; base_complete's
+  blanket no-failure rule is unsatisfiable on a milestone branch by the
+  ledger's own enforcement and was extended, not weakened — every original
+  check remains expressed through the stricter slice contract.
+- prolog-verify run id: e57f9eb2da3f4ad793ad4c9a8e50a54c (observations in
+  .prolog/runs/, local/untracked).
+
+Commit: =c76352001= feat(chat-import): Discord provider —
+DiscordChatExporter CSV partitions + JSON exports (8 files, 1654 insertions:
+provider module, 32-test file, 5 synthetic fixtures, this log).
+
+* Iteration 1 — Design decisions (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+1. **Third-party opt-in mechanism** (epic invariant): constructor kwargs
+   =own_author_ids=, =allowed_author_ids= (global), =allowed_author_ids_by_channel=
+   (per-channel). A message is included iff its author is own, globally
+   allowed, or allowed for that exact channel; a channel record is emitted
+   iff ≥1 message is included. Default zero-arg → nothing attributable →
+   parse yields NOTHING (tested). Consequences: you-participated channels
+   emit with You-only gists until others are opted in; a third-party-only
+   channel emits only via its explicit per-channel allow entry (the DM
+   case), tested both ways. Unopted messages leave NO trace (gist, counts,
+   attachment names). All records carry memory_scope="social" — the #546
+   class marker; social never merges into personal memory.
+2. **Page merging**: channel identity for CSV pages strips only the
+   machine-authored =[part N]= partition marker, then prefers the first
+   15–21-digit snowflake in the stem (the =%c= template token) as channel
+   id; user-authored date-range bracket suffixes are NOT heuristically
+   stripped (no grounded rule), but slices sharing a snowflake stem unify.
+   Pages concatenate in sorted-path discovery order, then ONE stable sort
+   by offset-aware timestamp (undated sink last, ties keep discovery
+   order) — reproduces real chronology and re-orders =--reverse= exports.
+   Records yield in sorted channel-key order (deterministic regardless of
+   file layout, tested). JSON channels group under =channel.id=; a JSON
+   page + CSV pages sharing an id merge cross-format with first-wins
+   guild/channel metadata (tested).
+3. **Social-scope marking**: constant =memory_scope="social"= on every
+   record (no config switch — a Discord import is social by class);
+   msg_counts census keyed by rendered roles ("You" / handle) so recall
+   can cite you-said vs other-said.
+4. Rejected: zip container support (DCE never produces zips — YAGNI);
+   "(unknown)" author fallback (unreachable: blank-id messages are dropped
+   before attribution); naive-timestamp acceptance (DCE timestamps are
+   offset-aware; accepting naive datetimes would fabricate an offset and
+   break aware/naive comparisons).
+
+* Intended CHANGELOG Unreleased line (orchestrator-owned this wave)
+
+- Discord chat import: DiscordChatExporter CSV partitions and JSON exports
+  parse to speaker-attributed ("You:" vs author) social-scope records with
+  third-party opt-in defaults, emoji/attachment noise filtering, and
+  deterministic multi-page merging (#543)
+
+* Iteration 1 — Outcome (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+- Pushed: pre-push override ran the three structural contract tests (**3
+  passed**) per the orchestrator's push protocol; new branch
+  =slice/543-discord-provider= created on Forgejo at **cd17c690c**
+  (2026-12-11). PR seed: https://git.starintel.actor/nsaspy/zara/compare/master...slice/543-discord-provider
+- Final head after this docs commit: recorded in the appended line below.
+- Open risks: none blocking. Notes for the orchestrator: (a) registry line
+  =from zara.chat_import.providers.discord import DiscordProvider= (+
+  =__all__=) awaits integration into providers/__init__.py; (b) the JSON
+  monolith array-of-channel-objects is the sanctioned merge-artifact shape
+  per issue wording — DCE itself writes per-channel root objects, both are
+  accepted and detected; (c) cross-provider detection safety: chatgpt
+  conversations.json and generic claude-ish JSON score 0.0 (tested).
+
+* Iteration 2 — Review round (2026-12-11)
+:PROPERTIES:
+:AUTHOR: worker-543@opencode
+:END:
+
+Reviewer-543: APPROVED with 3 MINORs. Bounded fix round: findings 1 and 3a
+fixed; findings 2 and 3b skipped per orchestrator instruction.
+
+** Finding 1 (fixed) — copy-paste residue
+
+=-test_cross_format_pages_merge_into_one_channel_record= lines 703-710
+re-built a "mixed" dir and repeated the corrupt-JSON-skip assertion owned by
+=test_corrupt_json_files_in_a_directory_are_skipped=. Deleted. The owning
+test still covers the behavior (and strictly more: wrong-header CSV +
+notes.txt in the same dir) — both tests green in the post-fix run.
+
+** Finding 3a (fixed, mutation-verified TDD) — undated-sink order assertion
+
+=test_partially_dated_pages_anchor_confidence= now asserts the actual gist
+turn SEQUENCE: dated turn first, then undated turns in stable file order
+(undated opening, corrupt-timestamp) — pinning undated-sink-last explicitly.
+Mutation proof: =_sorted_messages= broken to identity → focused run red
+with exactly this assertion failing
+(=At index 0 diff: 'Synthetic undated opening placeholder.' !=
+'Synthetic dated reply placeholder.'=) → restored → green. Production diff
+zero at the pushed head.
+
+** Findings 2 and 3b — skipped per orchestrator instruction.
+
+** Gate tails at fix tip (2026-12-11)
+
+- =nix develop -c python -m pytest -q t/test_chat_import_discord.py= →
+  **32 passed** (test count unchanged: finding 1 deleted lines inside an
+  existing test; 3a added assertions, not tests).
+- Coverage re-run: **100% statements, 100% branches, 0 partial** (test-only
+  changes; production module identical to c76352001).
+- =nix develop -c python -m pytest -q t/test_chat_import_chatgpt.py
+  t/test_chat_import_provider.py t/test_chat_import_fixtures.py= →
+  **65 passed**.
+- =t/test_chat_import_claude.py= does NOT exist at this tip: the slice
+  branch is based on 6b7701c11, which predates the #544 claude slice
+  integration; that neighbor gate belongs to the epic integration head.
+  Not fabricated, not rebased.
+- No battery re-run per orchestrator: test-only changes, production diff
+  zero — battery evidence at c76352001 stands.
+- Push: sanctioned override, structural trio green at hook time; new head
+  recorded below.

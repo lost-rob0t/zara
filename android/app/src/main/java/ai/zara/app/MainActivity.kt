@@ -144,6 +144,7 @@ class MainActivity : ComponentActivity() {
     private var pairingUiGeneration = 0L
     private var pluginCatalogState by mutableStateOf<ai.zara.app.plugins.PluginCatalogState?>(null)
     private var pluginCatalogBusy by mutableStateOf(false)
+    private var chatImportState by mutableStateOf<ai.zara.app.chatimport.ChatImportFlowState?>(null)
     private var remoteChatsState by mutableStateOf<ai.zara.app.peer.RemoteChatsState?>(null)
     private var remoteChatsBusy by mutableStateOf(false)
     private var openedRemoteChat by mutableStateOf<ai.zara.app.peer.RemoteChatRecord?>(null)
@@ -493,8 +494,42 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        // Chat-history import (issue #539): SAF pick, persistable read
+        // permission for the session, then the session streams the archive
+        // through the content resolver — the archive is never copied into
+        // app storage and the activity never buffers its bytes.
+        val importArchivePicker = registerForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri == null) return@registerForActivityResult
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            var displayName = uri.lastPathSegment ?: "chat-export"
+            var sizeBytes: Long? = null
+            contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME, android.provider.OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0)?.let { displayName = it }
+                    if (!cursor.isNull(1)) sizeBytes = cursor.getLong(1)
+                }
+            }
+            appSession.pickChatImportArchive(uri.toString(), displayName, sizeBytes)
+        }
+
         appSession.setStateObserver { state ->
             runOnUiThread { runtimeState = state }
+        }
+        appSession.setChatImportObserver { state ->
+            runOnUiThread { if (!isDestroyed) chatImportState = state }
         }
         appSession.setVoiceStreamObserver { streamState, failure ->
             runOnUiThread {
@@ -850,6 +885,21 @@ class MainActivity : ComponentActivity() {
                 onApprovalPolicySelected = ::onApprovalPolicySelected,
                 onFileModeSelected = ::onFileModeSelected,
                 onRefreshPluginCatalog = { refreshPluginCatalog() },
+                chatImportState = chatImportState,
+                onChatImportPickArchive = {
+                    importArchivePicker.launch(
+                        arrayOf(
+                            "application/zip",
+                            "application/x-zip-compressed",
+                            "application/octet-stream",
+                            "application/gzip",
+                            "application/json",
+                        ),
+                    )
+                },
+                onChatImportAction = { intent -> appSession.onChatImportIntent(intent) },
+                onChatImportStart = { appSession.startChatImport() },
+                onChatImportConfirmForget = { appSession.confirmChatImportForget() },
                 healthState = samsungHealthState,
                 healthGoals = healthGoals,
                 healthGpgRecipientCount = healthOpenPgpRecipientCount,

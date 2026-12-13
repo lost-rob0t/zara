@@ -9,7 +9,14 @@ import zmq
 
 from zara.protocol import ProtocolMessage, decode_message, encode_message
 from zara.runtime import bridge
-from zara.runtime.commands import CommandReceipt, SubmitTurn
+from zara.runtime.commands import (
+    CommandReceipt,
+    ImportResultReceipt,
+    ImportRun,
+    ImportUploadAcceptedReceipt,
+    ImportUploadBegin,
+    SubmitTurn,
+)
 from zara.security import (
     Capability,
     SecurityAuditLog,
@@ -53,6 +60,29 @@ class BlockingSupervisor(FakeSupervisor):
         future = concurrent.futures.Future()
         self.futures.append(future)
         self.command_submitted.set()
+        return future
+
+
+class ImportReceiptSupervisor(FakeSupervisor):
+    def submit(self, principal, command):
+        self.commands.append((principal, command))
+        future = concurrent.futures.Future()
+        if isinstance(command, ImportUploadBegin):
+            future.set_result(
+                ImportUploadAcceptedReceipt(
+                    request_id=command.request_id,
+                    upload_id=command.upload_id,
+                    chunk_size=524288,
+                )
+            )
+        elif isinstance(command, ImportRun):
+            future.set_result(
+                ImportResultReceipt(
+                    request_id=command.request_id, result={"status": "preview"}
+                )
+            )
+        else:
+            future.set_result(CommandReceipt(request_id=command.request_id, turn_id="turn-secure"))
         return future
 
 
@@ -974,3 +1004,161 @@ def test_key_rotation_supersedes_old_route_before_connection_quota(
         if new_dealer is not None:
             new_dealer.close(0)
         gateway.close(timeout=1.0)
+
+
+def test_import_capability_authorizes_the_chat_import_wire(
+    zmq_context,
+    transport_config,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    client_public, client_secret = keypair()
+    principal = PrincipalContext("user:importer", kind="authenticated")
+    registry = SecurityRegistry()
+    registry.enroll(
+        client_public,
+        principal=principal,
+        device_id="importer-phone",
+        capabilities={Capability.SESSION_BASIC, Capability.IMPORT_RUN},
+    )
+    supervisor = ImportReceiptSupervisor()
+    gateway = make_secure_gateway(
+        zmq_context,
+        endpoint,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    gateway.start().result(timeout=1.0)
+    dealer = secure_dealer(
+        zmq_context,
+        endpoint,
+        transport_config,
+        client_public=client_public,
+        client_secret=client_secret,
+        server_public=server_public,
+    )
+    try:
+        hello = send_hello(dealer)
+        assert hello.type == "hello.ok"
+
+        dealer.send_multipart(
+            encode_message(
+                ProtocolMessage(
+                    type="import.upload.begin",
+                    id="secure-begin",
+                    session_id=hello.session_id,
+                    timestamp_ns=2,
+                    payload_count=0,
+                    body={"name": "threads.zip", "size_bytes": 10, "upload_id": "upload-1"},
+                )
+            )
+        )
+        accepted = receive_message(dealer)
+        assert accepted.type == "import.upload.accepted"
+        assert accepted.body == {"chunk_size": 524288, "upload_id": "upload-1"}
+
+        dealer.send_multipart(
+            encode_message(
+                ProtocolMessage(
+                    type="import.run",
+                    id="secure-run",
+                    session_id=hello.session_id,
+                    timestamp_ns=3,
+                    payload_count=0,
+                    body={
+                        "consent": True,
+                        "dry_run": False,
+                        "exclude_conversation_ids": [],
+                        "provider": "auto",
+                        "upload_id": "upload-1",
+                    },
+                )
+            )
+        )
+        completed = receive_message(dealer)
+        assert completed.type == "import.run.completed"
+        assert completed.body == {"result": {"status": "preview"}}
+        assert [command.__class__.__name__ for _principal, command in supervisor.commands] == [
+            "ImportUploadBegin",
+            "ImportRun",
+        ]
+        assert supervisor.commands[0][0] == principal
+    finally:
+        dealer.close(0)
+        gateway.close(timeout=1.0)
+
+
+def test_clients_without_import_capability_are_denied(
+    zmq_context,
+    transport_config,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    client_public, client_secret = keypair()
+    registry = SecurityRegistry()
+    registry.enroll(
+        client_public,
+        principal=PrincipalContext("user:limited", kind="authenticated"),
+        device_id="limited-phone",
+        capabilities={Capability.SESSION_BASIC},
+    )
+    supervisor = ImportReceiptSupervisor()
+    gateway = make_secure_gateway(
+        zmq_context,
+        endpoint,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    gateway.start().result(timeout=1.0)
+    dealer = secure_dealer(
+        zmq_context,
+        endpoint,
+        transport_config,
+        client_public=client_public,
+        client_secret=client_secret,
+        server_public=server_public,
+    )
+    try:
+        hello = send_hello(dealer)
+        assert hello.type == "hello.ok"
+        dealer.send_multipart(
+            encode_message(
+                ProtocolMessage(
+                    type="import.run",
+                    id="denied-import",
+                    session_id=hello.session_id,
+                    timestamp_ns=2,
+                    payload_count=0,
+                    body={
+                        "consent": True,
+                        "dry_run": False,
+                        "exclude_conversation_ids": [],
+                        "provider": "auto",
+                        "upload_id": "upload-1",
+                    },
+                )
+            )
+        )
+        denied = receive_message(dealer)
+        assert denied.type == "protocol.error"
+        assert denied.body == {
+            "code": "authorization_denied",
+            "message": "request is not authorized",
+            "retryable": False,
+        }
+        assert supervisor.commands == []
+    finally:
+        dealer.close(0)
+        gateway.close(timeout=1.0)
+
+
+def test_enrollment_defaults_grant_the_import_capability():
+    from zara.server import _SAFE_REMOTE_CAPABILITIES
+
+    assert "import.run" in _SAFE_REMOTE_CAPABILITIES

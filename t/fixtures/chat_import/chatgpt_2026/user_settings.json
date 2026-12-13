@@ -1,0 +1,15 @@
+[
+  {
+    "announcements": {
+      "oai/apps/hasSeenSyntheticOnboarding": "00000000-0000-4000-8000-0000000000aa"
+    },
+    "announcements_loaded": true,
+    "beta_settings": {},
+    "settings": {
+      "chat_theme": "synth",
+      "developer_mode": false,
+      "koala_enabled": false
+    },
+    "user_id": "synthetic-user"
+  }
+]

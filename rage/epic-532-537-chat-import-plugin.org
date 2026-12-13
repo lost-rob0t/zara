@@ -1,0 +1,411 @@
+#+TITLE: Slice 39 (#537) — chat-import service plugin in the default install set
+#+AUTHOR: worker-537@opencode
+#+STARTUP: lognoteclock-out
+
+* Consumption
+:PROPERTIES:
+:ID: epic-532-537-consumption
+:AUTHOR: worker-537@opencode
+:END:
+
+- Consumed issue: nsaspy/zara#537 "chat-import: service plugin in default
+  install set (import/search/fetch/status/forget tools)", part of epic #532.
+- Slice: 39 of milestone =chat_import_epic_532= (ledger task
+  =chat_import_plugin=).
+- Exact starting commit: =94050bc85= (epic/chat-import-532 tip, "Merge slice
+  40 (#546) social corpus" integration head).
+- Date: 2026-12-12.
+- Worktrees: Zara repo =/home/unseen/git/worktrees/zarathushtra-epic-532-slice537=
+  (branch =slice/537-chat-import-plugin=); zara-plugins is a NESTED independent
+  repo (verified: =git ls-files zara-plugins= empty in the worktree, no such
+  dir present), so plugin work happens in a fresh worktree of that repo at
+  =/home/unseen/git/worktrees/zara-plugins-537= (branch
+  =slice/537-chat-import-plugin=, from zara-plugins main @ =149b5bff358=).
+- Ownership: zara-plugins worktree (plugin package + registry entry + flake
+  check), epic worktree (t/test_chat_import_plugin.py, this rage log,
+  CHANGELOG Unreleased line). zara/memory.py and zara/** runtime files are
+  FROZEN for this slice; provider modules are imported, never edited.
+
+* Research findings (pre-implementation)
+
+** Memory API contract (verified against zara/memory.py @ 94050bc85)
+- =apply_imported_records(records, *, source, exclude_conversation_ids=None)
+  -> ImportApplicationResult(source, stored, record_ids, skipped_excluded,
+  skipped_do_not_remember)= — exclusion ids iterable of non-empty trimmed
+  strings (bare str raises); social scope REFUSED here; all-or-nothing
+  validation before store; =is_do_not_remember= honored after user
+  exclusions; flagged records without string conversation_id are dropped
+  unlisted.
+- =apply_social_records(records, *, source, author_ids_by_conversation=None,
+  exclude_conversation_ids=None) -> SocialApplicationResult= — social scope
+  REQUIRED; identity mapping values must be iterables (bare str raises) and
+  every pending conversation needs an entry; consent re-checked against
+  manager config (social_allowed_author_ids / ..._by_channel /
+  social_own_author_ids — defaults EMPTY fail-closed); all-or-nothing.
+- =delete_by_source(source, *, conversation_id=None) -> SourcePurgeResult=
+  — spans history + social; idempotent; live memories untouched.
+- =import_source_summaries() -> List[Dict]= — source/records/kinds/
+  conversations/earliest/latest/undated/export_shas; sorted by source;
+  ownership-filtered.
+- =retrieve(query, k=None, include_kinds=..., tags=None, *, time_start=None,
+  time_end=None, sort_by_time=False)= — entries carry origin/source/
+  conversation_id/export_sha/title/confidence + date fields;
+  =retrieve_social(query, k=None)= — entries carry author_id/author_ids/
+  author_handle/own/channel_id/guild_id/msg_counts/origin="social";
+  attribution via =social_entry_attribution=; date suffix via
+  =memory_entry_date_suffix=.
+- Providers (zara/chat_import): =ChatProvider.detect(path)->float=,
+  =parse(path)->Iterator[ChatRecord]=; provider ids chatgpt/claude/discord/
+  opencode; ChatRecord carries memory_scope, is_do_not_remember,
+  provenance["export_sha"], created/updated/effective_time, msg_counts,
+  confidence (undated damped). The record's text surface is the bounded
+  distilled gist — there is no raw-turn field on the frozen ChatRecord
+  contract, so fetch renders the provider-derived record (title + gist +
+  census + real timestamps + export_sha) re-parsed from the registered
+  archive, never from the memory store and never paraphrased.
+- Manager construction: house pattern is =memory_config =
+  config.get_section("memory"); build_memory_manager(memory_config,
+  principal=...)= (zara/agent/__init__.py:79-83). The plugin reuses
+  =build_memory_manager= with the global =zara.config.get_config()= memory
+  section; principal stays None → canonical local-owner default
+  =uid:<uid>=. All zara.* imports in the plugin are LAZY so the entrypoint
+  constructs cleanly against the zara-plugins flake's pinned compatibility
+  rev (b1ca89d52, which predates zara.chat_import).
+- Plugin configuration namespace is exactly =[plugins.zara-chat-import]=
+  (zara/config.py:get_plugin_config) — the plugin keeps its own settings
+  there and reads the =[memory]= section through the global config for
+  manager construction. Nothing touches Zara's root config or diagnostics.
+
+** zara-plugins registry mechanics (verified against AGENTS.md + validator)
+- Registry entry required fields: name/version/api_version/plugin_type/
+  description/path/entrypoint/docs/license(GPL-3.0-or-later) + nix{flake,
+  package, aggregate:"zara-plugins"} + install.nix ("nix build
+  github:lost-rob0t/zara-plugins#<name>" — no tools/<name> installer, so no
+  install.tool).
+- Entrypoint must define module-level sync =create_plugin()= whose
+  PluginMetadata name/version agree with the registry entry (validator
+  AST-checks; version may come from a =PLUGIN_VERSION= constant).
+- Every plugin dir needs an entry (validator catalog check). flake.nix
+  derives packages/checks from plugins.json — adding the entry is the
+  complete wiring.
+- zara_compat.py loads every plugin against the pinned Zara source in a
+  subprocess: metadata must match exactly, =enabled_by_default= must be a
+  bool, =tools()= names must be unique registry-wide. Hence: no zara.memory /
+  zara.chat_import import at entrypoint/create_plugin/tools-construction
+  time; tool construction uses only langchain_core (present in the compat
+  env).
+- House test patterns: stdlib-only tests import core modules directly
+  (zara-context test_context.py); plugin-module tests stub langchain_core +
+  zara.plugins in sys.modules BEFORE import (zara-context
+  test_plugin_config.py); real-Zara integration tests skip cleanly via
+  ZARA_REPO/conventional-path discovery (zara-avatar
+  RealZaraCompatibilityTest). Entrypoint self-registers its XDG lib dir on
+  sys.path (zara-local-recall zara_local_recall.py:9-15).
+
+** Default install set finding (reported, not edited)
+- The user's HM module =~/.dotfiles/nix/home-manager/mods/zara.nix= reads the
+  pinned =inputs.zara-plugins= plugins.json as the source of truth:
+  =requestedRegistryPlugins = allRegistryPluginNames when
+  cfg.plugins.enableAll ++ cfg.plugins.registry=. The desktop profile
+  (=~/.dotfiles/nix/home-manager/systems/desktop/home.nix:56=) sets
+  =zara.plugins.enableAll = true=.
+- THEREFORE the default install set IS the registry: adding the
+  =zara-chat-import= entry to plugins.json (with the flake-derived package)
+  is the entire default-install delivery. NO dotfiles patch needed; it
+  activates on the next deliberate zara-plugins flake input bump. HM links
+  the discovery entrypoint to ~/.zarathushtra/plugins/<entrypoint> and the
+  runtime lib to ~/.config/zarathushtra/plugins/<name>/lib automatically
+  from the registry entry's path/entrypoint fields.
+
+** Design decisions
+- Five tools registered under dotted plugin names: chat_import.import,
+  chat_import.search, chat_import.fetch, chat_import.status,
+  chat_import.forget (registry-wide unique; dotted per plugin house style).
+- Consent gate: =chat_import.import(path_or_uri, provider="auto",
+  dry_run=True, consent=False, exclude_conversation_ids=[])= — preview
+  report (conversation count, date window, model eras, MASKED account email
+  when the export carries one, per-conversation rows incl. scope +
+  is_do_not_remember + excluded) unless dry_run=False AND consent=True.
+  dry_run=True or consent=False ALWAYS stores nothing, registers nothing.
+  Real run routes personal records → apply_imported_records(source=
+  provider_id) and social records → apply_social_records(source=provider_id,
+  author_ids_by_conversation from plugin config), then updates the XDG
+  manifest + archive registry and reports counts/skips + forget
+  instructions.
+- =chat_import.forget(source, channel_id="", consent=False)= follows the
+  same preview-then-consent principle for the destructive purge: consent=False
+  returns the store-side summary of what a purge would remove
+  (import_source_summaries row for the source), consent=True executes
+  delete_by_source (+ per-channel conversation_id) and updates the manifest.
+- fetch: registered archive path (latest registration per source) →
+  provider detect/parse → match (source, conversation_id) → render record
+  surface verbatim with archive path + export_sha cited. No archive
+  registered → explicit error result (fail closed, never paraphrase from
+  memory).
+- All plugin state XDG-private under
+  =$XDG_CONFIG_HOME/zarathushtra/plugins/chat-import/= (fallback
+  ~/.config/...): manifest.json (imports + archive registry), atomic writes
+  (tmp + os.replace), dir 0700 / file 0600.
+- No network anywhere; no chromadb anywhere in the plugin (memory only
+  through MemoryManager).
+
+* TDD red (before any production code)
+
+- Tests written first in zara-plugins worktree
+  =plugins/zara-chat-import/test/= (6 files: chat_import_test_support.py,
+  test_core.py, test_service.py, test_plugin_module.py, test_no_network.py,
+  test_zara_integration.py).
+- Command: =cd /home/unseen/git/worktrees/zara-plugins-537 && python3 -m
+  unittest discover -s plugins/zara-chat-import/test
+  -t plugins/zara-chat-import/test=
+- Observed red output (abridged): =FAILED (failures=1, errors=4, skipped=2)=
+  — Ran 8 tests. Every error is =ModuleNotFoundError: No module named
+  'zara_chat_import_service'= (test_core/test_service/test_plugin_module
+  loader failures + bridge-seam source check), plus the source-count failure
+  (7 files < 8). The two skips are the real-Zara integration tests (real
+  Zara/langchain absent from the plain stdlib environment) — they are the
+  designed clean skips, not the red. Red reason is exactly the missing
+  production package; no other failure kind exists.
+
+* TDD green (production implementation)
+
+- Implemented after the red: lib/zara_chat_import_service/{core,providers,
+  bridge,service,plugin}.py + zara-plugin/zara_chat_import_entrypoint.py +
+  README.md; registry entry inserted between zara-calendar and zara-cota in
+  plugins.json (updated bumped to 2026-12-12).
+- Green run 1 (plugins worktree, stdlib): =Ran 59 tests ... OK (skipped=2)=
+  after five fix rounds, all coherent with the red contract:
+  1. =zipfile.BadZipFile= was not caught by the account-email reader (every
+     preview on a non-zip archive errored) — production fix.
+  2. Bare-string exclusion message aligned to the manager's wording
+     ("iterable of conversation ids, not a single string") — production fix.
+  3. Preview undated count test fixture wrong (5 records, 2 dated → 3
+     undated, not 1) — test fix.
+  4. Tool-name order assertion compared against sorted(TOOL_NAMES) while the
+     plugin returns the logical issue order (import, search, fetch, status,
+     forget) — test now compares sorted sets on both sides.
+  5. Fake-bridge fixtures modeled pre-concatenated text with separate
+     date_suffix/attribution fields; the real bridge returns FINAL rendered
+     text — fixtures corrected; and the fake apply_personal now mirrors the
+     real manager semantics (all records forwarded, exclusion list enforced
+     manager-side, skipped_excluded reported) which pinned the actual
+     contract: the service forwards records + exclusions, the manager is the
+     single filtering truth.
+- Green run 2 (real Zara integration via
+  =ZARA_REPO=<epic worktree> nix develop <epic worktree> -c python3 -m
+  unittest discover ...=): =Ran 61 tests ... OK= — real entrypoint load,
+  real langchain BaseTool schemas, and the full real round trip (ChatGPT
+  fixture zip → real provider parse → real apply_imported_records through a
+  real MemoryManager → search → fetch → status → forget → search empty).
+  Two integration-test fixes during this round: sorted-set tool name
+  comparison; the imported result key is =source= (the preview key is
+  =provider=); and the round trip now monkeypatches
+  =zara.memory._CHROMADB_AVAILABLE=False= per the house local-manager
+  pattern (t/test_memory_social.py local_manager) because a plain lambda
+  embedding function against real chromadb puts the manager into a
+  split-brain state (see Open risks).
+
+* Gates (machine-observed via prolog-verify unless noted)
+
+- Plugin suite (stdlib, canonical plugins-repo command): =Ran 59 tests ...
+  OK (skipped=2)= — observed.
+- Plugin suite incl. real-Zara integration (nix develop + ZARA_REPO):
+  =Ran 61 tests ... OK= — observed.
+- Registry validator: =plugins.json is valid: 39 plugin(s) registered
+  [... zara-chat-import ...]= — observed.
+- Focused zara-repo integration (=ZARA_PLUGINS_REPO=<plugins worktree> nix
+  develop -c python -m pytest -q t/test_chat_import_plugin.py=): =6 passed= —
+  observed. Skips cleanly when no plugin source is discoverable
+  (ZARA_PLUGINS_REPO env, then conventional registry locations).
+- Neighbors: =t/test_memory_social.py t/test_memory_forget.py
+  t/test_memory_sources.py t/test_memory_dates.py → 180 passed= — observed.
+- nix flake check (zara-plugins registry: validator + pinned-rev
+  compatibility + installed-compatibility + runtime layout + per-plugin
+  unittest checks): FIRST run caught a real drift the AST validator cannot
+  see — the registry entry's description differed from PluginMetadata's
+  (=zara-chat-import: metadata description mismatch=, byte-exact expected/
+  got in the failure). Fixed by syncing the registry description to the
+  exact PluginMetadata string (189 chars) and adding a stdlib regression
+  test (test_registry_entry_agrees_with_metadata_exactly) that pins the
+  full entry agreement so the drift fails the plugin suite first. SECOND
+  run at the fixed tip: =all checks passed!= (39 packages incl.
+  zara-chat-import-0.1.0, compatibility against pinned zara b1ca89d52,
+  installed-compatibility over the runtime layout, per-plugin tests with
+  the pinned zara on PYTHONPATH — the suite's clean-skip integration tests
+  behave correctly in the sandbox). Re-run confirmed after the final test
+  additions.
+- Coverage (combined union of both suites, one coverage database):
+  415 stmts / 26 miss / 94% — plugin-suite-only 88%, zara-repo-suite-only
+  84%; the suites are complementary by design (plugin side: service/core/
+  manifest/lifecycle details with fake seams; zara side: REAL providers,
+  REAL MemoryManager, REAL bridge bodies incl. the social surface round
+  trip). Remaining 26 lines are defensive error branches (non-int k, empty
+  inputs, save() wrapper, render default=str fallback) and are documented
+  rather than chased with execution-only tests.
+- Full battery: =nix develop -c bash scripts/test-all.sh= run at the epic
+  worktree. First run (head 1d37825ff + in-flight test additions):
+  =1 failed, 5251 passed, 6 skipped, 8 subtests passed in 652.45s= — the
+  sole failure is =t/test_prolog_todo_contract.py::
+  test_contract_structure_and_completion=, the open-milestone completion
+  pin that is red BY DESIGN while =chat_import_epic_532= has open tasks
+  (AGENTS.md); no other failure of any kind. =t/test_chat_import_plugin.py=
+  skipped cleanly inside the battery (no ZARA_PLUGINS_REPO in that env;
+  plugin not yet on the public registry main). A strict second run at the
+  FINAL candidate head (after the last test additions) is recorded below.
+
+* TDD note on the zara-repo integration test
+
+- =t/test_chat_import_plugin.py= was developed with the plugin worktree as
+  its artifact (discovery via =ZARA_PLUGINS_REPO=; skips cleanly when the
+  registry lacks the plugin). Its reds during authoring were real observed
+  failures: service-method names vs tool-method names (the test must drive
+  the TOOL surface, so the fixture now injects the service into a real
+  =ZaraChatImportPlugin= and calls the tool methods), and one wrong epoch
+  expectation (1735689600 = 2025-01-01T00:00:00Z). Both were test-authoring
+  bugs, fixed test-side; production code was not bent to fit them. Against
+  a pluginless registry the file is a designed clean skip (plugin not yet
+  merged to the public registry main).
+
+* Open risks / deviations
+
+- FROZEN-SURFACE OBSERVATION (not fixed here, reported): with chromadb
+  present and a custom embedding_function chromadb rejects (e.g. a bare
+  lambda under current chromadb), =MemoryManager._setup_chroma= fails mid-
+  setup and =_use_local_fallback= clears the collections but leaves
+  =self._client= set; =_ensure_history_collection= then lazily re-creates
+  chroma collections WITHOUT an embedding function, so stores land in an
+  ephemeral chroma collection while =retrieve= takes the local path — reads
+  and writes split. Unreachable in production default configuration (ONNX
+  EF or chroma-absent local mode) and out of this slice's ownership
+  (zara/memory.py frozen); worth an upstream hardening slice.
+- The zara-repo integration test skips by design until the zara-plugins
+  branch merges to the registry main (or ZARA_PLUGINS_REPO points at the
+  branch): CI on the epic branch alone cannot exercise it against a public
+  artifact. Local gate evidence above points it at this slice's plugins
+  worktree.
+- fetch renders the provider-distilled record surface (title + gist +
+  census + timestamps + export_sha) re-parsed from the registered archive —
+  the frozen ChatRecord contract's only text surface. "Raw turns" beyond
+  the distilled record would require either a provider-side contract
+  extension (frozen for this slice) or re-implementing format parsing in
+  the plugin (rejected: duplicate provider logic). Documented in the README
+  and tool description.
+- Deviation from the issue's default-argument sketch
+  ("dry_run=false" default): implemented =dry_run=True= as the DEFAULT so
+  preview-first is the safe path; real ingestion requires dry_run=false AND
+  consent=true. forget gains the same preview-then-consent shape
+  (consent=false default returns the would-purge summary).
+- Prolog-verify completion gate: final =prolog-verify check= runs after the
+  battery and the push, at the exact candidate head.
+
+* Final head gate re-observations
+
+- After the last test commit (real-bridge social/personal round trips,
+  real-registry refusal paths), all focused gates were re-observed at the
+  final candidate head via prolog-verify:
+  - Plugin suite (nix + ZARA_REPO): =Ran 68 tests ... OK= (0 skips — the
+    real-Zara integration tests ran).
+  - Plugin suite (stdlib canonical command): =Ran 66 tests ... OK
+    (skipped=2)=.
+  - Focused zara-repo: =12 passed=.
+  - Neighbors: =180 passed=.
+  - Structural contract tests: =3 passed=.
+  - Registry validator + nix flake check at the final plugin tip
+    (44c60864): =all checks passed!= (journaled).
+  - Combined coverage re-measured after the additions: 94% union (plugin
+    suite alone 88%+ with the new lifecycle/state-dir tests; zara-repo
+    suite alone covers the real-provider/real-bridge surface).
+
+* Fix round (reviewer-537 SEND-BACK: 1 MAJOR + 3 MINOR)
+
+** Finding 1 (MAJOR — mixed-export store ordering + raw exception)
+- RED (tests first, plugins suite): MixedExportFailureTest in
+  =test_service.py= + injectable =personal_error=/=social_error= and a
+  shared =calls= order log on the fake bridge. Observed red, four failures
+  exactly as designed:
+  1. =ImportError: ... SOURCE_FILTER_OVERFETCH_FACTOR= (Finding 3 constant
+     missing);
+  2. raw =ValueError: refusing to store social conversation 'guild-chan':
+     author '333' is not opted in= escaping =import_export= (the manager's
+     real refusal wording) — with =apply_personal= having ALREADY run
+     (partial store);
+  3. raw =RuntimeError: Imported memory could not be stored: disk full=
+     escaping;
+  4. store order =['personal', 'social']= != =['social', 'personal']=.
+- GREEN (production fix, service.py only): apply SOCIAL before PERSONAL
+  (the config-dependent consent gate is the likely failure and now fires
+  before any store) and wrap both apply calls in
+  =except (ValueError, RuntimeError)= (MemoryOperationError subclasses
+  RuntimeError) returning a structured result:
+  ={status: "error", error: "... (<what stored>)", source, path,
+  partial_state: {social, personal}, recovery_hint: forget_chat_import
+  removes the stored part}= — never a raw exception; manifest/archives
+  stay untouched on the error path. The module docstring's structured-
+  error promise is now true. Three new tests pin: refusal → personal
+  upserts == [] + structured shape; personal failure after social →
+  partial_state carries the stored social count + recovery hint;
+  success path order =["social", "personal"].
+** Finding 2 (MINOR — inert pytest class)
+- =ToolSchemaContract= renamed =TestToolSchemaContract=; 15 collected
+  (was 12 + 3 inert). The newly-executed
+  =test_search_fetch_status_forget_schemas= carried a latent authoring bug
+  (KeyError-ing =schema[...]["args"]= probe for the no-arg status tool);
+  fixed to =assert schema["chat_import.status"] == {}= (test-only fix).
+** Finding 3 (MINOR — source-filter under-fill)
+- RED: new =test_bridge.py= (stdlib-only: stubbed zara.memory module with
+  class-scoped install/teardown, ScriptedManager recording requested k).
+  RED reason: =ImportError= on the missing factor constant.
+- GREEN (bridge.py): =SOURCE_FILTER_OVERFETCH_FACTOR = 4=;
+  =_filter_window(k, source)= = k when unfiltered, k*4 when a source
+  filter is present (k ≤ 20 upstream so the window stays bounded ≤ 80);
+  both =search= and =search_social= fetch the window, filter, and
+  trim to k (early break at limit). Tests pin: filtered search returns
+  exactly k hits when matches exist beyond the naive window and the
+  manager was asked for exactly k*4; unfiltered requests stay exactly k;
+  social path symmetric. Factor documented in the search tool description
+  and the README.
+** Finding 4 (MINOR — manifest tmp perms at first existence)
+- Code-level fix (core.py =_persist=): the temp file is created with
+  =os.open(..., O_WRONLY|O_CREAT|O_TRUNC, 0o600)= so it is 0600 at first
+  existence; os.replace preserves the inode so the final manifest is 0600
+  without post-hoc chmod. Per the reviewer, no new test (first-existence
+  perms are not cheaply observable); existing atomicity + permission
+  tests stay green.
+
+** Fix-round gates
+- Plugins suite: =Ran 73 tests ... OK (skipped=2)= (observed).
+- Registry validator: valid, 39 plugins (observed).
+- Focused zara-repo: =15 passed= (observed).
+- Neighbors: =180 passed= (observed).
+- nix flake check at the fix tip: result recorded below.
+- zara/ PRODUCTION CODE UNTOUCHED this round (diff is
+  t/test_chat_import_plugin.py only on the zara side) → the full-battery
+  evidence at e17bd4037 (1 designed red, 5251 passed, 12 skipped) STANDS;
+  no battery re-run required.
+
+* Final battery at the candidate head
+
+- Strict re-run at the final head f510954471 (=nix develop -c bash
+  scripts/test-all.sh=): =1 failed, 5251 passed, 12 skipped, 8 subtests
+  passed in 633.16s= — the sole failure remains
+  =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  (designed red, open-milestone pin). The +6 skips vs the first run are
+  =t/test_chat_import_plugin.py= skipping cleanly in the battery
+  environment (no plugin registry artifact discoverable there — by
+  design until the zara-plugins branch merges). This is the expected
+  epic-branch battery signature; no other failure of any kind.
+
+* Default install set finding (final)
+
+- =~/.dotfiles/nix/home-manager/mods/zara.nix= derives the plugin set from
+  the pinned =inputs.zara-plugins= registry: =requestedRegistryPlugins =
+  enableAll ? allRegistryPluginNames ++ cfg.plugins.registry=. The desktop
+  profile sets =zara.plugins.enableAll = true=
+  (=nix/home-manager/systems/desktop/home.nix:56=).
+- THEREFORE the registry entry IS the default-install delivery: no dotfiles
+  patch required, no exact line to add. The plugin activates on the user's
+  desktop at the next deliberate zara-plugins flake-input bump; HM then
+  links =share/zara/runtime/zara-chat-import/entrypoint.py= into
+  =~/.zarathushtra/plugins/= and the runtime lib into
+  =~/.config/zarathushtra/plugins/zara-chat-import/lib= automatically from
+  the entry's path/entrypoint fields.

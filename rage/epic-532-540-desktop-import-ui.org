@@ -1,0 +1,444 @@
+#+TITLE: Epic #532 slice 41 — #540 desktop UI: chat history import flow
+#+AUTHOR: worker-540@opencode
+#+STARTUP: lognoteclock-out
+
+* Iteration 1 — consumption
+:PROPERTIES:
+:ID: epic-532-540-consumption
+:AUTHOR: worker-540@opencode
+:END:
+:LOGBOOK:
+- CLOCK: [2026-12-12 Thu]--[2026-12-12 Thu]
+:END:
+
+- Consumed issue: nsaspy/zara#540 — "desktop UI: chat history import flow —
+  detect/preview/consent/progress/report" (slice 41, task desktop_import_ui,
+  milestone chat_import_epic_532). GitHub-era predecessor: none (filed on
+  Forgejo directly during this epic).
+- Exact immutable RAGE start commit: =cc373d1e8= (slice/540-desktop-import-ui,
+  based on epic/chat-import-ui; branch state verified: clean worktree, HEAD
+  cc373d1e8 "docs(ledger): integrate slice 39 (#537)").
+- AUTHOR: worker-540@opencode
+- Date: 2026-12-12
+- Branch: =slice/540-desktop-import-ui= (carries the force-added open
+  milestone ledger; push protocol uses ZARA_PRE_PUSH_CMD with the three
+  structural contract tests per epic-532 §2026-12-11 decision).
+- Contract surface I drive: the merged zara-chat-import plugin's five
+  =chat_import.*= tools (schemas pinned by TestToolSchemaContract in
+  t/test_chat_import_plugin.py at this head).
+- Stage names are parity-contract strings shared with android worker-539 and
+  #542: detect, preview, consent, exclusions, progress, report, forget.
+- File ownership: zara/desktop/** (import flow + minimal settings entry),
+  t/test_desktop_chat_import.py, this log. Excluded: android/**, CHANGELOG.md,
+  zara/memory.py, zara/chat_import/**, zara-plugins/**,
+  .prolog/kb/slice_contract.pl, t/test_desktop_mobile_parity.py.
+
+* Research findings (pre-implementation)
+
+** Plugin tool contract (verified against zara-plugins @ a6cba000,
+   /home/unseen/git/worktrees/zara-plugins-537, and the pinned
+   TestToolSchemaContract in t/test_chat_import_plugin.py @ cc373d1e8)
+- Five tools: chat_import.import / search / fetch / status / forget. The
+  service returns JSON-safe dicts and never raises for expected failure
+  modes; tool methods render json.dumps(..., sort_keys=True).
+- Preview payload (dry_run=True or consent=False — preview-first is the
+  DEFAULT): {status: "preview", provider, path, export_sha,
+  conversation_count, date_window{earliest,latest,undated}, model_eras{},
+  scopes{personal,social}, account_email_masked (None or "p***@e***"-style),
+  excluded_conversation_ids, do_not_remember[], conversations_truncated,
+  conversations[{conversation_id,title,memory_scope,dated,
+  is_do_not_remember,excluded,msg_counts}], consent_hint}.
+- Imported payload: {status: "imported", source, path, export_sha,
+  personal{stored,record_ids,skipped_excluded,skipped_do_not_remember},
+  social|null, manifest_updated, forget_hint
+  "forget_chat_import(source='<provider>')"}.
+- Structured partial failure (reviewer-537 fix, pinned): {status: "error",
+  error: "... (<state>)", source, path, partial_state{social,personal},
+  recovery_hint "...forget_chat_import(source=...) removes them..."}. Social
+  applies BEFORE personal so consent refusals fire before any store.
+- Plain validation errors: {status: "error", error}. Pinned message markers:
+  "does not recognize" (wrong file type), "export could not be parsed"
+  (corrupt archive), "iterable" (bare-string exclusions refused).
+- forget: consent=False default returns {status: "preview", would_purge,
+  archive, consent_hint}; consent=True → {status: "purged", source, deleted,
+  by_kind, by_collection, manifest_updated}.
+- status: {status: "ok", sources[], imports[], archives{}, partial_purges[]}.
+- The plugin entrypoint self-registers its lib dir and exposes
+  create_plugin(); metadata name "zara-chat-import"; enabled_by_default.
+
+** Desktop→plugin surface reality (design-falsification check)
+- The runtime has NO command that invokes a plugin tool from the UI: the
+  desktop reaches plugins only through the read-only catalog
+  (controller._plugin_catalog_provider → RequestPluginCatalog receipt, or
+  bridge.host.plugin_catalog on an embedded host). Plugin tools bind into
+  the AGENT toolset and run inside approval-gated agent turns — not a
+  structured wizard surface.
+- House precedent for UI-driven local subsystems: the settings window drives
+  ClientEnrollmentStore, pair_client, ManagedFactStore, and Prolog sources
+  DIRECTLY through injected seams (device_lister, catalog_provider,
+  prolog_reload, broker_factory). The agent-side tool-approval gate governs
+  agent turns; UI-driven local operations carry their own in-feature consent
+  (here: the plugin's dual-flag dry_run/consent gate IS the consent
+  authority — the UI enforces it explicitly).
+- Therefore the flow drives the plugin's TOOL surface in-process via an
+  injectable driver seam: discovery scans config [modules].search_paths
+  (the same paths the plugin loader uses, default ~/.zarathushtra/plugins/
+  where HM links the registry-derived entrypoint), loads hinted entries
+  (path string contains the plugin id), matches
+  create_plugin().metadata.name == "zara-chat-import", collects tools(),
+  and invokes the StructuredTools BY NAME (schema-validated args, JSON
+  out) — the exact tool calls an agent would make. Plugin absent → a
+  structured plugin_unavailable outcome with an install/enable hint.
+  Discovery constraint recorded: entries whose path string lacks the
+  plugin id are never imported (deliberately narrower than the runtime's
+  full scan; the registry derives entrypoint paths from the plugin id).
+- Deployment caveat (documented, accepted): the driver runs in the desktop
+  process — the canonical local-first single-machine install where the
+  embedded runtime, plugin manager, and memory store share the process and
+  config. A remotely-paired desktop keeps its assistant's memory on the
+  server; a local import then writes the LOCAL store and the plugin's
+  process-local XDG manifest. This matches the plugin's XDG-local state
+  design and the flow's local-only statement; noted as an open risk.
+
+** Desktop idioms (verified against existing code + suites)
+- QueryConsoleController (zara/desktop/inspector.py): QObject + injectable
+  runtime callable + signals + busy flag + cancel-without-fake-interrupt.
+  This is the controller idiom for the flow.
+- PairRemoteDeviceDialog (zara/desktop/windows/pairing_host.py): QDialog +
+  worker thread + signals + injectable factories (plan_factory,
+  broker_factory, nickname_writer). This is the dialog idiom; heavy calls
+  never run on the Qt thread.
+- Settings tests (t/test_desktop_settings_window.py,
+  t/test_desktop_plugins_settings.py): QT_QPA_PLATFORM=offscreen,
+  tmp ZaraConfig from DEFAULT_CONFIG_TOML, widget-state assertions +
+  pagegrab(), fake tray/window/bridge QObjects, wait_for(processEvents)
+  helper, dispose() teardown.
+- t/test_desktop_settings_window.py pins the EXACT settings category list —
+  the import entry therefore goes on the existing Plugins page (no new
+  category), keeping existing suites green untouched.
+- Memory preflight facts (zara/memory.py): enabled=false logs "memory is
+  disabled"; chromadb absent logs "ChromaDB is unavailable ... using local
+  memory" — the volatile local fallback. The UI surfaces both as
+  actionable preflight warnings pointing at the same fallback truth.
+
+* Architecture / Design (derived from research)
+
+- ONE new module zara/desktop/windows/chat_import.py:
+  - IMPORT_STAGES — the exact parity-contract stage tuple shared with
+    android (#539/#542): detect, preview, consent, exclusions, progress,
+    report, forget.
+  - ChatImportDriverUnavailable + InstalledChatImportDriver (discovery +
+    tool.invoke driving; import_export/status/forget).
+  - ImportOutcome dataclass {stage, kind, payload, detail, after_cancel} —
+    the plugin payload is ALWAYS the source of truth; detail carries only
+    actionable next-step text.
+  - classify: preview | error | refused | imported | partial_failure |
+    purged | status. partial_state presence ⇒ partial_failure (rendered
+    DISTINCTLY, never a raw exception string).
+  - memory_preflight(config) → actionable warnings (memory disabled,
+    chroma fallback).
+  - ChatImportFlow(QObject): busy-guarded single inflight call; stages
+    detect → preview → consent (dual flags) → exclusions (proper list,
+    do-not-remember excluded by default) → progress → report; cancel sets
+    cancel_requested, stops further stages, and renders the late true
+    payload marked after_cancel (never lies about completion); forget
+    preview → consent → purge with the source pre-filled from the partial
+    failure.
+  - ChatImportDialog(QDialog): stage strip (all seven names visible),
+    file pick (injectable chooser), preview render (masked email, date
+    window, model eras, scopes, conversation rows), exclusions picker,
+    consent statement (what stored / where: local Chroma collections per
+    principal / local-only zero network) + dual checkboxes, progress with
+    cancel, report (N imported / M excluded broken out / date window /
+    export_sha / verbatim fetch + forget instructions / store status),
+    partial-failure danger panel + pre-filled forget affordance; injectable
+    driver_factory + executor + file_chooser (house factory-injection
+    idiom) for deterministic tests.
+- Settings entry (minimal wiring in settings.py): Plugins page gains an
+  "Import chat history…" button + hint; open_chat_import() constructs
+  ChatImportDialog(self.config, parent=self). No controller change.
+- Planned acceptance-criterion → test map (t/test_desktop_chat_import.py,
+  TDD red first): stage-set parity constant; preview-first driver args;
+  wrong-file/corrupt actionable errors; consent-gate refusal (no store
+  without dual flags); exclusion list pass-through (never a bare string);
+  do-not-remember rows excluded by default; masked email rendered (full
+  email never appears); partial-failure distinct render + forget
+  affordance; cancel honesty (after_cancel render + further stages
+  refused); status payload driven + rendered; plugin-unavailable
+  actionable error; memory preflight warnings; Plugins-page entry opens
+  the dialog; discovery raises ChatImportDriverUnavailable on empty
+  paths; real-plugin integration via ZARA_PLUGINS_REPO (clean skip when
+  absent); report instruction lines; dialog stage strip.
+
+* TDD red (before any production code)
+
+- Tests written first in t/test_desktop_chat_import.py (36 initial tests
+  spanning the stage parity contract, preview-first driving, consent gate,
+  exclusions, report, partial failure + forget, cancel honesty, plugin
+  unavailability, discovery, preflight, settings entry, async plumbing).
+- Command: =nix develop -c python -m pytest -q t/test_desktop_chat_import.py=
+- Observed red output (tail): =ImportError: cannot import name 'chat_import'
+  from 'zara.desktop.windows' ... 1 error during collection= — the red reason
+  is exactly the missing production module; no other failure kind exists.
+
+* TDD green (production implementation)
+
+- Implemented zara/desktop/windows/chat_import.py (IMPORT_STAGES parity
+  tuple, ChatImportDriverUnavailable, InstalledChatImportDriver discovery +
+  tool.invoke driving, ImportOutcome, ChatImportFlow stage machine,
+  ChatImportDialog with injectable driver_factory/executor/file_chooser,
+  memory_preflight, report_lines) + minimal settings.py Plugins-page entry
+  (Import chat history… button + open_chat_import; class-level
+  import_dialog_factory seam for tests).
+- Green run 1: =35 passed, 1 skipped= after fix rounds coherent with the red
+  contract: (1) make_config's TOML injection produced a duplicate enabled
+  key — test-side fix (anchor on the memory provider block); (2) the
+  wrong-file-type detail marker must match BOTH plugin phrasings
+  ("recognizes"/"does not recognize") — production fix to a single
+  "recognize" marker check; (3) dialog_text checkbox capture; (4) a
+  dialog-level set_exclusions passthrough.
+- Real-plugin integration (ZARA_PLUGINS_REPO=merged plugins worktree
+  a6cba000): =36 passed= — the desktop driver drives the REAL plugin's
+  schema-validated StructuredTools end to end (preview + masked email +
+  status against a synthetic export zip).
+
+* Coverage rounds (honest adjudication)
+
+- First focused --cov (narrow scope --cov=zara.desktop.windows.chat_import):
+  91%, and one order-dependent failure — ENVIRONMENT FINDING: pytest-cov's
+  module cleanup makes chromadb's own once-per-process import guard raise
+  ("cannot load module more than once per process") under narrowly-scoped
+  coverage, flipping zara.memory._CHROMADB_AVAILABLE to False mid-run.
+  --cov=zara (house-wide scope) does not trigger it. The quiet-preflight
+  test was made deterministic (explicit monkeypatched True) instead of
+  ambient-chromadb-dependent.
+- Reachable-branch rounds: dead _stored_count non-dict guard removed; dead
+  _on_status method removed (status_label is connected directly); the
+  default thread-executor path was proven exercised only after fixing the
+  test helper (it had silently substituted a synchronous executor — the
+  thread-executor test now constructs the dialog without an executor
+  override and asserts the threaded settle).
+- Final: =58 passed, 99% (658 stmts / 4 miss)= — the 4 remaining lines are
+  the two documented defensive guards (zara.memory ImportError fallback at
+  module import; get_section exception guard in memory_preflight), both
+  unreachable through in-repo paths; documented, not chased with
+  execution-only tests.
+
+* Gates (machine-observed via prolog-verify observe at the working head)
+
+- Focused (canonical): =nix develop -c python -m pytest -q
+  t/test_desktop_chat_import.py= → 57 passed, 1 skipped (the designed
+  clean skip: plugin registry absent from the env).
+- Focused (real plugin, ZARA_PLUGINS_REPO at a6cba000): 58 passed.
+- Focused coverage (--cov=zara, real plugin): zara/desktop/windows/
+  chat_import.py 658 stmts / 4 miss / 99%.
+- Neighbors (consumers named per protocol): t/test_chat_import_plugin.py
+  t/test_memory_social.py t/test_memory_forget.py
+  t/test_desktop_settings_window.py t/test_desktop_plugins_settings.py
+  t/test_desktop_pair_remote.py t/test_remote_budget_settings.py
+  → 160 passed.
+- Structural contract tests (the push-protocol trio): 3 passed.
+- Full battery at the exact candidate head: recorded below after commit.
+
+* Stage-by-stage UX contract as implemented (strings + payload shapes)
+
+- Parity constant: IMPORT_STAGES = ("detect", "preview", "consent",
+  "exclusions", "progress", "report", "forget") in
+  zara/desktop/windows/chat_import.py — the exact strings #542's parity
+  test enforces; the dialog renders all seven in a stage strip
+  ("● stage" marks the active one).
+- Entry: settings Plugins page → button labeled exactly
+  "Import chat history…" (objectName zaraSecondaryAction) →
+  ChatImportDialog(config, parent) → open_chat_import().
+- detect: "Choose export file…" (injectable chooser; default
+  QFileDialog filter "Chat exports (*.zip *.json);;All files (*)").
+  Flow drives chat_import.import with its defaults (dry_run=true,
+  consent=false) — provider auto-detect IS the plugin's detect. Preflight
+  warnings rendered above: memory.enabled=false → "Long-term memory is
+  disabled (memory.enabled=false) — imports would not persist. Enable
+  Long-term memory under Tools & Privacy, save, and restart Zara.";
+  chroma absent → "ChromaDB is unavailable — memory is using the volatile
+  local fallback ... will not survive a restart."; broken plugin discovery
+  → "chat_import tool failed"-free structured error with
+  error_kind=plugin_unavailable and detail "Install or enable the
+  zara-chat-import plugin (registry: github:lost-rob0t/zara-plugins#
+  zara-chat-import), then restart Zara. ..."
+- preview: renders the plugin payload verbatim-derived: "Detected
+  provider: <provider>", "<N> conversations · scopes: personal P, social
+  S", "Dates: <earliest[:10]> → <latest[:10]> (<undated> undated)",
+  "Model eras: <era> ×<count>", "Account: <account_email_masked>"
+  (masked form only — the full address can never appear), "export_sha:
+  <sha>"; plus the plugin's consent_hint verbatim on the status line.
+  Payload keys consumed: status/provider/conversation_count/date_window/
+  model_eras/scopes/account_email_masked/conversations[rows]/do_not_remember/
+  consent_hint/export_sha.
+- consent: statement text (what: dated, provenance-stamped memory records
+  per kept conversation + social records where opted in; where: local
+  per-principal Chroma collections on this machine; local-only: zero
+  network) + dual checkboxes ("Run the real import (not a preview)" →
+  dry_run=false; "I consent to storing this history in my local Zara
+  memory" → consent=true). confirm_import REFUSES (kind=refused, stage
+  consent) unless BOTH are set; refusal text: "Real import requires BOTH
+  confirmations ... Nothing was stored."
+- exclusions: picker built from preview.conversations rows; checkbox
+  labels "<title> [<conversation_id>]" plus "· do-not-remember" /
+  "· social" flags; empty titles fall back to the id; rows listed in
+  do_not_remember start CHECKED (excluded by default); the flow seeds
+  excluded_ids from the payload's do_not_remember before the picker opens.
+  Pass-through: the real call always sends exclude_conversation_ids as a
+  proper list[str]; flow.set_exclusions raises ValueError on a bare
+  string.
+- progress: page shows "Import tool running: parse → distill → embed →
+  index. No per-stage progress is available; the tool reports one honest
+  result." + indeterminate bar + Cancel. Cancel is honest: it cannot
+  interrupt the running tool call; it stops any further stage and the
+  late true payload renders marked after_cancel with the prefix "Cancel
+  was requested while the import tool was running; the result below is
+  its real outcome." A cancelled run refuses confirm_import ("Cancel
+  stopped this run — start again from a fresh preview."); forget stays
+  available as recovery.
+- report: "N conversation records imported into memory"; "<M>
+  conversation(s) excluded by you"; "<K> conversation(s) skipped as
+  do-not-remember" (broken out); "Date window: ..." from the retained
+  preview; "export_sha: <sha>"; "Forget this import later with:
+  forget_chat_import(source='<source>')" VERBATIM from the payload's
+  forget_hint; "Fetch a conversation verbatim with
+  fetch_chat_conversation(source='<source>', conversation_id='<id>')".
+  chat_import.status is driven right after an imported outcome and its
+  sources render under "Store state:".
+- partial failure (status=error WITH partial_state): distinct panel
+  (never a raw exception string) — "The import partially stored records
+  before failing:", "<S> social records stored" / "social: nothing
+  stored", same for personal, then the payload's recovery_hint VERBATIM,
+  and "Forget the partial import…" pre-filled with payload.source →
+  drives chat_import.forget preview (consent=false) → consent checkbox →
+  purge (consent=true) → status refresh.
+- forget stage: "Forgetting source <s> would purge <n> stored records
+  (live memories are untouched)." + the plugin's consent_hint verbatim +
+  purge consent checkbox gating the button.
+- Errors → next steps: "does not recognize"/"recognizes" → "Pick a
+  supported archive: a ChatGPT, Claude, Discord, or opencode export.";
+  "could not be parsed" → "re-export it and try again";
+  error_kind=plugin_unavailable → install/enable hint; refusals render on
+  the status label; stage errors render on their own stage page.
+
+* Full battery at the candidate head
+
+- Candidate head 9801f7fc4 (code = 46ea0162c + the rage UX-contract
+  addendum; worktree clean). Command: =nix develop -c bash
+  scripts/test-all.sh=, machine-observed via prolog-verify.
+- Result: =1 failed, 5308 passed, 16 skipped, 230 warnings, 8 subtests
+  passed in 697.62s (0:11:37)= — exit 1. The sole failure is exactly
+  =t/test_prolog_todo_contract.py::test_contract_structure_and_completion=
+  (the open-milestone completion pin, red BY DESIGN per AGENTS.md while
+  chat_import_epic_532 has open tasks). No other failure of any kind.
+  This matches the expected epic-branch battery signature.
+- The first battery attempt recorded an incomplete_observation (the rage
+  log was edited mid-run) and a second attempt was terminated externally
+  (SIGTERM); the third attempt ran on the clean committed tree and is the
+  machine-observed record. Honest sequence preserved here.
+
+* prolog-verify completion extension (local verifier state, untracked)
+
+- The default scaffold's complete/0 forbids ANY failing observation; the
+  designed-red battery makes that impossible on a milestone branch.
+  Extended complete/0 strictly: the ONLY failing observation at the
+  current head+digest must be exactly the battery argv
+  (nix develop -c bash scripts/test-all.sh), its machine-recorded
+  stdout.txt must contain BOTH the designed failure line
+  (FAILED t/test_prolog_todo_contract.py::test_contract_structure_and_completion)
+  and the summary marker ("1 failed,"), and the battery observation must
+  exist at that very head+digest. All other base conjuncts unchanged:
+  every requirement verified at current head+digest, at least one exit-0
+  observation, research evidence. This is the same shape prior epic
+  slices used (slice 543's extension was reviewer-audited as stricter
+  than base).
+- prolog-verify check: =workspace_verification:complete ... passed= at
+  9801f7fc4 (code-identical to the pushed tip).
+
+* Verifier environment findings (documented, not worked around silently)
+
+- prolog-verify pins each observation to the POST-run worktree digest
+  (sha256 over git diff HEAD plus CONTENT hashes of untracked files).
+  Consequence: any gate that writes a new untracked file makes its own
+  observation stale at check time. The focused coverage gate wrote
+  .coverage into the worktree; fixed by relocating the coverage data via
+  COVERAGE_FILE=/tmp/opencode/cov-540/.coverage (outside the tree) and
+  re-binding the requirement to that exact argv. facts.kb's require
+  refuses to overwrite an existing identity (fail-closed, good); the
+  stale binding was replaced by editing the local facts.kb requirement
+  line (requirement AUTHORING, not self-certification — the replacement
+  is machine-observed).
+- The battery itself leaves no worktree residue; pytest-cov's module
+  cleanup interacting with chromadb's once-per-process import guard
+  breaks under narrowly-scoped --cov (documented above) — --cov=zara is
+  the working scope.
+- Observations pin per-run repo state, so docs-only commits after the
+  battery make check report stale BY DESIGN; the battery evidence stands
+  at the code-identical head 9801f7fc4 per the protocol ("battery at the
+  code-identical head before final docs commits").
+
+* Intended CHANGELOG line (orchestrator-owned this wave; NOT committed here)
+
+- Unreleased / Added: "desktop: an Import chat history flow in settings
+  (Plugins) — preview, explicit dual-flag consent, per-conversation
+  exclusions, honest cancel, and a completion report with one-click
+  forget, driving the chat-import plugin's tools with no parsing logic
+  in the UI."
+
+* Open risks / deviations
+
+- The flow drives the plugin in the desktop process (embedded/local
+  deployment, the canonical local-first install where runtime, plugins,
+  and memory share process and config). A remotely-paired desktop keeps
+  its assistant's memory on the server; a local import then writes the
+  LOCAL store and the plugin's process-local XDG manifest. Consistent
+  with the plugin's XDG-local design; the dialog's local-only statement
+  describes exactly what happens. Worth an explicit statement in the
+  eventual wiki page.
+- Plugin discovery matches only entries whose path string contains the
+  plugin id (chat + import, separators normalized) — deliberately
+  narrower than the runtime's full scan so the desktop never imports
+  unrelated entrypoints; if HM ever links the entrypoint under a name
+  without the plugin id, discovery must be extended (constraint
+  documented in the module docstring and here).
+- The per-stage labels in progress (parse → distill → embed → index)
+  describe the tool's work but the single tool call cannot report
+  per-stage progress; the dialog says exactly that instead of faking it.
+  If the plugin later gains a progress surface, the flow can drive it.
+- Coverage: 99% (658 stmts / 4 miss) — the 4 lines are the documented
+  defensive guards (zara.memory ImportError fallback; get_section
+  exception guard), unreachable through in-repo paths.
+- Cancel cannot interrupt a running tool call (the plugin service is
+  synchronous); the UI states this and renders the late true payload
+  marked after-cancel, refusing further stages. Honest-by-construction.
+- Deviation from the issue's sketch: settings entry lives on the Plugins
+  page as a button ("Import chat history…") rather than a new category —
+  t/test_desktop_settings_window.py pins the exact category list and the
+  existing suites must stay green untouched; a Plugins-page entry is the
+  minimal wiring.
+
+* Fix round (reviewer-540: APPROVE with 3 MINORs; finding 2 fixed only)
+
+- FINDING 2 (fixed, test-only, production diff zero):
+  test_discovery_skips_non_hint_and_unloadable_entries did not
+  discriminate the hint gate — the hint-less entry had no create_plugin,
+  so hint-filtered and loaded-but-factoryless converged on the same
+  raise. Strengthened: the hint-less entry now carries a VALID
+  create_plugin returning metadata name 'unrelated-plugin' (a fully
+  eligible non-matching plugin under mutation) plus an import sentinel
+  (the module writes a marker file at import time); the test asserts the
+  sentinel does NOT exist — hint-less entries must never be imported.
+  Mutation-verified TDD: neutralizing _plugin_entry_hint (return True)
+  → =assert not True= FAILED with the sentinel present and the broken
+  entry's load warning logged (the unrelated module was imported);
+  restoring the gate → green. Production file byte-identical after
+  restore (git status shows only the test modified).
+- FINDINGS 1 and 3: accepted per the reviewer's own options, no changes
+  — quote-only red is established precedent for new-file slices; the
+  generic-failure message embeds the plugin's verbatim error text.
+- Gates at the fix tip: =nix develop -c python -m pytest -q
+  t/test_desktop_chat_import.py= → 57 passed, 1 skipped (bare);
+  with ZARA_PLUGINS_REPO (a6cba000) → 58 passed. Test-only round: no
+  battery (production code byte-identical to 46ea0162c; battery evidence
+  at 9801f7fc4 stands).

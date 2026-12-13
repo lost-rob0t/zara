@@ -8,8 +8,14 @@ canonical conversational backend.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
+import json
 import logging
+import os
+import re
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -18,9 +24,40 @@ from .. import command_gate
 from ..context import ContextAttachmentStore, ContextAttachmentScope, ContextSensitivity, validate_context_acquisition
 from ..principals import PrincipalContext
 from ..latency import LatencyTrace
+from ..protocol import IMPORT_MAX_CHUNK_BYTES
 from . import events
 
 logger = logging.getLogger(__name__)
+
+IMPORT_UPLOAD_TTL_SECONDS = 6 * 3600
+_IMPORT_TOKEN_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
+
+
+def _require_import_token(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError("upload_id must be a non-empty string")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeError:
+        raise ValueError("upload_id must contain valid UTF-8") from None
+    if len(encoded) > 64:
+        raise ValueError("upload_id exceeds byte limit")
+    if _IMPORT_TOKEN_RE.fullmatch(value) is None:
+        raise ValueError("upload_id has invalid characters")
+    return value
+
+
+def _parse_plugin_result(payload: Any) -> dict:
+    if isinstance(payload, bytes):
+        payload = payload.decode("utf-8", errors="strict")
+    if isinstance(payload, str):
+        try:
+            payload = json.loads(payload)
+        except ValueError as error:
+            raise ValueError("import tool returned a non-JSON payload") from error
+    if not isinstance(payload, dict):
+        raise ValueError("import tool returned a non-object payload")
+    return payload
 
 SYMBOLIC_COMMAND_UNAVAILABLE = (
     "I can't handle commands right now: symbolic mode is active and its "
@@ -51,6 +88,146 @@ def conversation_policy_fail_closed(config=None) -> bool:
 
 class UnsupportedRuntimeCommand(RuntimeError):
     """Raised when a backend does not implement an optional capability."""
+
+
+class ImportUploadError(RuntimeError):
+    """Raised when an import upload is unknown, unverified, or stale."""
+
+
+@dataclass
+class _ImportUpload:
+    path: Path
+    digest: Any
+    received_bytes: int = 0
+    next_seq: int = 1
+    verified: bool = False
+    last_activity: float = 0.0
+
+
+class ImportUploadRegistry:
+    """Daemon-private scratch registry for chunked chat-import uploads.
+
+    Uploads live as ``<upload_id>.part`` files (mode 0600) under a
+    daemon-private state directory (mode 0700) keyed by the wire upload_id.
+    ``begin`` clamps the negotiated chunk size to the server payload-frame
+    limit — ``import.upload.accepted.chunk_size`` is the authoritative
+    negotiation; there is no hello-time import negotiation. The TTL reaper
+    removes uploads abandoned between chunks (client disconnect) and runs
+    lazily on ``begin``; construction sweeps leftovers from a previous
+    process lifetime, which are unreachable because their registry entries
+    died with the process.
+    """
+
+    def __init__(
+        self,
+        state_dir,
+        *,
+        ttl_seconds: int = IMPORT_UPLOAD_TTL_SECONDS,
+    ) -> None:
+        self.state_dir = Path(state_dir)
+        self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.state_dir.chmod(0o700)
+        self._ttl_seconds = max(1, int(ttl_seconds))
+        self._uploads: dict[str, _ImportUpload] = {}
+        self._lock = threading.Lock()
+        self._sweep_leftovers()
+
+    def _sweep_leftovers(self) -> None:
+        for leftover in self.state_dir.glob("*.part"):
+            try:
+                leftover.unlink()
+            except OSError:
+                logger.warning("Could not remove import scratch file %s", leftover)
+
+    def _require_upload(self, upload_id: str) -> _ImportUpload:
+        upload = self._uploads.get(upload_id)
+        if upload is None:
+            raise ImportUploadError(f"unknown upload_id: {upload_id!r}")
+        return upload
+
+    @staticmethod
+    def _scratch_path(state_dir: Path, upload_id: str) -> Path:
+        return state_dir / f"{upload_id}.part"
+
+    def begin(
+        self,
+        upload_id: str,
+        name: str,
+        size_bytes: int,
+        *,
+        max_chunk_bytes: int = IMPORT_MAX_CHUNK_BYTES,
+    ) -> int:
+        _require_import_token(upload_id)
+        with self._lock:
+            self._reap_locked()
+            path = self._scratch_path(self.state_dir, upload_id)
+            handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            os.close(handle)
+            os.chmod(path, 0o600)
+            self._uploads[upload_id] = _ImportUpload(
+                path=path,
+                digest=hashlib.sha256(),
+                last_activity=time.monotonic(),
+            )
+            return max(1, min(int(max_chunk_bytes), IMPORT_MAX_CHUNK_BYTES))
+
+    def append(self, upload_id: str, seq: int, payload: bytes) -> int:
+        with self._lock:
+            upload = self._require_upload(upload_id)
+            if seq != upload.next_seq:
+                raise ImportUploadError(
+                    f"chunk seq out of order for {upload_id!r}: expected {upload.next_seq}"
+                )
+            with open(upload.path, "ab") as handle:
+                handle.write(payload)
+            upload.digest.update(payload)
+            upload.received_bytes += len(payload)
+            upload.next_seq += 1
+            upload.last_activity = time.monotonic()
+            return upload.received_bytes
+
+    def commit(self, upload_id: str, sha256: str) -> tuple[int, bool]:
+        with self._lock:
+            upload = self._require_upload(upload_id)
+            verified = hmac.compare_digest(upload.digest.hexdigest(), str(sha256))
+            upload.verified = verified
+            upload.last_activity = time.monotonic()
+            return upload.received_bytes, verified
+
+    def cancel(self, upload_id: str) -> None:
+        with self._lock:
+            upload = self._uploads.pop(upload_id, None)
+        if upload is not None:
+            upload.path.unlink(missing_ok=True)
+
+    def path(self, upload_id: str) -> Path:
+        with self._lock:
+            return self._require_upload(upload_id).path
+
+    def verified_path(self, upload_id: str) -> Path:
+        with self._lock:
+            upload = self._require_upload(upload_id)
+            if not upload.verified:
+                raise ImportUploadError(
+                    f"upload {upload_id!r} has no verified digest; commit the streaming sha256 first"
+                )
+            return upload.path
+
+    def reap(self, now: Optional[float] = None) -> int:
+        with self._lock:
+            return self._reap_locked(now)
+
+    def _reap_locked(self, now: Optional[float] = None) -> int:
+        moment = time.monotonic() if now is None else now
+        stale = [
+            upload_id
+            for upload_id, upload in self._uploads.items()
+            if moment - upload.last_activity > self._ttl_seconds
+        ]
+        for upload_id in stale:
+            upload = self._uploads.pop(upload_id)
+            upload.path.unlink(missing_ok=True)
+        return len(stale)
 
 
 @dataclass(frozen=True)
@@ -245,6 +422,34 @@ class RuntimeBackend:
     def revoke_text_context(self, context_id: str, *, conversation_id: str) -> bool:
         raise UnsupportedRuntimeCommand("text context revocation is not available in this runtime backend")
 
+    def import_upload_begin(self, upload_id: str, name: str, size_bytes: int) -> int:
+        raise UnsupportedRuntimeCommand("import uploads are not available in this runtime backend")
+
+    def import_upload_chunk(self, upload_id: str, seq: int, payload: bytes) -> int:
+        raise UnsupportedRuntimeCommand("import uploads are not available in this runtime backend")
+
+    def import_upload_commit(self, upload_id: str, sha256: str) -> tuple[int, bool]:
+        raise UnsupportedRuntimeCommand("import uploads are not available in this runtime backend")
+
+    def import_upload_cancel(self, upload_id: str) -> None:
+        raise UnsupportedRuntimeCommand("import uploads are not available in this runtime backend")
+
+    def import_upload_path(self, upload_id: str) -> Path:
+        raise UnsupportedRuntimeCommand("import uploads are not available in this runtime backend")
+
+    async def run_import(
+        self,
+        upload_id: str,
+        provider: str,
+        dry_run: bool,
+        consent: bool,
+        exclude_conversation_ids: tuple[str, ...] = (),
+    ) -> dict:
+        raise UnsupportedRuntimeCommand("chat import is not available in this runtime backend")
+
+    async def run_forget(self, source: str, channel_id: str = "", consent: bool = False) -> dict:
+        raise UnsupportedRuntimeCommand("chat import forget is not available in this runtime backend")
+
 
 class LangGraphRuntimeBackend(RuntimeBackend):
     """Thin adapter over Zara's existing :class:`AgentManager`."""
@@ -272,6 +477,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         self._attachment_store = attachment_store
         self._owns_attachment_store = False
         self._attachment_owner = object()
+        self._import_registry: Optional[ImportUploadRegistry] = None
 
     @property
     def principal_id(self) -> str:
@@ -452,6 +658,78 @@ class LangGraphRuntimeBackend(RuntimeBackend):
 
     def revoke_text_context(self, context_id: str, *, conversation_id: str) -> bool:
         return self._context_acquisition_store().revoke_conversation(context_id, conversation_id=conversation_id)
+
+    def _require_import_registry(self) -> ImportUploadRegistry:
+        if self._import_registry is not None:
+            return self._import_registry
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        config = getattr(manager, "config", None)
+        config_dir = getattr(config, "config_dir", None)
+        if not config_dir:
+            raise UnsupportedRuntimeCommand(
+                "import uploads require a daemon-private state directory"
+            )
+        self._import_registry = ImportUploadRegistry(Path(config_dir) / "import_uploads")
+        return self._import_registry
+
+    def _import_tool(self, name: str):
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        registry = getattr(manager, "tool_registry", None)
+        tool = registry.get_tool(name) if registry is not None else None
+        if tool is None:
+            raise UnsupportedRuntimeCommand(
+                f"{name} is not available in this runtime backend"
+            )
+        return tool
+
+    def import_upload_begin(self, upload_id: str, name: str, size_bytes: int) -> int:
+        return self._require_import_registry().begin(upload_id, name, size_bytes)
+
+    def import_upload_chunk(self, upload_id: str, seq: int, payload: bytes) -> int:
+        return self._require_import_registry().append(upload_id, seq, payload)
+
+    def import_upload_commit(self, upload_id: str, sha256: str) -> tuple[int, bool]:
+        return self._require_import_registry().commit(upload_id, sha256)
+
+    def import_upload_cancel(self, upload_id: str) -> None:
+        self._require_import_registry().cancel(upload_id)
+
+    def import_upload_path(self, upload_id: str) -> Path:
+        return self._require_import_registry().path(upload_id)
+
+    async def run_import(
+        self,
+        upload_id: str,
+        provider: str,
+        dry_run: bool,
+        consent: bool,
+        exclude_conversation_ids: tuple[str, ...] = (),
+    ) -> dict:
+        scratch = self._require_import_registry().verified_path(upload_id)
+        tool = self._import_tool("chat_import.import")
+        payload = await asyncio.to_thread(
+            tool.invoke,
+            {
+                "path_or_uri": str(scratch),
+                "provider": provider,
+                "dry_run": bool(dry_run),
+                "consent": bool(consent),
+                "exclude_conversation_ids": list(exclude_conversation_ids),
+            },
+        )
+        return _parse_plugin_result(payload)
+
+    async def run_forget(self, source: str, channel_id: str = "", consent: bool = False) -> dict:
+        tool = self._import_tool("chat_import.forget")
+        payload = await asyncio.to_thread(
+            tool.invoke,
+            {"source": source, "channel_id": channel_id, "consent": bool(consent)},
+        )
+        return _parse_plugin_result(payload)
 
     async def submit_turn(
         self,
@@ -1177,6 +1455,36 @@ class AgentRuntimeBackend(RuntimeBackend):
         max_solutions: int,
     ) -> tuple[dict[str, Any], ...]:
         return await self._delegate.query_prolog(goal, max_solutions)
+
+    def import_upload_begin(self, upload_id: str, name: str, size_bytes: int) -> int:
+        return self._delegate.import_upload_begin(upload_id, name, size_bytes)
+
+    def import_upload_chunk(self, upload_id: str, seq: int, payload: bytes) -> int:
+        return self._delegate.import_upload_chunk(upload_id, seq, payload)
+
+    def import_upload_commit(self, upload_id: str, sha256: str) -> tuple[int, bool]:
+        return self._delegate.import_upload_commit(upload_id, sha256)
+
+    def import_upload_cancel(self, upload_id: str) -> None:
+        self._delegate.import_upload_cancel(upload_id)
+
+    def import_upload_path(self, upload_id: str) -> Path:
+        return self._delegate.import_upload_path(upload_id)
+
+    async def run_import(
+        self,
+        upload_id: str,
+        provider: str,
+        dry_run: bool,
+        consent: bool,
+        exclude_conversation_ids: tuple[str, ...] = (),
+    ) -> dict:
+        return await self._delegate.run_import(
+            upload_id, provider, dry_run, consent, exclude_conversation_ids
+        )
+
+    async def run_forget(self, source: str, channel_id: str = "", consent: bool = False) -> dict:
+        return await self._delegate.run_forget(source, channel_id, consent=consent)
 
     async def stop(self) -> None:
         await self._delegate.stop()

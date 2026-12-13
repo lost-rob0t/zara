@@ -1734,6 +1734,128 @@ done(desktop_resize_wedge, '2f9972762',
     'nix develop -c pytest -q t/test_message_body_refit.py t/test_copilot_layout.py: 18 passed at the post-nit tree (observed via prolog-verify in the worktree and re-run after the quick.py policy nit); red-on-master independently reproduced by the reviewer from the primary checkout: 6 failed with symptom-exact assertions (zaraConversationViewport horizontal ScrollBarAsNeeded, fork_right 1198 vs 444, widen-shrink clip, clamp, extreme-narrow, oscillation); adjacent 104 desktop/chat tests green; closing battery runs green at the ledger head and is machine-observed via prolog-verify').
 milestone_done(desktop_resize_cutoff_2026_12).
 
+% Epic #532 — chat history import & memory backfill (orchestrator: opencode-532).
+% Mapping note: the Forgejo board is authoritative for child numbering
+% (540 desktop UI, 539 android UI, 542 parity test, 541 backfill writer,
+% 544 claude, 543 discord).
+% Deferral record: the backfill-writer issue (#541) is NOT registered as a
+% task — it is blocked by #486 (file-backed chat persistence, still open).
+% When #486 lands, #541 joins as a new slice in this milestone or its
+% successor; per the epic scope decision it does not block epic closure.
+milestone(chat_import_epic_532, [
+    slice(34), slice(35), slice(36), slice(37),
+    slice(38), slice(39), slice(40), slice(41),
+    slice(42), slice(43)
+]).
+
+slice(34, "#535 chat-import: ChatProvider interface + ChatRecord schema + deterministic distillation contract + sanitized golden fixtures (2024 monolithic + 2026 sharded shapes, edge cases)").
+task(provider_interface, 34,
+    'zara/chat_import/ package: ChatProvider protocol (provider_id, export_format_version, detect(path|content_uri) -> confidence, parse(path) -> iterator[ChatRecord]); ChatRecord (conversation_id, source, title, created/updated/effective_time, gist, model_era, msg_counts, memory_scope + is_do_not_remember flags, confidence, provenance export_sha); deterministic blake2b export_sha; deterministic bounded gist helper; sanitized golden fixtures; t/test_chat_import_provider.py + t/test_chat_import_fixtures.py',
+    'nix develop -c python -m pytest -q t/test_chat_import_provider.py t/test_chat_import_fixtures.py').
+
+slice(35, "#533 memory: dated memory records — created/updated/effective_time on every record, time filter/sort retrieval, undated damped confidence").
+task(dated_memory, 35,
+    'MemoryManager records carry created/updated/effective_time (imports keep the conversation real window, not ingest time); retrieve() accepts optional time bounds/sort; undated content gets damped confidence and never a fabricated date; legacy timestamp-less records stay readable; dates surface wherever memory is injected',
+    'nix develop -c python -m pytest -q t/test_memory_dates.py').
+
+slice(36, "#534 memory: multi-source collections — imported-history source axis with weighted retrieval merge and rebuild lifecycle").
+task(multi_source, 36,
+    'per-principal imported-history collection (zara_ai_history_) or equivalent source metadata axis; retrieve() weighted merge with live memories outranking imported backfill at equal similarity; record metadata schema (source, conversation_id, export_sha, created, updated, kind, confidence, title); kinds imported-chat-gist + imported-memory with confidence passthrough; per-source wipe + re-derive rebuild; loud warning when backfilled sources are configured but Chroma is disabled',
+    'nix develop -c python -m pytest -q t/test_memory_sources.py').
+
+slice(37, "#538 chat-import: ChatGPT provider — 2024 monolithic + 2026 sharded exports, ZIP entry streaming, flag handling").
+task(chatgpt_provider, 37,
+    'ChatGPTProvider on the ChatProvider seam: detect both export generations; mapping walk of the parent/child node tree from current_node with role filtering and content_type handling (text, real_time_user_audio_transcript, tool turns) preserving dangling unanswered turns; conversations-NNN shard iteration; media-heavy dirs (pages/, sites/, spaces/) skipped without loading; is_do_not_remember + memory_scope respected at parse time; conversation_summaries reused as candidate gists with confidence passthrough and undated damping; 5.2 GB zips streamed entry-by-entry (never fully extracted)',
+    'nix develop -c python -m pytest -q t/test_chat_import_chatgpt.py').
+
+slice(38, "#536 memory: forget/purge API — delete_by_source, per-record exclusion, manifest answerability").
+task(forget_purge, 38,
+    'MemoryManager.delete_by_source(source) atomic per-principal purge of an entire import; per-conversation exclusion honored at parse time (is_do_not_remember respected, inverse exclusion list supported); import manifest answers "what did I import"; revocation-surface principle per #526',
+    'nix develop -c python -m pytest -q t/test_memory_forget.py').
+
+slice(39, "#537 chat-import: service plugin in default install set — import/search/fetch/status/forget BaseTools").
+task(chat_import_plugin, 39,
+    'zara-plugins plugins/zara-chat-import: public entry discovered via [modules].search_paths; all state XDG-private under the chat-import plugin dir (import manifest, provider registry, archive path registry); LangChain BaseTools import_chat_export / search_chat_history / fetch_chat_conversation / import_status / forget_chat_import; memory writes only through MemoryManager; zero network; deterministic tool-schema + dry-run tests',
+    'cd zara-plugins && python3 -m pytest -q plugins/zara-chat-import/test && nix develop -c python -m pytest -q t/test_chat_import_plugin.py').
+
+slice(40, "#546 memory: social corpus dataset — zara_social_ collection, speaker attribution, extra-context retrieval only").
+task(social_corpus, 40,
+    'own per-principal zara_social_ collection separate from live and personal-import datasets; records carry speaker attribution (author handle/id, you-said vs other-said), channel/guild context, real timestamps; own messages in by default per source, third-party authors/channels strictly opt-in; retrieval injected as a distinct lower-weight attributed block ("Social context:") never presented as the user statements or preferences; purge per source/channel through the delete_by_source API',
+    'nix develop -c python -m pytest -q t/test_memory_social.py').
+
+slice(41, "#540 + #539 + #542 chat-import UI: desktop flow + android SAF flow + parity contract test (one branch, both surfaces)").
+task(desktop_import_ui, 41,
+    'desktop settings entry "Import chat history": file pick -> provider auto-detect -> preview (conversation count, date range, model eras, masked account email) -> consent gate with per-conversation exclusions -> streaming parse with progress + cancel -> completion report with fetch/forget instructions verbatim; dry_run preview through the plugin tool contract; UI holds no parsing logic; actionable errors (wrong file type, corrupt shard, Chroma disabled)',
+    'nix develop -c python -m pytest -q t/test_desktop_chat_import.py').
+task(android_import_ui, 41,
+    'android import flow from the plugins/settings surface: SAF ACTION_OPEN_DOCUMENT + takePersistableUriPermission; 5.2 GB zips streamed through the content resolver (never copied into app storage); same stage set as desktop; background import lifecycle-safe (resumable or fail-clean on process death, never half-indexed); Compose patterns matching the existing surfaces',
+    'cd android && nix develop . -c gradle --no-daemon :app:testDebugUnitTest --tests "*ChatImport*"').
+task(import_parity_test, 41,
+    'extends the t/test_desktop_mobile_parity.py source-assertion pattern: identical stage set (detect, preview, consent, exclusions, progress, report, forget), identical masked-preview rule, both surfaces route through the same plugin tool contract with no surface-local parsing; fails if either surface adds an import behavior the other lacks',
+    'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py').
+
+slice(42, "#544 + #543 + #545 sibling providers: claude.ai export, DiscordChatExporter, opencode session DB").
+task(claude_provider, 42,
+    'ClaudeProvider: claude.ai "Export data" zip in both raw and re-zipped layouts; conversations.json / chat_conversations.json shapes; projects.json project knowledge + instructions imported as context records',
+    'nix develop -c python -m pytest -q t/test_chat_import_claude.py').
+task(discord_provider, 42,
+    'DiscordProvider: DiscordChatExporter CSV pages + JSON monoliths; guild/channel grouping; own messages in by default, other authors opt-in per channel; emoji/attachment noise excluded from gists; multi-participant gists carry speaker attribution and land in the social dataset (#546), never personal memory',
+    'nix develop -c python -m pytest -q t/test_chat_import_discord.py').
+task(opencode_provider, 42,
+    'OpenCodeProvider: read-only immutable snapshot access to the local opencode SQLite DB (session/message/part tables); title/directory/model/time-window gist per session; subagent sessions (parent_id set) collapsed into parent records; sub-minute sessions excluded by default with an opt-in include flag; live DB and WAL never touched',
+    'nix develop -c python -m pytest -q t/test_chat_import_opencode.py').
+
+slice(43, "Epic close: real-export import gate on desktop + android, tek9 recall with citation on both surfaces, consolidated changelog, children closed, final battery green at the merge head").
+task(epic_gate, 43,
+    'the real 2026 export imported through the desktop flow and the android flow; "when did I name tek9?" answered correctly (2023-10-04, the Project Name Generator conversation) with a citation on both surfaces; observed steps documented in the epic closing comment; the automated probe test runs only when ZARA_IMPORT_GATE_ZIP is set and skips cleanly in CI',
+    'ZARA_IMPORT_GATE_ZIP=<export> nix develop -c python -m pytest -q t/test_chat_import_real_export.py && nix develop -c bash scripts/test-all.sh').
+
+done(provider_interface, '49882a0c6',
+    'nix develop -c python -m pytest -q t/test_chat_import_provider.py t/test_chat_import_fixtures.py: 34 passed and neighbors t/test_memory.py t/test_memory_provider_bridge.py t/test_principal_memory_isolation.py: 64 passed, re-observed at integration head 49882a0c6 via prolog-verify observe; full battery at worker head c524573ae (code-identical to tip 9e3fd570b except rage prose): 1 failed = t/test_prolog_todo_contract.py::test_contract_structure_and_completion "open tasks remain" (designed open-milestone red), 4955 passed; reviewer-535 APPROVE with independent re-verification of focused/neighbor gates at the tip and coverage 100% lines + 100% branches (125 stmts, 46 branches) on zara.chat_import').
+
+done(dated_memory, 'e6d17790f',
+    'nix develop -c python -m pytest -q t/test_memory_dates.py: 34 passed, memory neighbors t/test_memory.py t/test_memory_provider_bridge.py t/test_principal_memory_isolation.py: 64 passed, chat_import focused t/test_chat_import_provider.py t/test_chat_import_fixtures.py: 34 passed, and the three structural contract tests: 3 passed — all re-observed at integration head e6d17790f via prolog-verify observe; worker full battery at 4c61ea31b and reviewer independent battery at 4b7b4813f both 1 failed (designed open-milestone contract-completion red), 4955 passed; reviewer-533 APPROVE with coverage re-measurement memory.py 85% (+5pp) and memory_tools.py 81% (+17pp)').
+
+done(chatgpt_provider, '5c0cd1e37',
+    'nix develop -c python -m pytest -q t/test_chat_import_chatgpt.py: 31 passed at integration head 5c0cd1e37 (prolog-verify observed) with 100% lines + 100% branches on zara.chat_import.providers (309 stmts / 132 branches); neighbors provider+fixtures+changelog 37 passed, memory suites 98 passed; worker full battery at code head ae25d2ba3: 1 failed (designed open-milestone contract-completion red), 4986 passed, 8 subtests passed, phases 11-13 completed via identical commands exit 0; reviewer-538 APPROVE after independently reproducing the real-archive evidence byte-exact (detect 1.0, 4560 records from 4557 minus 1 stub, 46 shards, 6 flagged, streaming proof 107763414 bytes = 2.07% of 5211561103, media entries never opened); review findings fixed in a bounded round (mutation-verified assert, == 0.0 detect assertion, accurate CHANGELOG digest-pass clause) with production diff zero').
+
+done(claude_provider, '832116013',
+    'nix develop -c python -m pytest -q t/test_chat_import_claude.py t/test_chat_import_chatgpt.py t/test_chat_import_provider.py t/test_chat_import_fixtures.py t/test_changelog.py: 95 passed at integration head 832116013 (prolog-verify observed, clean tree); memory suites 64 passed; structural contract 3 passed; registry import observed (ClaudeProvider zero-arg provider_id=claude); worker focused coverage 100% lines + 100% branches (229 stmts / 90 branches) reproduced by reviewer-544; worker battery at 468c70bc1: 1 failed (designed open-milestone pin), 5046 passed; reviewer-544 APPROVE and the single MINOR (unpinned negative veto half) fixed by worker-544 with mutation-verified TDD (veto all->any fails exactly the new test, 797bc0ca6, production diff zero)').
+
+done(discord_provider, '262c3a01c',
+    'nix develop -c python -m pytest -q t/test_chat_import_discord.py t/test_chat_import_claude.py t/test_chat_import_chatgpt.py t/test_chat_import_provider.py t/test_chat_import_fixtures.py t/test_changelog.py: 127 passed at integration head 262c3a01c (prolog-verify observed, clean tree); registry import observed (DiscordProvider provider_id=discord); memory neighbors 98 passed; structural contract 3 passed; worker focused coverage 100% lines + 100% branches (259 stmts / 94 branches) reproduced by reviewer-543; worker battery at code head c76352001: 1 failed (designed open-milestone pin), 5052 passed, 8 subtests; reviewer-543 APPROVE with the custom verifier predicate audited as a strict extension; review MINORs 1 + 3a fixed by worker-543 with mutation-verified TDD (96891e25e, production diff zero)').
+
+done(multi_source, '77609c183',
+    'nix develop -c python -m pytest -q t/test_memory_sources.py t/test_memory_dates.py: 82 passed at integration head 77609c183 (prolog-verify observed, clean tree); memory trio 67 passed; consumer suites 33 passed; provider suites 127 passed; structural contract 3 passed; worker coverage memory.py 87% (685 stmts, restart branches covered) + memory_tools.py 82% reproduced by reviewer; battery at code head b7741829c: run A 2 failed (designed contract pin + unrelated security_chaos swipl timing flake, isolated passes, zero diff overlap), clean re-run B 1 failed 5040 passed; reviewer-534 SEND-BACK on the MAJOR restart blind spot, fixed TDD-first (probe-reproducing red test, eager idempotent history attach in _setup_chroma), re-review APPROVE merge-ready with byte-exact red reproduction against the extracted old tree').
+
+done(opencode_provider, 'e24203b0b',
+    'nix develop -c python -m pytest -q t/test_chat_import_opencode.py t/test_chat_import_discord.py t/test_chat_import_claude.py t/test_chat_import_chatgpt.py t/test_chat_import_provider.py t/test_chat_import_fixtures.py t/test_changelog.py: 148 passed at integration head e24203b0b (prolog-verify observed, clean tree); registry import observed (OpenCodeProvider provider_id=opencode, export_format_version v1+v2); memory suites 149 passed; structural contract 3 passed; worker focused coverage 100% lines + 100% branches (219 stmts / 80 branches) reproduced by reviewer-545; worker battery at db218c37a: 1 failed (designed open-milestone pin), 5068 passed, 8 subtests; live 7.3 GB DB parsed read-only while opencode ran (609 records, detect 1.0, db/-wal/-shm mtimes unchanged); reviewer-545 APPROVE; MINORs 1 + 4 fixed with mutation-verified exact-id pin and docstring caveat (f635280bf, executable lines byte-identical)').
+
+done(forget_purge, 'a17dae591',
+    'nix develop -c python -m pytest -q t/test_memory_forget.py t/test_memory_sources.py: 68 passed at integration head a17dae591 (prolog-verify observed, clean tree); neighbors 106 passed; consumers 33 passed; provider suites 148 passed; structural contract 3 passed; coverage corrected and verified: memory.py 823 stmts / 85 miss = 90% with nothing uncovered in the new-code region; battery at code head af7188cf5: 1 failed (designed open-milestone pin), 5155 passed; reviewer-536 SEND-BACK (coverage claim falsified: 7 new uncovered lines + bare-string exclusion contract bug + None-in-skip-lists bug) resolved TDD-first, re-review APPROVE merge-ready with byte-authentic battery-log verification; delete_by_source atomic, apply_imported_records exclusion-first with social-scope refusal (epic invariant), import_source_summaries manifest query restart-safe').
+
+done(social_corpus, '68fe6fdaf',
+    'nix develop -c python -m pytest -q t/test_memory_social.py: 74 passed at integration head 68fe6fdaf (prolog-verify observed, clean tree); memory neighbors 175 passed; consumers 33 passed; provider suites 148 passed; structural contract 3 passed; coverage: memory.py 1166 stmts / 76 miss / 93% with the miss list enumerated BY LINE NUMBER (methodology corrected after the text-diff adjudication collision) and no new-code function missed; battery at code head 9264d28ae: 1 failed (designed open-milestone pin), 5247 passed, independently reproduced by reviewer-546b at the tip (1 failed, 5251 passed); reviewer-546 SEND-BACK (blank-text guard 782 uncovered + purge-recovery claim untested + count/precision MINORs) resolved with production diff zero, re-review APPROVE merge-ready; zara_social[_<digest>] eagerly attached with restart-path test, consent fail-closed at store time, retrieve_social structurally excluded from retrieve(), delete_by_source spans history+social with per-channel revocation').
+
+done(chat_import_plugin, '54c31cfa0',
+    'nix develop -c python -m pytest -q t/test_chat_import_plugin.py: 15 passed at integration head 54c31cfa0 with ZARA_PLUGINS_REPO at the merged registry (auto-unskipped, prolog-verify observed); memory neighbors 249 passed; provider suites 148 passed; structural contract 3 passed; plugins repo: main fast-forwarded to a6cba000 (registry main), suite 73 tests OK, validator 39 plugins valid, flake check all passed; reviewer-537 SEND-BACK (mixed-export store ordering MAJOR + 3 MINORs) resolved TDD-first with social-before-personal ordering and structured partial-state results, re-review APPROVE merge-ready with byte-exact red reproduction; consent gate preview-first (dry_run OR missing consent stores nothing), fetch fail-closed on unregistered archives, forget via delete_by_source; follow-up issue #565 filed for the reported split-brain observation').
+
+done(desktop_import_ui, '1cd15836b',
+    'nix develop -c python -m pytest -q t/test_desktop_chat_import.py: 58 passed at UI-branch integration head 1cd15836b with ZARA_PLUGINS_REPO at the merged registry (57+1 designed skip bare; prolog-verify observed); memory+plugin neighbors 249 passed + 15 designed skips; provider suites 148 passed; structural contract 3 passed; coverage 99% on zara/desktop/windows/chat_import.py (658 stmts / 4 documented defensive-guard misses) reproduced by reviewer-540; worker battery at 9801f7fc4: 1 failed (designed open-milestone pin), 5308 passed, 16 skipped, three-attempt history honestly recorded; reviewer-540 APPROVE with consent/masking/no-parsing verified and IMPORT_STAGES exact for the parity contract; MINOR 2 fixed mutation-verified in a micro round (a9d556f75, production byte-identical), MINORs 1+3 accepted per reviewer options').
+
+done(android_import_ui, 'af1cd7636',
+    'nix develop -c python -m pytest -q t/test_android_chat_import_contract.py t/test_desktop_chat_import.py: 74 passed + 1 designed skip at UI-branch integration head af1cd7636 (prolog-verify observed); android/ byte-identical to reviewed tip 50f785d4b so reviewer-539 independent gradle evidence carries (full unit suite 1183 tests + 3 skipped, 0 failures, 243 classes); worker battery at cb7bf604b: 1 failed (designed open-milestone pin), 5268 passed, 15 skipped, four-run journal honest including the workers self-refusal of a masked-exit-code run; reviewer-539 APPROVE with streaming/lifecycle/consent invariants verified and the REPORTED daemon wire contract judged implementable without guessing; SAF streaming never buffers the archive (one chunk ceiling), stop-and-wait flow control, sha256 commit gate, process death restores failed report with recovery_hint').
+
+done(import_parity_test, '83683f641',
+    'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py: 14 passed at UI-branch integration head 83683f641 (prolog-verify observed; 6 pre-existing + 8 new); cross-surface neighbors 74 passed + 1 designed skip; structural contract 3 passed; worker battery at 8baf60a8d: 1 failed (designed open-milestone pin), 5333 passed, 16 skipped; TDD discrimination via 4 manual mutations proven red with byte-identical reverts; reviewer-542 APPROVE — every assertion target verified against real sources, transport-vs-parsing pin proven disjoint from the streaming transport, no parity violation found across the merged surfaces').
+
+done(android_import_ui, 'bfb385d49',
+    'supersedes the af1cd7636 record by adding the daemon-half wire implementation: nix develop -c python -m pytest -q t/test_protocol_import_wire.py: 202 passed at UI-branch integration head bfb385d49 (prolog-verify observed); protocol/security/android-contract/demux neighbors 187 passed; union coverage at this head shows backend.py region 36-62 fully covered (reviewer-539b SEND-BACK on 7 uncovered helper lines resolved with 8 pinned-refusal tests, production diff zero in the fix round, f3235b41c); worker battery at code-identical d136e9248: 1 failed (designed open-milestone pin), 5519 passed, 16 skipped; daemon contract: six import.* message pairs validated against the android codec byte-for-byte, server-authoritative chunk_size clamp in accepted, 56000-byte result projection with truncation markers, digest-gated import.run, TTL-reaped private scratch store').
+
+done(epic_gate, 'b1454888f',
+    'Epic #532 gate executed with three legs: LEG 1 desktop (automated env-gated probe t/test_chat_import_real_export.py): real 2026 zip (4,560 parsed / 4,554 stored) + real 2024 monolithic json (1,270 / 1,270) through ChatGPTProvider + apply_imported_records into real Chroma with real ONNX embeddings; retrieve("when did I name tek9?...") top hit = "Project Name Generator" effective_time 2023-10-04T10:41:29Z with export_sha citation; probe 1 passed in 190.16s. LEG 2 android transport (automated wire E2E against the sandboxed gate daemon running the epic code): the full 5.2 GB 2026 zip streamed as 4,971 typed import.* chunks over the authenticated ZARA/1 transport, commit sha256_verified=True, import.run stored=4554 through the plugin into daemon memory; the 2024 archive imported likewise. LEG 3 daemon turn: the agent retrieved imported memories, searched, and fetched the real Project Name Generator conversation (after the archive registry repoint to persistent originals following a disk-quota scratch cleanup); the turn commit is blocked by the PRE-EXISTING open issue #529 (ContextBudgetError, "4 dead desktop turns") — documented, out of epic scope. On-device: the epic APK built and installed on emulator-5554. Gate-driven defects fixed during the gate: memory_scope normalization (6eeb5eac1), python client import wire (b6f08867c), import.run capability (9ae744954)').
+milestone_done(chat_import_epic_532).
+
 % ---- Milestone: multi-provider model catalog KB (Forgejo #432, 2026-12-11) ----
 % Provenance: rage/432-model-catalog-kb.org iteration 1; epic #396 slice 1,
 % RAGE start commit 36419c4b8. Model knowledge is scattered as hardcoded

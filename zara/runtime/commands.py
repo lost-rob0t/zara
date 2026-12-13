@@ -6,6 +6,7 @@ LangChain objects, PySWIP queries, or concrete tool implementations.
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional
@@ -302,12 +303,186 @@ class FileAccessReceipt(CommandReceipt):
 
 
 @dataclass(frozen=True)
+class ImportUploadAcceptedReceipt(CommandReceipt):
+    upload_id: str = ""
+    chunk_size: int = 0
+
+
+@dataclass(frozen=True)
+class ImportUploadChunkAcceptedReceipt(CommandReceipt):
+    upload_id: str = ""
+    seq: int = 0
+    received_bytes: int = 0
+
+
+@dataclass(frozen=True)
+class ImportUploadCommittedReceipt(CommandReceipt):
+    upload_id: str = ""
+    received_bytes: int = 0
+    sha256_verified: bool = False
+
+
+@dataclass(frozen=True)
+class ImportUploadCancelledReceipt(CommandReceipt):
+    upload_id: str = ""
+
+
+@dataclass(frozen=True)
+class ImportResultReceipt(CommandReceipt):
+    result: Any = None
+
+
+@dataclass(frozen=True)
 class FetchFileAccess(RuntimeCommand):
     conversation_id: str
 
     def __post_init__(self) -> None:
         if not isinstance(self.conversation_id, str) or not self.conversation_id.strip():
             raise ValueError("conversation_id must be a non-empty string")
+
+
+IMPORT_UPLOAD_ID_PATTERN = "^[A-Za-z0-9_.:-]+$"
+IMPORT_UPLOAD_ID_MAX_CHARS = 64
+IMPORT_UPLOAD_ID_MAX_BYTES = 64
+IMPORT_ARCHIVE_NAME_MAX_BYTES = 256
+IMPORT_SHA256_PATTERN = "^[0-9a-f]{64}$"
+IMPORT_EXCLUDE_ID_MAX_BYTES = 256
+IMPORT_MAX_EXCLUDE_IDS = 500
+IMPORT_SOURCE_MAX_BYTES = 128
+IMPORT_CHANNEL_ID_MAX_BYTES = 256
+IMPORT_MAX_CHUNK_BYTES = 1024 * 1024
+
+
+def _require_import_token(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{label} must be a non-empty string")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeError:
+        raise ValueError(f"{label} must contain valid UTF-8") from None
+    if len(encoded) > IMPORT_UPLOAD_ID_MAX_BYTES:
+        raise ValueError(f"{label} exceeds byte limit")
+    if not re.fullmatch(IMPORT_UPLOAD_ID_PATTERN, value):
+        raise ValueError(f"{label} has invalid characters")
+    return value
+
+
+@dataclass(frozen=True)
+class ImportUploadBegin(RuntimeCommand):
+    upload_id: str
+    name: str
+    size_bytes: int
+
+    def __post_init__(self) -> None:
+        _require_import_token(self.upload_id, "upload_id")
+        if not isinstance(self.name, str) or not self.name:
+            raise ValueError("name must be a non-empty string")
+        try:
+            name_bytes = self.name.encode("utf-8")
+        except UnicodeError:
+            raise ValueError("name must contain valid UTF-8") from None
+        if len(name_bytes) > IMPORT_ARCHIVE_NAME_MAX_BYTES:
+            raise ValueError("name exceeds byte limit")
+        if type(self.size_bytes) is not int or self.size_bytes < 0:
+            raise ValueError("size_bytes must be a non-negative integer")
+
+
+@dataclass(frozen=True)
+class ImportUploadChunk(RuntimeCommand):
+    upload_id: str
+    seq: int
+    payload: bytes = field(repr=False)
+
+    def __post_init__(self) -> None:
+        _require_import_token(self.upload_id, "upload_id")
+        if type(self.seq) is not int or self.seq < 1:
+            raise ValueError("chunk seq must start at 1")
+        if not isinstance(self.payload, bytes) or not self.payload:
+            raise ValueError("chunk must carry bytes")
+        if len(self.payload) > IMPORT_MAX_CHUNK_BYTES:
+            raise ValueError("chunk exceeds the byte limit")
+
+
+@dataclass(frozen=True)
+class ImportUploadCommit(RuntimeCommand):
+    upload_id: str
+    sha256: str
+
+    def __post_init__(self) -> None:
+        _require_import_token(self.upload_id, "upload_id")
+        if not isinstance(self.sha256, str) or not re.fullmatch(
+            IMPORT_SHA256_PATTERN, self.sha256
+        ):
+            raise ValueError("sha256 must be 64 lowercase hex characters")
+
+
+@dataclass(frozen=True)
+class ImportUploadCancel(RuntimeCommand):
+    upload_id: str
+
+    def __post_init__(self) -> None:
+        _require_import_token(self.upload_id, "upload_id")
+
+
+@dataclass(frozen=True)
+class ImportRun(RuntimeCommand):
+    upload_id: str
+    provider: str
+    dry_run: bool
+    consent: bool
+    exclude_conversation_ids: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        _require_import_token(self.upload_id, "upload_id")
+        if not isinstance(self.provider, str) or not self.provider:
+            raise ValueError("provider must be a non-empty string")
+        try:
+            provider_bytes = self.provider.encode("utf-8")
+        except UnicodeError:
+            raise ValueError("provider must contain valid UTF-8") from None
+        if self.provider != "auto":
+            if len(provider_bytes) > 128:
+                raise ValueError("provider exceeds byte limit")
+            if not re.fullmatch(IMPORT_UPLOAD_ID_PATTERN, self.provider):
+                raise ValueError("provider must be auto or a provider id")
+        if type(self.dry_run) is not bool or type(self.consent) is not bool:
+            raise ValueError("dry_run and consent must be booleans")
+        exclusions = tuple(self.exclude_conversation_ids)
+        if len(exclusions) > IMPORT_MAX_EXCLUDE_IDS:
+            raise ValueError("exclusion list exceeds the limit")
+        for exclusion in exclusions:
+            if not isinstance(exclusion, str) or not exclusion:
+                raise ValueError("excluded conversation ids must be non-empty strings")
+            try:
+                encoded = exclusion.encode("utf-8")
+            except UnicodeError:
+                raise ValueError("excluded conversation ids must contain valid UTF-8") from None
+            if len(encoded) > IMPORT_EXCLUDE_ID_MAX_BYTES:
+                raise ValueError("excluded conversation ids exceed the byte limit")
+        object.__setattr__(self, "exclude_conversation_ids", exclusions)
+
+
+@dataclass(frozen=True)
+class ImportForget(RuntimeCommand):
+    source: str
+    channel_id: str = ""
+    consent: bool = False
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.source, str) or not self.source:
+            raise ValueError("source must be a non-empty string")
+        try:
+            source_bytes = self.source.encode("utf-8")
+        except UnicodeError:
+            raise ValueError("source must contain valid UTF-8") from None
+        if len(source_bytes) > IMPORT_SOURCE_MAX_BYTES:
+            raise ValueError("source exceeds byte limit")
+        if not isinstance(self.channel_id, str) or (
+            self.channel_id and len(self.channel_id.encode("utf-8")) > IMPORT_CHANNEL_ID_MAX_BYTES
+        ):
+            raise ValueError("channel_id exceeds byte limit")
+        if type(self.consent) is not bool:
+            raise ValueError("consent must be a boolean")
 
 
 @dataclass(frozen=True)
