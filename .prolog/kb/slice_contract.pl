@@ -2036,3 +2036,14 @@ done(android_full_gate, '3c723791c',
 
 % Every task of every slice carries done/3; the milestone is closed.
 milestone_done(android_second_turn_terminal_2026_12).
+
+% ---- Merged-head evidence (2026-12-12): origin/master merged into
+% fix/android-second-turn-terminal at 767ab9d89 (526 commits of drift:
+% bug-squash squads, fork-turn action, icon-first chrome, kiban tooling).
+% All branch behaviors re-proven at the merged head, including against
+% master's fork-button chat item shape.
+merged_head_gates(chat_order, 'ChatMessageOrderContractTest green with the fork Row inside the Column wrapper').
+merged_head_gates(recovery_acceptance, 'scripts/test-android-recovery-focused.sh on emulator-5554: all flags true incl. user_message_above_assistant; fresh recovery-message-order.png').
+merged_head_gates(android_full_gate, 'scripts/test-android.sh exit 0 at 767ab9d89 (fleet gate ok, 15 APKs)').
+merged_head_gates(focused_pytest, '43 passed across the recovery/acceptance/gate contract suites; t/test_prolog_todo_contract.py 4 passed with the merged two-sided ledger').
+merged_head_gates(resolution_rule, 'chat item content stays wrapped in an explicit Column — master newer shapes (fork Row, onCopyCodeSnippet) live INSIDE the wrapper, never outside').
