@@ -1342,35 +1342,39 @@ private fun ChatSurface(
                     when (item) {
                         is ChatListItem.Turn -> {
                             val turn = turns[item.turnIndex]
-                            UserMessage(turn.userText)
-                            when {
-                                item.showFailure && turnFailure != null ->
-                                    TurnFailureCard(
-                                        failure = turnFailure,
-                                        userText = turn.userText,
-                                        onRetry = onRetryTurn,
-                                        onReconnect = onReconnectRemote,
-                                        onOpenDiagnostics = onOpenDiagnostics,
-                                    )
-                                turn.assistantText != null ->
-                                    AssistantMessage(
-                                        text = turn.assistantText,
-                                        success = turn.success != false,
-                                        activity = turn.activity,
-                                        running = turn.success == null,
-                                    )
-                                turn.success == null -> Unit
-                            }
-                            if (turn.success == false) {
-                                ChatErrorDetailsAction(turn.errorDetails, onCopyChatErrorDetails)
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                UserMessage(turn.userText)
+                                when {
+                                    item.showFailure && turnFailure != null ->
+                                        TurnFailureCard(
+                                            failure = turnFailure,
+                                            userText = turn.userText,
+                                            onRetry = onRetryTurn,
+                                            onReconnect = onReconnectRemote,
+                                            onOpenDiagnostics = onOpenDiagnostics,
+                                        )
+                                    turn.assistantText != null ->
+                                        AssistantMessage(
+                                            text = turn.assistantText,
+                                            success = turn.success != false,
+                                            activity = turn.activity,
+                                            running = turn.success == null,
+                                        )
+                                    turn.success == null -> Unit
+                                }
+                                if (turn.success == false) {
+                                    ChatErrorDetailsAction(turn.errorDetails, onCopyChatErrorDetails)
+                                }
                             }
                         }
                         is ChatListItem.Typing -> {
                             val turn = turns[item.turnIndex]
-                            if (turn.assistantText == null) {
-                                AssistantPendingMessage()
-                            } else {
-                                TypingIndicator()
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (turn.assistantText == null) {
+                                    AssistantPendingMessage()
+                                } else {
+                                    TypingIndicator()
+                                }
                             }
                         }
                     }
