@@ -381,3 +381,25 @@ android_latest_budget(single_fixture_interop, daemon_512m_serial_gc_one_worker).
 android_latest_budget(gradle_client_jvm, launcher_default_xmx64m_not_sized).
 android_latest_budget(jvmargs_quoting, single_quoted_multiflag_value_survives_launcher_parsing).
 android_latest_memory_repro(systemd_run_memory_max_2g_local, conservative_forced_recompile_before_ci).
+
+% 2026-12-13 RESOLUTION (runs 789/793/796 escalation): the shard-2 30s stall
+% at the first host.submit was NOT the 2 GiB ceiling - the failing shard
+% reported memory.peak 864 MB with zero cpu.stat throttling. The stall was
+% ChatRecordStore reconciliation: every ListPeerChats/ReadPeerChat dispatch
+% re-projected up to MAX_CHAT_LIST (200) conversations with a blocking
+% os.fsync per record on the runtime loop thread; under runner I/O
+% contention that fixed block exceeded any budget (5s, then 30s via #575).
+% Fix: projection writes dropped fsync (rebuildable seam; the
+% ConversationStore owns durability) and record_conversation skips
+% unchanged records. The daemon-lifecycle miss
+% (test_supervisor_shutdown_cancels_active_runtime_turn) carried 0.5s/1.0s
+% budgets in the family already widened 5s->60s on run 232; widened to 30s.
+chat_record_reconciliation_stall(fsync_per_projection_record_on_loop_thread, fixed_non_fsync_skip_unchanged).
+supervisor_shutdown_budget_widened(one_second_to_thirty_seconds, run_evidence([789, 793, 796])).
+% The remaining runner-side ceiling: the source-build ubuntu-latest runner
+% caps each job container at --memory=2g (infra repo
+% modules/forgejo-runner.nix); the cap was sized when the guest had 16 GiB
+% (2026-09-08 OOM wedges) and the guest now runs 48 GiB. Operator raises it
+% to 6g for ubuntu-latest; measured shard peak 2.03 GiB pinned AT the
+% ceiling (run 425).
+runner_memory_cap_raise_needed(source_build_ubuntu_latest, two_gib_to_six_gib).

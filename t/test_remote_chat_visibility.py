@@ -912,6 +912,81 @@ def test_second_principal_conversations_stay_separately_owned(tmp_path: Path):
         _stop_host(host)
 
 
+def test_reconcile_skips_unchanged_projection_records(tmp_path: Path):
+    from zara.runtime.host import RuntimeHost
+
+    db = _conversation_db(tmp_path)
+    seam = ChatRecordStore(tmp_path / "seam")
+    store = ConversationStore(db)
+    service = ConversationService(store)
+    for index in range(3):
+        state = service.create_conversation(f"Skip chat {index}")
+        service.add_user_message(
+            state.conversation.id, f"body {index}", request_id=f"r{index}"
+        )
+
+    # First reconcile projects every conversation; the second must not
+    # rewrite what it already projected (issue #383: every ListPeerChats
+    # dispatch re-projected and re-fsynced up to 200 records on the runtime
+    # loop thread, and the loaded Forgejo runner turned that fixed write
+    # churn into a >30s stall at the first submit).
+    assert seam.reconcile(store) == 3
+    snapshots = {
+        path: (path.stat().st_mtime_ns, path.stat().st_size)
+        for path in sorted((tmp_path / "seam").rglob("*.json"))
+    }
+    assert len(snapshots) == 3
+
+    assert seam.reconcile(store) == 3
+    after = {
+        path: (path.stat().st_mtime_ns, path.stat().st_size)
+        for path in snapshots
+    }
+    assert after == snapshots
+
+    # A genuinely changed conversation still gets rewritten.
+    service.add_user_message(
+        state.conversation.id, "new body", request_id="r-new"
+    )
+    assert seam.reconcile(store) == 3
+    changed = seam._record_path(
+        store.storage_principal_id, state.conversation.id
+    )
+    assert changed.stat().st_mtime_ns != snapshots[changed][0]
+    assert seam.read_any(state.conversation.id).message_count == 2
+
+
+def test_projection_writes_never_fsync_per_record(tmp_path: Path, monkeypatch):
+    from zara.runtime.host import RuntimeHost
+
+    fsync_calls = []
+    real_fsync = os.fsync
+
+    def counting_fsync(fd):
+        fsync_calls.append(fd)
+        return real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", counting_fsync)
+
+    db = _conversation_db(tmp_path)
+    seam = ChatRecordStore(tmp_path / "seam")
+    store = ConversationStore(db)
+    service = ConversationService(store)
+    for index in range(25):
+        state = service.create_conversation(f"Fsync chat {index}")
+        service.add_user_message(
+            state.conversation.id, f"body {index}", request_id=f"r{index}"
+        )
+
+    # Chat records are a rebuildable projection of the durable SQLite
+    # conversation store: reconcile() re-projects from the authority on every
+    # dispatch, so a lost seam write self-heals on the next projection. The
+    # per-record fsync in the hot path is pure latency tax on the runtime
+    # loop thread (issue #383 shard-2 stalls).
+    assert seam.reconcile(store) == 25
+    assert fsync_calls == []
+
+
 def test_chat_list_truncation_flag_is_accurate_at_the_limit(tmp_path: Path):
     from zara.runtime.host import RuntimeHost
 
