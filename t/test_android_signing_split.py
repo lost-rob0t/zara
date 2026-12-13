@@ -247,14 +247,14 @@ def test_updater_offers_only_channels_the_running_variant_can_install() -> None:
     assert "installableChannels" in manager or "visibleChannels" in manager
 
 
-def test_version_context_is_promoted_to_052() -> None:
+def test_version_context_is_promoted_to_053() -> None:
     properties = (ROOT / "version.properties").read_text()
     values = dict(
         line.split("=", 1)
         for line in properties.splitlines()
         if "=" in line and not line.startswith("#")
     )
-    assert values["zara.version"] == "0.5.2"
-    assert values["android.versionCode"] == "10"
-    assert values["release.target"] == "0.5.2"
-    assert values["release.targetAndroidVersionCode"] == "10"
+    assert values["zara.version"] == "0.5.3"
+    assert values["android.versionCode"] == "11"
+    assert values["release.target"] == "0.5.3"
+    assert values["release.targetAndroidVersionCode"] == "11"
