@@ -42,7 +42,11 @@ chown -R root:root "$STAGING"
 flatpak remote-add --user --if-not-exists flathub \
     https://flathub.org/repo/flathub.flatpakrepo
 
-echo "== building the flatpak (downloads org.freedesktop 24.08 sdk+runtime)"
+echo "== fetching org.freedesktop 24.08 sdk+runtime"
+flatpak install --user -y --or-update \
+    flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
+
+echo "== building the flatpak"
 flatpak-builder --user --force-clean \
     --repo="$MANIFEST_DIR/repo" \
     --jobs="$(nproc)" \
