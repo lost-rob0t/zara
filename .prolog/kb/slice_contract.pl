@@ -68,3 +68,14 @@ done(android_zara_interpret_blocks, '6a5fe9c73',
 % scripts/test-android.sh).
 done(android_ssh_boxes, '7de20f519',
     'scripts/test-android.sh exit 0 via prolog-verify observe at 7de20f519: android/wear/code/termux/llm-serve/org-fleet gate ok with all APK installability checks; implementer ran :app:testDebugUnitTest runtime+ui filters 471 tests 0 failed 3 pre-existing skips (6 BoxInventoryTest + 9 BoxTunnelTest incl. real offline JSch session config composition), t/test_desktop_mobile_parity.py 26/26 with the three box-parity tests; red evidence: 40+ unresolved-reference compile failures + FileNotFoundError on BoxInventory.kt; BoxInventory keeps the legacy single profile as the direct endpoint (a tcp:// endpoint cannot derive user/sshPort; no fabricated box); BoxTunnel over JSch 2.28.9 (operator-approved dependency) through a TunnelSession seam, forward 127.0.0.1:0 -> 127.0.0.1:remotePort mapping to tcp://127.0.0.1:<assigned>; security deviation recorded: JSch StrictHostKeyChecking=no on Android (fork lacks accept-new, headless cannot prompt; SSH is reachability-only, CURVE/ZAP pinning + daemon-side enrollment stay the end-to-end trust anchor, KDoc carries the invariant); docs truth gate satisfied in android/docs/tutorial.md; implementation commit 7de20f519').
+
+% Close decision (2026-12-13): the empty-resolution asymmetry between the
+% surfaces is deliberate and recorded, not a parity defect. Desktop
+% completes a zero-frame symbolic resolution with an empty summary (the
+% dialogue act succeeded; slice 1 deviation 2: discourse-only turns publish
+% no zara-interpret events). Android keeps its established failure turn
+% ("I don't have a deterministic symbolic answer for that yet.") with a
+% Failed zara-interpret block, because its resolver contract treats empty
+% solutions as no-answer. Presentation parity (the zara-interpret entry
+% itself) is exact on both surfaces; harmonizing turn semantics is future
+% work outside this milestone.
