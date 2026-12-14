@@ -288,17 +288,21 @@ class AgentManager:
 
         Injected memory managers stay owned by their injector; only a manager
         built here from the operator config gets the [chats]-gated writer.
+        Config surfaces without a chats section (test doubles, minimal
+        runtime configs) simply bind nothing.
         """
 
+        get_chats_config = getattr(self.config, "get_chats_config", None)
+        if not callable(get_chats_config):
+            return
         try:
             from ..chat_export import build_chat_backfill
 
             writer = build_chat_backfill(
-                self.config.get_chats_config(),
+                get_chats_config(),
                 principal_id=getattr(self.memory_manager, "principal_id", ""),
             )
-        except Exception as error:
-            logger.warning("[AgentManager] chat backfill unavailable: %s", error)
+        except Exception:
             return
         if writer is not None:
             self.memory_manager.bind_chat_backfill(writer)

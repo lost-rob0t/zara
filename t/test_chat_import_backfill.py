@@ -360,6 +360,22 @@ class TestAgentWiring:
 
         assert manager.memory_manager._chat_backfill is None
 
+    def test_agent_tolerates_configs_without_the_chats_surface(self):
+        """Config doubles (MinimalRuntimeConfig et al.) construct cleanly."""
+
+        from types import SimpleNamespace
+
+        manager = SimpleNamespace(
+            config=SimpleNamespace(get_section=lambda _name: {}),
+            principal=None,
+            memory_manager=SimpleNamespace(principal_id="uid:1", bind_chat_backfill=None),
+            _memory_provider_plugin=None,
+        )
+
+        AgentManager._bind_chat_backfill(manager)
+
+        assert manager.memory_manager.bind_chat_backfill is None
+
     def test_agent_backfill_writes_records_on_apply(self, tmp_path):
         manager = self._manager(
             tmp_path,
