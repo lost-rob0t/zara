@@ -37,6 +37,10 @@ if [ ! -x "$APPIMAGETOOL" ]; then
     mkdir -p "$(dirname "$APPIMAGETOOL")"
     curl -fsSL -o "$APPIMAGETOOL" \
         https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage
+    # Pin: council finding F3 — the tool that assembles the distributable
+    # artifact is hashed like every other fetched input; a silently replaced
+    # upstream file fails the build instead of shipping.
+    echo "b90f4a8b18967545fda78a445b27680a1642f1ef9488ced28b65398f2be7add2  $APPIMAGETOOL" | sha256sum -c - || exit 1
     chmod +x "$APPIMAGETOOL"
 fi
 
