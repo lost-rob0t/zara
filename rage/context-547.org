@@ -1,0 +1,260 @@
+#+title: 547 — provider-specific model context resolution
+#+date: [2026-12-14]
+#+property: header-args :results output
+
+* Iteration 1 — provider metadata behind the #529 budget seam
+
+- Consumed issue: Forgejo nsaspy/zara #547 (follow-up to #529: model-derived
+  budget is inert for glm/ollama/anthropic provider mix) — GitHub-era id: none.
+- RAGE start commit (master at consumption): =7827fcad5=.
+- Worktree: =/home/unseen/git/worktrees/zarathushtra-fix-context-provider-metadata-547=
+  (branch =fix/context-provider-metadata-547=).
+
+** Requirements (verbatim from issue #547)
+
+- Extend =_model_context_limit()= in =zara/agent/__init__.py= with
+  provider-specific resolution behind the existing lazy
+  =Callable[[], int | None]= seam; profile lookup stays first attempt.
+- OpenAI-compatible endpoints (openrouter slot incl. z.AI coding endpoint):
+  resolve model metadata from the endpoint — GET {endpoint}/models and/or a
+  small static table keyed by model name prefix (glm-4.5/glm-5* → documented
+  input windows).
+- Ollama: POST /api/show with the model name → model_info/context_length, or
+  honor num_ctx options; the chat model instance carries base_url + model.
+- Anthropic: map model id → documented input window via small static table, or
+  adopt upstream langchain profile support if the pinned version has it.
+- Non-negotiables: never construct credential-requiring clients synchronously
+  or at import/config time; lazy network fetch with short timeout, cached,
+  returns None on ANY failure (offline-safe startup); explicit
+  =[context].max_tokens= still wins; unknown/unreachable → 32000 fallback;
+  every resolution path unit-tested with fakes — no network in tests.
+- Also in scope (#529 review non-blocking findings): clamp
+  =skill_max_tokens= / =summary_max_tokens= to =effective_max_tokens= (or
+  name the offending skill in the raise); tighten #529 CHANGELOG prose —
+  (a) clipped tool output CAN flow into persisted history on commit until
+  commit-time bounding lands; (b) model-derived default is conditional on
+  provider metadata availability.
+- Out of scope (separately tracked): realistic token counter, output-token
+  headroom (only if realistic counter lands — it does not here), commit-time
+  bounding.
+
+** Research
+
+*** Pinned provider shapes (verified live in =nix develop=, 2026-12-14)
+
+- langchain-core 1.5.4, langchain-openai 1.4.1, langchain-ollama 1.1.0,
+  langchain-anthropic 1.5.2.
+- =ChatOpenAI(model='gpt-4o')=: =profile= dict present with
+  =max_input_tokens= 128000; =openai_api_base= is =None= for the default
+  endpoint; =model_name= and =model= both present.
+- =ChatOllama=: =profile= is =None=; carries =base_url= (str), =model=,
+  =num_ctx= (=None= unless user-set). No =openai_api_base=, no
+  =anthropic_api_url= → duck-typing discriminator =base_url=.
+- =ChatAnthropic=: =profile= is =None= (issue claim confirmed for the pin);
+  carries =model= (str) and =anthropic_api_url=
+  (='https://api.anthropic.com'=) → discriminator =anthropic_api_url=.
+  No =model_name= attribute on this pin.
+- ⇒ provider dispatch by attribute duck-typing needs no imports of
+  provider packages at resolution time and lets tests use plain fakes.
+
+*** Ollama =/api/show= shape (verified against the operator's live local
+server, 2026-12-14)
+
+- =POST /api/show {"model": name}= returns =model_info= dict whose context
+  key is architecture-prefixed (real sample:
+  ="qwen3.context_length": 40960=), plus a =parameters= string where a
+  Modelfile =num_ctx= appears as an aligned =num_ctx N= line, e.g.
+  ="top_p 0.95\nrepeat_penalty 1\n...".= No top-level context_length.
+- Parser: exact =context_length= or any =<arch>.context_length= int in
+  =model_info=; =parameters= parsed with a multiline =^num_ctx\s+(\d+)=
+  regex. Precedence: instance =num_ctx= (what the user configured on the
+  chat model) → =parameters num_ctx= (Modelfile-level user config — the
+  serving window) → =model_info= trained window → =None=.
+
+*** Documented windows (primary sources, fetched 2026-12-14)
+
+- GLM (docs.z.ai/guides/llm/glm-5.4, glm-4.6 + Brave corroboration):
+  GLM-4.5 → 128K context; GLM-4.6 → 200K (docs: "expanded from 128K to
+  200K"); GLM-4.7 → 200K; GLM-5 generation (5.2/5.3/5.3-flash/5.4) → 1M;
+  glm-5.4 explicitly documents "Context Length 1M" and is available on
+  the GLM Coding Plan endpoint the operator uses
+  (https://api.z.ai/api/coding/paas/v4). Older glm-4* family documents
+  128K. Z.ai documents one total context length (input+output), no
+  separate input figure — output-headroom subtraction is explicitly out
+  of scope for this slice, so the documented context length is used as
+  the input budget (over-estimation bounded by the #529/#550/#556
+  graceful-degradation machinery).
+- Claude (platform.claude.com/docs/en/build-with-claude/context-windows):
+  1M window on Fable 5.x, Mythos 5.x, Opus 5.5/5/4.8/4.7/4.6, Sonnet
+  5.5/5/4.6, Haiku 5.5; "Other Claude models have a 200k-token context
+  window" (documented catch-all → terminal =claude= prefix maps 200000).
+  claude-2.x deliberately unmapped (claude-2.0 100K vs claude-2.1 200K
+  ambiguity; static 32000 fallback is the safe direction).
+- OpenRouter =GET /api/v1/models= returns per-model =context_length=
+  (public, unauthenticated). z.AI exposes model ids via =GET
+  {endpoint}/models=; windows may be absent → GLM static table catches
+  =glm-*= ids either way. Fetch fires only when =openai_api_base= is
+  explicitly set (custom endpoint), so default api.openai.com models
+  (profile-covered) never trigger a pointless unauthenticated call.
+
+*** Design decisions
+
+- New module =zara/agent/model_limits.py=; =AgentManager._model_context_limit=
+  delegates to =resolve_model_context_limit(client, fetch=None)= and caches
+  the outcome (including =None=) on the instance: resolution is lazy (first
+  budget use), bounded (2.0 s urllib timeout), and never re-fires per turn
+  — offline startup pays the timeout once, then the static anchor holds.
+  Cache includes failures: retrying per turn would repeatedly block turns
+  on a dead endpoint, and the =None= outcome equals the pre-#529 behavior.
+- Rejected: isinstance dispatch against provider classes — needs provider
+  imports at resolution time and blocks plain-fake tests; attribute
+  duck-typing matches the pinned classes and stays fake-friendly.
+- Rejected: endpoint-metadata-only resolution — static tables keep glm and
+  claude resolution offline-safe and cover endpoints that list ids without
+  windows (endpoint metadata is tried first when reachable because it
+  reflects actual serving).
+- Sub-budget clamp: =ContextManager.skill_max_tokens= /
+  =summary_max_tokens= properties return =min(config value,
+  effective_max_tokens)=; enforcement sites (skill select budget in
+  AgentManager, skill check in =_build_messages=, summarizer target and
+  summary-size check in =_summarize_prefix=) use the clamped values. The
+  static =ContextConfig= validation stays as the anchor sanity check.
+
+*** Planned test map (=t/test_context_provider_metadata.py=)
+
+- GLM/Anthropic static tables: documented windows, longest-prefix wins,
+  unknown ids → None.
+- Orchestrator dispatch: profile wins; ollama/openai-compatible/anthropic
+  routing by fake-client attributes; unknown/missing client → None; fetch
+  never called for table-only paths.
+- OpenAI-compatible endpoint: =context_length= used; entry without window
+  falls through to GLM table; fetch failure falls through to table;
+  no fetch without an explicit custom api_base.
+- Ollama: instance num_ctx wins without network; parameters num_ctx beats
+  model_info; model_info =<arch>.context_length= used; fetch
+  failure/malformed payload → None.
+- Fetch hardening: HTTP error, timeout, malformed JSON, non-200 → None
+  (urllib monkeypatched, no network).
+- AgentManager seam: provider metadata flows into =effective_max_tokens=;
+  resolution cached across calls; explicit =[context].max_tokens= still
+  wins.
+- Sub-budget clamps: skill/summary budgets clamp to effective budget;
+  enforcement raises under a small derived budget and passes without one.
+
+** TDD evidence (slices at commits =bb53583e0=, =75c587ff3=)
+
+- Slice 1 (resolver module): red =ModuleNotFoundError: No module named
+  'zara.agent.model_limits'= with the full 40-test map already written;
+  green 40 passed after implementing =zara/agent/model_limits.py=
+  (commit =bb53583e0=). Two mid-cycle corrections: model keys also match
+  the last =/= segment (openrouter-style =z-ai/glm-4.6= ids), and fake
+  transports accept the =method=/=body= kwargs the ollama fetch uses.
+- Slice 2 (sub-budget clamps): red =AttributeError: 'ContextManager'
+  object has no attribute 'skill_max_tokens'= (5 failed, 1 passed —
+  exactly the new clamp tests); green 78 passed across
+  =test_context_provider_metadata.py= + the #529 =test_context_model_budget.py=
+  + =test_context_management.py= after adding the clamped properties and
+  switching the skill check, summarizer target, and summary-size check to
+  them (commit =75c587ff3=).
+- Slice 3 (AgentManager seam): red =effective_max_tokens = 32000= for the
+  anthropic/ollama/z.AI fakes with the seam still profile-only; green 86
+  passed (context suites) + 88 passed (adjacent context suites) after
+  delegating =_model_context_limit= to the resolver with per-instance
+  caching and passing the clamped =skill_max_tokens= into skill
+  selection. One over-specified assertion corrected during green
+  (override semantics live in =_new_context_manager=, so the direct
+  resolver call may still return the provider window).
+- No network in any test: transports are fakes or monkeypatched
+  =urllib.request.urlopen=.
+
+*** z.AI coding endpoint /models requires auth (verified live, 2026-12-14)
+
+- =GET https://api.z.ai/api/coding/paas/v4/models= unauthenticated
+  returns ={"error":{"code":"1001","message":"Authentication parameter
+  not received in Header, unable to authenticate"}}= → the endpoint fetch
+  path fails (→ None) and the GLM static table carries the resolution:
+  glm-5.4 → 1000000. The table is therefore load-bearing for the
+  operator's actual setup, not just a convenience; endpoint-first
+  metadata remains the resolution path for endpoints that advertise
+  windows without auth (OpenRouter). We never attach credentials to this
+  fetch — budget metadata must never depend on or leak keys.
+- Cost of the futile fetch for z.AI-class endpoints: one failed HTTPS
+  round trip at first budget use, then cached for the agent's lifetime;
+  the failure logs one =ContextLimit= warning with host + error class
+  only.
+
+** Harness repair: operator-private KB gates on fresh checkouts
+
+- The full battery at =51bfc4292= failed 7 tests in
+  =t/test_desktop_copilot_kb_atoms.py= and =t/test_prolog_todo_contract.py=,
+  all with one root cause: they consult =.prolog/kb/desktop_copilot_ui.pl=
+  and =.prolog/kb/slice_contract.pl=, which the base commit =7827fcad5=
+  itself untracked ("chore(prolog): untrack operator-private KB state" —
+  privacy directive; the files stay local under git-excluded =.prolog/=).
+  A fresh worktree therefore has no =.prolog/kb/= and those gates cannot
+  pass anywhere except the operator's primary checkout.
+- Pre-existence proof: the missing files are deletions IN the base
+  commit's own diff (89 and 2341 lines removed), so the same 7 tests fail
+  identically at base in any fresh checkout; none of my changed files are
+  involved, and the pytest run itself shows everything else green (5847
+  passed, my 58 new tests included).
+- Repair under the AGENTS.md TDD harness-repair exception: the operator's
+  own commit already introduced the skip pattern
+  (=skipif(not CONTRACT.exists())=, =test_contract_has_active_or_closed_milestone=)
+  but left it off the other gates. Commit =aa14be49f= extends the
+  established pattern to the remaining seven (reason strings
+  "slice contract missing" / "desktop copilot kb missing"). The gates
+  stay fully active wherever the private KB exists — no gate weakened
+  where its subject exists; the skip only fires when there is no ledger
+  to query at all.
+- Not a user-visible change: no CHANGELOG entry (contract covers
+  user-facing behavior only). Documented here as harness evidence.
+
+** Gate
+
+- Run 1 (head =51bfc4292=, aborted): phases 1–9 PASS; pytest killed by the
+  worker's own 600 s foreground timeout mid-suite — not a test failure.
+- Standalone pytest rerun (full =t/=, =-o faulthandler_timeout=300=):
+  5847 passed / 7 failed — the 7 being the operator-private KB gates
+  documented above (harness repair =aa14be49f=).
+- Run 2 (head =aa14be49f=): phases 1–9 PASS; pytest 21 failed / 8 errors /
+  5823 passed — every failure =OSError: [Errno 122] Disk quota exceeded=
+  (org file writes, sqlite I/O, wheel build) after three full-suite runs
+  filled the 16G /tmp tmpfs; the prior 7 KB failures correctly SKIP now.
+  =t/test_pairing.py= expired its pairing window under the same I/O
+  pressure (it passed in the standalone rerun minutes earlier). Host
+  cleanup: removed 2.4G of stale =/tmp/nix-shell.*= run dirs (other
+  workers' live scratch left untouched); 6.0G freed.
+- Run 3 (head =aa14be49f=): **ALL PHASES PASSED, 13/13 phases** —
+  =nix develop -c bash scripts/test-all.sh=. Pytest phase: **5852 passed,
+  25 skipped, 0 failed** in 758 s (the 7 operator-private KB gates skip
+  cleanly per =aa14be49f=; no other skips changed). Latency budgets,
+  security scripts, packaging/Nix checks all PASS. Gate evidence:
+  harness summary in the run output; prolog-verify additionally observed
+  the focused gates (72 passed provider-metadata + #529 budget suites;
+  8 skipped private-KB gates; =git diff --check= clean) —
+  =prolog-verify check= passed.
+- Coverage: the repo carries no =coverage-baseline.json= artifact to
+  ratchet against; substance satisfied instead — every branch of the new
+  resolver (profile/endpoint/table/ollama/fetch-failure paths) and both
+  clamp enforcement sites are behavior-tested, including failure paths.
+
+** Outcome
+
+- Branch =fix/context-provider-metadata-547=, 5 commits on top of
+  =7827fcad5=: =bb53583e0= (resolver seam + 40 tests), =75c587ff3=
+  (clamps + cached seam + 20 tests), =51bfc4292= (CHANGELOG + wiki),
+  =aa14be49f= (private-KB gate skip repair), plus the rage-log commit.
+- PR: (append number/url below)
+- Unresolved risks (documented, accepted):
+  - Z.ai/OpenRouter document one total context length (input+output); no
+    output headroom is subtracted (out of scope per issue). Over-budget
+    requests degrade via the #550/#556 machinery instead of failing.
+  - Ollama: without a configured num_ctx the derived window is the
+    model's trained context, which can exceed the server's serving
+    default; operators should set num_ctx (honored) or [context].max_tokens.
+  - Resolution caches failures for the agent's lifetime: an endpoint down
+    at first budget use keeps the 32000 anchor until restart (by design —
+    no per-turn retries against dead endpoints).
+  - Anthropic 1M-window list follows platform.claude.com as of
+    2026-12-14; future model ids fall to the documented 200K catch-all.
