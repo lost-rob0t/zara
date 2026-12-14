@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
@@ -23,6 +25,20 @@ from zara.desktop.theme import (
     resolve_theme,
 )
 from zara.desktop.windows import CopilotPresentation, CopilotWindow
+from zara.runtime.frame_summary import format_frame_summary
+from zara.runtime.frames import (
+    BoolValue,
+    DateTimeValue,
+    DurationValue,
+    FilledSlot,
+    FrameStatus,
+    IntentFrame,
+    NumberValue,
+    RefValue,
+    SlotOrigin,
+    SlotValue,
+    TextValue,
+)
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -578,3 +594,79 @@ def test_android_remote_chats_is_reachable_and_wired() -> None:
     assert "remoteChatsState" in activity
     assert "onRefreshRemoteChats" in activity
     assert "onOpenRemoteChat" in activity
+
+
+# --- zara-interpret summary parity (#154): Python formatter + shared fixture --
+
+ZARA_INTERPRET_CONTRACT_DOC = REPO_ROOT / "docs" / "intentframe-contract.md"
+ZARA_INTERPRET_SUMMARY_FORMATTER = (
+    REPO_ROOT / "zara" / "runtime" / "frame_summary.py"
+)
+ZARA_INTERPRET_SUMMARY_FIXTURE = (
+    REPO_ROOT / "t" / "fixtures" / "zara_interpret_summaries.json"
+)
+
+
+def _summary_slot_value(tagged: dict) -> SlotValue:
+    if "text" in tagged:
+        return TextValue(text=tagged["text"])
+    if "number" in tagged:
+        return NumberValue(value=tagged["number"])
+    if "duration" in tagged:
+        return DurationValue(seconds=tagged["duration"])
+    if "datetime" in tagged:
+        return DateTimeValue(**tagged["datetime"])
+    if "ref" in tagged:
+        return RefValue(kind=tagged["ref"]["kind"], id=tagged["ref"]["id"])
+    if "boolean" in tagged:
+        return BoolValue(value=tagged["boolean"])
+    return object()
+
+
+def _summary_frame(case_frame: dict) -> IntentFrame:
+    slots = tuple(
+        FilledSlot(
+            name=slot["name"],
+            value=_summary_slot_value(slot["value"]),
+            origin=SlotOrigin.UTTERANCE,
+        )
+        for slot in case_frame.get("slots", ())
+    )
+    return IntentFrame(
+        intent_ns=case_frame["intent_ns"],
+        intent_name=case_frame["intent_name"],
+        slots=slots,
+        status=FrameStatus(case_frame["status"]),
+        missing=tuple(case_frame.get("missing", ())),
+        alternatives=tuple(case_frame.get("alternatives", ())),
+        invalid_slot=case_frame.get("invalid_slot"),
+        invalid_reason=case_frame.get("invalid_reason"),
+    )
+
+
+def test_zara_interpret_summary_contract_is_pinned() -> None:
+    doc = ZARA_INTERPRET_CONTRACT_DOC.read_text(encoding="utf-8")
+    for marker in (
+        "zara-interpret summary grammar (v1)",
+        "missing=",
+        "alternatives=",
+        "invalid=",
+        "tool_name",
+        "280-character",
+        "event layer",
+        "t/fixtures/zara_interpret_summaries.json",
+    ):
+        assert marker in doc, marker
+
+    formatter = ZARA_INTERPRET_SUMMARY_FORMATTER.read_text(encoding="utf-8")
+    assert "def format_frame_summary(frames: Sequence[IntentFrame]) -> str:" in formatter
+
+    fixture = json.loads(ZARA_INTERPRET_SUMMARY_FIXTURE.read_text(encoding="utf-8"))
+    assert fixture["grammar"] == "zara-interpret-summary-v1"
+    for case in fixture["cases"]:
+        frames = [_summary_frame(case_frame) for case_frame in case["frames"]]
+        if "error" in case:
+            with pytest.raises(ValueError):
+                format_frame_summary(frames)
+        else:
+            assert format_frame_summary(frames) == case["expected"], case["name"]
