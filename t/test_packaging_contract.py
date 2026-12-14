@@ -212,3 +212,28 @@ def test_flatpak_and_appimage_ship_their_own_prolog_runtime():
     assert "swipl" in appimage or "swi-prolog" in appimage
     flatpak = (PACKAGING / "flatpak" / f"{APP_ID}.json").read_text()
     assert "swipl" in flatpak or "swi-prolog" in flatpak
+
+
+def test_dependency_lock_is_ordered_like_the_build_gate():
+    """The payload build freezes the vendored tree sorted case-insensitively
+    and byte-diffs it against the committed lock; the lock must be stored in
+    exactly that order or the first real build dies on false drift
+    (council finding F2)."""
+    lock = (PACKAGING / "payload" / "requirements.lock").read_text()
+    lines = lock.splitlines()
+    assert lines, "requirements.lock must not be empty"
+    names = [line.split("==", 1)[0] for line in lines]
+    assert names == sorted(names, key=str.lower), (
+        "requirements.lock must order pins by bare name exactly like the "
+        "build gate's freeze (sorted key=str.lower over names) or the "
+        "drift gate false-fails on prefix-tie names"
+    )
+    assert len(lines) == len(set(lines)), "duplicate pins in requirements.lock"
+
+
+def test_payload_build_gates_vendored_deps_on_the_lock():
+    build = (PACKAGING / "payload" / "build-payload.sh").read_text()
+    assert "requirements-frozen.txt" in build
+    assert "requirements.lock" in build
+    assert "lock-drift.log" in build
+    assert "exit 1" in build
