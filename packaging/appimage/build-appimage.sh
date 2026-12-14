@@ -54,6 +54,8 @@ install -Dm0644 "$SRC/packaging/appimage/actor.starintel.zara.metainfo.xml" \
     "$APPDIR/usr/share/metainfo/actor.starintel.zara.metainfo.xml"
 install -Dm0644 "$SRC/packaging/appimage/zara.svg" \
     "$APPDIR/usr/share/icons/hicolor/scalable/apps/actor.starintel.zara.svg"
+install -Dm0644 "$SRC/packaging/appimage/zara-128.png" \
+    "$APPDIR/usr/share/icons/hicolor/128x128/apps/actor.starintel.zara.png"
 install -Dm0644 "$SRC/LICENSE" \
     "$APPDIR/usr/share/licenses/zara/LICENSE"
 ln -sf usr/share/icons/hicolor/scalable/apps/actor.starintel.zara.svg \
