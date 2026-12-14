@@ -2444,3 +2444,21 @@ done(android_ssh_boxes, '7de20f519',
 done(full_symbolic_parity_gate, '269ff14ce',
     'nix develop -c bash scripts/test-all.sh via prolog-verify observe at 269ff14ce: phases ZARA/1 protocol/transport, runtime approvals, S1-mini normalizer, Prolog gates and 5871 pytest tests passed (17 skipped); the only 3 failures were the contract test itself failing on the externally-truncated ledger file (unknown-procedure load error, not open tasks); changelog gate t/test_changelog.py + parity t/test_desktop_mobile_parity.py 30/30 at the same head; ledger restored from master and closed in this commit; fully-green battery rerun at the milestone-closed head follows as the pre-push gate').
 milestone_done(symbolic_parity_2026_12).
+
+% ---- milestone kb_plugin_catalog_atoms_570 (2026-12-14): Forgejo #570 ------
+% RAGE iteration consuming the bug-first kiban pick #570 (follow-up of #520):
+% three more unquoted capitalized identifiers in kb/plugin_catalog.pl load as
+% variables (the wire receipt/validator/decoder facts match anything) and the
+% desktop_host_method regression rule fails at consult time (missing comma).
+% Slices number globally per the slice(43)/slice(46) precedent.
+milestone(kb_plugin_catalog_atoms_570, [slice(47)]).
+
+slice(47, "kb/plugin_catalog.pl consults clean: quote the wire receipt/validator/android-decoder symbol atoms, repair the desktop_host_method regression rule syntax error, and pin the readback with a KB atom-conformance test").
+task(plugin_catalog_atoms_570, 47,
+    'plugin_catalog_wire_receipt, plugin_catalog_wire_validator and plugin_catalog_wire_android_decoder carry quoted symbol atoms; plugin_catalog_regression_rule(desktop_host_method, ...) parses and reads back; t/test_plugin_catalog_kb_atoms.py gates consult, singletons, readback and mismatch probes',
+    'nix develop -c python -m pytest -q t/test_plugin_catalog_kb_atoms.py').
+
+done(plugin_catalog_atoms_570, 'e83edafb2',
+    '#570 fixed at e83edafb2: the three unquoted capitalized identifiers in kb/plugin_catalog.pl (wire receipt RequestPluginCatalog_PluginCatalogReceipt, validator _validate_plugin_catalog_envelope, decoder PluginCatalogWire) are quoted atoms verified against the code (commands.py:257 PluginCatalogReceipt paired with RequestPluginCatalog :212; protocol.py:1112; PluginCatalog.kt:61), and the desktop_host_method regression rule gains the missing comma (regression_rule/3) so the file consults clean. Gate: nix develop -c python -m pytest -q t/test_plugin_catalog_kb_atoms.py red at base 3 failed/1 passed (SWI named the three singletons at :31/:32/:35 and the 46:94 Operator-expected syntax error; the consult-only returncode gate passed on the broken file and was strengthened to require empty stderr), green 4 passed at e83edafb2 (prolog-verify observed); neighbors desktop_copilot_kb_atoms + changelog 12 passed; full battery at the branch final head recorded in the milestone close').
+
+milestone_done(kb_plugin_catalog_atoms_570).
