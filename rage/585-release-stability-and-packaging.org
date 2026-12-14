@@ -1,0 +1,105 @@
+#+title: 585 — release stability labels + Linux packaging epic
+#+date: [2026-12-13]
+#+property: header-args :results output
+
+* Iteration 1 — release-stability slice + packaging sub-delegation
+
+- Consumed issue: Forgejo nsaspy/zara #585 ("GLM falsely labeled all releases
+  as stable") — GitHub-era id: none (native Forgejo issue).
+- RAGE start commit (master at consumption): =3431fb7d4e48=.
+- Master at packaging sub-delegation: =75b86bff0810= (includes PR #584 merge).
+
+** Operator directives (provenance: chat, 2026-12-13; issue #585)
+
+1. Stability labels are claims only the operator may state. Never invent,
+   infer, or default them. Added to =AGENTS.md= as the Release Stability
+   Labels section.
+2. Declared level: =alpha= now. =beta= = operator daily-drives Zara every day.
+   =stable= = operator is confident chatting does not break itself.
+3. Issue #585 also demands: APKs downloadable from the Forge again, and
+   Linux packaging targets =.deb=, =dnf/.rpm=, =PKGBUILD=, =AppImage=,
+   =Flatpak= (with sandbox config-location docs).
+4. Delegation structure (operator chat): exactly 2 subagents — one worker,
+   one reviewer — plus a final council vote (worker, reviewer, integrator)
+   before packaging lands.
+
+** Root cause of the false "Stable" labels
+
+Forgejo v17 =templates/repo/release/list.tmpl= renders
+=<span class="ui green label">Stable</span>= for every release that is
+neither draft nor prerelease; the v1 release API carries no maturity field.
+Our mint (=.github/workflows/release.yml=) never set =prerelease=, so every
+releaseForgejo minted carried the default green badge. The badge is a claim,
+and claims belong to the operator.
+
+** Slice 1 — release stability (TDD evidence)
+
+- Red: =t/test_release_stability_contract.py= — 2 failed, 1 passed, exactly
+  the expected asserts (mint payload lacks =prerelease: True=; AGENTS.md
+  policy section absent).
+- Green: 17 passed (=test_release_stability_contract.py= +
+  =test_android_release_contract.py=) after:
+  - =release.yml= mint payload gains ="prerelease": True= (commit =c1d2cf18d=).
+  - =AGENTS.md= gains "## Release Stability Labels" (operator-only claims;
+    mint-as-prerelease; flip =prerelease:false= only on an explicit operator
+    declaration for one version, recorded here with provenance).
+  - =CHANGELOG.md= Unreleased/Fixed entry.
+- Production correction (operator-delegated, issue states labels incorrect):
+  =PATCH /releases/{id} {"prerelease": true}= for 179 =v0.5.0=, 180
+  =v0.5.1=, 183 =v0.5.3=; before all =False=, after all =True= (verified by
+  re-GET). Releases page now renders orange "Pre-release" on every versioned
+  release; green "Stable" count on the page: 0.
+- Going forward: =v0.5.3= will re-mint as a prerelease (see slice 3).
+
+** Slice 2 — Linux packaging epic (in flight)
+
+- Worker subagent =ses_d8eb7ee94ffeqKBoGDJ4dwMNPE= owns worktree
+  =/home/unseen/git/worktrees/zarathushtra-feat-packaging-linux= (branch
+  =feat/packaging-linux= from =75b86bff0810=): deb/rpm/PKGBUILD/AppImage/
+  Flatpak + docker install tests (debian:12, fedora:41, archlinux:base-devel,
+  ubuntu:24.04 ×2) + =t/test_packaging_contract.py=. Gate per format: install
+  in a fresh container + =zara --help= exit 0.
+- Reviewer subagent launches after the worker reports (2nd of the 2 allowed).
+- Council vote (worker / reviewer / integrator) recorded here before landing.
+
+** Slice 3 — v0.5.3 APK restoration (complete)
+
+- Fleet gate: hydra eval 198 (starintel-fleet/zara @ master 75b86bff0810)
+  went all-green (14/14 builds, first fleet green after five stale-contract
+  defects). Master then moved to 604707519 (operator merged PR #586); the
+  fleet eval for 604707519 (eval 198 of starintel-fleet/zara jobset) also
+  green, 14/14.
+- Ceremony (operator-delegated): deleted the 1-asset release 183 + tag
+  v0.5.3 (never installable — nothing burned), re-tagged v0.5.3 at
+  6047075196c2. Release workflow minted release id 188 with
+  prerelease: true (the #586 fix working as designed).
+- refs/heads/release promoted to 6047075196c2; hydra zara-release eval 200
+  cache-hit the fleet; publisher attached the full signed fleet — release
+  188 carries 57 assets (APKs + manifests + minisigs + sha256).
+- Hub + F-Droid initially refused: two defects found and fixed.
+  1. fdroid archive zara-android-0.5.1.apk carried master-seeded bytes
+     (2f76dee7 vs channel 9cb4a323 sidecar) — the documented bootstrap
+     wedge; repaired by restoring channel bytes, digest verified.
+  2. Publisher defect: enforce_stable_immutability byte-compared minisign
+     sidecars, whose trusted comments embed a signing timestamp — a
+     re-signed identical payload never matches. Fixed in infra PR #353
+     (TDD red first: remerge test reproduced the production signature;
+     43 tests green), merged to infra main 67e8e8bc.
+- Promotion ceremony (infra): v2026.12.16-s staged and committed (staging
+  closure byte-identical there — only web's publisher changed), then
+  v2026.12.16-r with the STARINFRA-PROMOTION/1 envelope (review JSON bound
+  to 67e8e8bc, 11 machine probes from the workstation, Ed25519 rawin
+  signature; self-verified before publish). CD verified and committed
+  production: web 9hnikgq, source-build, auth — all zero failed units.
+- Operational gotcha: the fixed publisher only took effect for the run
+  AFTER the 00:54:28 web switch (the 01:03 tick raced the unit refresh and
+  still failed once); the manual cycle at 01:07 published everything:
+  hub /apk/stable/0.5.3/ = 200, fdroid index.xml rebuilt 01:07:43 with
+  0.5.3 entries, repo APK serves (101 MB verified streaming), subsequent
+  ticks are idempotent no-ops ("eval 200/198 already published").
+- Downloads from the Forge work again: release asset HEAD = 200.
+
+** PR #587 (operator's revived whisper.cpp Vulkan guard)
+
+- CI fully green on the visible light tier; left unmerged for the
+  operator to decide (not part of the consumed issue).
