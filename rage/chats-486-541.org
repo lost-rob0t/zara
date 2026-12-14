@@ -84,4 +84,10 @@
 - GREEN :: =t/test_chat_import_backfill.py= 16 passed; focused suites (chat export, conversation export, chats config, memory, config, parity, import provider) 220 passed; slice-2 focused gates machine-observed via prolog-verify.
 - Battery at =bde01ca56= :: **FAILED, 6 tests** — my defect, found by the full suite: =_bind_chat_backfill= called =config.get_chats_config()= on config doubles without the method (=FakeConfig=, =MinimalRuntimeConfig=, =OpenRouterRuntimeConfig=) and its except path referenced an undefined =logger= → NameError. Not caught focused because the AgentWiring tests used real =ZaraConfig= objects. Regression test =test_agent_tolerates_configs_without_the_chats_surface= written first (red reproduced both the AttributeError and NameError), then the fix: tolerant =hasattr=-style guard mirroring desktop/app.py (no logging added to a module without a logger).
 - Fix :: committed on top; =t/test_chat_import_backfill.py= + previously failing suites green (41 passed).
-- Gate :: =nix develop -c bash scripts/test-all.sh= at the final head (closed-ledger battery recorded below).
+- Gate :: =nix develop -c bash scripts/test-all.sh= at =fbc184f71= :: **13/13 phases, ALL PHASES PASSED** (phase 10: 5887 passed, 17 skipped) at the final head with the closed ledger. Focused gates machine-observed via prolog-verify at this head. The earlier =bde01ca56= battery failure is preserved above as evidence; the ledger task was superseded per the append-only revision rule before the closing gate ran.
+- Outcome :: #486 and #541 delivered on the same branch, each slice gated green at its own head; ledger milestone =file_backed_chats_2026_12= closed; PR recorded below.
+
+* Delivery
+- Push :: =git push -u forgejo feat/file-backed-chats-486-541= (remote =ssh://forgejo@git.starintel.actor/nsaspy/zara.git=).
+- PR :: (recorded below)
+- Final checks :: =git diff --check= clean; =git status --short= clean (nothing under =.prolog/= committed — the directory is git-excluded).
