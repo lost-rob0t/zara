@@ -42,3 +42,11 @@ task(android_ssh_boxes, 5,
 task(full_symbolic_parity_gate, 6,
     'Full battery green at the final head with prolog-verify observation; changelog and wiki updated; ledger closed',
     'nix develop -c bash scripts/test-all.sh').
+
+% done/3 (2026-12-13, head e7c8da723): slice 1 and slice 4 gates machine-
+% observed green via prolog-verify observe at that head; red evidence and
+% adjacent-set passes recorded by the implementing agents in session.
+done(zara_interpret_emit, 'e7c8da723',
+    't/test_zara_interpret_surface.py 17/17 green via prolog-verify observe (nix develop -c python -m pytest -q t/test_zara_interpret_surface.py) at e7c8da723; red evidence /tmp/opencode/zara-interpret-red.txt (collection ModuleNotFoundError then unbound-Frames projection TypeError); adjacent set 48 passed across the actual pure-symbolic/desktop files; implementation commit 3e0199520; canonical summary grammar handed to slice 2 (status, ns:name, slots name=value, missing=a;b | alternatives=a;b | invalid=slot:reason, newline joins, empty frames -> empty result)').
+done(desktop_ssh_boxes, 'e7c8da723',
+    't/test_zara_box.py + t/test_daemon_client_config.py 52/52 green via prolog-verify observe (nix develop -c python -m pytest -q t/test_zara_box.py t/test_daemon_client_config.py) at e7c8da723; implementer ran the same plus t/test_desktop_settings_window.py for 70 total; red evidence collection ModuleNotFoundError zara.remote (39 tests); live smoke through python -m zara box add/list/connect/disconnect/remove with stub ssh proved endpoint persistence to [daemon].endpoint and typed failures; implementation commit e7c8da723').
