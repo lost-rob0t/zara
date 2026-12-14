@@ -60,6 +60,57 @@ def check_provider_context(messages):
 _LEG_TOOL_FLOOR = 40
 _LEG_TOOL_FRESH_FLOOR = 4000
 _LEG_TOOL_TRUNCATION_SUFFIX = "\n[truncated]"
+_LEG_TOOL_CLIP_TIERS = (4000, 2000, 1000, 500, 250, 125, _LEG_TOOL_FLOOR)
+
+
+def _clip_leg_tool_results(body, floor, overflow, suffix_length):
+    from langchain_core.messages import ToolMessage
+
+    clipped = list(body)
+    for index, message in enumerate(clipped):
+        if overflow <= 0:
+            break
+        if not isinstance(message, ToolMessage) or not isinstance(message.content, str):
+            continue
+        if len(message.content) <= floor:
+            continue
+        keep = max(floor, len(message.content) - overflow - suffix_length)
+        overflow -= len(message.content) - keep
+        truncated_kwargs = dict(message.additional_kwargs or {})
+        truncated_kwargs["zara_truncated"] = {
+            "shown": keep + suffix_length,
+            "total": len(message.content),
+        }
+        clipped[index] = message.model_copy(
+            update={
+                "content": message.content[:keep] + _LEG_TOOL_TRUNCATION_SUFFIX,
+                "additional_kwargs": truncated_kwargs,
+            }
+        )
+    return clipped
+
+
+def _clip_leg_tool_results_to_floor(body, floor, suffix_length):
+    from langchain_core.messages import ToolMessage
+
+    clipped = list(body)
+    for index, message in enumerate(clipped):
+        if not isinstance(message, ToolMessage) or not isinstance(message.content, str):
+            continue
+        if len(message.content) <= floor:
+            continue
+        truncated_kwargs = dict(message.additional_kwargs or {})
+        truncated_kwargs["zara_truncated"] = {
+            "shown": floor + suffix_length,
+            "total": len(message.content),
+        }
+        clipped[index] = message.model_copy(
+            update={
+                "content": message.content[:floor] + _LEG_TOOL_TRUNCATION_SUFFIX,
+                "additional_kwargs": truncated_kwargs,
+            }
+        )
+    return clipped
 
 
 def trim_provider_context(messages):
@@ -73,18 +124,23 @@ def trim_provider_context(messages):
     1. drop oldest completed human-led turn groups wholesale (the trailing
        in-flight group survives whole so tool_call/result pairing stays
        valid);
-    2. clip the surviving trailing group's tool outputs toward the budget,
-       never below the fresh floor (``_LEG_TOOL_FRESH_FLOOR``); every
-       clipped result carries ``zara_truncated`` metadata (final content
-       length shown, original length total) next to its visible
+    2. clip the surviving trailing group's tool outputs through descending
+       keep-floor tiers (``_LEG_TOOL_CLIP_TIERS``, from the fresh floor
+       down to the terminal floor). Every tier rebuilds from the pristine
+       group so no result is ever double-clipped, first trying the minimal
+       overflow-driven clip, then the whole group clipped to the tier
+       floor; each clipped body is tried against the full lead and then
+       the lead reduced to essentials (base prompt and summary survive).
+       Every clipped result carries ``zara_truncated`` metadata (final
+       content length shown, original length total) next to its visible
        ``[truncated]`` suffix;
     3. drop per-turn transient and skill context (base prompt and summary
        survive).
 
-    Returns ``None`` when no reduction can fit — including when even the
-    fresh floor cannot fit; the caller must then fail loudly. The returned
-    view is never persisted: trimming shapes one LLM request, not the
-    conversation history.
+    Returns ``None`` when no reduction can fit — only when even the
+    terminal floor cannot fit with the essential lead; the caller must
+    then fail loudly. The returned view is never persisted: trimming
+    shapes one LLM request, not the conversation history.
     """
     active = _PROVIDER_CONTEXT.get()
     if active is None or not messages:
@@ -93,8 +149,6 @@ def trim_provider_context(messages):
     budget = int(manager.effective_max_tokens)
     if manager._count(messages) <= budget:
         return None
-
-    from langchain_core.messages import ToolMessage
 
     split = len(messages)
     for index, message in enumerate(messages):
@@ -111,43 +165,31 @@ def trim_provider_context(messages):
 
     while len(groups) > 1 and count(lead + [m for group in groups for m in group]) > budget:
         groups = groups[1:]
-    body = [message for group in groups for message in group]
+    pristine_body = [message for group in groups for message in group]
 
-    if count(lead + body) > budget:
-        overflow = count(lead + body) - budget
-        suffix_length = len(_LEG_TOOL_TRUNCATION_SUFFIX)
-        for index, message in enumerate(body):
-            if overflow <= 0:
-                break
-            if not isinstance(message, ToolMessage) or not isinstance(message.content, str):
-                continue
-            if len(message.content) <= _LEG_TOOL_FRESH_FLOOR:
-                continue
-            keep = max(_LEG_TOOL_FRESH_FLOOR, len(message.content) - overflow - suffix_length)
-            overflow -= len(message.content) - keep
-            truncated_kwargs = dict(message.additional_kwargs or {})
-            truncated_kwargs["zara_truncated"] = {
-                "shown": keep + suffix_length,
-                "total": len(message.content),
-            }
-            body[index] = message.model_copy(
-                update={
-                    "content": message.content[:keep] + _LEG_TOOL_TRUNCATION_SUFFIX,
-                    "additional_kwargs": truncated_kwargs,
-                }
-            )
+    if count(lead + pristine_body) <= budget:
+        return lead + pristine_body
 
-    if count(lead + body) > budget:
-        essential_ids = (_CONTEXT_BASE_ID, _CONTEXT_SUMMARY_ID)
-        reduced = [message for message in lead if getattr(message, "id", None) in essential_ids]
-        if len(reduced) == len(lead) or count(reduced + body) > budget:
-            return None
-        lead = reduced
+    essential_ids = (_CONTEXT_BASE_ID, _CONTEXT_SUMMARY_ID)
+    reduced_lead = [message for message in lead if getattr(message, "id", None) in essential_ids]
+    suffix_length = len(_LEG_TOOL_TRUNCATION_SUFFIX)
+    overflow = count(lead + pristine_body) - budget
 
-    result = lead + body
-    if count(result) > budget:
+    def try_fit(body):
+        if count(lead + body) <= budget:
+            return lead + body
+        if len(reduced_lead) != len(lead) and count(reduced_lead + body) <= budget:
+            return reduced_lead + body
         return None
-    return result
+
+    for floor in _LEG_TOOL_CLIP_TIERS:
+        fitted = try_fit(_clip_leg_tool_results(pristine_body, floor, overflow, suffix_length))
+        if fitted is not None:
+            return fitted
+        fitted = try_fit(_clip_leg_tool_results_to_floor(pristine_body, floor, suffix_length))
+        if fitted is not None:
+            return fitted
+    return None
 
 
 class ContextError(RuntimeError):

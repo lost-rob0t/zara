@@ -45,6 +45,13 @@ def huge_tool() -> str:
     return "q" * 6000
 
 
+@tool
+def wide_tool() -> str:
+    """Return a wide payload like a real bash result."""
+
+    return "x" * 4700
+
+
 class FakeToolRegistry:
     def to_langchain_tools(self):
         return [big_tool, huge_tool]
@@ -54,6 +61,17 @@ class FakeToolRegistry:
 
     def get_tool(self, name):
         return {big_tool.name: big_tool, huge_tool.name: huge_tool}.get(name)
+
+
+class WideBatchRegistry:
+    def to_langchain_tools(self):
+        return [wide_tool]
+
+    def requires_approval(self, name, conversation_id=None, args=None):
+        return False
+
+    def get_tool(self, name):
+        return {wide_tool.name: wide_tool}.get(name)
 
 
 class TwoLegLLM:
@@ -98,6 +116,28 @@ class HugeTwoLegLLM:
         )
 
 
+class SeventeenCallLLM:
+    """Leg 1 requests ``wide_tool`` seventeen times; the leg after ToolMessages answers."""
+
+    def __init__(self):
+        self.leg_inputs: list[list] = []
+
+    def bind_tools(self, tools):
+        return self
+
+    async def ainvoke(self, messages):
+        self.leg_inputs.append(list(messages))
+        if isinstance(messages[-1], ToolMessage):
+            return AIMessage(content="Done.")
+        return AIMessage(
+            content="",
+            tool_calls=[
+                {"name": wide_tool.name, "args": {}, "id": f"call-{index}", "type": "tool_call"}
+                for index in range(17)
+            ],
+        )
+
+
 class FinalAnswerLLM:
     """Single leg: answers directly without tools."""
 
@@ -134,7 +174,7 @@ def _manager(max_tokens=100):
     )
 
 
-async def _run_turn(manager, lease, messages, llm):
+async def _run_turn(manager, lease, messages, llm, registry=None):
     state = {
         "messages": list(messages),
         "step_count": 0,
@@ -143,7 +183,7 @@ async def _run_turn(manager, lease, messages, llm):
         "conversation_id": "conversation-context-recovery",
     }
     with provider_context_scope(manager, lease):
-        return await run_conversation_loop(llm, FakeToolRegistry(), state)
+        return await run_conversation_loop(llm, registry or FakeToolRegistry(), state)
 
 
 @pytest.mark.asyncio
@@ -314,3 +354,35 @@ async def test_trimmed_leg_tool_results_carry_truncation_metadata(caplog):
         isinstance(message, ToolMessage) and len(message.content) == 6000
         for message in result["messages"]
     )
+
+
+@pytest.mark.asyncio
+async def test_seventeen_tool_results_no_longer_kill_the_follow_up_leg(caplog):
+    from zara.agent.context import _default_token_counter
+
+    manager = ContextManager(system_prompt="base", config=_config(32000))
+    lease = manager.begin_turn("turn-191703fd71e4")
+    build = await manager.build_messages(lease, "run all the checks")
+    llm = SeventeenCallLLM()
+
+    with caplog.at_level("WARNING", logger="zara.agent.graph"):
+        result = await _run_turn(manager, lease, build.messages, llm, registry=WideBatchRegistry())
+
+    assert result["response"] == "Done."
+    assert len(llm.leg_inputs) == 2
+    overflow_leg = llm.leg_inputs[1]
+    assert _default_token_counter(overflow_leg) <= 32000
+    assert [
+        message.tool_call_id
+        for message in overflow_leg
+        if isinstance(message, ToolMessage)
+    ] == [f"call-{index}" for index in range(17)]
+    assert any(
+        isinstance(message, ToolMessage) and "zara_truncated" in (message.additional_kwargs or {})
+        for message in overflow_leg
+    )
+    assert any(
+        isinstance(message, ToolMessage) and message.content == "x" * 4700
+        for message in result["messages"]
+    )
+    assert any("trimmed" in record.getMessage() for record in caplog.records)
