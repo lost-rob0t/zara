@@ -12,9 +12,9 @@ set -euo pipefail
 
 if [ -z "${ZARA_IN_CONTAINER:-}" ]; then
     # flatpak-builder's build steps run through bubblewrap, which needs
-    # user namespaces: sandbox-in-sandbox requires seccomp unconfined.
-    enter_container ubuntu:24.04 flatpak/build-flatpak.sh \
-        "--security-opt seccomp=unconfined"
+    # user namespaces and fresh /proc mounts: sandbox-in-sandbox requires
+    # a privileged container (documented in scripts/test-package-flatpak.sh).
+    enter_container ubuntu:24.04 flatpak/build-flatpak.sh "--privileged"
     exit $?
 fi
 

@@ -3,8 +3,9 @@
 # from flathub plus the real bundle with `flatpak install --user`, then
 # gate on `flatpak run actor.starintel.zara --help` exiting 0.
 #
-# seccomp must be unconfined so the container may create the user
-# namespaces Flatpak's bubblewrap sandbox needs (sandbox-inside-sandbox).
+# --privileged is required because the container must be able to create
+# the user namespaces and /proc mounts Flatpak's bubblewrap sandbox needs
+# (sandbox-inside-sandbox).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -16,7 +17,7 @@ fi
 test -n "$(find "$DIST" -maxdepth 1 -name 'zara-*.flatpak' -print -quit)"
 
 docker run --rm \
-    --security-opt seccomp=unconfined \
+    --privileged \
     -v "$DIST":/pkg:ro \
     ubuntu:24.04 \
     bash -ec '
