@@ -59,6 +59,24 @@ CC=gcc CXX=g++ "$PYTHON" -m pip install --no-compile --target "$PAYLOAD/lib" "$W
     exit 1
 }
 
+echo "== freezing the resolved dependency set (drift gate against the committed lock)"
+PAYLOAD_LIB="$PAYLOAD/lib" "$PYTHON" - <<'PYFREEZE' > "$DIST/requirements-frozen.txt"
+import os, sys
+from importlib.metadata import distributions
+sys.path.insert(0, os.environ["PAYLOAD_LIB"])
+seen = {}
+for d in distributions(path=[os.environ["PAYLOAD_LIB"]]):
+    seen[d.metadata["Name"]] = d.version
+for name in sorted(seen, key=str.lower):
+    print(f"{name}=={seen[name]}")
+PYFREEZE
+LOCK="$SRC/packaging/payload/requirements.lock"
+if ! diff -u "$LOCK" "$DIST/requirements-frozen.txt" > "$DIST/lock-drift.log"; then
+    echo "dependency drift: the freshly resolved tree differs from packaging/payload/requirements.lock" >&2
+    head -40 "$DIST/lock-drift.log" >&2
+    exit 1
+fi
+
 echo "== installing the Prolog KB and runtime resources"
 cp "$SRC"/main.pl "$SRC"/version.properties "$SRC"/CHANGELOG.md "$PAYLOAD/lib/"
 for res in $RESOURCES; do
@@ -81,6 +99,8 @@ find "$PAYLOAD" -type d -name '__pycache__' -exec rm -rf {} + 2>/dev/null || tru
     echo "python: python-build-standalone ${PBP_VERSION}+${PBP_RELEASE} (${PBP_ARCH})"
     echo "wheel: $(basename "$WHEEL")"
     echo "sha256(python tarball): ${PBP_SHA256}"
+    echo "dependency lock: $(wc -l < "$DIST/requirements-frozen.txt") distributions (packaging/payload/requirements.lock)"
+    echo "sha256(dependency lock): $(sha256sum "$DIST/requirements-frozen.txt" | cut -d' ' -f1)"
     echo
     du -sh "$PAYLOAD"
 } > "$DIST/payload-manifest.txt"
