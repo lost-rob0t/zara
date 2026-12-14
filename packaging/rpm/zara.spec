@@ -5,8 +5,9 @@ Summary:        Hybrid Python/Prolog voice assistant
 License:        MIT
 URL:            https://github.com/lost-rob0t/zara
 ExclusiveArch:  x86_64
-# pyswip needs a system SWI-Prolog; Fedora names the package `pl`, while
-# EL/openSUSE derivatives call it swi-prolog.
+# pyswip needs a system SWI-Prolog. Fedora resolves the rich dependency
+# to swi-prolog (9.2.x); `pl` remains the fallback for EL/openSUSE
+# derivatives that name it differently.
 Requires:       (swi-prolog or pl)
 
 # The payload vendors prebuilt binaries (python-build-standalone carries a

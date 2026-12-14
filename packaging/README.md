@@ -78,9 +78,9 @@ scripts/test-package-flatpak.sh    # ubuntu:24.04, flatpak install --user + flat
 
 `t/test_packaging_contract.py` pins the packaging tree, the per-format
 docker wiring, the Flatpak config docs, and that no install test is a
-no-op. `scripts/test-package-flatpak.sh` needs
-`--security-opt seccomp=unconfined` because the container must be allowed
-to create user namespaces for Flatpak's bubblewrap sandbox.
+no-op. `scripts/test-package-flatpak.sh` needs `--privileged` because
+the container must be allowed to create user namespaces for Flatpak's
+bubblewrap sandbox.
 
 ## Config locations per packaging format
 
