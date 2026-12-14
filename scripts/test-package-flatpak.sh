@@ -24,12 +24,21 @@ docker run --rm \
         set -e
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq
-        apt-get install -y -qq --no-install-recommends ca-certificates flatpak >/dev/null
+        apt-get install -y -qq --no-install-recommends ca-certificates flatpak dbus dbus-user-session >/dev/null
         flatpak remote-add --user --if-not-exists flathub \
             https://flathub.org/repo/flathub.flatpakrepo
         flatpak install --user -y flathub org.freedesktop.Platform//24.08
         flatpak install --user -y /pkg/zara-*.flatpak
-        out=$(flatpak run actor.starintel.zara --help) || exit 2
+        # flatpak run (1.14) needs: the system bus socket at
+        # /run/dbus/system_bus_socket, a session bus for the
+        # flatpak-session-helper behind --filesystem=home, and
+        # XDG_RUNTIME_DIR. Desktops have all three; containers need them
+        # provisioned manually.
+        mkdir -p /run/dbus
+        dbus-daemon --system --fork
+        export XDG_RUNTIME_DIR=/tmp/xdg-runtime
+        mkdir -m 700 -p "$XDG_RUNTIME_DIR"
+        out=$(dbus-run-session -- flatpak run actor.starintel.zara --help) || exit 2
         case "$out" in
             *usage*) echo "flatpak install gate: OK" ;;
             *) echo "unexpected flatpak zara --help output" >&2; exit 3 ;;

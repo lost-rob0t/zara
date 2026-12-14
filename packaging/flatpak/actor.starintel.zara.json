@@ -21,7 +21,6 @@
                 "cp -a bin lib python swipl /app/",
                 "install -Dm0644 actor.starintel.zara.desktop /app/share/applications/actor.starintel.zara.desktop",
                 "install -Dm0644 actor.starintel.zara.metainfo.xml /app/share/metainfo/actor.starintel.zara.metainfo.xml",
-                "install -Dm0644 zara.svg /app/share/icons/hicolor/scalable/apps/actor.starintel.zara.svg",
                 "install -Dm0644 zara-128.png /app/share/icons/hicolor/128x128/apps/actor.starintel.zara.png",
                 "install -Dm0644 LICENSE /app/share/licenses/zara/LICENSE"
             ],
@@ -37,10 +36,6 @@
                 {
                     "type": "file",
                     "path": "actor.starintel.zara.metainfo.xml"
-                },
-                {
-                    "type": "file",
-                    "path": "zara.svg"
                 },
                 {
                     "type": "file",

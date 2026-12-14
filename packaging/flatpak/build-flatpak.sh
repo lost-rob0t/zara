@@ -71,7 +71,7 @@ flatpak build-finish \
     --filesystem=home \
     "$MANIFEST_DIR/build"
 
-flatpak build-export --force "$MANIFEST_DIR/repo" "$MANIFEST_DIR/build"
+flatpak build-export "$MANIFEST_DIR/repo" "$MANIFEST_DIR/build"
 
 flatpak build-bundle "$MANIFEST_DIR/repo" \
     "$DIST/zara-${VERSION}.flatpak" actor.starintel.zara
