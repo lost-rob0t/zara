@@ -50,14 +50,28 @@ echo "== fetching org.freedesktop 24.08 sdk+runtime"
 flatpak install --user -y --or-update \
     flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
 
-echo "== building the flatpak"
-# --disable-rofiles-fuse: containers have no /dev/fuse; this is the
-# standard CI mode for flatpak-builder.
-flatpak-builder --user --force-clean --disable-rofiles-fuse \
-    --repo="$MANIFEST_DIR/repo" \
+echo "== building the flatpak (build-only; finish/export below stay out of the SDK compose sandbox)"
+# appstreamcli compose (flatpak-builder's finish phase) fails inside the
+# SDK sandbox with file-read-error; the same compose command succeeds
+# against the same files outside it. The metainfo itself is exported by
+# `flatpak build-export` from share/metainfo, so the compose-generated
+# app-info catalog is not needed for an installable bundle.
+flatpak-builder --user --force-clean --disable-rofiles-fuse -v --build-only \
+    --state-dir=/src/.flatpak-builder \
     --jobs="$(nproc)" \
     "$MANIFEST_DIR/build" \
     "$MANIFEST_DIR/actor.starintel.zara.json"
+
+echo "== finish + export + bundle"
+flatpak build-finish \
+    --command=zara \
+    --share=network --share=ipc \
+    --socket=x11 --socket=wayland --socket=pulseaudio \
+    --device=all \
+    --filesystem=home \
+    "$MANIFEST_DIR/build"
+
+flatpak build-export --force "$MANIFEST_DIR/repo" "$MANIFEST_DIR/build"
 
 flatpak build-bundle "$MANIFEST_DIR/repo" \
     "$DIST/zara-${VERSION}.flatpak" actor.starintel.zara
