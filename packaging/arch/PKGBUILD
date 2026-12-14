@@ -1,0 +1,29 @@
+# Maintainer: nsaspy <nsaspy@starintel.actor>
+pkgname=zara
+pkgver=0.5.3
+pkgrel=1
+pkgdesc='Hybrid Python/Prolog voice assistant'
+arch=('x86_64')
+url='https://github.com/lost-rob0t/zara'
+license=('MIT')
+depends=('swi-prolog')
+options=('!debug')
+# payload.tgz is staged by packaging/arch/build-arch.sh from the shared
+# packaging payload (relocatable Python + zara wheel + dependency tree +
+# Prolog KB); makepkg -i installs it under /opt/zara with /usr/bin links.
+source=('payload.tgz')
+sha256sums=('SKIP')
+
+package() {
+    install -d "$pkgdir/opt"
+    cp -a "$srcdir/payload" "$pkgdir/opt/zara"
+
+    install -d "$pkgdir/usr/bin"
+    for launcher in "$pkgdir/opt/zara/bin/"*; do
+        ln -s "/opt/zara/bin/$(basename "$launcher")" \
+            "$pkgdir/usr/bin/$(basename "$launcher")"
+    done
+
+    install -Dm0644 "$srcdir/payload/lib/CHANGELOG.md" \
+        "$pkgdir/usr/share/doc/zara/CHANGELOG.md"
+}
