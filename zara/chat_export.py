@@ -18,6 +18,7 @@ import os
 import re
 import tempfile
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
@@ -111,6 +112,7 @@ class ChatExportConversation:
     symbolic: Optional[dict[str, Any]] = None
     provenance: Optional[dict[str, Any]] = None
     gist: Optional[str] = None
+    msg_counts: Optional[dict[str, int]] = None
 
 
 def _plain(value: Any) -> str:
@@ -242,6 +244,7 @@ def _sidecar(
         "symbolic": snapshot.symbolic,
         "provenance": snapshot.provenance,
         "gist": snapshot.gist,
+        "msg_counts": snapshot.msg_counts,
         "window": dict(window),
         "exported_at": "",
     }
@@ -308,6 +311,7 @@ class ChatExportStore:
                 symbolic=snapshot.symbolic if is_active else None,
                 provenance=snapshot.provenance,
                 gist=snapshot.gist,
+                msg_counts=snapshot.msg_counts,
             )
             if is_active:
                 org_target = f"{conversation_id}.org"
@@ -387,3 +391,106 @@ def bind_live_chat_export(
         logger.warning("[ChatExport] live chat export unavailable: %s", error)
         return None
     return exporter
+
+
+def _imported_timestamp(value: Any) -> Optional[str]:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str) and value.strip():
+        return value
+    return None
+
+
+def _imported_snapshot(record: Any, principal_id: str) -> ChatExportConversation:
+    """Project one imported chat record onto the #486 export store.
+
+    The normalized import contract carries the gist, per-role message
+    counts, provenance, and the conversation's real timestamps — the
+    archive itself stays the archive-faithful source behind the importer's
+    fetch. Dates are never fabricated: an undated record exports with null
+    timestamps and no STARTED/UPDATED properties.
+    """
+
+    provenance = getattr(record, "provenance", None) or {}
+    source = str(getattr(record, "source", "") or "")
+    model_era = str(getattr(record, "model_era", "") or "")
+    header = {
+        "origin": "import",
+        "source": source,
+        "export_sha": str(provenance.get("export_sha", "") or ""),
+        "conversation_id": str(getattr(record, "conversation_id", "") or ""),
+        "record_kind": str(provenance.get("record_kind", "") or ""),
+        "memory_scope": str(getattr(record, "memory_scope", "") or ""),
+        "confidence": str(getattr(record, "confidence", "") or ""),
+        "is_do_not_remember": str(
+            bool(getattr(record, "is_do_not_remember", False))
+        ),
+        "model_era": model_era,
+    }
+    msg_counts = dict(getattr(record, "msg_counts", None) or {})
+    return ChatExportConversation(
+        conversation={
+            "id": str(getattr(record, "conversation_id", "") or ""),
+            "title": str(getattr(record, "title", "") or ""),
+            "created_at": _imported_timestamp(getattr(record, "created", None)),
+            "updated_at": _imported_timestamp(getattr(record, "updated", None)),
+            "provider": "",
+            "model": model_era,
+            "principal_id": principal_id,
+        },
+        messages=(),
+        symbolic=None,
+        provenance=header,
+        gist=getattr(record, "gist", "") or None,
+        msg_counts=msg_counts or None,
+    )
+
+
+class ChatImportBackfill:
+    """Write imported conversations into the #486 file-backed chat store.
+
+    The same export store, modes, roots, and privacy rules as live chats —
+    imports become first-class citizens instead of vector-index gists only
+    (issue #541). This class is honest: it raises on failure; the memory
+    seam wraps it best-effort so an export outage never breaks an import.
+    """
+
+    def __init__(self, export: ChatExportStore, *, principal_id: str = "") -> None:
+        self._export = export
+        self._principal_id = principal_id
+
+    def record_imported(self, record: Any, memory_id: Optional[str] = None) -> None:
+        self._export.export(_imported_snapshot(record, self._principal_id))
+
+
+def build_chat_backfill(
+    section: Any,
+    *,
+    principal_id: str = "",
+    project_root: Optional[Path] = None,
+    global_root: Optional[Path] = None,
+) -> Optional[ChatImportBackfill]:
+    """Build the import backfill writer from a [chats] section (never raises).
+
+    A disabled or invalid configuration builds nothing: imports then land
+    exactly as before, as gists only.
+    """
+
+    try:
+        config = (
+            section
+            if isinstance(section, ChatExportConfig)
+            else ChatExportConfig.from_section(section)
+        )
+        if not config.enabled:
+            return None
+        roots = resolve_export_roots(
+            config, project_root=project_root, global_root=global_root
+        )
+        store = ChatExportStore(
+            roots, write_org=config.wants_org, write_json=config.wants_json
+        )
+        return ChatImportBackfill(store, principal_id=principal_id)
+    except Exception as error:
+        logger.warning("[ChatExport] import backfill unavailable: %s", error)
+        return None

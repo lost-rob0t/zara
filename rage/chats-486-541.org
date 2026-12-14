@@ -58,13 +58,28 @@
 * Iteration 2 — #541 chat-import backfill writer
 
 ** Research (evidence)
-- (to be filled during research)
+- Seam: =MemoryManager.apply_imported_records= (memory.py:1038) is where imported conversations land. It validates the whole batch first (fail before anything stores), skips excluded + do-not-remember records, then stores each via =store_imported_memory= (gist text + metadata: source, conversation_id, export_sha, title, confidence, created/updated/effective_time) into the per-principal imported-history collection. Records that stored carry a truthy =memory_id=.
+- The normalized =ChatRecord= contract (zara/chat_import/record.py) carries gist + msg_counts + provenance + real datetimes — NOT full message transcripts. The chat-import plugin (external zara-plugins repo) re-reads the registered archive for archive-faithful fetch; full message backfill would require provider/plugin changes outside this repository, so the honest file-backed projection at this seam is the normalized record (gist body), documented as such.
+- Gists already reference the conversation id (=store_imported_memory= writes metadata["conversation_id"]) — the deep-link key into the file-backed record.
+- The plugin is fed a real MemoryManager by its host (t/test_chat_import_plugin.py drives =apply_imported_records= through the plugin bridge); in-tree, AgentManager builds MemoryManager from config (zara/agent/__init__.py:83), which is the production wiring point for the backfill writer.
+- MemoryManager with =enabled=False= stores nothing (=store_imported_memory= returns None) → the writer must only fire for records that actually landed, so files never exist for records memory forgot (exclusions, do-not-remember, disabled store).
+- Parity contract (t/test_desktop_mobile_parity.py) pins desktop chat_import.py + Kotlin import-flow sources (stages, consent, preview, transport): the backfill writer is post-consent memory-side and touches none of those surfaces — no parity extension required (verified: full parity suite green in the slice-1 battery).
 
 ** Design (decided)
-- (to be filled during design)
+- =ChatImportBackfill= lives in zara/chat_export.py — the SAME module/store as #486 ("no parallel bespoke chat store"): it builds a =ChatExportConversation= from the imported record and calls =ChatExportStore.export=, so imports render through the identical org/json paths, modes, roots, rollover, and privacy rules.
+- Record projection: conversation header (id, title, real created/updated ISO timestamps or None — never fabricated), =gist= body, =msg_counts=, and a provenance header {origin: "import", source, export_sha, conversation_id, record_kind, memory_scope, confidence, is_do_not_remember, model_era}. Org properties: =:SOURCE: import:<provider>= and =:EXPORT_SHA:= beside the standard drawer; a =** Gist= heading carries the body. STARTED/UPDATED carry the record's real dates so date-sorted greps interleave imports with live chats chronologically (decided over an aggregate index file — YAGNI, per-conversation files stay the contract).
+- Wire-in: =MemoryManager.bind_chat_backfill(writer)= (default None → zero overhead); =apply_imported_records= invokes =writer.record_imported(record, memory_id)= ONLY after =store_imported_memory= returns a truthy id, wrapped best-effort (import wins, warning without chat content). Excluded/do-not-remember/social-refused records never reach the writer. Social corpora stay out (consent-gated separate surface, #546).
+- Production binding: =AgentManager.__init__= builds =build_chat_backfill(config.get_chats_config(), principal_id=...)= and binds it onto the manager it just built from config (injected managers stay owned by their injector). Disabled [chats] → no writer, zero writes.
+- =build_chat_backfill(section, *, principal_id, project_root=None, global_root=None)= helper: mapping → ChatExportConfig → roots → store → backfill; None when disabled or unavailable.
 
-** Test map
-- (to be filled before implementation)
+** Test map (red first per behavior)
+- t/test_chat_import_backfill.py: B1 no writer bound → apply works, zero files; B2 bound + enabled → org+json with SOURCE/EXPORT_SHA/STARTED/UPDATED properties + provenance block + gist body + msg_counts; B3 mode variants (org-only / json-only); B4 disabled config → build_chat_backfill returns None → no files; B5 excluded + do-not-remember records → no files, stored ones get files; B6 undated record → no STARTED/UPDATED properties, json nulls, confidence damped; B7 deep-link: gist metadata conversation_id == backfill record id (same apply call); B8 chronological interleave: imported STARTED 2024 sorts before live 2026 in the same root; B9 writer failure never breaks apply (warning, no content); B10 batch validation failure stores nothing and writes nothing; B11 agent wiring: AgentManager binds the writer when [chats] enabled and not when disabled.
+- Gate: focused red/green, parity suite untouched, then full battery green at the final head.
 
 ** Implementation log
-- (to be filled)
+- RED :: =t/test_chat_import_backfill.py= ImportError (no =ChatImportBackfill=).
+- GREEN cycle notes ::
+  - =_export_into='s partition rebuild dropped the new =msg_counts= field — carried through (found by the lossless sidecar test).
+  - AgentWiring test helper anchored on ="[chats]\nenabled = false\n"= which never matches the template (comments between header and key) — switched to the exact 3-line template block.
+- GREEN :: =t/test_chat_import_backfill.py= 16 passed; focused suites (chat export, conversation export, chats config, memory, config, parity, import provider) 220 passed; slice-2 focused gates machine-observed via prolog-verify.
+- Gate :: =nix develop -c bash scripts/test-all.sh= at the final head (closed-ledger battery recorded below).

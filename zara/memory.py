@@ -262,6 +262,7 @@ class MemoryManager:
         self._client = None
         self._embedding_function = None
         self._local_fallback = False
+        self._chat_backfill: Optional[Any] = None
         self.current_session_id: Optional[str] = None
         self.health_status = "disabled" if not self.enabled else "local_fallback"
         self.health_error: Optional[str] = None
@@ -1093,6 +1094,7 @@ class MemoryManager:
             )
             if memory_id:
                 record_ids.append(memory_id)
+                self._record_chat_backfill(record, memory_id)
         return ImportApplicationResult(
             source=source,
             stored=len(record_ids),
@@ -1100,6 +1102,25 @@ class MemoryManager:
             skipped_excluded=tuple(skipped_excluded),
             skipped_do_not_remember=tuple(skipped_do_not_remember),
         )
+
+    def bind_chat_backfill(self, writer: Optional[Any]) -> None:
+        """Write imported conversations into the file-backed chat store (#541)."""
+
+        self._chat_backfill = writer
+
+    def _record_chat_backfill(self, record: Any, memory_id: str) -> None:
+        """Best-effort file-backed backfill; the import itself always wins."""
+
+        if self._chat_backfill is None:
+            return
+        try:
+            self._chat_backfill.record_imported(record, memory_id)
+        except Exception as error:
+            logger.warning(
+                "[MemoryManager] chat backfill failed for %s: %s",
+                getattr(record, "conversation_id", "?"),
+                error,
+            )
 
     @staticmethod
     def _validated_exclusion_set(
