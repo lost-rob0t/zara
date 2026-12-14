@@ -34,7 +34,7 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq --no-install-recommends ca-certificates flatpak flatpak-builder >/dev/null
+apt-get install -y -qq --no-install-recommends ca-certificates flatpak flatpak-builder elfutils >/dev/null
 
 rm -rf "$STAGING" "$MANIFEST_DIR/repo" "$MANIFEST_DIR/build"
 mkdir -p "$STAGING"
