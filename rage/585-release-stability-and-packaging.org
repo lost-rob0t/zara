@@ -62,14 +62,44 @@ and claims belong to the operator.
 - Reviewer subagent launches after the worker reports (2nd of the 2 allowed).
 - Council vote (worker / reviewer / integrator) recorded here before landing.
 
-** Slice 3 — v0.5.3 APK restoration (pending fleet)
+** Slice 3 — v0.5.3 APK restoration (complete)
 
-- Discovery: release id 183 =v0.5.3= already exists, minted 2026-12-13T15:34Z
-  at tag =2216c29e5= (pre-#581–#584 master) with 1 asset (the CI manifest
-  only). Its fleet build cannot ever pass at that SHA (suffix defect fixed in
-  #581–#584). Plan, once the fleet build is green on the approved master:
-  delete release 183 + tag =v0.5.3= (never installable — nothing burned),
-  re-tag at the approved SHA; the release workflow then mints fresh with
-  =prerelease: true=, promotes =refs/heads/release=, hydra zara-release
-  cache-hits the fleet, and the publisher attaches the signed APK fleet +
-  updates the F-Droid index. APK downloads from the Forge work again.
+- Fleet gate: hydra eval 198 (starintel-fleet/zara @ master 75b86bff0810)
+  went all-green (14/14 builds, first fleet green after five stale-contract
+  defects). Master then moved to 604707519 (operator merged PR #586); the
+  fleet eval for 604707519 (eval 198 of starintel-fleet/zara jobset) also
+  green, 14/14.
+- Ceremony (operator-delegated): deleted the 1-asset release 183 + tag
+  v0.5.3 (never installable — nothing burned), re-tagged v0.5.3 at
+  6047075196c2. Release workflow minted release id 188 with
+  prerelease: true (the #586 fix working as designed).
+- refs/heads/release promoted to 6047075196c2; hydra zara-release eval 200
+  cache-hit the fleet; publisher attached the full signed fleet — release
+  188 carries 57 assets (APKs + manifests + minisigs + sha256).
+- Hub + F-Droid initially refused: two defects found and fixed.
+  1. fdroid archive zara-android-0.5.1.apk carried master-seeded bytes
+     (2f76dee7 vs channel 9cb4a323 sidecar) — the documented bootstrap
+     wedge; repaired by restoring channel bytes, digest verified.
+  2. Publisher defect: enforce_stable_immutability byte-compared minisign
+     sidecars, whose trusted comments embed a signing timestamp — a
+     re-signed identical payload never matches. Fixed in infra PR #353
+     (TDD red first: remerge test reproduced the production signature;
+     43 tests green), merged to infra main 67e8e8bc.
+- Promotion ceremony (infra): v2026.12.16-s staged and committed (staging
+  closure byte-identical there — only web's publisher changed), then
+  v2026.12.16-r with the STARINFRA-PROMOTION/1 envelope (review JSON bound
+  to 67e8e8bc, 11 machine probes from the workstation, Ed25519 rawin
+  signature; self-verified before publish). CD verified and committed
+  production: web 9hnikgq, source-build, auth — all zero failed units.
+- Operational gotcha: the fixed publisher only took effect for the run
+  AFTER the 00:54:28 web switch (the 01:03 tick raced the unit refresh and
+  still failed once); the manual cycle at 01:07 published everything:
+  hub /apk/stable/0.5.3/ = 200, fdroid index.xml rebuilt 01:07:43 with
+  0.5.3 entries, repo APK serves (101 MB verified streaming), subsequent
+  ticks are idempotent no-ops ("eval 200/198 already published").
+- Downloads from the Forge work again: release asset HEAD = 200.
+
+** PR #587 (operator's revived whisper.cpp Vulkan guard)
+
+- CI fully green on the visible light tier; left unmerged for the
+  operator to decide (not part of the consumed issue).
