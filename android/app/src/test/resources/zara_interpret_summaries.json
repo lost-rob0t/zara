@@ -1,0 +1,306 @@
+{
+  "grammar": "zara-interpret-summary-v1",
+  "cases": [
+    {
+      "name": "pinned_hello_complete_greeting",
+      "frames": [
+        {
+          "intent_ns": "conversation",
+          "intent_name": "greet",
+          "slots": [],
+          "status": "complete"
+        }
+      ],
+      "expected": "complete, conversation:greet"
+    },
+    {
+      "name": "pinned_timer_five_minutes",
+      "frames": [
+        {
+          "intent_ns": "device",
+          "intent_name": "timer.set",
+          "slots": [
+            {
+              "name": "duration",
+              "value": {
+                "duration": 300
+              }
+            }
+          ],
+          "status": "complete"
+        }
+      ],
+      "expected": "complete, device:timer.set, duration=300s"
+    },
+    {
+      "name": "pinned_open_missing_target",
+      "frames": [
+        {
+          "intent_ns": "app",
+          "intent_name": "open",
+          "slots": [],
+          "status": "missing",
+          "missing": [
+            "target"
+          ]
+        }
+      ],
+      "expected": "missing, app:open, missing=target"
+    },
+    {
+      "name": "text_slot_value_is_verbatim",
+      "frames": [
+        {
+          "intent_ns": "web",
+          "intent_name": "search",
+          "slots": [
+            {
+              "name": "query",
+              "value": {
+                "text": "prolog dictionaries"
+              }
+            }
+          ],
+          "status": "complete"
+        }
+      ],
+      "expected": "complete, web:search, query=prolog dictionaries"
+    },
+    {
+      "name": "number_slot_values_render_via_str",
+      "frames": [
+        {
+          "intent_ns": "media",
+          "intent_name": "volume.set",
+          "slots": [
+            {
+              "name": "level",
+              "value": {
+                "number": 2.5
+              }
+            },
+            {
+              "name": "preset",
+              "value": {
+                "number": 7
+              }
+            }
+          ],
+          "status": "complete"
+        }
+      ],
+      "expected": "complete, media:volume.set, level=2.5, preset=7"
+    },
+    {
+      "name": "boolean_slot_values_render_true_and_false",
+      "frames": [
+        {
+          "intent_ns": "device",
+          "intent_name": "alarm",
+          "slots": [
+            {
+              "name": "enabled",
+              "value": {
+                "boolean": true
+              }
+            },
+            {
+              "name": "weekend_only",
+              "value": {
+                "boolean": false
+              }
+            }
+          ],
+          "status": "complete"
+        }
+      ],
+      "expected": "complete, device:alarm, enabled=true, weekend_only=false"
+    },
+    {
+      "name": "ref_slot_value_renders_kind_and_id",
+      "frames": [
+        {
+          "intent_ns": "app",
+          "intent_name": "open",
+          "slots": [
+            {
+              "name": "target",
+              "value": {
+                "ref": {
+                  "kind": "app_alias",
+                  "id": "firefox"
+                }
+              }
+            }
+          ],
+          "status": "complete"
+        }
+      ],
+      "expected": "complete, app:open, target=app_alias:firefox"
+    },
+    {
+      "name": "datetime_slot_value_pads_components",
+      "frames": [
+        {
+          "intent_ns": "device",
+          "intent_name": "alarm",
+          "slots": [
+            {
+              "name": "when",
+              "value": {
+                "datetime": {
+                  "year": 2026,
+                  "month": 1,
+                  "day": 2,
+                  "hour": 3,
+                  "minute": 4,
+                  "second": 5
+                }
+              }
+            }
+          ],
+          "status": "complete"
+        }
+      ],
+      "expected": "complete, device:alarm, when=2026-01-02T03:04:05"
+    },
+    {
+      "name": "frames_join_with_newlines",
+      "frames": [
+        {
+          "intent_ns": "device",
+          "intent_name": "timer.set",
+          "slots": [
+            {
+              "name": "duration",
+              "value": {
+                "duration": 300
+              }
+            },
+            {
+              "name": "label",
+              "value": {
+                "text": "tea"
+              }
+            }
+          ],
+          "status": "complete"
+        },
+        {
+          "intent_ns": "app",
+          "intent_name": "open",
+          "slots": [
+            {
+              "name": "target",
+              "value": {
+                "ref": {
+                  "kind": "app_alias",
+                  "id": "firefox"
+                }
+              }
+            }
+          ],
+          "status": "complete"
+        }
+      ],
+      "expected": "complete, device:timer.set, duration=300s, label=tea\ncomplete, app:open, target=app_alias:firefox"
+    },
+    {
+      "name": "empty_frame_sequence_renders_empty_string",
+      "frames": [],
+      "expected": ""
+    },
+    {
+      "name": "ambiguous_lists_alternatives_semicolon_joined",
+      "frames": [
+        {
+          "intent_ns": "media",
+          "intent_name": "play",
+          "slots": [],
+          "status": "ambiguous",
+          "alternatives": [
+            "spotify",
+            "youtube"
+          ]
+        }
+      ],
+      "expected": "ambiguous, media:play, alternatives=spotify;youtube"
+    },
+    {
+      "name": "invalid_names_slot_and_reason",
+      "frames": [
+        {
+          "intent_ns": "device",
+          "intent_name": "timer.set",
+          "slots": [],
+          "status": "invalid",
+          "invalid_slot": "duration",
+          "invalid_reason": "negative"
+        }
+      ],
+      "expected": "invalid, device:timer.set, invalid=duration:negative"
+    },
+    {
+      "name": "cancelled_and_superseded_have_no_status_field",
+      "frames": [
+        {
+          "intent_ns": "conversation",
+          "intent_name": "cancel",
+          "slots": [],
+          "status": "cancelled"
+        },
+        {
+          "intent_ns": "device",
+          "intent_name": "timer.set",
+          "slots": [],
+          "status": "superseded"
+        }
+      ],
+      "expected": "cancelled, conversation:cancel\nsuperseded, device:timer.set"
+    },
+    {
+      "name": "missing_frame_keeps_slots_before_status_field",
+      "frames": [
+        {
+          "intent_ns": "message",
+          "intent_name": "send",
+          "slots": [
+            {
+              "name": "recipient",
+              "value": {
+                "ref": {
+                  "kind": "contact",
+                  "id": "alice"
+                }
+              }
+            }
+          ],
+          "status": "missing",
+          "missing": [
+            "message"
+          ]
+        }
+      ],
+      "expected": "missing, message:send, recipient=contact:alice, missing=message"
+    },
+    {
+      "name": "unknown_slot_value_type_is_rejected",
+      "frames": [
+        {
+          "intent_ns": "device",
+          "intent_name": "timer.set",
+          "slots": [
+            {
+              "name": "payload",
+              "value": {
+                "blob": "0101"
+              }
+            }
+          ],
+          "status": "complete"
+        }
+      ],
+      "error": "ValueError"
+    }
+  ]
+}

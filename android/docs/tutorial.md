@@ -119,8 +119,8 @@ zara-server --security-dir /path/private \
   --security-enroll-key <Z85-KEY> --security-device-id <DEVICE-ID>
 ```
 
-On the phone, Settings → **Connection** holds identity, endpoint, server
-pin, remote budgets, and Connect in one place. Rules that matter:
+On the phone, Settings → **Connection** holds identity, boxes, endpoint,
+server pin, remote budgets, and Connect in one place. Rules that matter:
 
 - A changed server key **fails closed**. "Change trusted server key"
   requires you to paste the explicit replacement key and drops the old
@@ -133,6 +133,13 @@ pin, remote budgets, and Connect in one place. Rules that matter:
   Prolog facts in the device workspace (`zz-remote-budgets.pl`) and apply
   on the next connect. Slow LLM turns stream assistant text live instead
   of timing out.
+- The **BOXES** section stores named SSH boxes for reaching a daemon
+  off-LAN. Connect on a box starts an SSH local-port-forward tunnel and
+  points the phone at `tcp://127.0.0.1:<assigned port>`; Disconnect stops
+  the tunnel. The tunnel provides SSH reachability only: identity, server
+  pin, and CURVE/ZAP trust apply to the tunneled endpoint exactly as to a
+  direct one, and no passwords are stored on the phone. The **Direct
+  endpoint** field remains for LAN connections.
 - Remote failure degrades to local capability instead of killing the app.
 - Reconnect restores the persisted session (`session.restore.*`) and stale
   frames from previous generations are fenced, recorded, and dropped.
