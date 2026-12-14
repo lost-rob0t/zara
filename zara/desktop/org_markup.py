@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import re
+from collections.abc import Mapping
 from functools import lru_cache
 from typing import Optional
 
@@ -22,6 +23,8 @@ try:
     from pygments.token import Token
 except ImportError:
     _pygments_highlight = None
+
+from zara.desktop.theme import resolve_theme
 
 _ORG_HEADING_RE = re.compile(r"^\*{1,6}\s+\S")
 _MD_HEADING_RE = re.compile(r"^#{1,6}\s+\S")
@@ -184,7 +187,7 @@ def _is_light_ground(color: str) -> bool:
     return (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255 > 0.5
 
 
-def _token_colors(colors) -> dict:
+def _token_colors(colors: Mapping[str, str]) -> dict[str, str]:
     if _is_light_ground(colors["ground"]):
         palette = dict(_LIGHT_TOKEN_COLORS)
         palette["comment"] = colors["text_muted"]
@@ -206,18 +209,16 @@ def _token_colors(colors) -> dict:
 def _theme_style(theme_key: str):
     """Build one transparent-background Pygments style per resolved theme."""
 
-    from zara.desktop.theme import resolve_theme
-
-    colors = _token_colors(resolve_theme(theme_key).colors)
-    token_styles = {token: colors[role] for token, role in _TOKEN_ROLES}
+    theme = resolve_theme(theme_key)
+    token_styles = _token_colors(theme.colors)
     return type(
         "ZaraThemeCodeStyle",
         (Style,),
         {
-            "styles": token_styles,
+            "styles": {token: token_styles[role] for token, role in _TOKEN_ROLES},
             "background_color": None,
             "highlight_color": None,
-            "name": f"zara-theme-{resolve_theme(theme_key).key}",
+            "name": f"zara-theme-{theme.key}",
         },
     )
 
