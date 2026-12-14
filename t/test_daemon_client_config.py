@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from zara import daemon_client
+from zara.config import ZaraConfig
 
 
 class FakeConfig:
@@ -71,6 +72,31 @@ def test_empty_configuration_retains_private_ipc_fallback(monkeypatch):
     )
 
     assert daemon_client.resolve_daemon_endpoint(FakeConfig()) == "ipc:///private/zara.sock"
+
+
+def test_persisted_box_endpoint_is_resolved_by_daemon_client(tmp_path, monkeypatch):
+    clear_daemon_env(monkeypatch)
+    config_path = tmp_path / "config.toml"
+    endpoint = "tcp://127.0.0.1:47651"
+
+    config = ZaraConfig(str(config_path))
+    config.set_value("daemon", "endpoint", endpoint)
+
+    reloaded = ZaraConfig(str(config_path))
+    assert daemon_client.resolve_daemon_endpoint(reloaded) == endpoint
+
+
+def test_environment_endpoint_still_overrides_persisted_box_endpoint(
+    tmp_path, monkeypatch
+):
+    clear_daemon_env(monkeypatch)
+    config_path = tmp_path / "config.toml"
+
+    config = ZaraConfig(str(config_path))
+    config.set_value("daemon", "endpoint", "tcp://127.0.0.1:47651")
+    monkeypatch.setenv(daemon_client.DAEMON_ENDPOINT_ENV, "tcp://10.0.0.8:7731")
+
+    assert daemon_client.resolve_daemon_endpoint(config) == "tcp://10.0.0.8:7731"
 
 
 def test_partial_curve_configuration_fails_closed(monkeypatch):

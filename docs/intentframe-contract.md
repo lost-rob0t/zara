@@ -131,3 +131,42 @@ Each example shows the wire form (compact) that the corpus (#156) and cross-runt
 - Resolution never executes. Execution consumes frames only via typed ExecutionPlans (#157) that name registered capabilities.
 - No second context manager (#51): clarification sessions reference conversation context by id; they do not duplicate or own conversation history.
 - #122's rewritten text feeds resolution as input only — the rewriter never becomes semantic authority.
+
+## 7. zara-interpret summary grammar (v1)
+
+The pure-symbolic runtime renders every resolved frame set as one canonical summary string. Python owns the implementation (`zara/runtime/frame_summary.py`, entry point `format_frame_summary`); the Android frame resolver mirrors it byte-for-byte. Both implementations are pinned against one shared fixture: `t/fixtures/zara_interpret_summaries.json` (`"grammar": "zara-interpret-summary-v1"`), which carries pure-JSON cases (`{name, frames, expected}`, plus `{name, frames, error: "ValueError"}` for the rejection rule) and is the single source of truth for cross-runtime parity tests.
+
+The summary rides ZARA/1 `tool.*` events with `tool_name: "zara-interpret"` — it is the `result` carried by the existing `tool.started` / `tool.completed` codec, not a new wire type.
+
+Per frame, fields join with `", "` in this order:
+
+1. `status` — the frame status value: `complete`, `missing`, `ambiguous`, `invalid`, `cancelled`, `superseded`.
+2. `intent` — `<intent_ns>:<intent_name>`.
+3. `slots` — in frame order, each `name=value`.
+4. exactly one status field, selected by the frame status:
+
+```text
+complete / cancelled / superseded -> (no status field)
+missing        -> missing=<name>;<name>...
+ambiguous      -> alternatives=<alt>;<alt>...
+invalid        -> invalid=<slot>:<reason>
+```
+
+Frames join with `"\n"`; an empty frame sequence renders as the empty string `""`.
+
+Typed slot value repr:
+
+```text
+text     -> the text verbatim     query=prolog dictionaries
+duration -> <seconds>s            duration=300s
+number   -> decimal number        preset=7, level=2.5
+boolean  -> true | false          enabled=true
+ref      -> <kind>:<id>           target=app_alias:firefox
+datetime -> YYYY-MM-DDTHH:MM:SS   when=2026-01-02T03:04:05 (zero-padded)
+```
+
+Any slot value outside these six types raises `ValueError` — the summary is total over the typed values only, with no fallback rendering.
+
+The 280-character tool-result cap is applied by the event layer (the `MAX_TOOL_RESULT_CHARS` clamp on `tool.*` results), never by the formatter: the grammar above is uncapped and the fixture pins uncapped strings.
+
+Pinned samples: "hello" renders `complete, conversation:greet`; "timer for 5 minutes" renders `complete, device:timer.set, duration=300s`; "open" renders `missing, app:open, missing=target`.

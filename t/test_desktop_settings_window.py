@@ -3,15 +3,18 @@ from __future__ import annotations
 import os
 import concurrent.futures
 import threading
+import time
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QComboBox, QScrollArea
 
+from test_zara_box import free_port, install_stub_ssh
 from zara.config import DEFAULT_CONFIG_TOML, ZaraConfig
 from zara.desktop.theme import apply_desktop_theme
 from zara.desktop.windows import SettingsWindow
+from zara.remote.boxes import Box, BoxStore, active_tunnel, disconnect_box
 from zara.runtime.commands import PrologQueryReceipt
 
 
@@ -388,4 +391,59 @@ def test_roots_editor_adds_removes_and_saves(tmp_path):
         assert f'"{data_dir}"' in text
         assert 'writable_roots = ["' in text and '["."]\\n' not in text
     finally:
+        dispose(window)
+
+
+def wait_until(predicate, timeout: float = 8.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        app().processEvents()
+        time.sleep(0.05)
+    return False
+
+
+def test_connections_page_lists_boxes_with_connect_controls(tmp_path):
+    window, _, _, _ = make_window(tmp_path)
+    try:
+        assert "No boxes yet" in window.box_status.text()
+        BoxStore.for_config(window.config).add(
+            Box(name="core", host="core.example", user="ops", remote_port=6060)
+        )
+        window._refresh_boxes()
+        assert window.box_list.count() == 1
+        assert window.box_list.item(0).text().startswith("core — ops@core.example")
+        assert window.box_list.item(0).data(Qt.ItemDataRole.UserRole) == "core"
+        assert window.box_connect_button.text() == "Connect"
+        assert window.box_disconnect_button.text() == "Disconnect"
+    finally:
+        dispose(window)
+
+
+def test_connections_page_connect_runs_tunnel_off_the_qt_thread(tmp_path, monkeypatch):
+    window, _, _, _ = make_window(tmp_path)
+    install_stub_ssh(tmp_path, monkeypatch)
+    config = window.config
+    BoxStore.for_config(config).add(
+        Box(name="core", host="core.example", local_port=free_port())
+    )
+    window._refresh_boxes()
+    window.box_list.setCurrentRow(0)
+    try:
+        window.box_connect_button.click()
+
+        assert wait_until(lambda: "Tunnel up at" in window.box_status.text())
+        tunnel = active_tunnel("core")
+        assert tunnel is not None
+        endpoint = f"tcp://127.0.0.1:{tunnel.local_port}"
+        assert endpoint in window.box_status.text()
+        assert config.get("daemon", "endpoint") == endpoint
+
+        window.box_disconnect_button.click()
+
+        assert wait_until(lambda: window.box_status.text() == "Tunnel stopped.")
+        assert active_tunnel("core") is None
+    finally:
+        disconnect_box("core")
         dispose(window)

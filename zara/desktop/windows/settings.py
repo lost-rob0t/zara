@@ -49,7 +49,7 @@ from PySide6.QtWidgets import (
 )
 
 from zara.client_enrollment import ClientEnrollmentError, ClientEnrollmentStore
-from zara.config import ZaraConfig
+from zara.config import ConfigError, ZaraConfig
 from zara.desktop.inspector import QueryConsoleController
 from zara.desktop.preferences import SettingsDocument, SettingsValidationError
 from zara.desktop.prolog_studio import (
@@ -72,6 +72,14 @@ from zara.desktop.prolog_studio import (
 )
 from zara.desktop.theme import THEME_REGISTRY
 from zara.pairing import PairingError, PairingClientProgress, pair_client
+from zara.remote.boxes import (
+    BoxError,
+    BoxStore,
+    active_tunnel,
+    connect_box,
+    disconnect_box,
+    ssh_destination,
+)
 from zara.runtime.commands import PrologQueryReceipt
 
 LOG = logging.getLogger(__name__)
@@ -360,6 +368,8 @@ class SettingsWindow(QWidget):
     restart_requested = Signal()
     pairing_progress_observed = Signal(str, str)
     pairing_finished = Signal(str, str)
+    box_connect_finished = Signal(str, str)
+    box_disconnect_finished = Signal(str)
     import_dialog_factory: Optional[Callable[[], object]] = None
 
     def __init__(
@@ -460,6 +470,8 @@ class SettingsWindow(QWidget):
         self.restart_button.clicked.connect(self.restart_requested.emit)
         self.pairing_progress_observed.connect(self._on_pairing_progress)
         self.pairing_finished.connect(self._on_pairing_finished)
+        self.box_connect_finished.connect(self._on_box_connect_finished)
+        self.box_disconnect_finished.connect(self._on_box_disconnect_finished)
 
     def _page(self, title: str, description: str) -> tuple[QWidget, QFormLayout]:
         body = QWidget()
@@ -727,8 +739,32 @@ class SettingsWindow(QWidget):
         form.addRow("Ack wait budget", self.remote_request_budget_spin)
         form.addRow("Turn stream wait", self.remote_turn_budget_spin)
         form.addRow("", budgets_hint)
+
+        self.box_list = QListWidget()
+        self.box_list.setObjectName("zaraBoxList")
+        self.box_list.setMinimumHeight(96)
+        self.box_connect_button = QPushButton("Connect")
+        self.box_connect_button.setObjectName("zaraPrimaryAction")
+        self.box_connect_button.clicked.connect(self.connect_selected_box)
+        self.box_disconnect_button = QPushButton("Disconnect")
+        self.box_disconnect_button.setObjectName("zaraSecondaryAction")
+        self.box_disconnect_button.clicked.connect(self.disconnect_selected_box)
+        box_actions = QWidget()
+        box_actions_layout = QHBoxLayout(box_actions)
+        box_actions_layout.setContentsMargins(0, 0, 0, 0)
+        box_actions_layout.addStretch(1)
+        box_actions_layout.addWidget(self.box_disconnect_button)
+        box_actions_layout.addWidget(self.box_connect_button)
+        self.box_status = QLabel()
+        self.box_status.setObjectName("zaraSettingsHint")
+        self.box_status.setWordWrap(True)
+        form.addRow("Boxes", self.box_list)
+        form.addRow("", box_actions)
+        form.addRow("", self.box_status)
+
         self._refresh_pairing_status()
         self._refresh_paired_devices()
+        self._refresh_boxes()
         return page
 
     def open_remote_pairing(self) -> None:
@@ -839,6 +875,112 @@ class SettingsWindow(QWidget):
         self.feedback_label.setText(
             f"Desktop paired with {endpoint}. Restart Zara to use the authenticated server."
         )
+
+    def _box_store(self) -> BoxStore:
+        return BoxStore.for_config(self.config)
+
+    def _refresh_boxes(self) -> None:
+        selected = self.box_list.currentItem()
+        selected_name = (
+            str(selected.data(Qt.ItemDataRole.UserRole))
+            if selected is not None
+            else None
+        )
+        self.box_list.clear()
+        try:
+            boxes = self._box_store().list()
+        except (BoxError, OSError) as error:
+            self.box_status.setText(f"Boxes unavailable: {error}")
+            return
+        for box in boxes:
+            state = "connected" if active_tunnel(box.name) is not None else "idle"
+            item = QListWidgetItem(
+                f"{box.name} — {ssh_destination(box)} · remote port {box.remote_port} · {state}"
+            )
+            item.setData(Qt.ItemDataRole.UserRole, box.name)
+            self.box_list.addItem(item)
+            if box.name == selected_name:
+                self.box_list.setCurrentItem(item)
+        if not boxes:
+            self.box_status.setText(
+                "No boxes yet. Add one with 'zara box add NAME --host HOST'."
+            )
+
+    def connect_selected_box(self) -> None:
+        item = self.box_list.currentItem()
+        if item is None:
+            self.box_status.setText("Select a box to connect.")
+            return
+        name = str(item.data(Qt.ItemDataRole.UserRole))
+        if active_tunnel(name) is not None:
+            self.box_status.setText(f"Box '{name}' is already connected.")
+            return
+        self.box_connect_button.setEnabled(False)
+        self.box_status.setText(f"Opening tunnel to '{name}'…")
+
+        def worker() -> None:
+            try:
+                _box, endpoint = connect_box(self._box_store(), name)
+            except (BoxError, OSError) as error:
+                self.box_connect_finished.emit("", str(error))
+                return
+            try:
+                self.config.set_value("daemon", "endpoint", endpoint)
+            except (ConfigError, OSError, ValueError) as error:
+                disconnect_box(name)
+                self.box_connect_finished.emit(
+                    "", f"tunnel opened but the endpoint was not saved: {error}"
+                )
+                return
+            self.box_connect_finished.emit(endpoint, "")
+
+        threading.Thread(
+            target=worker,
+            name="zara-box-connect",
+            daemon=True,
+        ).start()
+
+    def _on_box_connect_finished(self, endpoint: str, error: str) -> None:
+        self.box_connect_button.setEnabled(True)
+        if error:
+            self.box_status.setText(f"Connect failed: {error}")
+            return
+        self.box_status.setText(
+            f"Tunnel up at {endpoint}; selected as the daemon endpoint."
+        )
+        self._refresh_boxes()
+
+    def disconnect_selected_box(self) -> None:
+        item = self.box_list.currentItem()
+        if item is None:
+            self.box_status.setText("Select a box to disconnect.")
+            return
+        name = str(item.data(Qt.ItemDataRole.UserRole))
+        self.box_disconnect_button.setEnabled(False)
+
+        def worker() -> None:
+            try:
+                stopped = disconnect_box(name)
+            except (BoxError, OSError) as error:
+                self.box_disconnect_finished.emit(f"Disconnect failed: {error}")
+                return
+            self.box_disconnect_finished.emit(
+                "" if stopped else f"No running tunnel for '{name}'."
+            )
+
+        threading.Thread(
+            target=worker,
+            name="zara-box-disconnect",
+            daemon=True,
+        ).start()
+
+    def _on_box_disconnect_finished(self, message: str) -> None:
+        self.box_disconnect_button.setEnabled(True)
+        if message:
+            self.box_status.setText(message)
+        else:
+            self.box_status.setText("Tunnel stopped.")
+        self._refresh_boxes()
 
     def _plugins_page(self) -> QWidget:
         page, form = self._page(
