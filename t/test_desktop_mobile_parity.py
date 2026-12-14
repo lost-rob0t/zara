@@ -670,3 +670,73 @@ def test_zara_interpret_summary_contract_is_pinned() -> None:
                 format_frame_summary(frames)
         else:
             assert format_frame_summary(frames) == case["expected"], case["name"]
+
+
+ANDROID_SUMMARY_FIXTURE = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "test"
+    / "resources"
+    / "zara_interpret_summaries.json"
+)
+ANDROID_SUMMARY_FORMATTER = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "ai"
+    / "zara"
+    / "app"
+    / "prolog"
+    / "FrameSummary.kt"
+)
+ANDROID_SYMBOLIC_CONTROLLER = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "ai"
+    / "zara"
+    / "app"
+    / "prolog"
+    / "PureSymbolicConversationController.kt"
+)
+
+
+def test_android_zara_interpret_fixture_is_byte_identical() -> None:
+    assert ANDROID_SUMMARY_FIXTURE.read_bytes() == ZARA_INTERPRET_SUMMARY_FIXTURE.read_bytes()
+
+
+def test_android_symbolic_controller_renders_resolver_route_as_zara_interpret_block() -> None:
+    source = ANDROID_SYMBOLIC_CONTROLLER.read_text(encoding="utf-8")
+
+    resolver_start = source.index("private fun resolverTurn")
+    explicit_start = source.index("private fun explicitTurn")
+    interpret = source.index('"zara-interpret"', resolver_start)
+    raw_join = source.index('joinToString("\\n")', explicit_start)
+
+    assert resolver_start < interpret < explicit_start < raw_join
+    resolver_region = source[resolver_start:explicit_start]
+    assert 'joinToString("\\n")' not in resolver_region
+    assert "TurnActivityBlock.Kind.Command(" in resolver_region
+    assert "CommandState.Succeeded" in resolver_region
+    assert "CommandState.Failed" in source
+
+
+def test_android_frame_summary_formatter_carries_canonical_grammar_markers() -> None:
+    formatter = ANDROID_SUMMARY_FORMATTER.read_text(encoding="utf-8")
+    for marker in (
+        "fun formatZaraInterpretSummary(",
+        'joinToString(", ")',
+        'joinToString("\\n")',
+        "missing=",
+        "alternatives=",
+        "invalid=",
+    ):
+        assert marker in formatter, marker
