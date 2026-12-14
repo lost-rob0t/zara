@@ -47,7 +47,9 @@ flatpak install --user -y --or-update \
     flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
 
 echo "== building the flatpak"
-flatpak-builder --user --force-clean \
+# --disable-rofiles-fuse: containers have no /dev/fuse; this is the
+# standard CI mode for flatpak-builder.
+flatpak-builder --user --force-clean --disable-rofiles-fuse \
     --repo="$MANIFEST_DIR/repo" \
     --jobs="$(nproc)" \
     "$MANIFEST_DIR/build" \
