@@ -241,11 +241,29 @@ server, 2026-12-14)
 
 ** Outcome
 
-- Branch =fix/context-provider-metadata-547=, 5 commits on top of
+- Branch =fix/context-provider-metadata-547=, commits on top of
   =7827fcad5=: =bb53583e0= (resolver seam + 40 tests), =75c587ff3=
   (clamps + cached seam + 20 tests), =51bfc4292= (CHANGELOG + wiki),
-  =aa14be49f= (private-KB gate skip repair), plus the rage-log commit.
-- PR: (append number/url below)
+  =aa14be49f= (private-KB gate skip repair), =58d4d1685= (rage log),
+  =4ea8002d8= (merge of forgejo/master).
+- PR: nsaspy/zara #603 — https://git.starintel.actor/nsaspy/zara/pulls/603
+  (opened from the pre-merge head; master moved past the base with
+  #598/#599 merges, so the branch was merged forward:
+  forgejo/master still tracked =.prolog/kb/slice_contract.pl= and the
+  privacy directive deletes it — modify/delete resolved to the delete
+  side per the newer operator intent; CHANGELOG auto-merged with both
+  concurrent entries preserved).
+- Post-merge verification at =4ea8002d8=: focused suites 83 passed /
+  4 skipped (provider metadata, #529 budget, contract, packaging); full
+  battery rerun: **ALL PHASES PASSED, 13/13** —
+  =nix develop -c bash scripts/test-all.sh=, pytest **5938 passed /
+  25 skipped / 0 failed** in 813 s (master's #598/#599 tests included;
+  both concurrent CHANGELOG entries preserved through the merge).
+  =nix flake check= not rerun post-merge (battery is the authoritative
+  gate and its pytest phase supersedes the flake's suite; time-boxed).
+- prolog-verify: =check= passed (focused provider-metadata + budget
+  suites and private-KB skip gates machine-observed; =git diff --check=
+  clean).
 - Unresolved risks (documented, accepted):
   - Z.ai/OpenRouter document one total context length (input+output); no
     output headroom is subtracted (out of scope per issue). Over-budget
