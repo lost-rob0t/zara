@@ -39,7 +39,8 @@ apt-get install -y -qq --no-install-recommends ca-certificates flatpak flatpak-b
 rm -rf "$STAGING" "$MANIFEST_DIR/repo" "$MANIFEST_DIR/build"
 mkdir -p "$STAGING"
 cp -a "$PAYLOAD" "$STAGING/payload"
-cp -a "$SWIPL" "$STAGING/swipl"
+mkdir -p "$STAGING/payload/swipl"
+cp -a "$SWIPL/." "$STAGING/payload/swipl/"
 chown -R root:root "$STAGING"
 
 flatpak remote-add --user --if-not-exists flathub \

@@ -18,9 +18,7 @@
             "name": "zara",
             "buildsystem": "simple",
             "build-commands": [
-                "cp -a bin lib python /app/",
-                "mkdir -p /app/swipl",
-                "cp -a swipl/. /app/swipl/",
+                "cp -a bin lib python swipl /app/",
                 "install -Dm0644 actor.starintel.zara.desktop /app/share/applications/actor.starintel.zara.desktop",
                 "install -Dm0644 actor.starintel.zara.metainfo.xml /app/share/metainfo/actor.starintel.zara.metainfo.xml",
                 "install -Dm0644 zara.svg /app/share/icons/hicolor/scalable/apps/actor.starintel.zara.svg",
@@ -30,10 +28,6 @@
                 {
                     "type": "dir",
                     "path": "staging/payload"
-                },
-                {
-                    "type": "dir",
-                    "path": "staging/swipl"
                 },
                 {
                     "type": "file",
