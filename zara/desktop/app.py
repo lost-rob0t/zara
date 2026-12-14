@@ -105,6 +105,10 @@ def _default_desktop_client(
         from zara.chat_records import bind_live_chat_records
 
         chat_records = bind_live_chat_records(store)
+        if config is not None and hasattr(config, "get_chats_config"):
+            from zara.chat_export import bind_live_chat_export
+
+            bind_live_chat_export(store, config.get_chats_config())
         return InProcessZaraClient(
             backend_factory=lambda: PureSymbolicRuntimeBackend(
                 projection_adapter=PureSymbolicProjectionAdapter(store),

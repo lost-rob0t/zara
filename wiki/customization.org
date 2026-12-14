@@ -176,6 +176,36 @@ Customization is trusted local code, but it is not ambient authorization.
 - Service-plugin registrations are owner-scoped and cleaned up with plugin lifecycle.
 - There is still one RuntimeHost/agent ownership path, one approval controller, and one canonical cancellation/history lifecycle.
 
+* File-backed chat export
+Chats can be serialized as org/json files in the local data dir (issue #486).
+The SQLite conversation store remains the runtime source of truth; the files
+are an additive durable export written when a turn completes.
+
+#+begin_src toml
+[chats]
+enabled = false
+# mode = "org+json"   # org+json | org | json   (only when enabled)
+# scope = "project"   # project | global | both  (only when enabled)
+#+end_src
+
+- =chats.enabled = false= (default) means zero file writes and zero overhead:
+  no export store is constructed or bound.
+- =chats.mode= selects the rendering: =org+json= (default), =org=, or =json=.
+- =chats.scope= selects the directory: =project= writes to
+  =<project>/.zara/chats/= (falling back to the global root when no project
+  root is active), =global= writes to =~/.zarathushtra/chats/=, =both= writes
+  to both.
+- Each conversation renders to one =<id>.org= (properties drawer, one heading
+  per turn with role and timestamp, tool activity and symbolic command turns
+  in rendered order) plus one lossless =<id>.json= sidecar (full message
+  records, symbolic projection, provenance) for replay/tooling/evidence.
+- Writes are atomic (temp file + rename), private (0700 dirs, 0600 files),
+  and bounded: files hold the newest 500 turns; older windows roll over into
+  immutable =<id>.partNNNN.org/.json= files.
+- Corrupt or missing export files never break chat; the store wins on
+  conflict. The JSON sidecar is the documented recovery path if the store is
+  unavailable — there is no automatic re-import.
+
 * Troubleshooting
 If customization is not active, check the bounded diagnostics first:
 

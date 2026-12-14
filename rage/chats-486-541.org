@@ -1,0 +1,70 @@
+#+title: RAGE #486 + #541 File-Backed Chats and Import Backfill
+
+* Run identity
+- Consumed issues :: #486 (file-backed chat persistence) then #541 (chat-import backfill writer), hard-ordered by #541's "no parallel bespoke chat store" block; operator approved ordered delivery.
+- Branch :: =feat/file-backed-chats-486-541=
+- RAGE start commit :: =7827fcad56bd4836b898741fbb793e2918b6fc03= (== master)
+- Worker :: B (subagent, worktree-only; primary checkout untouched)
+
+* Iteration 1 — #486 file-backed chat persistence
+
+** Research (evidence)
+- Tracker text (tea issue 486/541, git.starintel.actor) matches the validated mission verbatim; #486 mentions "provider/model once #435 lands" — ConversationRecord already carries provider/model fields (zara/desktop/conversation/models.py:49-50), so they are exported.
+- Existing surfaces: =ConversationStore= (zara/desktop/conversation/store.py) is the durable desktop/runtime conversation repository (desktop_messages + desktop_conversations + desktop_symbolic_projections); every mutation already fans out to an optional file-backed seam via =_sync_chat_record= (store.py:194,216,347).
+- =zara/chat_records.py= is the #569 ZARA/1 peer-serving seam: LOSSY by contract (role/text/timestamp only, 500-message/8k-char bounds), per-principal-digest dirs under XDG data home, always-on (no config toggle). It cannot satisfy #486: not lossless (drops id/sequence/turn_id/status/error/tool_run_id), wrong root convention (~/.zarathushtra/chats/, .zara/chats/), no org, no mode/scope config, no rollover. Extending it would entangle the ZARA/1 wire contract with a config surface — rejected.
+- =project_conversation= calls =store.load_state= which runs =_recover_interrupted_turns= (mutating!). The #486 export seam must use pure reads only (get_conversation/load_messages/load_symbolic_projection) so write-through can never cancel live STREAMING turns.
+- =save_message= is called with PENDING/STREAMING mid-turn (service.py:640 etc.); turn completion lands rows as COMPLETE/ERROR/CANCELLED.
+- Symbolic command turns are recorded as canonical messages (#473); the per-conversation symbolic projection (dialogue_act, outcome, dialogue_state, expert evidence, verified facts/outcome refs) lives in desktop_symbolic_projections via =load_symbolic_projection= (one row per conversation, generation-fenced).
+- Data-dir conventions: no process-global "active project root" service exists (RepositoryTaskState takes explicit repo_root); the issue itself endorses "project .zara/ roots honored with global fallback". Hosts that know a project root may pass one; otherwise project scope falls back to the global root (documented).
+- MemoryManager sessions stay summary-only (#486 non-goal: no replacement of MemoryManager summaries); the export seam targets ConversationStore, which serves both the desktop and the daemon's embedded runtime host (server_core.py:262-270) and the pure-symbolic desktop client (desktop/app.py:105-108).
+- No coverage-baseline.json exists at 7827fcad5 (and no scripts/test-coverage.sh): the ratchet contract has no committed floors at this head; meaningful behavior/failure-path coverage is the applied standard. No new coverage tooling added (repo forbids unrequested tooling).
+- Import seam for #541: =MemoryManager.apply_imported_records= (memory.py:1038) stores per-record gists ("imported-chat-gist") with conversation_id/export_sha/title/confidence/created/updated/effective_time metadata (store_imported_memory, memory.py:679). The normalized ChatRecord contract (zara/chat_import/record.py) carries gist + msg_counts + provenance + timestamps — NOT full message transcripts; full text stays archive-faithful behind the plugin's re-read fetch (#537). The chat-import plugin lives in the external zara-plugins repo.
+
+** Design (decided)
+- New module =zara/chat_export.py= — a config-gated durable EXPORT seam, additive to the store:
+  - =ChatExportConfig.from_section= over =[chats]=: enabled (default false), mode (org+json default | org | json), scope (project default | global | both). Values validated only when enabled (zero-overhead disabled: mode/scope ignored, nothing constructed or bound).
+  - =resolve_export_roots(config, project_root=None, global_root=None)=: project → <root>/.zara/chats (global fallback when no root is known, per the issue's own convention); global → ~/.zarathushtra/chats; both → both.
+  - =ChatExportStore(roots, write_org, write_json)=: renders each conversation to <id>.org + <id>.json through temp-file + atomic rename (no fsync — rebuildable projection, #383 rationale), content-compare-and-skip rewrites, dirs 0700 / files 0600.
+  - Bounded rollover: files hold the newest =MAX_EXPORT_MESSAGES= (500) messages; older windows roll to immutable part files <id>.partNNNN.{org,json} (oldest first). Parts are written once and never rewritten; the active pair mirrors the live window and documents total/older counts in both renderings.
+  - JSON sidecar =zara-chat-export/1= is lossless: full message records (id, conversation_id, sequence, turn_id, role, content, status, error, tool_run_id, created_at, updated_at), conversation header (id/title/created/updated/provider/model/principal_id), symbolic projection payload, optional provenance/gist for imports.
+  - Org rendering: =* <title>= heading with :PROPERTIES: drawer (ID, STARTED, UPDATED, PRINCIPAL, PROVIDER, MODEL, SOURCE), one =** [timestamp] role= heading per message in sequence order with per-turn properties drawer (message id, sequence, turn_id, status, tool_run_id), a symbolic projection heading when present, and a Gist heading for imported records. Content lines starting with *, #, or : get a one-space prefix so transcript content can never inject org structure. ISO timestamps stay verbatim (greppable/diffable; org treats nonstandard bracketed stamps as plain text, so no agenda pollution).
+  - Failure isolation lives at the seams (store hook + import backfill catch everything, warning logs carry conversation id only, never chat content); =export()= itself stays honest and raises so tests can prove the seams swallow failures.
+  - Restart/recovery: the json sidecar is the documented recovery path; NO auto-import in this slice (issue non-goal for tooling).
+- Write-through hook: =ConversationStore.bind_chat_export(exporter)= + =_sync_chat_export= beside =_sync_chat_record= on create_conversation / save_conversation / save_message; save_message exports only on terminal statuses (complete/error/cancelled) so files record turn completion, not mid-turn churn. Read path untouched: load_state/load_messages never export, and the exporter reads pure state only (no recovery side effects).
+- Config: =[chats]= section in DEFAULT_CONFIG_TOML (enabled=false active; mode/scope commented), =ZaraConfig.get_chats_config()=, validation in =_validate_config= (section type + enabled-is-bool always; mode/scope values only when enabled → ConfigError).
+- Wiring: =bind_live_chat_export(store, config, project_root=None)= (never raises, returns None when disabled) called beside bind_live_chat_records in server_core.py (runtime host) and desktop/app.py (pure-symbolic client). No project-root resolution service exists in these paths, so scope=project falls back to the global root until a host supplies a root (documented in wiki).
+- Rejected alternatives: extending ChatRecordStore (lossy wire contract, wrong root, no config); exporting from load_state (read-path side effects + recovery coupling); exporting non-terminal saves (mid-turn churn, transient states in a "durable" export); an aggregate chronology index file (not requested; per-conversation real dates give date-sortable history — YAGNI).
+- Scoping: daemon voice MemoryManager sessions are NOT exported (#486 non-goal explicitly preserves MemoryManager summaries; sessions have no durable store today). ConversationStore serves the desktop AND the daemon's embedded runtime, which is the durable chat surface the issue's acceptance criteria target.
+
+** Test map (red first per behavior)
+- t/test_chat_export.py: T1 config defaults; T2 mode/scope validation when enabled; T3 disabled section ignores invalid mode/scope; T4 root resolution (project/global/both/fallback); T7 org structure (drawer, per-turn headings incl. tool rows, escaping, symbolic + gist headings); T8 json lossless round-trip incl. symbolic payload; T9 atomic-write failure leaves prior bytes intact and no temp residue; T10 rollover (parts immutable, active = newest window, window accounting); T11 private permissions (0700/0600); T12 seam failure isolation without content in logs.
+- t/test_conversation_chat_export.py: T5 enabled=false → zero writes through real store; T6 mode variants (org-only/json-only) through the store hook; T13 read-path parity with files on/off; T14 symbolic projection flows into files; T15 terminal-only write-through (streaming saves never rewrite).
+- Docs: config template [chats], wiki/customization.org, wiki/chats.org (layout + recovery path), CHANGELOG Unreleased.
+- Gate: focused red/green per behavior, then =nix develop -c bash scripts/test-all.sh= green at the slice commit.
+
+** Implementation log
+- RED :: =t/test_chat_export.py= collection error =ModuleNotFoundError: No module named 'zara.chat_export'= (expected red); after config/roots increment, render/store tests failed at runtime on the missing classes.
+- RED :: =t/test_conversation_chat_export.py= ImportError (no =bind_live_chat_export=); =t/test_chats_config.py= 8 failed (no =[chats]= template, no =get_chats_config=, no validation).
+- GREEN cycle notes ::
+  - Window semantics corrected during the green cycle: =window.total_messages= is the conversation total, =first/last_sequence= delimit the rendered window (test + honesty).
+  - Test-harness fixes (not implementation): =_conversation= helper must override inside the =conversation= dict; sorted =iterdir()= comparison; parity test compares durable content fields because =created_at/updated_at= and conversation ids are per-store wall-clock/uuid values the export seam never touches.
+  - Design refinement (fail-loud validation): =mode=/=scope= values are validated even while disabled — the issue's "only when enabled" means take-effect, not silent-ignore; flipped =ChatExportConfig.from_section=, =_validated_chats_config=, and the two tests originally written for tolerance.
+  - Export timing: =create_conversation= does NOT export (an empty "New chat" would spam files and write-through is specified on turn completion); export fires on =save_conversation= (rename/title), terminal =save_message= (complete/error/cancelled — streaming saves never export), and =save_symbolic_projection= (symbolic outcomes must not be dropped).
+  - =bind_live_chat_export= accepts a =ChatExportConfig= or a =[chats]= mapping, never raises, returns None when disabled/unavailable; =server_core.py= passes =config.get_chats_config()=; =desktop/app.py= binds on the pure-symbolic path only when the config object exposes =get_chats_config= (test doubles pass non-ZaraConfig objects — found by =test_default_desktop_client_selects_in_process_pure_symbolic_backend=).
+  - Store reads for export are pure (get_conversation/load_messages/load_symbolic_projection) — never =load_state=, whose =_recover_interrupted_turns= would cancel live STREAMING turns.
+- GREEN :: =t/test_chat_export.py= 39 passed; =t/test_conversation_chat_export.py= 14 passed; =t/test_chats_config.py= 8 passed; adjacent suites (config, conversation store/service/migration/portability, symbolic projection, runtime host, desktop pure-symbolic client, remote chat visibility, parity, server lifecycle script) all green.
+- Gate :: =nix develop -c bash scripts/test-all.sh= at the slice commit (recorded below).
+
+* Iteration 2 — #541 chat-import backfill writer
+
+** Research (evidence)
+- (to be filled during research)
+
+** Design (decided)
+- (to be filled during design)
+
+** Test map
+- (to be filled before implementation)
+
+** Implementation log
+- (to be filled)
