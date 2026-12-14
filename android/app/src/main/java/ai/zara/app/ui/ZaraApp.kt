@@ -17,6 +17,9 @@ import ai.zara.app.plugins.PluginCatalogState
 import ai.zara.app.projects.ProjectContext
 import ai.zara.app.projects.ProjectContextState
 import ai.zara.app.runtime.AssistantRole
+import ai.zara.app.runtime.BoxEntry
+import ai.zara.app.runtime.DEFAULT_BOX_REMOTE_PORT
+import ai.zara.app.runtime.DEFAULT_BOX_SSH_PORT
 import ai.zara.app.runtime.EnrollmentReadiness
 import ai.zara.app.runtime.RuntimeState
 import ai.zara.app.runtime.RuntimeMode
@@ -322,6 +325,12 @@ fun ZaraApp(
     onReplaceServerPin: (String) -> Unit,
     onConnect: (String) -> Unit,
     onScanPairingQr: () -> Unit,
+    boxes: List<BoxEntry> = emptyList(),
+    activeBoxName: String? = null,
+    onAddBox: (BoxEntry) -> Unit = {},
+    onRemoveBox: (String) -> Unit = {},
+    onConnectBox: (String) -> Unit = {},
+    onDisconnectBox: (String) -> Unit = {},
     onNewConversation: () -> Unit,
     onSelectConversation: (String) -> Unit,
     onToggleConversationPinned: (String, Boolean) -> Unit,
@@ -655,6 +664,12 @@ fun ZaraApp(
                                                 onRequestMicrophonePermission = onRequestMicrophonePermission,
                                                 onConnect = onConnect,
                                                 onScanPairingQr = onScanPairingQr,
+                                                boxes = boxes,
+                                                activeBoxName = activeBoxName,
+                                                onAddBox = onAddBox,
+                                                onRemoveBox = onRemoveBox,
+                                                onConnectBox = onConnectBox,
+                                                onDisconnectBox = onDisconnectBox,
                                                 state = runtimeState,
                                                 localServerState = localServerState,
                                                 updateState = updateState,
@@ -2396,7 +2411,7 @@ private fun ConnectionControls(
         KeyValueRow("enrollment", enrollmentLabel(state.enrollment))
         KeyValueRow("session", state.sessionId ?: "none")
     }
-    SectionCard("SERVER") {
+    SectionCard("DIRECT ENDPOINT") {
         OutlinedTextField(
             value = endpoint,
             onValueChange = { endpoint = it },
@@ -2422,12 +2437,137 @@ private fun ConnectionControls(
 }
 
 @Composable
+private fun BoxPickerControls(
+    boxes: List<BoxEntry>,
+    activeBoxName: String?,
+    enrollmentReady: Boolean,
+    operationBusy: Boolean,
+    onAddBox: (BoxEntry) -> Unit,
+    onRemoveBox: (String) -> Unit,
+    onConnectBox: (String) -> Unit,
+    onDisconnectBox: (String) -> Unit,
+) {
+    SectionCard("BOXES") {
+        if (boxes.isEmpty()) {
+            MutedNotice("No remote boxes yet. Add an SSH box to reach a remote daemon off-LAN.")
+        }
+        boxes.forEach { box ->
+            val tunnelUp = box.name == activeBoxName
+            KeyValueRow(box.name, "${box.sshDestination}:${box.sshPort} -> ${box.remotePort}")
+            KeyValueRow("state", if (tunnelUp) "tunnel active" else "idle")
+            if (tunnelUp) {
+                SecondaryAction("Disconnect", !operationBusy) { onDisconnectBox(box.name) }
+            } else {
+                PrimaryAction(
+                    label = "Connect",
+                    enabled = enrollmentReady && !operationBusy,
+                    onClick = { onConnectBox(box.name) },
+                )
+            }
+            SecondaryAction("Remove", !operationBusy) { onRemoveBox(box.name) }
+        }
+        var name by rememberSaveable { mutableStateOf("") }
+        var host by rememberSaveable { mutableStateOf("") }
+        var user by rememberSaveable { mutableStateOf("") }
+        var sshPort by rememberSaveable { mutableStateOf(DEFAULT_BOX_SSH_PORT.toString()) }
+        var remotePort by rememberSaveable { mutableStateOf(DEFAULT_BOX_REMOTE_PORT.toString()) }
+        val addFailure = try {
+            BoxEntry.create(
+                name = name,
+                host = host,
+                user = user.takeIf { it.isNotBlank() },
+                sshPort = sshPort.toIntOrNull() ?: 0,
+                remotePort = remotePort.toIntOrNull() ?: 0,
+            )
+            null
+        } catch (error: IllegalArgumentException) {
+            error.message
+        }
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Box name") },
+            enabled = !operationBusy,
+            singleLine = true,
+            colors = fieldColors(),
+        )
+        OutlinedTextField(
+            value = host,
+            onValueChange = { host = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("SSH host") },
+            enabled = !operationBusy,
+            singleLine = true,
+            colors = fieldColors(),
+        )
+        OutlinedTextField(
+            value = user,
+            onValueChange = { user = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("SSH user (optional)") },
+            enabled = !operationBusy,
+            singleLine = true,
+            colors = fieldColors(),
+        )
+        OutlinedTextField(
+            value = sshPort,
+            onValueChange = { sshPort = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("SSH port") },
+            enabled = !operationBusy,
+            singleLine = true,
+            colors = fieldColors(),
+        )
+        OutlinedTextField(
+            value = remotePort,
+            onValueChange = { remotePort = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Daemon port") },
+            enabled = !operationBusy,
+            singleLine = true,
+            colors = fieldColors(),
+        )
+        if (addFailure != null) {
+            MutedNotice(addFailure)
+        }
+        PrimaryAction(
+            label = "Add box",
+            enabled = addFailure == null && !operationBusy,
+            onClick = {
+                onAddBox(
+                    BoxEntry.create(
+                        name = name,
+                        host = host,
+                        user = user.takeIf { it.isNotBlank() },
+                        sshPort = sshPort.toInt(),
+                        remotePort = remotePort.toInt(),
+                    ),
+                )
+                name = ""
+                host = ""
+                user = ""
+                sshPort = DEFAULT_BOX_SSH_PORT.toString()
+                remotePort = DEFAULT_BOX_REMOTE_PORT.toString()
+            },
+        )
+        MutedNotice("Tunnels provide SSH reachability only; ZARA/1 CURVE trust stays end-to-end.")
+    }
+}
+
+@Composable
 private fun SettingsSurface(
     section: AppRoute,
     microphonePermissionGranted: Boolean,
     onRequestMicrophonePermission: () -> Unit,
     onConnect: (String) -> Unit,
     onScanPairingQr: () -> Unit = {},
+    boxes: List<BoxEntry> = emptyList(),
+    activeBoxName: String? = null,
+    onAddBox: (BoxEntry) -> Unit = {},
+    onRemoveBox: (String) -> Unit = {},
+    onConnectBox: (String) -> Unit = {},
+    onDisconnectBox: (String) -> Unit = {},
     state: RuntimeState,
     localServerState: LocalServerState,
     updateState: UpdateState,
@@ -2741,6 +2881,16 @@ private fun SettingsSurface(
                     ) { onSaveRemoteBudgets(requestDraft.toInt(), turnDraft.toInt()) }
                 }
                 ConnectionControls(state, operationBusy, onConnect, onScanPairingQr)
+                BoxPickerControls(
+                    boxes = boxes,
+                    activeBoxName = activeBoxName,
+                    enrollmentReady = state.enrollment == EnrollmentReadiness.Ready,
+                    operationBusy = operationBusy,
+                    onAddBox = onAddBox,
+                    onRemoveBox = onRemoveBox,
+                    onConnectBox = onConnectBox,
+                    onDisconnectBox = onDisconnectBox,
+                )
             }
             AppRoute.Updates -> {
                 SectionCard("SELF UPDATE") {

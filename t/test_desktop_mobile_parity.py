@@ -740,3 +740,88 @@ def test_android_frame_summary_formatter_carries_canonical_grammar_markers() -> 
         "invalid=",
     ):
         assert marker in formatter, marker
+
+
+# --- SSH box parity (#664 sibling of desktop `zara box`): both surfaces own ---
+# --- a named box inventory plus a managed tunnel to tcp://127.0.0.1:<port> ---
+
+DESKTOP_BOX_SOURCE = REPO_ROOT / "zara" / "remote" / "boxes.py"
+ANDROID_BOX_INVENTORY = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "ai"
+    / "zara"
+    / "app"
+    / "runtime"
+    / "BoxInventory.kt"
+)
+ANDROID_BOX_TUNNEL = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "ai"
+    / "zara"
+    / "app"
+    / "runtime"
+    / "BoxTunnel.kt"
+)
+ANDROID_BOX_UI = REPO_ROOT / "android/app/src/main/java/ai/zara/app/ui/ZaraApp.kt"
+ANDROID_BOX_CATALOG = REPO_ROOT / "android" / "gradle" / "libs.versions.toml"
+ANDROID_BOX_BUILD = REPO_ROOT / "android" / "app" / "build.gradle.kts"
+
+
+def test_both_surfaces_own_a_named_box_inventory_and_tunnel() -> None:
+    desktop = DESKTOP_BOX_SOURCE.read_text(encoding="utf-8")
+    for marker in (
+        "class BoxStore",
+        "class BoxTunnel",
+        "def connect_box",
+        "def disconnect_box",
+    ):
+        assert marker in desktop, marker
+
+    inventory = ANDROID_BOX_INVENTORY.read_text(encoding="utf-8")
+    for marker in (
+        "class BoxInventory",
+        "fun add(",
+        "fun remove(",
+        "fun setActive(",
+    ):
+        assert marker in inventory, marker
+
+    tunnel = ANDROID_BOX_TUNNEL.read_text(encoding="utf-8")
+    for marker in (
+        "class BoxTunnel",
+        "fun start(",
+        "fun stop(",
+        "fun assignedEndpoint(",
+    ):
+        assert marker in tunnel, marker
+
+    ui = ANDROID_BOX_UI.read_text(encoding="utf-8")
+    for marker in ("BOXES", "tunnel active", "DIRECT ENDPOINT"):
+        assert marker in ui, marker
+
+
+def test_loopback_tunnel_endpoint_form_is_shared_by_both_surfaces() -> None:
+    desktop = DESKTOP_BOX_SOURCE.read_text(encoding="utf-8")
+    assert 'f"tcp://127.0.0.1:{local_port}"' in desktop
+    android_tunnel = ANDROID_BOX_TUNNEL.read_text(encoding="utf-8")
+    assert 'String.format("tcp://127.0.0.1:%d", ' in android_tunnel
+
+
+def test_android_tunnels_use_the_sanctioned_jsch_dependency() -> None:
+    catalog = ANDROID_BOX_CATALOG.read_text(encoding="utf-8")
+    assert 'group = "com.github.mwiede"' in catalog
+    assert 'name = "jsch"' in catalog
+    assert "Apache-2.0" in catalog
+
+    build = ANDROID_BOX_BUILD.read_text(encoding="utf-8")
+    assert "implementation(libs.jsch)" in build

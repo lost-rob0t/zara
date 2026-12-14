@@ -322,6 +322,7 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.jeromq)
+    implementation(libs.jsch)
     implementation(libs.play.services.wearable)
     implementation(libs.play.services.code.scanner)
     implementation(libs.libadb.android)
