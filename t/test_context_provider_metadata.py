@@ -27,12 +27,18 @@ import pytest
 from langchain_core.messages import HumanMessage
 
 from zara.agent import AgentManager
-from zara.agent.context import ContextBudgetError, ContextConfig, ContextManager
+from zara.agent.context import (
+    ContextBudgetError,
+    ContextConfig,
+    ContextManager,
+    SummaryWork,
+)
 from zara.agent.model_limits import (
     openai_compatible_context_limit,
     ollama_context_limit,
     resolve_model_context_limit,
 )
+from zara.agent.skills import SkillSelection
 
 
 def _forbidden_fetch(url, **_kwargs):
@@ -357,3 +363,209 @@ def test_fetch_json_never_raises_on_socket_errors(monkeypatch):
 
     _patch_urlopen(monkeypatch, refused)
     assert _fetch_json("http://localhost:11434/api/show") is None
+
+
+# Sub-budgets clamp to the effective (model-derived) budget — the #529
+# review finding: they validated against the static 32000 anchor while
+# the effective budget can be smaller.
+
+
+def _char_counter(messages):
+    return sum(len(str(message.content)) for message in messages)
+
+
+def _clamp_manager(*, model_limit=None, skill_max_tokens=6000, summary_max_tokens=2000):
+    return ContextManager(
+        system_prompt="base",
+        config=ContextConfig(
+            strategy="truncate",
+            max_tokens=32000,
+            preserve_recent_turns=1,
+            summary_max_tokens=summary_max_tokens,
+            skill_max_tokens=skill_max_tokens,
+        ),
+        token_counter=_char_counter,
+        model_limit=model_limit,
+    )
+
+
+def test_skill_budget_clamps_to_effective_model_budget():
+    manager = _clamp_manager(model_limit=lambda: 4096)
+    assert manager.skill_max_tokens == 4096
+    assert manager.summary_max_tokens == 2000
+
+
+def test_summary_budget_clamps_to_effective_model_budget():
+    manager = _clamp_manager(model_limit=lambda: 1000)
+    assert manager.skill_max_tokens == 1000
+    assert manager.summary_max_tokens == 1000
+
+
+def test_budgets_keep_the_static_anchor_without_a_model_limit():
+    manager = _clamp_manager()
+    assert manager.skill_max_tokens == 6000
+    assert manager.summary_max_tokens == 2000
+
+
+@pytest.mark.asyncio
+async def test_skill_context_above_the_clamped_budget_fails_loudly():
+    manager = _clamp_manager(model_limit=lambda: 100)
+    lease = manager.begin_turn("clamp-turn")
+
+    with pytest.raises(ContextBudgetError, match="skill budget"):
+        await manager.build_messages(lease, "now", skill_context="s" * 150)
+
+
+@pytest.mark.asyncio
+async def test_skill_context_under_the_static_anchor_builds_without_a_model_limit():
+    manager = _clamp_manager()
+    lease = manager.begin_turn("clamp-turn")
+
+    build = await manager.build_messages(lease, "now", skill_context="s" * 150)
+
+    assert build.audit.skill_context_included is True
+
+
+@pytest.mark.asyncio
+async def test_summary_budget_check_enforces_the_clamped_budget():
+    manager = ContextManager(
+        system_prompt="base",
+        config=ContextConfig(
+            strategy="compress",
+            max_tokens=32000,
+            preserve_recent_turns=1,
+            summary_max_tokens=2000,
+            skill_max_tokens=20,
+        ),
+        token_counter=_char_counter,
+        summarizer=lambda _messages, _budget: "big " * 400,
+        model_limit=lambda: 100,
+    )
+    manager.replace_history(
+        [
+            HumanMessage(content="old " + "x" * 300, id="user:old"),
+            HumanMessage(content="recent question", id="user:recent"),
+        ]
+    )
+    lease = manager.begin_turn("clamp-turn")
+
+    with pytest.raises(ContextBudgetError, match="summary token budget"):
+        await manager.build_messages(lease, "now")
+
+
+# AgentManager seam: provider metadata flows through the lazy callable,
+# resolution is cached for the agent's lifetime, and the skill selection
+# budget uses the clamped value.
+
+
+class _AgentConfig:
+    def __init__(self, values=None):
+        self._values = values or {}
+
+    def get_section(self, name):
+        return dict(self._values) if name == "context" else {}
+
+    def get_agent_system_prompt(self):
+        return "canonical"
+
+
+def _agent(llm, context_values=None):
+    manager = AgentManager.__new__(AgentManager)
+    manager.config = _AgentConfig(context_values)
+    manager.llm_client = llm
+    return manager
+
+
+def test_agent_budget_derives_from_provider_metadata():
+    context = _agent(_AnthropicClient())._new_context_manager()
+    assert context.effective_max_tokens == 200000
+
+
+def test_agent_budget_derives_from_ollama_num_ctx():
+    context = _agent(_OllamaClient(num_ctx=8192))._new_context_manager()
+    assert context.effective_max_tokens == 8192
+
+
+def test_agent_budget_derives_from_zai_coding_endpoint():
+    llm = _OpenAICompatClient(model="glm-5.4", api_base="https://api.z.ai/api/coding/paas/v4")
+    context = _agent(llm)._new_context_manager()
+    assert context.effective_max_tokens == 1000000
+
+
+def test_agent_explicit_max_tokens_still_wins_over_provider_metadata():
+    manager = _agent(_AnthropicClient(), {"max_tokens": 12345})
+    context = manager._new_context_manager()
+    assert context.effective_max_tokens == 12345
+    assert context.config.max_tokens == 12345
+    assert context._model_limit is None
+
+
+def test_agent_resolution_is_cached_across_calls(monkeypatch):
+    calls = []
+
+    def counting_fetch(url, **_kwargs):
+        calls.append(url)
+        return _show_payload()
+
+    monkeypatch.setattr("zara.agent.model_limits._fetch_json", counting_fetch)
+    manager = _agent(_OllamaClient(model="qwen3:0.6b"))
+
+    assert manager._model_context_limit() == 40960
+    assert manager._model_context_limit() == 40960
+    assert calls == ["http://localhost:11434/api/show"]
+
+
+def test_agent_failed_resolution_stays_cached(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        "zara.agent.model_limits._fetch_json",
+        lambda url, **_kwargs: calls.append(url) or None,
+    )
+    manager = _agent(_OllamaClient(model="qwen3:0.6b"))
+
+    assert manager._model_context_limit() is None
+    assert manager._model_context_limit() is None
+    assert len(calls) == 1
+
+
+class _RecordingSkills:
+    def __init__(self):
+        self.select_kwargs = None
+
+    def select(self, user_input, *, max_tokens=None, render_counter=None):
+        self.select_kwargs = {"user_input": user_input, "max_tokens": max_tokens}
+        return SkillSelection(skills=())
+
+    def render(self, selection):
+        return None
+
+
+@pytest.mark.asyncio
+async def test_agent_turn_skill_selection_uses_the_clamped_budget(monkeypatch):
+    from types import SimpleNamespace
+
+    import zara.agent as agent_module
+    from zara.agent.conversation import ConversationManager
+
+    skills = _RecordingSkills()
+    manager = AgentManager.__new__(AgentManager)
+    manager.config = _AgentConfig()
+    manager.llm_client = _OllamaClient(num_ctx=4096)
+    manager.tool_registry = SimpleNamespace()
+    manager.memory_manager = None
+    manager.memory_context_limit = 1200
+    manager.memory_top_k = 5
+    manager.skill_registry = skills
+    manager.principal = None
+    manager.approval_controller = SimpleNamespace(publisher=None)
+    manager.conversation_manager = ConversationManager(history_provider=lambda: ())
+    manager._context_summary_work = SummaryWork()
+
+    async def fake_loop(llm_client, tool_registry, state, **_kwargs):
+        return {"messages": [], "response": "done", "tool_results": []}
+
+    monkeypatch.setattr(agent_module, "run_conversation_loop", fake_loop)
+
+    await manager.process_async("hello")
+
+    assert skills.select_kwargs["max_tokens"] == 4096
