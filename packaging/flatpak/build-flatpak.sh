@@ -11,7 +11,10 @@ set -euo pipefail
 . "$(cd "$(dirname "$0")/../lib" && pwd)/common.sh"
 
 if [ -z "${ZARA_IN_CONTAINER:-}" ]; then
-    enter_container ubuntu:24.04 flatpak/build-flatpak.sh
+    # flatpak-builder's build steps run through bubblewrap, which needs
+    # user namespaces: sandbox-in-sandbox requires seccomp unconfined.
+    enter_container ubuntu:24.04 flatpak/build-flatpak.sh \
+        "--security-opt seccomp=unconfined"
     exit $?
 fi
 

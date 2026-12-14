@@ -36,12 +36,15 @@ require_docker() {
 # hands the dist tree back to the invoking user's uid/gid.
 enter_container() {
     local image="$1"
+    local script="$2"
+    local extra_docker_args="${3:-}"
     if [ -n "${ZARA_IN_CONTAINER:-}" ]; then
         return 1
     fi
     require_docker
     mkdir -p "$(dist_dir)"
-    docker run --rm \
+    # shellcheck disable=SC2086
+    docker run --rm $extra_docker_args \
         -e ZARA_IN_CONTAINER=1 \
         -e ZARA_UID="$(id -u)" \
         -e ZARA_GID="$(id -g)" \
