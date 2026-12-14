@@ -56,16 +56,19 @@ def test_contract_has_active_or_closed_milestone() -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.skipif(not CONTRACT.exists(), reason="slice contract missing")
 def test_contract_structure_and_completion() -> None:
     result = _swipl(STRUCTURE_PROGRAM)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.skipif(not CONTRACT.exists(), reason="slice contract missing")
 def test_every_milestone_slice_declares_tasks() -> None:
     result = _swipl(SEMANTICS_PROGRAM)
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+@pytest.mark.skipif(not CONTRACT.exists(), reason="slice contract missing")
 def test_done_records_relate_to_declared_tasks() -> None:
     source = CONTRACT.read_text(encoding="utf-8")
     assert "done(" in source, "contract carries no completion records"

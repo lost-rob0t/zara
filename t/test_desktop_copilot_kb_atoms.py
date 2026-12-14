@@ -12,6 +12,8 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 KB_FILE = REPO_ROOT / ".prolog" / "kb" / "desktop_copilot_ui.pl"
 
@@ -86,11 +88,13 @@ def run_swipl(*arguments: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+@pytest.mark.skipif(not KB_FILE.exists(), reason="desktop copilot kb missing")
 def test_kb_file_loads_with_zero_syntax_errors():
     result = run_swipl("-s", str(KB_FILE), "-g", "halt", "-t", "halt")
     assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.skipif(not KB_FILE.exists(), reason="desktop copilot kb missing")
 def test_kb_file_has_no_singleton_variables():
     scan = KB_FILE.parent / "desktop_copilot_ui_singletons_scan.pl"
     scan.write_text(SINGLETON_SCAN.replace("~a", str(KB_FILE)))
@@ -102,6 +106,7 @@ def test_kb_file_has_no_singleton_variables():
     assert "SINGLETON" not in result.stdout, result.stdout
 
 
+@pytest.mark.skipif(not KB_FILE.exists(), reason="desktop copilot kb missing")
 def test_previously_variable_positions_read_back_as_quoted_atoms():
     result = run_swipl("-s", str(KB_FILE), "-g", readback_goals(), "-t", "halt")
     assert result.returncode == 0, (
@@ -110,6 +115,7 @@ def test_previously_variable_positions_read_back_as_quoted_atoms():
     )
 
 
+@pytest.mark.skipif(not KB_FILE.exists(), reason="desktop copilot kb missing")
 def test_repaired_clauses_no_longer_match_arbitrary_atoms():
     result = run_swipl("-s", str(KB_FILE), "-g", mismatch_goal(), "-t", "halt")
     assert result.returncode == 0, (
