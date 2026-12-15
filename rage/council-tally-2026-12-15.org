@@ -106,8 +106,55 @@ false positives (task id, thread name), zero real; #526 chain read
 end-to-end in code; #516 fence verified on the wiring branch;
 operator security dir at rest drwx------/0600 matches pin.
 
-* P4 — release / user impact
-(voter fills)
+* P4 — release / user impact (voter ses_d86f301d5ffe; recorded)
+
+U1: APPROVE-WITH-FINDINGS — end-user story holds end to end; old-APK
+skew CHANGELOG note was missing -> LANDED by orchestrator (update
+Android in step with desktop/daemon).
+U2: APPROVE — exactly the user-facing promise, cleanly changelogged.
+U3: APPROVE-WITH-FINDINGS — ~4x usable budget + truthful meter;
+operator-visibility adequate (changelog + wiki + live usage meter).
+U4: APPROVE — test-infra only + side-effect elimination.
+U5: APPROVE-WITH-FINDINGS — affordance discoverable; Android
+fail-closed acceptable; clause added noting Android affordance is a
+tracked follow-up (non-blocking; entry makes no false Android claim)
+-> orchestrator: entry already desktop-scoped, no false claim
+present; considered discharged.
+U6: APPROVE-WITH-FINDINGS — #621 entry absent at voter's head ->
+LANDED by orchestrator (f2d14247a) and AMENDED per P4's stricter
+wording: explicit in-place rewrite warning + any-PrologEngine-
+construction trigger + intentional-plaintext migration note.
+U7: DEFERRED — approved in principle; verdict attaches at the R11
+dedupe merge; changelog entry already describes s1+s2 and must ship
+together (merge authority gates on #516 landing).
+U8: APPROVE-WITH-FINDINGS — docs-only.
+
+CLOSES: #620/#602/#547/#585 all CLOSE (sufficient; #585 strongest
+user impact — APK fleets + badge misinformation ended; #602 model
+close-comment practice; #547 close comment prevents future
+misdiagnosis).
+#611 RE-SCOPE: APPROVE — audited body is honest and actionable;
+original claim was tracker misinformation.
+#487 RULINGS Q1-Q7: CONFIRM (Q5 with note: crash-window durability
+cost stated in the design doc alongside F1's guidance).
+FOLLOW-UPS: endorse all; Android hardening slice is PRIORITY (closes
+both the #589 skew window and the #526 Android gap — land before the
+next Android stable release); keyring flake before the changelog
+promises "system keyring".
+FINDINGS: 1 BLOCKING-FOR-MERGE #621 changelog absent at voter head ->
+RESOLVED (landed f2d14247a + P4-wording amendments in this commit);
+2 censor-flow disclosure -> RESOLVED (in-place rewrite + engine-
+construction trigger now explicit); 3 old-APK skew note -> RESOLVED
+(this commit); 4 release-readiness checklist (battery green at EXACT
+final head; #516 merged incl. W17 gate fix; slice-ledger milestone
+closed per repo pattern; operator reserved confirmation recorded —
+does not block docs-only #487); 5 #605 visibility adequate as
+shipped.
+SPOT-CHECKS: CHANGELOG verified line-by-line at 96e324d93 (5 entries
+present, #621 absent -> now fixed); wiki heuristic verified;
+censor-rewrite rage log read in full (design decisions 1-7, gates,
+risks incl. engine-constructor choke point); W16's proposed entry
+existed nowhere on disk -> now committed; branch ancestry verified.
 
 * Units
 
