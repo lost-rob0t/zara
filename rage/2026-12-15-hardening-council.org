@@ -672,3 +672,19 @@ failures). Genuinely-real count: 1. Fix rounds dispatched: W17
 (publisher identity + context_usage diagnosis), W16 (root-safe
 censor test). Fix branches stack on master 3b769be99; fix-forward
 merge after their gates + CI green.
+
+* W16 round-3 landed (root-safe censor test)
+
+fix/621-censor-rootsafe @ 926294574 (stacked on master 3b769be99;
+train already contained the slice work — merge of the rewrite branch
+was a no-op, 04368de9a verified ancestor). TEST-ONLY, zero production
+diff: user-independent monkeypatch variant (os.replace -> Permission
+Error) replaces the chmod mechanism as primary; chmod variant kept
+skipif-root; contract helper _assert_read_only_function holds store
+received / rewritten_files empty / byte-identical file / loud
+WARNING without CANARY_KEY / no partials / NEW in-memory-continuation
+assertion (interim=True resolves this boot). Bite proof: breaking the
+except-OSError boundary turns the new variant red; reverted ->
+green. Gates: 45/45 plunit + 97 pytest + verifier check exit 0.
+No dedicated re-review (test-only, follows R10's exact prescription);
+merged state gate verified by orchestrator at fix-forward.
