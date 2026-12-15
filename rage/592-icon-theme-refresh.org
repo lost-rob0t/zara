@@ -1,0 +1,60 @@
+#+title: RAGE #592 — Desktop icons keep stale theme colors after live theme preview
+
+* Iteration 1
+
+** Start
+- Consumed issue :: #592 (Forgejo, git.starintel.actor/nsaspy/zara; label bug)
+- Immutable start commit :: 3178f99780e1ce685277e28de749f1dc46c47a56 (origin/master; the #606 theme-aware code-highlight merge)
+- Date :: 2026-12-14
+- Worktree :: fix-592-icon-theme-refresh (branch reset to the pinned start commit; the stale sibling c29190d0e — an unpushed local-master privacy commit predating #606 — was discarded so the branch descends from the recorded start)
+- Planned phases :: consume -> research -> design -> ledger slice(49) -> TDD red -> TDD green -> coverage -> full battery -> flake check -> changelog -> PR -> CI watch
+
+** Research
+- Issue evidence :: operator live screenshot — switching outrun -> light in Settings restyled all QSS chrome but header icon glyphs (+, history clock, chevrons, gear) stayed pale white-on-white. Defect isolated to runtime-painted pixmaps.
+- =zara/desktop/icons.py= :: =icon(name, role, size, theme_key, phase)= resolves color via =resolve_theme(_current_theme_key(theme_key))= at CALL time and paints one deterministic pixmap; =make_icon_button()= installs that QIcon once at construction and keeps no repaint path; =SpinnerIcon._apply()= re-resolves colors per tick through =_current_theme_key(self._theme_key)=, so a RUNNING spinner with the default unpinned key actually follows =app.property("zaraTheme")= within one 90 ms tick — but its STATIC (non-animated) state is painted once by =set_status= via =icon(glyph, role).pixmap(...)= and goes stale, and a spinner constructed with an explicit pinned =theme_key= would stay stale too.
+- Precedent #606 (2a84eba84, merged at the start commit) :: =controller.apply_theme()= fans out =refresh_code_theme(theme_key)= to every open surface (chat + quick windows); =PrologHighlighter.set_theme= is re-invoked by settings on preview. Icons never got the equivalent.
+- Controller seam :: =apply_theme(theme_key)= calls =apply_desktop_theme(app, key)= (sets =zaraTheme= property + QSS + palette) then the per-surface code refresh. Settings emits =theme_preview_requested= for BOTH preview and save; =app.py= applies the saved theme at line ~146 BEFORE controller/widget construction, so startup paint is already correct — only live switches need the refresh.
+- Full call-site enumeration (acceptance criterion 4):
+  - =zara/desktop/windows/chat.py= :: new-chat, rename, settings, thoughts chevron, restart, diagnostics buttons + =runtime_status_spinner= (6 buttons, 1 spinner)
+  - =zara/desktop/windows/quick.py= :: new-chat, history, thoughts chevron, settings buttons + =runtime_status_spinner= (4 buttons, 1 spinner)
+  - =zara/desktop/windows/copilot.py= :: inspector, hint-dismiss close, sidebar new-chat, rename buttons (4 buttons)
+  - =zara/desktop/chat_widgets.py= :: composer attach, tool-activity expand chevron, per-widget thoughts chevron (re-painted on toggle), message copy/regenerate/fork, inline copy button (7 sites)
+  - =zara/desktop/tray/= :: NOT affected — uses =style.standardIcon(SP_ComputerIcon)= (platform icon), no runtime-painted glyphs. No Android mirror needed (Compose icons are resource-based).
+- Theme source of truth :: =THEME_REGISTRY= (MappingProxyType) with keys outrun/starintel/midnight/light/...; =resolve_theme(key or None)= falls back to outrun; roles include text/text_muted/primary/active/danger. Icon colors derive exclusively from these roles.
+
+** Design
+- Chosen seam :: application-level weak registry in =zara/desktop/icons.py= + one public =refresh_icons(theme_key)=, wired from =controller.apply_theme= immediately after =apply_desktop_theme=, next to the existing per-surface =refresh_code_theme= fan-out.
+- Mechanism :: =make_icon_button= records (button -> name, role, size) in a =WeakKeyDictionary=; =SpinnerIcon.__init__= registers itself in a =WeakSet=; =refresh_icons(key)= re-paints every live record through the SAME =icon()= path (identical args + explicit theme key) and calls =spinner.refresh_theme(key)= which re-pins the key and re-applies. Weak keys + a RuntimeError guard prune destroyed widgets (PySide6 C++ object deletion).
+- Rejected alternatives:
+  1. Per-window =refresh_theme()= mirroring =refresh_code_theme= on every window class + per-widget bookkeeping of every button — touches all four files plus dynamically-created message widgets; easy to miss a surface; the registry centralizes bookkeeping with ZERO call-site changes and automatically covers future call sites.
+  2. QApplication-level =themeChanged= signal + per-widget connections — more lifecycle machinery (connect/disconnect, stale-connection risk) and diverges from the explicit controller fan-out #606 established.
+  3. Theme-resolving QIconEngine (paint-time resolution) — repaints on every state change against the CURRENT app property, breaking the deterministic painted-bytes contract and explicit =theme_key= pinning used by tests; cleverness over the existing pattern.
+- Invariants:
+  - Single source of truth for theme resolution stays =resolve_theme=; refresh re-resolves through the identical =icon()= path — no hardcoded colors, no parallel color table.
+  - No icon pixmap cache anywhere; refresh paints fresh pixmaps. No staleness by construction.
+  - Registry holds weak references only; refresh never extends widget lifetime; deleted widgets are pruned (weak-key GC + RuntimeError guard).
+  - Refresh is idempotent and theme-driven: =refresh_icons(key)= twice == once.
+  - Call sites of =make_icon_button=/=icon()= unchanged; hidden windows refresh too (harmless, correct-on-show).
+  - GUI-thread only (Qt constraint); =apply_theme= is GUI-thread.
+- Threat / failure analysis:
+  - Widgets created before first =apply_desktop_theme= :: construction resolves =None= -> outrun default; a later =apply_theme= refreshes all registered glyphs, healing them. Covered by test.
+  - Theme property unset fallback ("outrun") :: =resolve_theme(None)= -> outrun (existing, theme-tested). Refresh with =None= key follows the app property, same as initial paint.
+  - Dead/destroyed buttons mid-iteration :: RuntimeError guard + weak keys prune; refresh never raises for destroyed widgets.
+  - Unknown glyph/role :: same failure surface as construction — =icon()= raises KeyError for unknown name/role; refresh reuses the validated construction args, and the role failure path is now explicitly tested.
+  - Spinner pinned-key semantics :: refresh re-pins to the applying theme (documented); production callers all use the unpinned default, so behavior is unchanged for them.
+
+** Ledger
+- Appended :: milestone(icon_theme_refresh_2026_12, [slice(49)]) — global slice numbering per the slice(43)/slice(46) precedent; highest prior slice was 48 (chat_code_theme_2026_12, closed).
+- Tasks :: =icon_refresh_seam= (gate: focused desktop suites), =icon_theme_refresh_full_gate= (gate: scripts/test-all.sh).
+
+** TDD
+- RED :: =nix develop -c python -m pytest -q t/test_desktop_icon_chrome.py -k "refresh_icons or unknown_role or spinner_icon_refresh"= failed at collection with =ImportError: cannot import name 'refresh_icons' from 'zara.desktop.icons'= — the seam did not exist.
+- RED (controller seam) :: =t/test_desktop_theme.py::test_controller_theme_preview_repaints_icon_glyphs= failed with =AssertionError: (234, 242, 255, '#1c2030')= — after =apply_theme("light")= the settings gear still carried the OUTRUN text RGB; light text is #1c2030. The screenshot bug reproduced in-process, pixel-sampled.
+- GREEN :: implementation = 3 edits: weak registries (+ =make_icon_button= registration, =refresh_icons(theme_key)=, =SpinnerIcon.refresh_theme=) in icons.py; one =refresh_icons(theme_key)= call in controller.apply_theme beside the =refresh_code_theme= fan-out. Focused suites: =49 passed= then =51 passed= after adding the unknown-role and button-target spinner failure-path tests.
+- Failure paths covered :: destroyed C++ widgets (parent deleteLater -> shiboken invalid -> RuntimeError prune; proven =libshiboken: Internal C++ object ... already deleted=), hidden-window buttons, unset theme property fallback, unknown role on icon() (KeyError pinned) and on spinner refresh (silent skip), spinner on button targets, static vs running spinner states.
+- Coverage :: no =scripts/test-coverage.sh= / =coverage-baseline.json= exists at this HEAD — measured directly: =zara/desktop/icons.py= 99% (99 of 197+2... 195/197 stmts; the only misses are the pre-existing untouched =_draw_permissions= painter body 289-301); all NEW reachable code (registry, refresh_icons, refresh_theme, prune branches) fully covered. Controller measured under the focused suites only; its production paths are exercised by the wider battery.
+
+** Gate attempt 1 (battery) — SIGSEGV finding, test-hermeticity fix
+- Stage-1 =scripts/test-all.sh= at 8263fabf5 crashed at pytest phase 27%: =Fatal Python error: Segmentation fault= with faulthandler naming =t/test_desktop_icon_chrome.py:634= in =test_refresh_icons_survives_destroyed_buttons= — NOT the documented generic Qt-under-load flake; the faulting line was mine.
+- Root cause :: the test called =sendPostedEvents(None, QEvent.Type.DeferredDelete)=, force-delivering EVERY process-pending deferred deletion — including foreign ones posted by earlier tests' fixture teardowns across the full suite. Deleting other fixtures' objects in an order their owners do not expect segfaults inside Qt destructor chains. Focused runs passed in isolation only because no foreign deletes were pending there.
+- Fix :: scope the flush to the test's own object — =sendPostedEvents(parent, QEvent.Type.DeferredDelete)= (receiver-scoped). Focused suites green after the fix (51 passed); the =shiboken6.isValid= assert still proves the wrapper is invalidated, so the RuntimeError prune branch in =refresh_icons= stays genuinely exercised. Harness repair, not assertion weakening.

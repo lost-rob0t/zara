@@ -17,10 +17,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QObject, QSettings, QSize, Signal
+from PySide6.QtCore import QEvent, QObject, QSettings, QSize, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
+import shiboken6
 
 from zara.database import DatabaseManager
 from zara.desktop.conversation import ConversationService, ConversationStore
@@ -29,12 +30,14 @@ from zara.desktop.icons import (
     announcement_for_state,
     glyph_for_state,
     icon,
+    make_icon_button,
     paint_glyph,
+    refresh_icons,
     required_icon_names,
     role_for_state,
 )
 from zara.desktop.state import DesktopRuntimeState, DesktopStatus
-from zara.desktop.theme import desktop_stylesheet
+from zara.desktop.theme import desktop_stylesheet, resolve_theme
 from zara.desktop.windows import CopilotPresentation, CopilotWindow, FullChatWindow
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -549,3 +552,195 @@ def test_settings_glyph_is_a_gear_distinct_from_neighbors():
     # A cog has ink on the tooth ring in all eight cardinal/diagonal arms.
     bytes_ = gear.constBits().tobytes() if hasattr(gear, "constBits") else b""
     assert bytes_, "settings glyph paints pixels"
+
+
+# -- theme refresh seam (#592) -------------------------------------------
+#
+# Icons resolve THEME_REGISTRY roles at paint time. A live theme preview
+# must re-paint every registered glyph — icon buttons and spinner icons —
+# without rebuilding widgets, and colors must still come from the roles.
+
+
+def _glyph_pixel(icon_pixmap) -> tuple[int, int, int]:
+    """RGB of the strongest ink pixel (stroke RGB is exact under AA)."""
+    image = icon_pixmap.toImage()
+    best = (0, 0, 0)
+    best_alpha = -1
+    for y in range(image.height()):
+        for x in range(image.width()):
+            color = image.pixelColor(x, y)
+            if color.alpha() > best_alpha:
+                best_alpha = color.alpha()
+                best = (color.red(), color.green(), color.blue())
+    return best
+
+
+def _assert_role_color(icon_pixmap, role_color) -> None:
+    color = QColor(role_color)
+    red, green, blue = _glyph_pixel(icon_pixmap)
+    assert abs(red - color.red()) <= 2, (red, green, blue, color.name())
+    assert abs(green - color.green()) <= 2, (red, green, blue, color.name())
+    assert abs(blue - color.blue()) <= 2, (red, green, blue, color.name())
+
+
+def test_refresh_icons_repaints_button_glyphs_with_new_theme_roles():
+    qt_app = app()
+    previous = qt_app.property("zaraTheme")
+    qt_app.setProperty("zaraTheme", "outrun")
+    button = QPushButton()
+    try:
+        make_icon_button(button, "close", role="text")
+        _assert_role_color(
+            button.icon().pixmap(16, 16), resolve_theme("outrun").colors["text"]
+        )
+
+        refresh_icons("light")
+
+        _assert_role_color(
+            button.icon().pixmap(16, 16), resolve_theme("light").colors["text"]
+        )
+    finally:
+        qt_app.setProperty("zaraTheme", previous)
+        button.deleteLater()
+        qt_app.processEvents()
+
+
+def test_refresh_icons_reaches_buttons_in_hidden_windows():
+    qt_app = app()
+    previous = qt_app.property("zaraTheme")
+    qt_app.setProperty("zaraTheme", "outrun")
+    button = QPushButton()
+    button.hide()
+    try:
+        make_icon_button(button, "new-chat", role="text")
+
+        refresh_icons("light")
+
+        _assert_role_color(
+            button.icon().pixmap(16, 16), resolve_theme("light").colors["text"]
+        )
+    finally:
+        qt_app.setProperty("zaraTheme", previous)
+        button.deleteLater()
+        qt_app.processEvents()
+
+
+def test_refresh_icons_survives_destroyed_buttons():
+    qt_app = app()
+    parent = QWidget()
+    button = QPushButton(parent)
+    make_icon_button(button, "close")
+    parent.deleteLater()
+    # Deliver ONLY this parent's deferred delete: flushing every posted
+    # DeferredDelete in the process (receiver=None) destroys foreign
+    # fixtures' objects mid-suite and segfaults Qt teardown.
+    qt_app.sendPostedEvents(parent, QEvent.Type.DeferredDelete)
+    qt_app.processEvents()
+    assert not shiboken6.isValid(button), "test needs a destroyed C++ object"
+
+    refresh_icons("light")
+
+
+def test_refresh_icons_without_theme_key_follows_the_app_property():
+    qt_app = app()
+    previous = qt_app.property("zaraTheme")
+    qt_app.setProperty("zaraTheme", "light")
+    button = QPushButton()
+    try:
+        make_icon_button(button, "close", role="text")
+        _assert_role_color(
+            button.icon().pixmap(16, 16), resolve_theme("light").colors["text"]
+        )
+
+        refresh_icons()
+
+        _assert_role_color(
+            button.icon().pixmap(16, 16), resolve_theme("light").colors["text"]
+        )
+    finally:
+        qt_app.setProperty("zaraTheme", previous)
+        button.deleteLater()
+        qt_app.processEvents()
+
+
+def test_unknown_role_is_rejected():
+    with pytest.raises(KeyError, match="unknown semantic role"):
+        icon("mic", role="not-a-role")
+
+
+def test_spinner_icon_refreshes_theme_while_running():
+    qt_app = app()
+    previous = qt_app.property("zaraTheme")
+    qt_app.setProperty("zaraTheme", "outrun")
+    label = QLabel()
+    try:
+        spinner = SpinnerIcon(label, glyph="settings", role="active")
+        spinner.set_running(True)
+        spinner.tick()
+        _assert_role_color(
+            label.pixmap(), resolve_theme("outrun").colors["active"]
+        )
+
+        refresh_icons("light")
+
+        assert spinner.running, "theme refresh must not stop a running spinner"
+        _assert_role_color(
+            label.pixmap(), resolve_theme("light").colors["active"]
+        )
+    finally:
+        qt_app.setProperty("zaraTheme", previous)
+
+
+def test_spinner_icon_refresh_reaches_the_static_state_pixmap():
+    qt_app = app()
+    previous = qt_app.property("zaraTheme")
+    qt_app.setProperty("zaraTheme", "outrun")
+    label = QLabel()
+    try:
+        spinner = SpinnerIcon(label, glyph="settings", role="active")
+        spinner.set_running(True)
+        spinner.tick()
+        spinner.set_running(False)
+        _assert_role_color(
+            label.pixmap(), resolve_theme("outrun").colors["active"]
+        )
+
+        refresh_icons("light")
+
+        _assert_role_color(
+            label.pixmap(), resolve_theme("light").colors["active"]
+        )
+    finally:
+        qt_app.setProperty("zaraTheme", previous)
+
+
+def test_spinner_refresh_with_unknown_role_does_not_raise():
+    label = QLabel()
+    spinner = SpinnerIcon(label, glyph="settings", role="not-a-role")
+    spinner.set_running(True)
+    spinner.tick()
+
+    refresh_icons("light")
+
+    assert spinner.running
+
+
+def test_spinner_refresh_reaches_button_targets():
+    qt_app = app()
+    previous = qt_app.property("zaraTheme")
+    qt_app.setProperty("zaraTheme", "outrun")
+    button = QPushButton()
+    try:
+        spinner = SpinnerIcon(button, glyph="settings", role="active")
+        spinner.set_running(True)
+        spinner.tick()
+
+        refresh_icons("light")
+
+        _assert_role_color(
+            button.icon().pixmap(16, 16), resolve_theme("light").colors["active"]
+        )
+    finally:
+        qt_app.setProperty("zaraTheme", previous)
+        button.deleteLater()
+        qt_app.processEvents()

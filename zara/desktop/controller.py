@@ -20,6 +20,7 @@ from zara.desktop.state import (
     INITIAL_STATUS,
     reduce_runtime_event,
 )
+from zara.desktop.icons import refresh_icons
 from zara.desktop.prolog_studio import ManagedFactStore
 from zara.desktop.tray import ZaraTray
 from zara.desktop.theme import apply_desktop_theme
@@ -297,6 +298,7 @@ class DesktopController(QObject):
     def apply_theme(self, theme_key: str) -> None:
         """Preview one registered theme across every open desktop surface."""
         apply_desktop_theme(self.app, theme_key)
+        refresh_icons(theme_key)
         for surface in (self.window, self.quick_window):
             refresh = getattr(surface, "refresh_code_theme", None)
             if callable(refresh):

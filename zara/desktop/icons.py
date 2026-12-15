@@ -9,6 +9,7 @@ meaning.
 
 from __future__ import annotations
 
+import weakref
 from typing import Optional
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
@@ -17,6 +18,13 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from zara.desktop.theme import resolve_theme
 
 ICON_SIZE = 16
+
+# Live-icon registry for theme refresh (#592): every converted button keeps
+# the glyph spec it was painted with and every spinner registers itself, so
+# refresh_icons() can re-paint through the same icon() path on a live theme
+# switch. Weak references only — refresh never extends widget lifetime.
+_ICON_BUTTONS = weakref.WeakKeyDictionary()
+_SPINNERS = weakref.WeakSet()
 
 _REQUIRED = (
     "mic",
@@ -428,6 +436,29 @@ def make_icon_button(button, name: str, *, role: str = "text",
     button.setToolTip(button.toolTip() or button.accessibleName() or name)
     button.style().unpolish(button)
     button.style().polish(button)
+    _ICON_BUTTONS[button] = (name, role, size)
+
+
+def refresh_icons(theme_key: str | None = None) -> None:
+    """Re-paint every live icon glyph with one theme's resolved roles.
+
+    Wired from controller.apply_theme so a live theme preview refreshes
+    painted icons the same way apply_desktop_theme refreshes QSS chrome.
+    Glyph colors re-resolve through resolve_theme; destroyed widgets are
+    pruned, and icons in hidden windows refresh too so they are correct
+    when shown.
+    """
+    key = _current_theme_key(theme_key)
+    for button, (name, role, size) in list(_ICON_BUTTONS.items()):
+        try:
+            button.setIcon(icon(name, role, size, key))
+        except RuntimeError:
+            _ICON_BUTTONS.pop(button, None)
+    for spinner in list(_SPINNERS):
+        try:
+            spinner.refresh_theme(key)
+        except RuntimeError:
+            _SPINNERS.discard(spinner)
 
 
 class SpinnerIcon(QObject):
@@ -453,6 +484,7 @@ class SpinnerIcon(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self.tick)
+        _SPINNERS.add(self)
 
     @property
     def running(self) -> bool:
@@ -473,6 +505,11 @@ class SpinnerIcon(QObject):
         self._phase = (self._phase + 0.25) % 1.0
         self._apply()
         self.phase_changed.emit(self._phase)
+
+    def refresh_theme(self, theme_key: str | None) -> None:
+        """Re-pin to the applying theme and repaint now, running or not."""
+        self._theme_key = theme_key or self._theme_key
+        self._apply()
 
     def _apply(self) -> None:
         color = resolve_theme(_current_theme_key(self._theme_key)).colors.get(self._role)

@@ -29,6 +29,7 @@ from zara.desktop.theme import (
     build_theme_palette,
     build_signal_cabin_palette,
     desktop_stylesheet,
+    resolve_theme,
 )
 from zara.runtime import events
 from zara.runtime.commands import CommandReceipt
@@ -600,6 +601,58 @@ def test_controller_theme_preview_re_renders_live_chat_code_blocks(tmp_path):
         assert "#8a5a00" in light_html
         assert "#ffd166" not in light_html
         assert controller.window.message_widgets[assistant.id] is widget
+        assert qt_app.property("zaraTheme") == "light"
+    finally:
+        _dispose_theme_controller(controller)
+        qt_app.setPalette(original_palette)
+        qt_app.setStyleSheet(original_stylesheet)
+        qt_app.setProperty("zaraTheme", previous_theme)
+        qt_app.processEvents()
+
+
+def _icon_glyph_pixel(button) -> tuple[int, int, int]:
+    """RGB of the strongest ink pixel; stroke RGB is exact under AA."""
+    image = button.icon().pixmap(16, 16).toImage()
+    best = (0, 0, 0)
+    best_alpha = -1
+    for y in range(image.height()):
+        for x in range(image.width()):
+            color = image.pixelColor(x, y)
+            if color.alpha() > best_alpha:
+                best_alpha = color.alpha()
+                best = (color.red(), color.green(), color.blue())
+    return best
+
+
+def _assert_icon_role_color(button, role_color) -> None:
+    color = QColor(role_color)
+    red, green, blue = _icon_glyph_pixel(button)
+    assert abs(red - color.red()) <= 2, (red, green, blue, color.name())
+    assert abs(green - color.green()) <= 2, (red, green, blue, color.name())
+    assert abs(blue - color.blue()) <= 2, (red, green, blue, color.name())
+
+
+def test_controller_theme_preview_repaints_icon_glyphs(tmp_path):
+    """#592: painted icon glyphs follow the previewed theme like QSS chrome."""
+    qt_app, controller, bridge, service = _make_theme_controller(tmp_path)
+    original_palette = QPalette(qt_app.palette())
+    original_stylesheet = qt_app.styleSheet()
+    previous_theme = qt_app.property("zaraTheme")
+    qt_app.setProperty("zaraTheme", "outrun")
+    try:
+        button = controller.window.settings_button
+        _assert_icon_role_color(
+            button, resolve_theme("outrun").colors["text"]
+        )
+
+        controller.apply_theme("light")
+        qt_app.processEvents()
+
+        _assert_icon_role_color(
+            button, resolve_theme("light").colors["text"]
+        )
+        assert button.text() == ""
+        assert button.objectName() == "zaraSecondaryAction"
         assert qt_app.property("zaraTheme") == "light"
     finally:
         _dispose_theme_controller(controller)

@@ -37,6 +37,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- Desktop icon glyphs follow the selected theme immediately: switching or previewing a theme in Settings used to restyle every QSS surface but leave painter-painted icons — header buttons, chevrons, message actions, and the runtime status spinner's static state — wearing the old theme's colors (pale white-on-white after switching to the light theme) until restart; every live icon now re-paints from the theme's own role colors the moment the preview or save applies (#592).
 - The Prolog plugin-catalog knowledge base loads again: the ZARA/1 wire receipt/validator/decoder facts carried unquoted capitalized identifiers (`RequestPluginCatalog_PluginCatalogReceipt`, `_validate_plugin_catalog_envelope`, `PluginCatalogWire`) that Prolog reads as match-anything variables, and the `desktop_host_method` regression rule was missing a comma so the whole file failed to consult; the symbols are now quoted atoms verified against the code, and a KB atom-conformance test pins the consult, singleton, readback, and mismatch gates (#570).
 - Releases stop claiming "Stable": Forgejo stamps its green Stable label on every non-prerelease release by default and minting never set the flag, so automation invented a maturity claim. Versioned releases are now minted as prereleases and stay that way until the operator explicitly declares a version stable; the existing v0.5.0 / v0.5.1 / v0.5.3 releases are relabeled to prerelease to match the operator's declared alpha (#585).
 

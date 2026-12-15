@@ -2481,3 +2481,19 @@ done(operator_fixture_skip_guards, '6def0ef96',
     'atoms gate 4 passed with the restored local fixture (git show 7827fcad5^ copy) and 4 skipped when absent; contract gate 4 passed with the local ledger and 4 skipped when absent; pre-push battery passed at b7fdd3f4f and 6def0ef96; CI prolog phase gates green on 6def0ef96 after being red on every PR (#600, #606) since 7827fcad5 untracked .prolog').
 
 milestone_done(chat_code_theme_2026_12).
+
+% ---- milestone icon_theme_refresh_2026_12 (2026-12-14): Forgejo #592 --------
+% RAGE iteration consuming #592 (screenshot-verified): QSS chrome restyles on
+% live theme preview but painter-painted icon glyphs keep the OLD theme's
+% colors. Precedent: chat_code_theme_2026_12 (slice 48) wired
+% refresh_code_theme from controller.apply_theme; icons never got the
+% equivalent. Slices number globally per the slice(43)/slice(46) precedent.
+milestone(icon_theme_refresh_2026_12, [slice(49)]).
+
+slice(49, "Every runtime-painted desktop icon glyph re-resolves THEME_REGISTRY role colors on live theme switch: make_icon_button buttons and SpinnerIcon instances register in a weak registry inside icons.py, refresh_icons(theme_key) re-paints them through the existing icon() path, and controller.apply_theme fans the refresh out beside refresh_code_theme").
+task(icon_refresh_seam, 49,
+    'icons.py exposes refresh_icons(theme_key) over weak registries (WeakKeyDictionary of button -> (name, role, size), WeakSet of spinners) with destroyed-widget pruning; SpinnerIcon.refresh_theme re-pins and re-applies; controller.apply_theme calls refresh_icons after apply_desktop_theme; all make_icon_button/icon call sites unchanged',
+    'nix develop -c python -m pytest -q t/test_desktop_icon_chrome.py t/test_desktop_theme.py').
+task(icon_theme_refresh_full_gate, 49,
+    'full repository battery green at the fix head and the coverage ratchet not lowered for the changed reachable Python',
+    'nix develop -c bash scripts/test-all.sh').
