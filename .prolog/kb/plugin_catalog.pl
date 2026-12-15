@@ -28,11 +28,11 @@ plugin_manager_test_rule(use_name_keyed_diagnostic_lookups_in_test_suites).
 % ZARA/1 wire surface.
 plugin_catalog_wire(request_type, 'plugin.catalog').
 plugin_catalog_wire(response_type, 'plugin.catalog.completed').
-plugin_catalog_wire_receipt('zara/runtime/commands.py', RequestPluginCatalog_PluginCatalogReceipt).
-plugin_catalog_wire_validator('zara/protocol.py', _validate_plugin_catalog_envelope).
+plugin_catalog_wire_receipt('zara/runtime/commands.py', 'PluginCatalogReceipt').
+plugin_catalog_wire_validator('zara/protocol.py', '_validate_plugin_catalog_envelope').
 plugin_catalog_wire_bounds(entries_max_256, capabilities_max_32, field_bytes_max_256).
 plugin_catalog_wire_reject(oversized_entry_list, structural_protocol_violation).
-plugin_catalog_wire_android_decoder('android/app/src/main/java/ai/zara/app/plugins/PluginCatalog.kt', PluginCatalogWire).
+plugin_catalog_wire_android_decoder('android/app/src/main/java/ai/zara/app/plugins/PluginCatalog.kt', 'PluginCatalogWire').
 plugin_catalog_wire_allowlist_trap(protocol_py_message_type_allowlist_rejects_unknown_types_before_codec).
 plugin_catalog_wire_gateway_trap(zmq_gateway_request_dispatch_has_its_own_type_set).
 
@@ -43,6 +43,6 @@ plugin_catalog_surface_controller('zara/desktop/controller.py', bridge_host_plug
 plugin_catalog_local_android_state(explicit_unavailable, no_on_device_plugin_loader_by_design).
 
 % Regression rules worth remembering.
-plugin_catalog_regression_rule(desktop_host_method, 'RuntimeHost.plugin_catalog(health=None)' returns_catalog_object).
+plugin_catalog_regression_rule(desktop_host_method, 'RuntimeHost.plugin_catalog(health=None)', returns_catalog_object).
 plugin_catalog_regression_rule(android_actor_request, override_pluginCatalog_on_TextSessionClient_with_default_failed_future).
 plugin_catalog_regression_rule(kotlin_inference, while_true_loop_needs_trailing_throw_for_lambda_return_type).

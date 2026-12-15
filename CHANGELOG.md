@@ -37,6 +37,7 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 ### Fixed
 
+- The Prolog plugin-catalog knowledge base loads again: the ZARA/1 wire receipt/validator/decoder facts carried unquoted capitalized identifiers (`RequestPluginCatalog_PluginCatalogReceipt`, `_validate_plugin_catalog_envelope`, `PluginCatalogWire`) that Prolog reads as match-anything variables, and the `desktop_host_method` regression rule was missing a comma so the whole file failed to consult; the symbols are now quoted atoms verified against the code, and a KB atom-conformance test pins the consult, singleton, readback, and mismatch gates (#570).
 - Releases stop claiming "Stable": Forgejo stamps its green Stable label on every non-prerelease release by default and minting never set the flag, so automation invented a maturity claim. Versioned releases are now minted as prereleases and stay that way until the operator explicitly declares a version stable; the existing v0.5.0 / v0.5.1 / v0.5.3 releases are relabeled to prerelease to match the operator's declared alpha (#585).
 
 - Vulkan whisper.cpp transcription no longer starts a second worker while a previous one is alive, and stops launching new GPU workers after a reported Vulkan device loss: the worker records its PID and launch command in a locked state file, startup probes and shutdown waits are bounded, and CPU transcription remains available once the old worker exits.
