@@ -2444,3 +2444,35 @@ done(android_ssh_boxes, '7de20f519',
 done(full_symbolic_parity_gate, '269ff14ce',
     'nix develop -c bash scripts/test-all.sh via prolog-verify observe at 269ff14ce: phases ZARA/1 protocol/transport, runtime approvals, S1-mini normalizer, Prolog gates and 5871 pytest tests passed (17 skipped); the only 3 failures were the contract test itself failing on the externally-truncated ledger file (unknown-procedure load error, not open tasks); changelog gate t/test_changelog.py + parity t/test_desktop_mobile_parity.py 30/30 at the same head; ledger restored from master and closed in this commit; fully-green battery rerun at the milestone-closed head follows as the pre-push gate').
 milestone_done(symbolic_parity_2026_12).
+
+% ---- Milestone: context meter + compaction controls (#618, 2026-12-14) ----
+% Provenance: Forgejo issue #618, branch feat/context-meter-compaction,
+% RAGE start commit c29190d0ea1bdf453ff4d0ab202d6e5fa5149bd1, worktree
+% zarathushtra-feat-context-meter-compaction. Slices numbered globally
+% unique (61-63) per the slice(43)/slice(46) precedent.
+milestone(context_meter_compaction_2026_12, [
+    slice(61), slice(62), slice(63)
+]).
+
+slice(61, "Runtime core: [context] auto_compact/auto_compact_threshold config validation, ContextManager context-usage numbers, ContextCompactionPolicy persistence, AgentManager context_usage/compact snapshots, auto-compaction between turns via the LangGraph backend commit hook (reason=auto), prolog_rlm/pure-symbolic compaction honestly disabled").
+slice(62, "Wire: context.usage / context.compact / context.compaction request-response pairs across the closed protocol sets, protocol_runtime codec, runtime commands + receipts, host dispatch, gateway round-trip, desktop ZmqZaraClient encode/decode").
+slice(63, "Surfaces + parity gate: desktop ContextMeter + compact button in the composer row (right-click toggles auto), Android meter chip + compact control in CompactComposer (long-press toggles auto), t/test_desktop_mobile_parity.py + Kotlin contract tests, changelog + wiki, ledger close with machine-observed gates").
+
+task(context_compaction_config, 61,
+    'config.toml [context] auto_compact (bool, default true) and auto_compact_threshold (fraction in (0,1], default 0.5) validated fail-closed and documented',
+    'nix develop -c python -m pytest -q t/test_context_usage.py')
+task(context_usage_core, 61,
+    'ContextManager.context_usage numbers, ContextCompactionPolicy persisted toggle, AgentManager.context_usage snapshot, LangGraph auto-compact between turns with busy/failure guards, RLM/pure-symbolic compaction_supported=false',
+    'nix develop -c python -m pytest -q t/test_context_usage.py t/test_context_agent_limits.py t/test_runtime_backend_selection.py')
+task(context_usage_wire, 62,
+    'context.usage / context.compact / context.compaction closed wire vocabulary end to end: protocol sets + body validation, command codec, typed receipts, RuntimeHost dispatch, gateway round trip, desktop client encode/decode',
+    'nix develop -c python -m pytest -q t/test_protocol.py t/test_protocol_runtime.py t/test_zmq_transport_context_usage.py')
+task(desktop_context_meter, 63,
+    'desktop composer-row context meter + compaction button with right-click auto toggle, receipt-driven refresh, honest disabled projection state',
+    'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py t/test_quick_copilot.py')
+task(android_context_meter, 63,
+    'Android CompactComposer context meter chip + compaction control with long-press auto toggle, Kotlin wire codec + contract tests, parity suite',
+    'nix develop ./android -c bash scripts/test-android.sh')
+task(context_meter_close, 63,
+    'full battery green at the final head; ledger closed with done/3 for every task and milestone_done; battery rerun green at the closed head',
+    'nix develop -c bash scripts/test-all.sh')

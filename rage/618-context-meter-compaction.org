@@ -1,0 +1,51 @@
+* Run identity
+- Consumed issue :: #618 (Forgejo git.starintel.actor/nsaspy/zara; "Context usage meter + compaction controls in the prompt area (desktop + Android, parity gate)")
+- Branch :: =feat/context-meter-compaction=
+- RAGE start commit :: =c29190d0ea1bdf453ff4d0ab202d6e5fa5149bd1=
+- Worktree :: =/home/unseen/git/worktrees/zarathushtra-feat-context-meter-compaction=
+
+* Iteration 1 — 2026-12-14
+
+** Research (evidence)
+
+- =ContextManager= (zara/agent/context.py): =effective_max_tokens= prefers the model profile =max_input_tokens= (via =model_limit=) else =[context].max_tokens=; transactional =compact(lease, reason)= (bounded reason ≤64 chars) removes =len(groups)-preserve_recent_turns= oldest groups behind a staged copy; =begin_turn= leases; =_count= is the single token counter. Durable history count is exactly what compaction reduces (=CompactResult.after_tokens= = staged count).
+- =AgentManager.compact_context(conversation_id)= (zara/agent/__init__.py:584) already validates busy + conversation match and runs its own compact lease — UI-unreachable today. =_new_context_manager= (486) filters known =ContextConfig= keys from =[context]=; =_model_context_limit= (477) supplies the model-window budget. =config_dir= is reachable for persistence.
+- zara/config.py has NO =[context]= validation today; =agent.backend ∈ {langgraph, prolog_rlm, prolog-rlm}= validated at ~437. =[context]= section lives at ~280 with comments.
+- Event flow: runtime bus (zara/runtime/bridge.py) → desktop QtRuntimeBridge (embedded InProcessZaraClient or daemon ZmqZaraClient) → controller._on_runtime_envelope → window.sync_from_shared_state(event). Zmq gateway (zara/zmq_transport.py) maps bus events → wire via =runtime_event_to_message=; *unmapped events are dropped at the gateway* (RuntimeCodecError → continue), so an in-process-only event cannot leak onto the wire.
+- Android client (ZaraTextClientActor) is a strict synchronous request/response reader: unsolicited server frames fatal ("unexpected response"). Pushed conversation-scoped events WOULD corrupt its read loops (gateway routes no-turn conversation events to the single matching route). => Research finding that changes the inherited design: NO new pushed wire event; the snapshot travels only through request/response receipts (the =approval.policy=/=file.access= fetch/set precedent), which both surfaces already consume safely.
+- Wire codec chain for new commands: protocol.py CLIENT/SERVER_MESSAGE_TYPES + per-type envelope validation (pattern: approval.policy/accepted); protocol_runtime.command_from_message (closed bodies); zmq_transport RUNTIME_REQUEST_TYPES + gateway receipt_types/response_types + ZmqZaraClient.submit encoding + _PendingKind.COMMAND response reconstruction; runtime/commands.py typed commands + receipts; runtime/host.py _dispatch branches.
+- Backends: =RuntimeBackend= base (backend.py:240) with =commit_turn_result= hook (host calls it synchronously after =submit_turn=, before ResponseText/AgentCompleted). =LangGraphRuntimeBackend= (454) does NOT override it. =AgentRuntimeBackend= (1281) is a facade. =PrologRLMRuntimeBackend= and =PureSymbolicRuntimeBackend= are separate trees; prolog-RLM keeps its own bounded inline context (262144 chars) — no token-counted compaction target.
+- Turn terminal order (host._run_turn): commit_turn_result → ResponseText → AgentCompleted → OutputReady. Auto-compaction must NOT delay these (Android shows "Working…" until the terminal event), so it runs as a guarded background task scheduled at commit time; the existing =compact_context= busy/conversation checks make mid-turn compaction impossible (a losing race just skips; the next turn re-arms).
+- Android persistence precedent: RuntimeModePreferenceStore; daemon-side persistence precedent: ChatApprovalPolicy store_path JSON (approval_policies.json). Desktop prompt row (windows/quick.py:288): attach_button, permission_chip, approval_bar, composer, action button — meter + compact button slot between permission_chip and approval_bar. Android composer row (ZaraApp.kt CompactComposer ~1777): mic, tool-mode, voice-mode, PermissionChip, spacer, steering, send.
+- Desktop receipt consumption point: QuickCopilotWindow.handle_command_completed (quick.py:562). Kotlin codec test precedent: ApprovalWireCodecTest.kt; composer contract precedent: ComposerSlotsTest.kt; parity gate: t/test_desktop_mobile_parity.py (source assertions both surfaces + offscreen Qt).
+- Ledger: all milestones closed; latest global slice number ~10; orchestrator-allocated slices 61-63 are globally unique. Android gate: =nix develop ./android -c bash scripts/test-android.sh= (separate from the battery).
+
+** Design (decided)
+
+- *Snapshot, numbers only*: =ContextUsageSnapshot= (used_tokens, budget_tokens, auto_compact, auto_compact_threshold, compaction_supported, active_conversation_id) defined in zara/agent/context.py. =used_tokens= = =ContextManager._count(history)= — the exact number compaction reduces (=CompactResult.after_tokens=), so the meter and compaction outcomes agree. No transcript text ever crosses the wire; ints bounded, threshold in (0,1].
+- *Config*: =[context] auto_compact = true= (bool), =auto_compact_threshold = 0.5= (number in (0,1]) validated in =ZaraConfig._validate_config=; documented in DEFAULT_CONFIG_TOML comments + wiki.
+- *Policy*: =ContextCompactionPolicy= (zara/agent/context.py) — enabled/threshold with bounded JSON persistence at =<config_dir>/context_compaction.json= (approval_policies.json precedent), thread-safe. AgentManager builds it in =_ensure_context_runtime= from config.
+- *Runtime API*: =RuntimeBackend.context_usage()= / =compact_context(conversation_id)= / =set_context_auto_compact(enabled)=. Base class returns =compaction_supported=False= snapshot and raises =UnsupportedRuntimeCommand= for the mutations (prolog_rlm + pure-symbolic inherit honest-disabled). =LangGraphRuntimeBackend= implements all three against the manager; =AgentRuntimeBackend= facade proxies. =AgentManager.context_usage()= composes ContextManager numbers + policy + active conversation id; =compact_context(conversation_id=None, reason="manual")= — explicit non-active conversation still fails with ContextError, =None= targets the active context (desktop never guesses the id).
+- *Auto trigger*: =LangGraphRuntimeBackend.commit_turn_result= override — after the main-context commit, snapshot; when enabled AND usage ≥ threshold×budget AND conversation matches the active context, schedule a background =asyncio= task calling =manager.compact_context(conv, reason="auto")=. Never mid-turn (busy check refuses), never for other backends (only LangGraph schedules), failures swallowed + logged (the turn already committed; never fail a completed turn).
+- *Wire (no push channel)*: three request/response pairs — =context.usage= → =context.usage.ok=, =context.compact= (conversation-correlated, like approval.policy) → =context.compact.ok= (+ changed/before_tokens/after_tokens), =context.compaction= (session-scoped; body optional =auto_compact=: set when present, fetch when absent) → =context.compaction.ok=. All response bodies carry the snapshot fields; protocol.py validates closed bodies; receipts =ContextUsageReceipt/=ContextCompactedReceipt/=ContextAutoCompactReceipt= embed the snapshot. Rejected alternative: a pushed =context.usage.updated= event — breaks Android's strict synchronous reads.
+- *Desktop*: =ContextMeter(QLabel)= + icon compact button in the composer row. Meter shows percentage (tooltip + accessible name with absolute numbers and auto state); right-click toggles auto (=SetContextAutoCompact(!enabled)=); button submits =CompactContext=; snapshot state refreshes from receipts, on conversation bind, and when an active turn ends; =compaction_supported=False= → both disabled with honest tooltips ("projection runtime").
+- *Android*: =ContextMeterChip= + compact =IconButton= in the CompactComposer row (testTags =zara.composer.context-meter= / =zara.composer.compact=); long-press on the meter toggles auto (=combinedClickable=); fetch on conversation prime + after terminal turn; optimistic toggle with rollback on failure; same honest disabled state.
+- *Parity gate*: t/test_desktop_mobile_parity.py asserts presence/semantics on BOTH surfaces (source markers + offscreen Qt meter behavior); Kotlin =ComposerSlotsTest= additions + =ContextUsageWireCodecTest= (ApprovalWireCodecTest pattern).
+- *Invariants*: compaction only via the existing ContextManager.compact machinery; auto only between turns; meter numbers only; prolog_rlm compaction never fires; toggles persisted runtime-side (daemon JSON store), never per-UI.
+
+** Acceptance criteria → tests
+
+| AC | Test |
+|----|------|
+| config defaults auto=true/0.5 | t/test_context_usage.py::test_config_defaults |
+| config rejects bool/non-finite/out-of-range threshold | t/test_context_usage.py::test_config_validation |
+| usage snapshot numbers from ContextManager | t/test_context_usage.py |
+| auto-trigger above/below threshold, disabled, failure, busy-race | t/test_context_usage.py |
+| RLM/pure-symbolic compaction_supported=False + UnsupportedRuntimeCommand | t/test_context_usage.py + t/test_runtime_backend_selection.py |
+| wire closed bodies + command mapping + bad-payload rejection | t/test_protocol.py, t/test_protocol_runtime.py |
+| gateway↔client round trip of the three commands | t/test_zmq_transport_context_usage.py |
+| desktop meter/button/right-click/receipt refresh/disabled | t/test_desktop_mobile_parity.py (+focused widget checks) |
+| Android contract | ComposerSlotsTest, ContextUsageWireCodecTest via scripts/test-android.sh |
+| ledger close | full battery + android gate via prolog-verify observe |
+
+Gate commands: focused =nix develop -c python -m pytest -q <files>=; Android =nix develop ./android -c bash scripts/test-android.sh=; close =nix develop -c bash scripts/test-all.sh=.
