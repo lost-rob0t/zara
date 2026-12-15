@@ -642,3 +642,33 @@ Landscape after execution: solved/landed = #529 #590 #589 #605 #522
 fleet); falsified/closed = #620 #602 #547 #585 #624; open =
 #611 (re-scoped, operator actions), #632-#637 (council-endorsed
 follow-ups), + feature backlogs out of scope.
+
+* MASTER BATTERY RED -> FIX-FORWARD (recorded per disposition)
+
+Master full-tier battery at merge commit 3b769be99 TERMINAL RED:
+shards 2/3/5 FAILED (shards 0/1/4 + fast regression + prolog gates +
+daemon-lifecycle security scripts SUCCESS; run 18096). Failure
+evidence from run artifacts (pytest-shard-{2,3,5}.log + junit):
+1. shard 5: test_runtime_backend_publisher.py::
+   test_runtime_host_binds_custom_publisher_into_backend --
+   identity assertion `backend.publisher is publisher` broken by
+   W17's _tracing_publisher wrapper. REAL REGRESSION.
+2. shard 3: 4x t/test_context_usage.py -- auto-compaction "did not
+   settle" x3 + snapshot.auto_compact False. PASS locally at the
+   merge head (26 passed incl. these) -> CI-env artifact (root
+   container + 6-way shard load timing on #618 settle waits) OR
+   train-interaction needing CI-only repro; W17 round-2 diagnosing
+   from the junit/CI logs.
+3. shard 2: test_config_censor.py::test_read_only_config_dir_
+   keeps_working -- chmod 0o500 read-only dir does NOT restrain the
+   CI ROOT container (rewrite succeeds; rewritten_files non-empty).
+   PASS locally as non-root. Test-mechanism flaw (chmod is
+   user-dependent) -> W16 round-3 dispatched (monkeypatch the
+   atomic-write primitive; keep chmod variant skipif-root).
+
+Local verification at merge head: focused run over the three files
+-> 1 failed (publisher identity), 26 passed (incl. the 5 CI-only
+failures). Genuinely-real count: 1. Fix rounds dispatched: W17
+(publisher identity + context_usage diagnosis), W16 (root-safe
+censor test). Fix branches stack on master 3b769be99; fix-forward
+merge after their gates + CI green.
