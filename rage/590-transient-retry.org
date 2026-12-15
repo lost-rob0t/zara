@@ -205,6 +205,111 @@ environment at integration.
   (unavailable on this host, see above); the trace flush in the degraded
   branch reuses the existing finally-flush path verified elsewhere.
 
+** Review round 1 (R1 + R2 consolidation)
+
+*** R2 MAJOR: provider-neutral transient classification
+
+Finding: is_transient_provider_error only understood the openai exception
+shape (.status_code, openai.APIConnectionError); anthropic connection
+failures and httpx transport errors (ollama/OpenAI-compatible stacks) were
+classified as hard failures, and httpx.HTTPStatusError carries no
+.status_code (its status lives on .response).
+
+Fix (zara/provider_retry.py): status lookup falls back to
+error.response.status_code; connection classification adds
+httpx.TransportError (covers ConnectError/Timeout) and lazy-guarded
+openai/anthropic APIConnectionError imports so a missing SDK cannot break
+classification. Verified anthropic 0.109.1 present in the dev env.
+
+RED:
+
+  nix develop -c pytest -q t/test_provider_retry.py
+  FAILED ...test_httpx_status_error_is_classified_by_response_status
+  FAILED ...test_httpx_transport_errors_are_transient
+  FAILED ...test_anthropic_connection_error_is_transient
+  FAILED ...test_classification_survives_missing_provider_sdks
+  FAILED ...test_httpx_status_error_is_retried
+  5 failed, 19 passed
+
+GREEN: same file, 24 passed (within the focused trio below).
+
+*** R1 MAJOR: bound + redact raw wire failure reasons
+
+Finding: AgentFailed reasons on the submit-failure path
+(zara/runtime/host.py reason=str(error)) and the commit-failure path
+(reason=f"turn result commit failed: {error}") forwarded raw provider
+error text to the wire: unbounded and capable of carrying secrets.
+
+Fix: relocated graph.py's _redact_secrets/_bounded_error_text pair into a
+new stdlib-only module zara/error_text.py (redact_secrets,
+bounded_error_text, ERROR_TEXT_LIMIT=400 — the same bound graph.py uses),
+with one addition: a bare-token pattern redacting sk-/pk-/rk- API tokens
+even without a key= prefix. graph.py now imports the shared helpers
+(aliased to its old local names; call sites unchanged); host.py routes both
+AgentFailed reason paths through bounded_error_text, composing the
+"turn result commit failed:" prefix BEFORE bounding so the whole reason
+respects the 400-char wire bound. Import cycle avoided: zara/error_text.py
+imports only re/typing, and zara.agent continues to import zara.runtime —
+host.py never imports zara.agent (proven by every host test importing
+zara.runtime.host cleanly).
+
+RED:
+
+  nix develop -c pytest -q t/test_error_text.py
+  ERROR t/test_error_text.py — collection ImportError (module missing)
+
+  nix develop -c pytest -q t/test_runtime_host.py::test_non_transient_failure_reason_is_bounded_and_redacted t/test_runtime_host.py::test_commit_failure_reason_is_bounded_and_redacted
+  FAILED ... 2 failed  (reasons raw: >400 chars, secrets present)
+
+Course corrections inside the loop: (1) the commit-failure reason is
+composed-then-bounded — bounding the error first and appending the 27-char
+prefix afterwards produced a 427-char reason, caught by the test; (2) the
+fixtures initially placed the fake secrets after 500 chars of filler, past
+the clamp — markers were correctly truncated, so the fixtures moved the
+secrets before the filler (the security property "no raw secret survives"
+held either way).
+
+GREEN: focused trio 48 passed (t/test_provider_retry.py t/test_error_text.py
+t/test_runtime_host.py), including: huge multi-line secret-bearing error →
+single-line ≤400-char reason with <redacted>; commit-failure path same;
+short reasons pass through unchanged (existing reason-equality tests
+unmodified and green).
+
+*** R2 minor: buffered-path Completed symmetry
+
+Finding: agent_node's buffered path published stream_events.Completed via
+the raw stream_publisher while the streaming path went through
+guarded_publish.
+
+Fix: one-line change to guarded_publish in the buffered attempt closure.
+Refactor-while-green per the TDD contract (behavior identical — Completed
+only fires on success); covered by the existing buffered-fallback
+publisher tests in t/test_llm_streaming.py (green).
+
+*** R2 minor: stacked duplicate pytest markers
+
+Removed 5 consecutive duplicate @pytest.mark.asyncio decorators in
+t/test_provider_retry.py (slip from the round-1 marker script); 13 markers
+for 13 async tests, verified by duplicate scan.
+
+*** Review-round gates
+
+  nix develop -c pytest -q t/test_provider_retry.py t/test_error_text.py t/test_runtime_host.py
+  ................................................                         [100%]
+  48 passed in 6.70s
+
+  nix develop -c pytest -q t/test_provider_retry.py t/test_runtime_host.py t/test_llm_streaming.py t/test_agent_leg_context_recovery.py t/test_commit_turn_degrade.py t/test_agent_turn_failure_history.py t/test_backend_turn_services.py t/test_runtime_backend_publisher.py
+  99 passed, 11 warnings in 14.18s
+
+  nix develop -c pytest -q t/test_max_steps_turn_commit.py t/test_prolog_loop_return.py t/test_runtime_command_context_ids.py t/test_agent_turn_integrity.py
+  36 passed, 6 warnings in 12.89s
+
+  nix develop -c pytest -q t/test_tool_error_isolation.py t/test_agent_history.py
+  27 passed, 6 warnings in 3.49s
+
+(test_tool_error_isolation.py + test_agent_history.py added to the round
+because they import graph.py's relocated/renamed helpers directly.)
+
 *** host GLIBC drift deviation (AGENTS.md harness-repair exception)
 
 The host devshell is broken by the #611 GLIBC drift (libportaudio/alsa-lib
