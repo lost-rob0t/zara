@@ -263,6 +263,121 @@ def _provider_status_error(status: int, retry_after: str | None = None) -> Excep
     return error_cls(f"Error code: {status}", response=response, body=None)
 
 
+class HugeSecretErrorBackend(ImmediateBackend):
+    """submit_turn raises a huge multi-line error carrying a fake secret."""
+
+    ERROR_TEXT = (
+        "provider rejected the request\n"
+        "api_key=sk-zaratest-0001-secretvalue plus a bare "
+        "sk-zaratest-0002-tokensecret\n"
+        + ("x" * 500)
+    )
+
+    async def submit_turn(
+        self,
+        text: str,
+        *,
+        turn_id: str,
+        conversation_id=None,
+        context_ids=(),
+        latency_trace=None,
+        regenerate_of_turn=None,
+    ) -> RuntimeTurnResult:
+        raise RuntimeError(self.ERROR_TEXT)
+
+
+class CommitFailureBackend(ImmediateBackend):
+    """submit_turn succeeds; commit_turn_result explodes with a secret."""
+
+    async def submit_turn(
+        self,
+        text: str,
+        *,
+        turn_id: str,
+        conversation_id=None,
+        context_ids=(),
+        latency_trace=None,
+        regenerate_of_turn=None,
+    ) -> RuntimeTurnResult:
+        return RuntimeTurnResult(response="ok")
+
+    def commit_turn_result(
+        self,
+        result: RuntimeTurnResult,
+        *,
+        turn_id: str,
+        conversation_id=None,
+    ) -> None:
+        raise RuntimeError(
+            "commit rejected token=sk-zaratest-0003-leaky\n" + ("z" * 600)
+        )
+
+
+def _bounded_redacted_reason(reason: str) -> None:
+    assert len(reason) <= 400
+    assert "\n" not in reason
+    assert "sk-zaratest" not in reason
+    assert "<redacted>" in reason
+
+
+def test_non_transient_failure_reason_is_bounded_and_redacted():
+    backend = HugeSecretErrorBackend()
+    publisher = RecordingPublisher()
+    host = RuntimeHost(lambda: backend, publisher=publisher)
+
+    try:
+        host.start().result(timeout=5)
+        receipt = host.submit(
+            SubmitTurn(text="hello", conversation_id="conversation-1")
+        ).result(timeout=5)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not any(
+            isinstance(event, events.AgentFailed) for event in publisher.events
+        ):
+            time.sleep(0.01)
+
+        failures = [
+            event
+            for event in publisher.events
+            if isinstance(event, events.AgentFailed)
+            and event.turn_id == receipt.turn_id
+        ]
+        assert len(failures) == 1
+        _bounded_redacted_reason(failures[0].reason)
+        assert backend.committed == []
+    finally:
+        stop_host(host)
+
+
+def test_commit_failure_reason_is_bounded_and_redacted():
+    backend = CommitFailureBackend()
+    publisher = RecordingPublisher()
+    host = RuntimeHost(lambda: backend, publisher=publisher)
+
+    try:
+        host.start().result(timeout=5)
+        receipt = host.submit(
+            SubmitTurn(text="hello", conversation_id="conversation-1")
+        ).result(timeout=5)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not any(
+            isinstance(event, events.AgentFailed) for event in publisher.events
+        ):
+            time.sleep(0.01)
+
+        failures = [
+            event
+            for event in publisher.events
+            if isinstance(event, events.AgentFailed)
+            and event.turn_id == receipt.turn_id
+        ]
+        assert len(failures) == 1
+        assert failures[0].reason.startswith("turn result commit failed:")
+        _bounded_redacted_reason(failures[0].reason)
+    finally:
+        stop_host(host)
+
+
 def test_transient_rate_limit_exhausted_degrades_gracefully():
     backend = ProviderErrorBackend(_provider_status_error(429, retry_after="60"))
     publisher = RecordingPublisher()

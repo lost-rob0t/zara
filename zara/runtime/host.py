@@ -24,6 +24,7 @@ from zara.context import validate_context_reference
 from zara.plugins.api import RuntimeStatus
 from zara.plugins.manager import PluginDiagnostic, PluginManager, PluginState
 from zara.provider_retry import is_transient_provider_error
+from zara.error_text import bounded_error_text
 
 from . import bridge, events
 from .backend import AgentRuntimeBackend, RuntimeBackend, RuntimeTurnResult, UnsupportedRuntimeCommand
@@ -1244,7 +1245,7 @@ class RuntimeHost:
                                 turn_id=turn_id,
                                 conversation_id=command.conversation_id,
                                 label="agent",
-                                reason=str(error),
+                                reason=bounded_error_text(str(error)),
                             )
                         )
                 return
@@ -1285,7 +1286,9 @@ class RuntimeHost:
                             turn_id=turn_id,
                             conversation_id=command.conversation_id,
                             label="agent",
-                            reason=f"turn result commit failed: {error}",
+                            reason=bounded_error_text(
+                                f"turn result commit failed: {error}"
+                            ),
                         )
                     )
                 return
