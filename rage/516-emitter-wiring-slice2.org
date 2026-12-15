@@ -345,6 +345,97 @@ background and died silently with no output and no surviving process;
 it was re-run in the foreground under an explicit =timeout 220= and
 produced the expected RED reasons recorded above.
 
+* Review round 2 — master battery (publisher identity + context_usage triage)
+
+** Failure 1 — publisher identity (real regression, fixed)
+
+master CI shard 5:
+=t/test_runtime_backend_publisher.py::test_runtime_host_binds_custom_publisher_into_backend=
+asserts =backend.publisher is publisher=; the slice-2 wrapper bound the
+=traced= closure instead (RED reproduced at the merge head: =assert
+<function ...traced...> is <function ...publisher...>= failed).
+
+Fix: =_tracing_publisher= returns the publisher UNCHANGED when
+=debug_trace.enabled()= is False at host construction; when on, wraps
+as before. Lifetime semantics: the debug gate is read once at
+construction — the config is loaded before the host is built, so a
+host's tracing mode is fixed for its lifetime; matches the
+off-by-default config semantics and the =emit()= short-circuit (a
+mid-lifetime =reset_debug_trace= leaves the wrapper bound but inert).
+
+Tests (both modes):
+- disabled (existing identity test, UNMODIFIED):
+  =test_runtime_host_binds_custom_publisher_into_backend= passes
+  (RED→GREEN proof above).
+- enabled (new):
+  =test_enabled_trace_wraps_publisher_bound_into_backend= pins that the
+  backend receives the wrapper (=is not publisher=), events are still
+  delivered, and the backend-published ToolStarted lands as a
+  =tool_started= fact whose trace_id correlates with the turn_started
+  fact.
+- Anti-vacuity: =test_publish_delivers_even_when_trace_observer_raises=
+  now enables the trace BEFORE host construction — under the identity
+  fix it would otherwise pass without exercising the wrapper at all.
+
+Commit: =134204605= fix(runtime): preserve custom publisher identity
+when tracing is off (#516).
+
+** Failure 2 — t/test_context_usage.py x4 (NOT mine; diagnosed, not fixed)
+
+CI shard 3, 4 failures; 25/25 pass locally at the merge head. Root
+cause: compaction-policy store poisoning, train-caused (the
+compaction-persistence unit), NOT the #516 host/graph changes, NOT a
+load-flake.
+
+Mechanism (proven by bounded repro against
+=zara.agent.context.ContextCompactionPolicy=):
+
+1. =_save_store= does =store_path.parent.mkdir(parents=True)= — the
+   first save CREATES the store's parent directory.
+2. The test fixture =t/test_task_turn_context.py:26= sets
+   =config_dir = Path("/nonexistent-zara-task-context-config")= — a
+   path at the FILESYSTEM ROOT whose only hermeticity guarantee is
+   "unwritable". As root (CI containers), it is writable.
+3. =t/test_context_usage.py:197=
+   (=test_agent_context_usage_snapshot_carries_policy_and_conversation=,
+   which runs BEFORE the four failing tests in the same file) calls
+   =manager.context_compaction_policy.set_enabled(False)= → persists
+   ={"auto_compact": false}= at =/nonexistent-zara-task-context-config/context_compaction.json=
+   on the runner.
+4. Every LATER policy construction whose =store_path= resolves there
+   loads =enabled=False=, silently clobbering even an explicit
+   =enabled=True= (proven: a fresh policy constructed with
+   =enabled=True, store_path=<poisoned>= reports =enabled=False=).
+   - The three settle tests construct exactly that
+     (=store_path=policy._store_path=) → =_maybe_schedule_auto_compact=
+     returns at =not policy.enabled= → =_auto_compact_task= stays None
+     → "auto-compaction task did not settle" x3.
+   - =test_langgraph_backend_exposes_usage_toggle_and_compaction=
+     (sync) reads the default policy → =snapshot.auto_compact is False=
+     ≠ True.
+
+Why it passes locally: as an unprivileged user the mkdir at / fails,
+=_save_store= swallows the OSError, the store never materializes, and
+the constructor defaults stand.
+
+Remediation for the context unit's owner (out of scope here): point the
+fixture =config_dir= at a pytest tmp path (or monkeypatch XDG) so
+toggles cannot escape the test tree; AND clean
+=/nonexistent-zara-task-context-config= on CI runners — the poison
+persists across runs until removed.
+
+** Gate (round 2, exact command)
+
+: nix develop -c pytest -q t/test_trace.py t/test_trace_emitters.py \
+:   t/test_config.py t/test_runtime_events.py t/test_runtime_host.py \
+:   t/test_provider_retry.py t/test_protocol_runtime.py \
+:   t/test_zmq_transport_turn_completed.py t/test_zara1_tool_approvals.py \
+:   t/test_runtime_tool_approval.py t/test_zmq_turn_session_demux.py \
+:   t/test_runtime_backend_publisher.py t/test_context_usage.py
+
+Passing tail: =356 passed, 27 warnings in 13.48s=. prolog-verify
+observations recorded at the final HEAD of this round (see below).
+
 * Outcome
 
 Delivered: Forgejo #516 slice 2 — the debug-trace emitters wired at
