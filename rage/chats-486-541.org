@@ -89,5 +89,6 @@
 
 * Delivery
 - Push :: =git push -u forgejo feat/file-backed-chats-486-541= (remote =ssh://forgejo@git.starintel.actor/nsaspy/zara.git=).
-- PR :: (recorded below)
+- PR :: [[https://git.starintel.actor/nsaspy/zara/pulls/608][#608]] — open, base master, not merged (review wave follows).
 - Final checks :: =git diff --check= clean; =git status --short= clean (nothing under =.prolog/= committed — the directory is git-excluded).
+- Base divergence (reported, not resolved) :: forgejo/master never received the operator-local untrack commit 7827fcad5 (local master is ahead of the Forgejo ref and behind its #599/#601 merges), so Forgejo shows modify/delete conflicts on every .prolog file the base untracked plus concurrent CHANGELOG.md edits. No zara/, t/, or wiki/ file on this branch overlaps master's changes; collapsing the conflicts requires pushing/reconciling the operator's local master — an operator/reviewer decision, out of this worker's contract (do-not-merge).
