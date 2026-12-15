@@ -12,6 +12,7 @@ import json
 import re
 from typing import Any, Sequence
 
+from zara.agent.context import ContextUsageSnapshot
 from zara.protocol import (
     AUDIO_OUTPUT_CONTENT_TYPE,
     MAX_IMPORT_RESULT_JSON_BYTES,
@@ -26,8 +27,13 @@ from zara.runtime.commands import (
     CancelTurn,
     ChatListReceipt,
     ChatRecordReceipt,
+    CompactContext,
+    ContextAutoCompactReceipt,
+    ContextCompactedReceipt,
+    ContextUsageReceipt,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
+    FetchContextUsage,
     FetchFileAccess,
     ImportForget,
     ImportResultReceipt,
@@ -49,6 +55,7 @@ from zara.runtime.commands import (
     RunPrologQuery,
     RuntimeCommand,
     SetChatApprovalPolicy,
+    SetContextAutoCompact,
     SetFileAccess,
     SubmitTurn,
 )
@@ -261,6 +268,31 @@ def command_from_message(
             context_ids=_context_ids(body.get("context_ids")),
             regenerate_of_turn=regenerate_of_turn,
         )
+
+    if message.type == "context.usage":
+        _closed_body(message, allowed=frozenset())
+        if message.conversation_id is not None and (
+            not isinstance(message.conversation_id, str) or not message.conversation_id.strip()
+        ):
+            raise RuntimeCodecError("context.usage conversation_id must be a non-empty string")
+        return FetchContextUsage(request_id=message.id, conversation_id=message.conversation_id)
+
+    if message.type == "context.compact":
+        _closed_body(message, allowed=frozenset())
+        if not isinstance(message.conversation_id, str) or not message.conversation_id.strip():
+            raise RuntimeCodecError("context.compact requires a non-empty conversation_id")
+        return CompactContext(request_id=message.id, conversation_id=message.conversation_id)
+
+    if message.type == "context.compaction":
+        body = _closed_body(
+            message,
+            allowed=frozenset({"auto_compact"}),
+            required=frozenset({"auto_compact"}),
+        )
+        enabled = body["auto_compact"]
+        if type(enabled) is not bool:
+            raise RuntimeCodecError("context.compaction auto_compact must be boolean")
+        return SetContextAutoCompact(request_id=message.id, enabled=enabled)
 
     if message.type == "turn.cancel":
         _closed_body(message, allowed=frozenset())
@@ -566,6 +598,76 @@ def runtime_event_to_message(
         trace_id=trace_id,
         seq=seq,
         body=body,
+    )
+
+
+def context_usage_body(receipt) -> dict[str, Any]:
+    """Project a context-usage receipt family onto its closed wire body."""
+    snapshot = receipt.snapshot
+    body = {
+        "used_tokens": int(snapshot.used_tokens),
+        "budget_tokens": int(snapshot.budget_tokens),
+        "auto_compact": bool(snapshot.auto_compact),
+        "auto_compact_threshold_pct": min(
+            100, max(0, round(float(snapshot.auto_compact_threshold) * 100))
+        ),
+        "compaction_supported": bool(snapshot.compaction_supported),
+        "active_conversation_id": snapshot.active_conversation_id,
+    }
+    if isinstance(receipt, ContextCompactedReceipt):
+        body["changed"] = bool(receipt.changed)
+        body["before_tokens"] = int(receipt.before_tokens)
+        body["after_tokens"] = int(receipt.after_tokens)
+    return body
+
+
+MAX_WIRE_CONTEXT_USAGE_TOKENS = 1_000_000_000_000
+_CONTEXT_USAGE_SNAPSHOT_FIELDS = frozenset(
+    {
+        "used_tokens",
+        "budget_tokens",
+        "auto_compact",
+        "auto_compact_threshold_pct",
+        "compaction_supported",
+        "active_conversation_id",
+    }
+)
+_CONTEXT_USAGE_RESPONSE_EXTRA_FIELDS = frozenset({"changed", "before_tokens", "after_tokens"})
+
+
+def context_usage_from_wire(body: Any) -> ContextUsageSnapshot:
+    """Rebuild a bounded usage snapshot from a validated wire body."""
+    if not isinstance(body, dict):
+        raise RuntimeCodecError("context usage body must be an object")
+    unknown = set(body) - _CONTEXT_USAGE_SNAPSHOT_FIELDS - _CONTEXT_USAGE_RESPONSE_EXTRA_FIELDS
+    missing = _CONTEXT_USAGE_SNAPSHOT_FIELDS - set(body)
+    if unknown or missing:
+        raise RuntimeCodecError("context usage body has invalid fields")
+    used = body["used_tokens"]
+    budget = body["budget_tokens"]
+    auto_compact = body["auto_compact"]
+    threshold_pct = body["auto_compact_threshold_pct"]
+    compaction_supported = body["compaction_supported"]
+    active_conversation_id = body["active_conversation_id"]
+    if isinstance(used, bool) or not isinstance(used, int) or not 0 <= used <= MAX_WIRE_CONTEXT_USAGE_TOKENS:
+        raise RuntimeCodecError("context usage used_tokens must be a bounded non-negative integer")
+    if isinstance(budget, bool) or not isinstance(budget, int) or not 0 <= budget <= MAX_WIRE_CONTEXT_USAGE_TOKENS:
+        raise RuntimeCodecError("context usage budget_tokens must be a bounded non-negative integer")
+    if type(auto_compact) is not bool or type(compaction_supported) is not bool:
+        raise RuntimeCodecError("context usage flags must be boolean")
+    if isinstance(threshold_pct, bool) or not isinstance(threshold_pct, int) or not 0 <= threshold_pct <= 100:
+        raise RuntimeCodecError("context usage threshold must be a percentage from 0 to 100")
+    if not isinstance(active_conversation_id, str):
+        raise RuntimeCodecError("context usage active_conversation_id must be a string")
+    if len(active_conversation_id.encode("utf-8")) > 128:
+        raise RuntimeCodecError("context usage active_conversation_id exceeds the byte limit")
+    return ContextUsageSnapshot(
+        used_tokens=used,
+        budget_tokens=budget,
+        auto_compact=auto_compact,
+        auto_compact_threshold=threshold_pct / 100.0,
+        compaction_supported=compaction_supported,
+        active_conversation_id=active_conversation_id,
     )
 
 

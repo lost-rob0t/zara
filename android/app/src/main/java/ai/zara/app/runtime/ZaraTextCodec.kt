@@ -12,6 +12,16 @@ class ZaraWireException(
     val retryable: Boolean? = null,
 ) : IllegalArgumentException(message, cause)
 
+/** Bounded context-usage numbers from the runtime; never transcript text. */
+data class ContextUsageSnapshot(
+    val usedTokens: Long,
+    val budgetTokens: Long,
+    val autoCompact: Boolean,
+    val autoCompactThresholdPct: Int,
+    val compactionSupported: Boolean,
+    val activeConversationId: String,
+)
+
 sealed interface TextServerMessage {
     val id: String
     val sessionId: String?
@@ -213,6 +223,17 @@ sealed interface TextServerMessage {
         val conversationId: String,
         val mode: String,
         val revision: Long,
+    ) : TextServerMessage
+
+    data class ContextUsage(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val conversationId: String?,
+        val snapshot: ContextUsageSnapshot,
+        val changed: Boolean?,
+        val beforeTokens: Long?,
+        val afterTokens: Long?,
     ) : TextServerMessage
 }
 
@@ -478,6 +499,78 @@ object ZaraTextCodec {
         )
     }
 
+    fun encodeContextUsage(
+        requestId: String,
+        sessionId: String,
+        conversationId: String?,
+        timestampNs: Long,
+    ): List<ByteArray> = encodeContextCommand(
+        requestId = requestId,
+        sessionId = sessionId,
+        conversationId = conversationId,
+        wireType = "context.usage",
+        body = null,
+        timestampNs = timestampNs,
+    )
+
+    fun encodeContextCompact(
+        requestId: String,
+        sessionId: String,
+        conversationId: String,
+        timestampNs: Long,
+    ): List<ByteArray> = encodeContextCommand(
+        requestId = requestId,
+        sessionId = sessionId,
+        conversationId = conversationId,
+        wireType = "context.compact",
+        body = null,
+        timestampNs = timestampNs,
+    )
+
+    fun encodeContextCompaction(
+        requestId: String,
+        sessionId: String,
+        autoCompact: Boolean,
+        timestampNs: Long,
+    ): List<ByteArray> = encodeContextCommand(
+        requestId = requestId,
+        sessionId = sessionId,
+        conversationId = null,
+        wireType = "context.compaction",
+        body = linkedMapOf<String, Any?>("auto_compact" to autoCompact),
+        timestampNs = timestampNs,
+    )
+
+    private fun encodeContextCommand(
+        requestId: String,
+        sessionId: String,
+        conversationId: String?,
+        wireType: String,
+        body: Map<String, Any?>?,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        requireTimestamp(timestampNs)
+        require(wireType != "context.compact" || !conversationId.isNullOrBlank()) {
+            "context.compact requires a conversation id"
+        }
+        val envelope = linkedMapOf<String, Any?>(
+            "id" to id,
+            "payload_count" to 0L,
+            "session_id" to session,
+            "timestamp_ns" to timestampNs,
+            "type" to wireType,
+        )
+        if (body != null) {
+            envelope["body"] = body
+        }
+        if (conversationId != null) {
+            envelope["conversation_id"] = token("conversation_id", conversationId)
+        }
+        return frames(envelope)
+    }
+
     fun decode(frames: List<ByteArray>): TextServerMessage {
         if (frames.size != 2 || !frames[0].contentEquals(marker)) {
             throw ZaraWireException("invalid ZARA/1 text frame")
@@ -606,6 +699,16 @@ object ZaraTextCodec {
                     code = requireString(body, "code", 128),
                     message = requireString(body, "message", 1024),
                     retryable = requireBoolean(body, "retryable"),
+                )
+            }
+            "context.usage.ok", "context.compaction.ok", "context.compact.ok" -> {
+                decodeContextUsage(
+                    type = type,
+                    id = id,
+                    replyTo = wireRequired(replyTo, "$type requires reply_to"),
+                    sessionId = wireRequired(sessionId, "$type requires session_id"),
+                    conversationId = conversationId,
+                    body = wireRequired(body, "$type requires a body"),
                 )
             }
             "turn.cancelled" -> {
@@ -761,6 +864,60 @@ object ZaraTextCodec {
                 code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNSUPPORTED_MESSAGE,
             )
         }
+    }
+
+    private fun decodeContextUsage(
+        type: String,
+        id: String,
+        replyTo: String,
+        sessionId: String,
+        conversationId: String?,
+        body: Map<String, Any?>,
+    ): TextServerMessage.ContextUsage {
+        val allowed = if (type == "context.compact.ok") {
+            setOf(
+                "active_conversation_id", "auto_compact", "auto_compact_threshold_pct",
+                "after_tokens", "before_tokens", "budget_tokens", "changed",
+                "compaction_supported", "used_tokens",
+            )
+        } else {
+            setOf(
+                "active_conversation_id", "auto_compact", "auto_compact_threshold_pct",
+                "budget_tokens", "compaction_supported", "used_tokens",
+            )
+        }
+        rejectUnknown(body, allowed, "$type body")
+        val snapshot = ContextUsageSnapshot(
+            usedTokens = requireLong(body, "used_tokens", minimum = 0),
+            budgetTokens = requireLong(body, "budget_tokens", minimum = 0),
+            autoCompact = requireBoolean(body, "auto_compact"),
+            autoCompactThresholdPct = requireLong(body, "auto_compact_threshold_pct", minimum = 0)
+                .let { threshold ->
+                    if (threshold > 100) throw ZaraWireException("auto_compact_threshold_pct exceeds 100")
+                    threshold.toInt()
+                },
+            compactionSupported = requireBoolean(body, "compaction_supported"),
+            activeConversationId = requireString(body, "active_conversation_id", maxConversationIdBytes),
+        )
+        var changed: Boolean? = null
+        var beforeTokens: Long? = null
+        var afterTokens: Long? = null
+        if (type == "context.compact.ok") {
+            changed = requireBoolean(body, "changed")
+            beforeTokens = requireLong(body, "before_tokens", minimum = 0)
+            afterTokens = requireLong(body, "after_tokens", minimum = 0)
+            wireRequired(conversationId, "context.compact.ok requires conversation_id")
+        }
+        return TextServerMessage.ContextUsage(
+            id = id,
+            replyTo = replyTo,
+            sessionId = sessionId,
+            conversationId = conversationId,
+            snapshot = snapshot,
+            changed = changed,
+            beforeTokens = beforeTokens,
+            afterTokens = afterTokens,
+        )
     }
 
     private fun decodeToolEvent(

@@ -52,6 +52,7 @@ import ai.zara.app.runtime.AssistantRole
 import ai.zara.app.runtime.AudioOutputFormat
 import ai.zara.app.runtime.ClientStateStore
 import ai.zara.app.runtime.ConnectedTextSession
+import ai.zara.app.runtime.ContextReceipt
 import ai.zara.app.runtime.RemoteBudgetSettings
 import ai.zara.app.runtime.EnrollmentReadiness
 import ai.zara.app.runtime.JeroMqTextDealerFactory
@@ -490,6 +491,38 @@ class AndroidAppSession(context: Context) : AutoCloseable {
             )
         }
         return controller.setFileAccess(conversationId, mode)
+    }
+
+    /**
+     * Context meter + compaction controls over the context.* channels
+     * (issue #618, desktop parity). The local on-device runtime has no
+     * daemon-owned conversation context, so local mode fails honestly.
+     */
+    fun fetchContextUsage(conversationId: String?): CompletableFuture<ContextReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Context usage needs a connected remote runtime"),
+            )
+        }
+        return controller.fetchContextUsage(conversationId)
+    }
+
+    fun compactContext(conversationId: String): CompletableFuture<ContextReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Context compaction needs a connected remote runtime"),
+            )
+        }
+        return controller.compactContext(conversationId)
+    }
+
+    fun setContextAutoCompact(autoCompact: Boolean): CompletableFuture<ContextReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Auto-compaction needs a connected remote runtime"),
+            )
+        }
+        return controller.setContextAutoCompact(autoCompact)
     }
 
     fun runtimeMode(): RuntimeMode = runtimeMode

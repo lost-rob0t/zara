@@ -20,6 +20,7 @@ import ai.zara.app.runtime.AssistantRole
 import ai.zara.app.runtime.BoxEntry
 import ai.zara.app.runtime.DEFAULT_BOX_REMOTE_PORT
 import ai.zara.app.runtime.DEFAULT_BOX_SSH_PORT
+import ai.zara.app.runtime.ContextUsageSnapshot
 import ai.zara.app.runtime.EnrollmentReadiness
 import ai.zara.app.runtime.RuntimeState
 import ai.zara.app.runtime.RuntimeMode
@@ -49,6 +50,7 @@ import ai.zara.ui.icon.CheckIcon
 import ai.zara.ui.icon.ClockIcon
 import ai.zara.ui.icon.CloseIcon
 import ai.zara.ui.icon.CodeIcon
+import ai.zara.ui.icon.CompactIcon
 import ai.zara.ui.icon.ContrastIcon
 import ai.zara.ui.icon.ExpandLessIcon
 import ai.zara.ui.icon.ExpandMoreIcon
@@ -88,6 +90,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -157,6 +160,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -310,6 +314,10 @@ fun ZaraApp(
     onAllowAlways: (ApprovalPrompt) -> Unit = {},
     onApprovalPolicySelected: (String) -> Unit = {},
     onFileModeSelected: (String) -> Unit = {},
+    contextUsage: ContextUsageSnapshot? = null,
+    contextCompactBusy: Boolean = false,
+    onToggleContextAutoCompact: () -> Unit = {},
+    onCompactContext: () -> Unit = {},
     onSelectTheme: (ZaraTheme) -> Unit,
     onSelectRuntimeMode: (RuntimeMode) -> Unit,
     onSetLocalEmbeddingEnabled: (Boolean) -> Unit,
@@ -554,6 +562,10 @@ fun ZaraApp(
                                                     onAllowAlways = onAllowAlways,
                                                     onApprovalPolicySelected = onApprovalPolicySelected,
                                                     onFileModeSelected = onFileModeSelected,
+                                                    contextUsage = contextUsage,
+                                                    contextCompactBusy = contextCompactBusy,
+                                                    onToggleContextAutoCompact = onToggleContextAutoCompact,
+                                                    onCompactContext = onCompactContext,
                                                 )
                                             }
                                             AppSurface.Logic -> PrologStudioSurface(
@@ -1405,6 +1417,10 @@ private fun ChatSurface(
     onAllowAlways: (ApprovalPrompt) -> Unit = {},
     onApprovalPolicySelected: (String) -> Unit = {},
     onFileModeSelected: (String) -> Unit = {},
+    contextUsage: ContextUsageSnapshot? = null,
+    contextCompactBusy: Boolean = false,
+    onToggleContextAutoCompact: () -> Unit = {},
+    onCompactContext: () -> Unit = {},
 ) {
     var input by rememberSaveable { mutableStateOf("") }
     val remoteReady = state.server is ServerConnection.Connected &&
@@ -1583,6 +1599,10 @@ private fun ChatSurface(
             allowedToolCount = allowedToolCount,
             onApprovalPolicySelected = onApprovalPolicySelected,
             onFileModeSelected = onFileModeSelected,
+            contextUsage = contextUsage,
+            contextCompactBusy = contextCompactBusy,
+            onToggleContextAutoCompact = onToggleContextAutoCompact,
+            onCompactContext = onCompactContext,
         )
         Text(
             chatFooter(
@@ -1743,6 +1763,10 @@ private fun CompactComposer(
     allowedToolCount: Int = 0,
     onApprovalPolicySelected: (String) -> Unit = {},
     onFileModeSelected: (String) -> Unit = {},
+    contextUsage: ContextUsageSnapshot? = null,
+    contextCompactBusy: Boolean = false,
+    onToggleContextAutoCompact: () -> Unit = {},
+    onCompactContext: () -> Unit = {},
 ) {
     val tokens = LocalZaraTokens.current
     Surface(
@@ -1839,6 +1863,30 @@ private fun CompactComposer(
                     onApprovalPolicySelected = onApprovalPolicySelected,
                     onFileModeSelected = onFileModeSelected,
                 )
+                ContextMeterChip(
+                    usage = contextUsage,
+                    enabled = ready && !contextCompactBusy,
+                    onLongClick = onToggleContextAutoCompact,
+                )
+                IconButton(
+                    onClick = onCompactContext,
+                    enabled = ready && !contextCompactBusy && contextUsage?.compactionSupported == true,
+                    modifier = Modifier.semantics {
+                        contentDescription = when {
+                            contextUsage != null && !contextUsage.compactionSupported ->
+                                "Context compaction unavailable on this projection runtime"
+                            else -> "Compact conversation context"
+                        }
+                    }.testTag("zara.composer.compact"),
+                ) {
+                    val compactEnabled =
+                        ready && !contextCompactBusy && contextUsage?.compactionSupported == true
+                    Icon(
+                        CompactIcon,
+                        contentDescription = null,
+                        tint = if (compactEnabled) tokens.textMuted else tokens.textMuted.copy(alpha = 0.4f),
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 if (operationBusy && value.isNotBlank()) {
                     IconButton(
@@ -1956,6 +2004,63 @@ private fun ApprovalCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ContextMeterChip(
+    usage: ContextUsageSnapshot?,
+    enabled: Boolean,
+    onLongClick: () -> Unit,
+) {
+    val tokens = LocalZaraTokens.current
+    val percent = usage?.takeIf { it.budgetTokens > 0L }?.let {
+        ((it.usedTokens * 100) / it.budgetTokens).toInt()
+    }
+    Box(
+        modifier = Modifier
+            .clip(MaterialTheme.shapes.small)
+            .pointerInput(enabled, usage) {
+                detectTapGestures(
+                    onLongPress = {
+                        if (enabled) onLongClick()
+                    },
+                )
+            }
+            .testTag("zara.composer.context-meter")
+            .semantics {
+                contentDescription = contextMeterDescription(usage)
+            },
+    ) {
+        Text(
+            text = if (percent == null) "–" else "$percent%",
+            color = when {
+                usage == null || !usage.compactionSupported -> tokens.textMuted.copy(alpha = 0.5f)
+                !usage.autoCompact -> tokens.textMuted
+                percent != null && percent >= 100 -> tokens.error
+                percent != null && percent >= usage.autoCompactThresholdPct -> tokens.warning
+                else -> tokens.textMuted
+            },
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            letterSpacing = 0.5.sp,
+        )
+    }
+}
+
+private fun contextMeterDescription(usage: ContextUsageSnapshot?): String = when {
+    usage == null -> "Context usage unavailable"
+    !usage.compactionSupported ->
+        "Projection runtime: context usage not tracked, compaction unavailable"
+    usage.budgetTokens <= 0L -> "Context usage unavailable"
+    else -> {
+        val percent = ((usage.usedTokens * 100) / usage.budgetTokens).toInt()
+        val mode = if (usage.autoCompact) {
+            "auto-compaction on at ${usage.autoCompactThresholdPct} percent, long-press to turn off"
+        } else {
+            "auto-compaction off, long-press to turn on"
+        }
+        "Context: ${usage.usedTokens} of ${usage.budgetTokens} tokens, $percent percent. $mode."
     }
 }
 

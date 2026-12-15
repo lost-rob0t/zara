@@ -70,6 +70,29 @@ sealed interface ApprovalReceipt {
     ) : ApprovalReceipt
 }
 
+/** Receipt for one context meter/compaction command (desktop parity). */
+sealed interface ContextReceipt {
+    val requestId: String
+
+    data class Usage(
+        override val requestId: String,
+        val snapshot: ContextUsageSnapshot,
+    ) : ContextReceipt
+
+    data class Compacted(
+        override val requestId: String,
+        val snapshot: ContextUsageSnapshot,
+        val changed: Boolean,
+        val beforeTokens: Long,
+        val afterTokens: Long,
+    ) : ContextReceipt
+
+    data class AutoCompact(
+        override val requestId: String,
+        val snapshot: ContextUsageSnapshot,
+    ) : ContextReceipt
+}
+
 class ZaraTextClientActor(
     private val dealerFactory: TextDealerFactory,
     private val requestIds: Iterator<String> = generateSequence { java.util.UUID.randomUUID().toString().replace("-", "") }.iterator(),
@@ -129,6 +152,8 @@ class ZaraTextClientActor(
     private val correlations = RequestCorrelations(limit = 256)
     private val approvalCommands = java.util.concurrent.ConcurrentLinkedQueue<ApprovalCommand>()
     private val pendingApprovalAcks = LinkedHashMap<String, ApprovalCommand>()
+    private val contextCommands = java.util.concurrent.ConcurrentLinkedQueue<ContextCommand>()
+    private val pendingContextAcks = LinkedHashMap<String, ContextCommand>()
     private val terminalDeviceActions = linkedSetOf<String>()
     private var voiceStreamObserver: ((VoiceStreamEvent) -> Unit)? = null
     private var voiceStreamFailureObserver: ((Throwable) -> Unit)? = null
@@ -681,6 +706,30 @@ class ZaraTextClientActor(
         ZaraTextCodec.encodeFileAccess(requestId, sessionId, conversationId, mode, timestampNs)
     }
 
+    override fun fetchContextUsage(
+        generation: Long,
+        sessionId: String,
+        conversationId: String?,
+    ): CompletableFuture<ContextReceipt> = submitContextCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeContextUsage(requestId, sessionId, conversationId, timestampNs)
+    }
+
+    override fun compactContext(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+    ): CompletableFuture<ContextReceipt> = submitContextCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeContextCompact(requestId, sessionId, conversationId, timestampNs)
+    }
+
+    override fun setContextAutoCompact(
+        generation: Long,
+        sessionId: String,
+        autoCompact: Boolean,
+    ): CompletableFuture<ContextReceipt> = submitContextCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeContextCompaction(requestId, sessionId, autoCompact, timestampNs)
+    }
+
     /**
      * Queue one authority command. The frame is sent on the executor: either
      * by the open turn stream (which drains the queue between event polls) or
@@ -738,7 +787,7 @@ class ZaraTextClientActor(
         try {
             while (!command.future.isDone()) {
                 val reply = receiveMessage(active, requestBudgetMillis)
-                if (!routeApprovalAck(reply)) {
+                if (!routeApprovalAck(reply) && !routeContextAck(reply)) {
                     if (reply is TextServerMessage.ProtocolError) {
                         throw ZaraWireException(
                             "approval command failed: ${reply.code}",
@@ -779,6 +828,21 @@ class ZaraTextClientActor(
         }
     }
 
+    /** Sends every queued context command; called from the turn stream between event polls. */
+    private fun sendPendingContextCommands(active: TextDealer) {
+        while (true) {
+            val command = contextCommands.poll() ?: return
+            try {
+                active.send(command.frames)
+                command.sent = true
+                pendingContextAcks[command.requestId] = command
+            } catch (error: Throwable) {
+                command.future.completeExceptionally(error)
+                pendingContextAcks.remove(command.requestId)
+            }
+        }
+    }
+
     /** Completes the matching queued decision future from a wire receipt; false for other messages. */
     private fun routeApprovalAck(message: TextServerMessage): Boolean {
         val requestId = when (message) {
@@ -811,6 +875,115 @@ class ZaraTextClientActor(
         pendingApprovalAcks.clear()
         while (true) {
             val command = approvalCommands.poll() ?: return
+            command.future.completeExceptionally(cause)
+        }
+        failPendingContextCommands(cause)
+    }
+
+    private fun submitContextCommand(
+        generation: Long,
+        sessionId: String,
+        frames: (requestId: String, timestampNs: Long) -> List<ByteArray>,
+    ): CompletableFuture<ContextReceipt> {
+        val requestId = java.util.UUID.randomUUID().toString().replace("-", "")
+        val command = ContextCommand(
+            requestId = requestId,
+            generation = generation,
+            sessionId = sessionId,
+            frames = frames(requestId, System.nanoTime()),
+            future = CompletableFuture(),
+        )
+        contextCommands.add(command)
+        executor.execute { runContextCommand(command) }
+        return command.future
+    }
+
+    private fun runContextCommand(command: ContextCommand) {
+        if (command.future.isDone()) return
+        if (closed) {
+            command.future.completeExceptionally(IllegalStateException("text client is closed"))
+            return
+        }
+        val current = session
+        if (
+            current == null ||
+            current.generation != command.generation ||
+            current.sessionId != command.sessionId
+        ) {
+            command.future.completeExceptionally(
+                StaleTextSessionException("context command belongs to a stale session"),
+            )
+            return
+        }
+        val active = dealer
+        if (active == null) {
+            command.future.completeExceptionally(StaleTextSessionException("text dealer is unavailable"))
+            return
+        }
+        try {
+            if (!command.sent) {
+                active.send(command.frames)
+                command.sent = true
+                pendingContextAcks[command.requestId] = command
+            }
+        } catch (error: Throwable) {
+            command.future.completeExceptionally(error)
+            pendingContextAcks.remove(command.requestId)
+            return
+        }
+        if (command.future.isDone()) return
+        try {
+            while (!command.future.isDone()) {
+                val reply = receiveMessage(active, requestBudgetMillis)
+                if (!routeContextAck(reply) && !routeApprovalAck(reply)) {
+                    if (reply is TextServerMessage.ProtocolError) {
+                        throw ZaraWireException(
+                            "context command failed: ${reply.code}",
+                            code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_SERVER_ERROR,
+                            serverCode = reply.code,
+                            retryable = reply.retryable,
+                        )
+                    }
+                    throw ZaraWireException(
+                        "unexpected response while awaiting a context receipt",
+                        code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
+                    )
+                }
+            }
+        } catch (error: Throwable) {
+            command.future.completeExceptionally(error)
+            pendingContextAcks.remove(command.requestId)
+        }
+    }
+
+    /** Completes the matching queued context future from a wire receipt; false for other messages. */
+    private fun routeContextAck(message: TextServerMessage): Boolean {
+        if (message !is TextServerMessage.ContextUsage) return false
+        val command = pendingContextAcks.remove(message.replyTo) ?: return false
+        command.future.complete(
+            if (message.changed != null) {
+                ContextReceipt.Compacted(
+                    requestId = message.replyTo,
+                    snapshot = message.snapshot,
+                    changed = message.changed ?: false,
+                    beforeTokens = message.beforeTokens ?: 0L,
+                    afterTokens = message.afterTokens ?: 0L,
+                )
+            } else {
+                ContextReceipt.AutoCompact(
+                    requestId = message.replyTo,
+                    snapshot = message.snapshot,
+                )
+            }
+        )
+        return true
+    }
+
+    private fun failPendingContextCommands(cause: Exception) {
+        pendingContextAcks.values.forEach { it.future.completeExceptionally(cause) }
+        pendingContextAcks.clear()
+        while (true) {
+            val command = contextCommands.poll() ?: return
             command.future.completeExceptionally(cause)
         }
     }
@@ -878,6 +1051,7 @@ class ZaraTextClientActor(
             val turnStartNs = System.nanoTime()
             while (true) {
                 sendPendingApprovalCommands(active)
+                sendPendingContextCommands(active)
                 val waitMillis =
                     if (approvalHold) APPROVAL_COMMAND_POLL_MILLIS else negotiatedTurnEventBudgetMillis
                 when (val poll = pollTurnEvent(active, waitMillis)) {
@@ -1041,6 +1215,7 @@ class ZaraTextClientActor(
                     is TextServerMessage.ApprovalPolicyAccepted,
                     is TextServerMessage.ApprovalInputsAccepted,
                     is TextServerMessage.FileAccessAccepted,
+                    is TextServerMessage.ContextUsage,
                     -> throw ZaraWireException(
                         "unexpected response during assistant turn",
                         code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
@@ -1295,6 +1470,7 @@ class ZaraTextClientActor(
             is TextServerMessage.ApprovalPolicyAccepted,
             is TextServerMessage.ApprovalInputsAccepted,
             is TextServerMessage.FileAccessAccepted,
+            is TextServerMessage.ContextUsage,
             -> return null
         }
     }
@@ -1419,6 +1595,7 @@ class ZaraTextClientActor(
             if (handleDeviceServerMessage(active, frames)) return TurnPoll.Consumed
             val message = ZaraTextCodec.decode(frames)
             if (routeApprovalAck(message)) return TurnPoll.Consumed
+            if (routeContextAck(message)) return TurnPoll.Consumed
             return TurnPoll.Message(message)
         }
     }
@@ -1554,6 +1731,17 @@ private class ApprovalCommand(
     val sessionId: String,
     val frames: List<ByteArray>,
     val future: CompletableFuture<ApprovalReceipt>,
+) {
+    @Volatile
+    var sent: Boolean = false
+}
+
+private class ContextCommand(
+    val requestId: String,
+    val generation: Long,
+    val sessionId: String,
+    val frames: List<ByteArray>,
+    val future: CompletableFuture<ContextReceipt>,
 ) {
     @Volatile
     var sent: Boolean = false

@@ -31,6 +31,13 @@ strategy = "truncate" # or "compress"
 preserve_recent_turns = 8
 summary_max_tokens = 2000
 skill_max_tokens = 6000
+# Auto-compaction runs between turns (never mid-turn) once usage crosses the
+# threshold fraction of the effective budget. The prompt-area meter toggles
+# this at runtime; the toggle persists in the daemon state directory
+# (context_compaction.json beside the other policy stores).
+auto_compact = true
+# Fraction of the effective budget that arms auto-compaction. Keep in (0, 1].
+auto_compact_threshold = 0.5
 
 [skills]
 enabled = true
@@ -156,6 +163,41 @@ context owner. Success/failure cannot replace interactive history, persist a
 task system message, or reuse interactive inference context. Stable scheduled
 display-thread identity remains scheduler work; it is separate from inference
 context lifetime.
+
+* Usage meter and compaction controls (#618)
+
+The prompt area on both surfaces carries one context usage meter fed by the
+runtime, never a UI estimate. =AgentManager.context_usage()= projects a bounded
+snapshot — used tokens (the durable history count =compact()= reduces), the
+effective budget, the auto-compact threshold, the toggle state and the
+compaction capability flag — and the desktop =ContextMeter= and the Android
+=ContextMeterChip= render it as a percentage with the absolute numbers and the
+auto state in the tooltip / accessibility description. The snapshot crosses the
+wire only through the closed =context.usage= / =context.compact= /
+=context.compaction= request-response pairs (numbers only: ints and booleans,
+threshold as an integer percent — no transcript text ever travels).
+
+A compact button next to the meter submits manual compaction of the open
+conversation through the existing transactional path. Desktop right-click on
+the meter (Android long-press) toggles auto-compaction; the switch is
+runtime-owned and persists in =<config_dir>/context_compaction.json=. The
+toggle is optimistic on the surface and rolls back if the runtime refuses.
+
+Auto-compaction fires between turns only: the LangGraph backend schedules it
+from the turn-commit hook when usage crosses the threshold, as a guarded
+background task that reuses =AgentManager.compact_context(reason="auto")=. The
+runtime busy check makes mid-turn compaction impossible — a losing race skips,
+and the next completed turn re-arms. Summarizer failures are logged and never
+fail the already-completed turn. When the backend is the Prolog-RLM or
+pure-symbolic projection runtime, =compaction_supported=false=: the meter stays
+visible with an honest "not tracked on this projection runtime" state and
+compaction (button, toggle, auto) is refused with
+=UnsupportedRuntimeCommand=.
+
+Usage refreshes arrive from receipts (usage/compact/toggle), once the client
+becomes ready, at conversation bind, and when an active turn ends. A snapshot
+whose =active_conversation_id= does not match the open conversation renders
+cold ("–") instead of mislabeling another conversation's numbers.
 
 * Advice and skills
 

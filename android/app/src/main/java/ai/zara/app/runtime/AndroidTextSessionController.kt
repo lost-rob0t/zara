@@ -101,6 +101,32 @@ interface TextSessionClient : AutoCloseable {
     ): CompletableFuture<ApprovalReceipt> =
         CompletableFuture.failedFuture(UnsupportedOperationException("file access is not supported"))
 
+    /**
+     * Context meter + compaction commands over the context.* channels (issue
+     * #618). Default: unsupported, so session fakes stay valid without a
+     * third loader surface.
+     */
+    fun fetchContextUsage(
+        generation: Long,
+        sessionId: String,
+        conversationId: String?,
+    ): CompletableFuture<ContextReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("context usage is not supported"))
+
+    fun compactContext(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+    ): CompletableFuture<ContextReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("context compaction is not supported"))
+
+    fun setContextAutoCompact(
+        generation: Long,
+        sessionId: String,
+        autoCompact: Boolean,
+    ): CompletableFuture<ContextReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("context compaction is not supported"))
+
     fun disconnect(): CompletableFuture<Unit>
 
     override fun close()
@@ -286,6 +312,36 @@ class AndroidTextSessionController(
     fun setFileAccess(conversationId: String, mode: String): CompletableFuture<ApprovalReceipt> =
         approvalCommand { generation, sessionId ->
             client.setFileAccess(generation, sessionId, conversationId, mode)
+        }
+
+    /** Snap the live session and run one context meter/compaction command. */
+    private fun contextCommand(
+        command: (generation: Long, sessionId: String) -> CompletableFuture<ContextReceipt>,
+    ): CompletableFuture<ContextReceipt> {
+        val request = synchronized(lock) {
+            check(!closed) { "Android text session controller is closed" }
+            val connected = runtimeState.server as? ServerConnection.Connected
+                ?: throw IllegalStateException("Android text client is not connected")
+            val sessionId = runtimeState.sessionId
+                ?: throw IllegalStateException("connected state requires a session id")
+            connected.generation to sessionId
+        }
+        return command(request.first, request.second)
+    }
+
+    fun fetchContextUsage(conversationId: String?): CompletableFuture<ContextReceipt> =
+        contextCommand { generation, sessionId ->
+            client.fetchContextUsage(generation, sessionId, conversationId)
+        }
+
+    fun compactContext(conversationId: String): CompletableFuture<ContextReceipt> =
+        contextCommand { generation, sessionId ->
+            client.compactContext(generation, sessionId, conversationId)
+        }
+
+    fun setContextAutoCompact(autoCompact: Boolean): CompletableFuture<ContextReceipt> =
+        contextCommand { generation, sessionId ->
+            client.setContextAutoCompact(generation, sessionId, autoCompact)
         }
 
     private fun submitTextInternal(

@@ -38,6 +38,7 @@ _REQUIRED = (
     "question",
     "plug",
     "permissions",
+    "compact",
 )
 
 
@@ -143,6 +144,26 @@ def _draw_inspector(painter, rect, color):
     _path(painter, color, lambda p: (
         p.moveTo(rect.left() + 11, rect.bottom() - 4),
         p.lineTo(rect.right() - 3, rect.bottom() - 4)))
+
+
+def _draw_compact(painter, rect, color):
+    """Squeeze glyph: a spine with two arrows pressing toward it."""
+    middle = rect.center().y()
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 3, middle),
+        p.lineTo(rect.right() - 3, middle)))
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.center().x() - 4, rect.top() + 3),
+        p.lineTo(rect.center().x() - 4, middle - 2),
+        p.moveTo(rect.center().x() - 6.2, middle - 4.2),
+        p.lineTo(rect.center().x() - 4, middle - 2),
+        p.lineTo(rect.center().x() - 1.8, middle - 4.2)))
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.center().x() + 4, rect.bottom() - 3),
+        p.lineTo(rect.center().x() + 4, middle + 2),
+        p.moveTo(rect.center().x() + 1.8, middle + 4.2),
+        p.lineTo(rect.center().x() + 4, middle + 2),
+        p.lineTo(rect.center().x() + 6.2, middle + 4.2)))
 
 
 def _draw_new_chat(painter, rect, color):
@@ -317,6 +338,7 @@ _GLYPHS = {
     "plug": _draw_plug,
     "permissions": _draw_permissions,
     "shield-check": _draw_shield_check,
+    "compact": _draw_compact,
 }
 
 _STATE_GLYPHS = {

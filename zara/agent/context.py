@@ -5,10 +5,13 @@ import copy
 import json
 import asyncio
 import math
+import os
+import tempfile
 import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
+from pathlib import Path
 import re
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Iterable, Sequence
@@ -238,6 +241,152 @@ class CompactResult:
     summary_revision: int = 0
 
 
+@dataclass(frozen=True)
+class ContextUsage:
+    used_tokens: int
+    budget_tokens: int
+
+    def __post_init__(self) -> None:
+        for name in ("used_tokens", "budget_tokens"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"context usage {name} must be a non-negative integer")
+
+
+_MAX_USAGE_CONVERSATION_ID_CHARS = 128
+
+
+@dataclass(frozen=True)
+class ContextUsageSnapshot:
+    used_tokens: int
+    budget_tokens: int
+    auto_compact: bool
+    auto_compact_threshold: float
+    compaction_supported: bool
+    active_conversation_id: str = ""
+
+    def __post_init__(self) -> None:
+        ContextUsage(self.used_tokens, self.budget_tokens)
+        if type(self.auto_compact) is not bool or type(self.compaction_supported) is not bool:
+            raise ValueError("context usage flags must be booleans")
+        threshold = self.auto_compact_threshold
+        if (
+            isinstance(threshold, bool)
+            or not isinstance(threshold, (int, float))
+            or not math.isfinite(float(threshold))
+            or not 0 <= float(threshold) <= 1
+        ):
+            raise ValueError("context usage threshold must be a fraction in [0, 1]")
+        if not isinstance(self.active_conversation_id, str):
+            raise ValueError("context usage conversation id must be a string")
+        if len(self.active_conversation_id.encode("utf-8")) > _MAX_USAGE_CONVERSATION_ID_CHARS:
+            raise ValueError("context usage conversation id exceeds the byte limit")
+
+
+_COMPACTION_STORE_VERSION = 1
+_COMPACTION_STORE_MAX_BYTES = 4096
+
+
+def _validate_compaction_enabled(value) -> bool:
+    if type(value) is not bool:
+        raise ValueError("auto_compact must be true or false")
+    return value
+
+
+def _validate_compaction_threshold(value) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("auto_compact_threshold must be a fraction in (0, 1]")
+    threshold = float(value)
+    if not math.isfinite(threshold) or not 0 < threshold <= 1:
+        raise ValueError("auto_compact_threshold must be a fraction in (0, 1]")
+    return threshold
+
+
+class ContextCompactionPolicy:
+    """Runtime-owned auto-compaction switch with bounded persistence.
+
+    The operator-facing toggle (desktop right-click, Android long-press)
+    mutates this policy through typed runtime commands. The switch survives
+    restarts in a small versioned JSON store beside the other daemon-owned
+    policy stores; a broken store falls back to the configured defaults and
+    never blocks turns.
+    """
+
+    def __init__(
+        self,
+        *,
+        enabled: bool = True,
+        threshold: float = 0.5,
+        store_path=None,
+    ):
+        self._enabled = _validate_compaction_enabled(enabled)
+        self._threshold = _validate_compaction_threshold(threshold)
+        self._store_path = Path(store_path) if store_path is not None else None
+        self._lock = threading.Lock()
+        self._load_store()
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    @property
+    def threshold(self) -> float:
+        return self._threshold
+
+    def set_enabled(self, value) -> bool:
+        parsed = _validate_compaction_enabled(value)
+        with self._lock:
+            self._enabled = parsed
+            self._save_store()
+        return parsed
+
+    def _load_store(self) -> None:
+        if self._store_path is None:
+            return
+        try:
+            raw = self._store_path.read_text(encoding="utf-8")
+            if len(raw) > _COMPACTION_STORE_MAX_BYTES:
+                raise ValueError("context compaction store exceeds size limit")
+            document = json.loads(raw)
+            if not isinstance(document, dict):
+                raise ValueError("context compaction store is not an object")
+            if int(document.get("version", 0)) != _COMPACTION_STORE_VERSION:
+                raise ValueError("context compaction store version is unsupported")
+            self._enabled = _validate_compaction_enabled(document.get("auto_compact", True))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            self._enabled = _validate_compaction_enabled(True)
+
+    def _save_store(self) -> None:
+        if self._store_path is None:
+            return
+        payload = json.dumps(
+            {
+                "version": _COMPACTION_STORE_VERSION,
+                "auto_compact": self._enabled,
+            },
+            sort_keys=True,
+        )
+        try:
+            self._store_path.parent.mkdir(parents=True, exist_ok=True)
+            descriptor, temporary = tempfile.mkstemp(
+                prefix=".context-compaction-", dir=self._store_path.parent
+            )
+            try:
+                with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                    handle.write(payload)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary, self._store_path)
+            except OSError:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+                raise
+        except OSError:
+            return
+
+
 class SummaryWork:
     def __init__(self):
         self._lock = threading.Lock()
@@ -374,6 +523,14 @@ class ContextManager:
         if _usable_limit(limit):
             return limit
         return self.config.max_tokens
+
+    def context_usage(self) -> ContextUsage:
+        """Count durable history tokens against the effective budget.
+
+        This is the same number ``compact()`` reduces, so the meter and a
+        compaction outcome always agree.
+        """
+        return ContextUsage(self._count(self._history), self.effective_max_tokens)
 
     @property
     def skill_max_tokens(self) -> int:

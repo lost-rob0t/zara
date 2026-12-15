@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Optional, Sequence
 
 from PySide6.QtCore import QRect, QSettings, QSize, Qt, QTimer, Signal
@@ -25,6 +26,7 @@ from zara.desktop.chat_widgets import (
     BottomPinScroller,
     ChatComposer,
     ComposerActionButton,
+    ContextMeter,
     MessageWidget,
     PermissionMenuButton,
     SteeringQueueBar,
@@ -41,11 +43,20 @@ from zara.desktop.icons import (
     make_icon_button,
     role_for_state,
 )
-from zara.desktop.state import DesktopStatus, INITIAL_STATUS
+from zara.desktop.state import DesktopRuntimeState, DesktopStatus, INITIAL_STATUS
 from zara.desktop.theme import refresh_dynamic_style
 from zara.desktop.windows.fork import fork_conversation_here
 from zara.desktop.windows.regenerate import replay_latest_user_turn
-from zara.runtime.commands import CancelTurn, SubmitTurn
+from zara.runtime.commands import (
+    CancelTurn,
+    CompactContext,
+    ContextAutoCompactReceipt,
+    ContextCompactedReceipt,
+    ContextUsageReceipt,
+    FetchContextUsage,
+    SetContextAutoCompact,
+    SubmitTurn,
+)
 
 _DEFAULT_SIZE = QSize(680, 460)
 _GEOMETRY_KEY = "desktop/quick-copilot/geometry"
@@ -273,6 +284,20 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         self.permission_chip = PermissionMenuButton()
         self.permission_chip.approval_policy_selected.connect(self.set_approval_policy)
         self.permission_chip.file_mode_selected.connect(self.set_file_mode)
+        self.context_meter = ContextMeter()
+        self.context_meter.auto_compact_toggled.connect(self._toggle_context_auto_compact)
+        self.context_compact_button = QPushButton()
+        self.context_compact_button.setObjectName("zaraContextCompact")
+        self.context_compact_button.setAccessibleName("Compact conversation context")
+        self.context_compact_button.setToolTip("Compact the conversation context now")
+        make_icon_button(self.context_compact_button, "compact")
+        self.context_compact_button.clicked.connect(self._compact_context)
+        self._context_usage = None
+        self._context_fetch_request_ids: set[str] = set()
+        self._context_compact_request_id: Optional[str] = None
+        self._context_toggle_request_id: Optional[str] = None
+        self._context_usage_primed = False
+        self._turn_was_active = False
 
         buttons = QVBoxLayout()
         buttons.addWidget(self.action_button)
@@ -292,6 +317,8 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         )
         composer_row.addWidget(self.permission_chip, 0, Qt.AlignmentFlag.AlignVCenter)
         composer_row.addWidget(self.approval_bar, 3, Qt.AlignmentFlag.AlignVCenter)
+        composer_row.addWidget(self.context_meter, 0, Qt.AlignmentFlag.AlignVCenter)
+        composer_row.addWidget(self.context_compact_button, 0, Qt.AlignmentFlag.AlignVCenter)
         composer_row.addWidget(self.composer, 2)
         composer_row.addLayout(buttons)
         shell_layout.addLayout(composer_row)
@@ -336,6 +363,8 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         self._conversation_id = conversation_id
         self.command_error_label.hide()
         self._rendered_message_ids = None
+        self._context_usage = None
+        self.context_meter.set_usage(None)
         self.sync_from_shared_state()
         self._scroll_to_bottom()
         self.sync_permission_scopes()
@@ -546,6 +575,69 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         refresh_dynamic_style(self.status_lamp)
         refresh_dynamic_style(self.runtime_status_label)
         self.resync_permissions_when_unprimed()
+        self._resync_context_usage_when_unprimed(status)
+
+    def _resync_context_usage_when_unprimed(self, status: DesktopStatus) -> None:
+        """Prime the meter once the client can answer a snapshot request."""
+        if self._context_usage_primed or status.state is DesktopRuntimeState.STARTING:
+            return
+        self.sync_context_usage()
+
+    def sync_context_usage(self) -> None:
+        """Fetch one bounded usage snapshot for the open conversation."""
+        if self._context_fetch_request_ids:
+            return
+        command = FetchContextUsage(conversation_id=self.current_conversation_id)
+        try:
+            self.bridge.submit(command)
+        except Exception:
+            return
+        self._context_fetch_request_ids.add(command.request_id)
+
+    def apply_context_usage(self, snapshot) -> None:
+        """Apply one runtime snapshot; foreign-conversation snapshots stay cold."""
+        if (
+            snapshot is None
+            or (
+                snapshot.active_conversation_id
+                and snapshot.active_conversation_id != self.current_conversation_id
+            )
+        ):
+            self._context_usage = None
+            self.context_meter.set_usage(None)
+            return
+        self._context_usage = snapshot
+        self.context_meter.set_usage(snapshot)
+        supported = snapshot.compaction_supported
+        self.context_meter.setEnabled(supported)
+        self.context_compact_button.setEnabled(supported)
+
+    def _compact_context(self) -> None:
+        if self._context_compact_request_id is not None:
+            return
+        command = CompactContext(conversation_id=self.current_conversation_id)
+        try:
+            self.bridge.submit(command)
+        except Exception as error:
+            self._show_command_error(str(error))
+            return
+        self._context_compact_request_id = command.request_id
+        self.context_compact_button.setEnabled(False)
+
+    def _toggle_context_auto_compact(self) -> None:
+        if self._context_toggle_request_id is not None:
+            return
+        current = self._context_usage
+        enabled = False if current is None else bool(current.auto_compact)
+        command = SetContextAutoCompact(enabled=not enabled)
+        try:
+            self.bridge.submit(command)
+        except Exception as error:
+            self._show_command_error(str(error))
+            return
+        self._context_toggle_request_id = command.request_id
+        if current is not None:
+            self.apply_context_usage(replace(current, auto_compact=not enabled))
 
     def sync_from_shared_state(self, _event: object = None) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
@@ -563,6 +655,28 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         self._refresh_steering_bar()
         self._sync_controls()
         self._flush_steering_when_idle()
+        turn_active = state.active_turn_id is not None
+        if self._turn_was_active and not turn_active:
+            self.sync_context_usage()
+        self._turn_was_active = turn_active
+
+    def _apply_context_receipt(self, receipt: object) -> bool:
+        if isinstance(receipt, ContextUsageReceipt):
+            self._context_fetch_request_ids.discard(receipt.request_id)
+            self._context_usage_primed = True
+            self.apply_context_usage(receipt.snapshot)
+            return True
+        if isinstance(receipt, ContextCompactedReceipt):
+            self._context_compact_request_id = None
+            self._context_usage_primed = True
+            self.apply_context_usage(receipt.snapshot)
+            return True
+        if isinstance(receipt, ContextAutoCompactReceipt):
+            self._context_toggle_request_id = None
+            self._context_usage_primed = True
+            self.apply_context_usage(receipt.snapshot)
+            return True
+        return False
 
     def handle_command_completed(self, receipt: object) -> None:
         request_id = getattr(receipt, "request_id", None)
@@ -571,6 +685,8 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         if request_id == self._submit_request_id:
             self._submit_request_id = None
         self._handle_approval_receipt(receipt)
+        if self._apply_context_receipt(receipt):
+            return
         self.sync_from_shared_state()
 
     def handle_command_failed(self, request_id: str, message: str) -> None:
@@ -584,6 +700,22 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         if self._handle_approval_failure(request_id, message):
             self.sync_from_shared_state()
             return
+        if request_id in self._context_fetch_request_ids:
+            self._context_fetch_request_ids.discard(request_id)
+            return
+        if request_id == self._context_compact_request_id:
+            self._context_compact_request_id = None
+            self.context_compact_button.setEnabled(
+                self._context_usage.compaction_supported if self._context_usage else True
+            )
+            self.command_error_label.setText(message or "Context compaction failed")
+            self.command_error_label.show()
+            relevant = True
+        if request_id == self._context_toggle_request_id:
+            self._context_toggle_request_id = None
+            self.command_error_label.setText(message or "Auto-compaction toggle failed")
+            self.command_error_label.show()
+            relevant = True
         if relevant:
             self.command_error_label.setText(message or "Runtime command failed")
             self.command_error_label.show()

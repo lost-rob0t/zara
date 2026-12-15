@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Optional
 
 from zara.agent.approval_policy import APPROVAL_POLICY_NAMES
+from zara.agent.context import ContextUsageSnapshot
 from zara.context import (
     ContextAttachmentError, ContextSensitivity, validate_context_acquisition, validate_context_reference,
 )
@@ -102,6 +103,43 @@ class CancelTurn(RuntimeCommand):
     def __post_init__(self) -> None:
         if not self.turn_id:
             raise ValueError("turn_id must not be empty")
+
+
+@dataclass(frozen=True, kw_only=True)
+class FetchContextUsage(RuntimeCommand):
+    """Bounded usage snapshot request; ``None`` means the active context."""
+
+    conversation_id: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if self.conversation_id is not None and (
+            not isinstance(self.conversation_id, str) or not self.conversation_id.strip()
+        ):
+            raise ValueError("conversation_id must be a non-empty string when set")
+
+
+@dataclass(frozen=True, kw_only=True)
+class CompactContext(RuntimeCommand):
+    """Manual compaction of the active conversation context."""
+
+    conversation_id: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        if self.conversation_id is not None and (
+            not isinstance(self.conversation_id, str) or not self.conversation_id.strip()
+        ):
+            raise ValueError("conversation_id must be a non-empty string when set")
+
+
+@dataclass(frozen=True, kw_only=True)
+class SetContextAutoCompact(RuntimeCommand):
+    """Toggle the runtime-owned auto-compaction switch."""
+
+    enabled: bool
+
+    def __post_init__(self) -> None:
+        if type(self.enabled) is not bool:
+            raise ValueError("enabled must be a boolean")
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -287,6 +325,34 @@ class ApprovalPolicyReceipt(CommandReceipt):
     conversation_id: str = ""
     policy: str = ""
     allowed_tools: tuple[str, ...] = ()
+
+
+_EMPTY_CONTEXT_USAGE_SNAPSHOT = ContextUsageSnapshot(
+    used_tokens=0,
+    budget_tokens=0,
+    auto_compact=False,
+    auto_compact_threshold=0.0,
+    compaction_supported=False,
+    active_conversation_id="",
+)
+
+
+@dataclass(frozen=True)
+class ContextUsageReceipt(CommandReceipt):
+    snapshot: ContextUsageSnapshot = _EMPTY_CONTEXT_USAGE_SNAPSHOT
+
+
+@dataclass(frozen=True)
+class ContextCompactedReceipt(CommandReceipt):
+    snapshot: ContextUsageSnapshot = _EMPTY_CONTEXT_USAGE_SNAPSHOT
+    changed: bool = False
+    before_tokens: int = 0
+    after_tokens: int = 0
+
+
+@dataclass(frozen=True)
+class ContextAutoCompactReceipt(CommandReceipt):
+    snapshot: ContextUsageSnapshot = _EMPTY_CONTEXT_USAGE_SNAPSHOT
 
 
 @dataclass(frozen=True)

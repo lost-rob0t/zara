@@ -77,6 +77,9 @@ CLIENT_MESSAGE_TYPES = frozenset(
         "chats.read",
         "context.text.acquire",
         "context.text.revoke",
+        "context.usage",
+        "context.compact",
+        "context.compaction",
         "capability.snapshot",
         "device.action.accepted",
         "device.action.result",
@@ -108,6 +111,9 @@ SERVER_MESSAGE_TYPES = frozenset(
         "chats.read.completed",
         "context.text.acquired",
         "context.text.revoked",
+        "context.usage.ok",
+        "context.compact.ok",
+        "context.compaction.ok",
         "tool.queued",
         "tool.waiting",
         "tool.started",
@@ -836,6 +842,116 @@ def _validate_context_envelope(message: ProtocolMessage) -> None:
         raise ProtocolValidationError("context revoked must be boolean")
 
 
+_MAX_CONTEXT_USAGE_TOKENS = 1_000_000_000_000
+_CONTEXT_USAGE_SNAPSHOT_BODY = {
+    "used_tokens",
+    "budget_tokens",
+    "auto_compact",
+    "auto_compact_threshold_pct",
+    "compaction_supported",
+    "active_conversation_id",
+}
+
+
+def _validate_context_usage_snapshot_body(
+    message: ProtocolMessage,
+    body: dict,
+    *,
+    extra_fields: frozenset = frozenset(),
+) -> None:
+    expected = _CONTEXT_USAGE_SNAPSHOT_BODY | extra_fields
+    if set(body) != expected:
+        raise ProtocolValidationError(f"{message.type} body has invalid fields")
+    for field in ("used_tokens", "budget_tokens"):
+        value = body[field]
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= _MAX_CONTEXT_USAGE_TOKENS:
+            raise ProtocolValidationError(f"{message.type} {field} must be a bounded non-negative integer")
+    for field in ("auto_compact", "compaction_supported"):
+        if type(body[field]) is not bool:
+            raise ProtocolValidationError(f"{message.type} {field} must be boolean")
+    threshold_pct = body["auto_compact_threshold_pct"]
+    if isinstance(threshold_pct, bool) or not isinstance(threshold_pct, int) or not 0 <= threshold_pct <= 100:
+        raise ProtocolValidationError(f"{message.type} auto_compact_threshold_pct must be a percentage from 0 to 100")
+    reference = _bounded_safe_text(
+        "active_conversation_id", body["active_conversation_id"], max_bytes=128
+    )
+    if reference.strip() != reference:
+        raise ProtocolValidationError(f"{message.type} active_conversation_id is invalid")
+
+
+def _validate_context_compaction_envelope(message: ProtocolMessage) -> None:
+    if message.type in {"context.usage", "context.compact", "context.compaction"}:
+        if message.session_id is None or message.reply_to is not None:
+            raise ProtocolValidationError(f"{message.type} requires session correlation")
+        if any(
+            value is not None
+            for value in (
+                message.turn_id,
+                message.stream_id,
+                message.seq,
+                message.trace_id,
+                message.content_type,
+            )
+        ) or message.flags or message.payload_count != 0:
+            raise ProtocolValidationError(f"{message.type} has invalid fields")
+        if message.type == "context.compact":
+            if not message.conversation_id:
+                raise ProtocolValidationError("context.compact requires conversation_id")
+            if message.body is not None:
+                raise ProtocolValidationError("context.compact does not accept a body")
+            return
+        if message.type == "context.usage":
+            if message.body is not None:
+                raise ProtocolValidationError("context.usage does not accept a body")
+            return
+        if message.conversation_id is not None:
+            raise ProtocolValidationError("context.compaction accepts only session correlation")
+        body = dict(message.body or {})
+        if set(body) != {"auto_compact"} or type(body["auto_compact"]) is not bool:
+            raise ProtocolValidationError("context.compaction requires auto_compact")
+        return
+
+    if message.type in {"context.usage.ok", "context.compaction.ok", "context.compact.ok"}:
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError(f"{message.type} requires reply and session correlation")
+        if any(
+            value is not None
+            for value in (
+                message.turn_id,
+                message.stream_id,
+                message.seq,
+                message.trace_id,
+                message.content_type,
+            )
+        ) or message.flags or message.payload_count != 0:
+            raise ProtocolValidationError(f"{message.type} has invalid fields")
+        if message.body is None:
+            raise ProtocolValidationError(f"{message.type} requires a body")
+        body = dict(message.body)
+        extra_fields = (
+            frozenset({"changed", "before_tokens", "after_tokens"})
+            if message.type == "context.compact.ok"
+            else frozenset()
+        )
+        _validate_context_usage_snapshot_body(message, body, extra_fields=extra_fields)
+        if message.type == "context.compact.ok":
+            if not message.conversation_id:
+                raise ProtocolValidationError("context.compact.ok requires conversation_id")
+            if type(body["changed"]) is not bool:
+                raise ProtocolValidationError(f"{message.type} changed must be boolean")
+            for field in ("before_tokens", "after_tokens"):
+                value = body[field]
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, int)
+                    or not 0 <= value <= _MAX_CONTEXT_USAGE_TOKENS
+                ):
+                    raise ProtocolValidationError(
+                        f"{message.type} {field} must be a bounded non-negative integer"
+                    )
+        return
+
+
 def _validate_prolog_envelope(message: ProtocolMessage) -> None:
     if message.type == "prolog.query":
         if message.session_id is None or message.reply_to is not None:
@@ -1498,6 +1614,7 @@ def _message_from_mapping(data: Mapping[str, Any], limits: ProtocolLimits) -> Pr
     _validate_plugin_catalog_envelope(message)
     _validate_chats_envelope(message)
     _validate_context_envelope(message)
+    _validate_context_compaction_envelope(message)
     _validate_device_envelope(message)
     _validate_import_envelope(message)
     return message

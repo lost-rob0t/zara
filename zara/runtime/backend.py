@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .. import command_gate
+from ..agent.context import ContextError, ContextUsageSnapshot
 from ..context import ContextAttachmentStore, ContextAttachmentScope, ContextSensitivity, validate_context_acquisition
 from ..principals import PrincipalContext
 from ..latency import LatencyTrace
@@ -289,6 +290,35 @@ class RuntimeBackend:
         """
         del result, turn_id, conversation_id
 
+    def context_usage(self) -> ContextUsageSnapshot:
+        """Bounded usage snapshot for the prompt-area meter.
+
+        Backends without a token-counted compaction target (prolog_rlm,
+        pure-symbolic) report ``compaction_supported=False`` with zeroed
+        numbers; surfaces render the meter honestly disabled there.
+        """
+        return ContextUsageSnapshot(
+            used_tokens=0,
+            budget_tokens=0,
+            auto_compact=False,
+            auto_compact_threshold=0.0,
+            compaction_supported=False,
+            active_conversation_id="",
+        )
+
+    async def compact_context(
+        self, conversation_id: Optional[str]
+    ) -> tuple[bool, int, int]:
+        """Compact the active conversation context; ``None`` targets the active one."""
+        raise UnsupportedRuntimeCommand(
+            "context compaction is not available in this runtime backend"
+        )
+
+    def set_context_auto_compact(self, enabled: bool) -> ContextUsageSnapshot:
+        raise UnsupportedRuntimeCommand(
+            "context compaction policy is not available in this runtime backend"
+        )
+
     async def cancel_turn(self, turn_id: str) -> None:
         pass
 
@@ -478,6 +508,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         self._owns_attachment_store = False
         self._attachment_owner = object()
         self._import_registry: Optional[ImportUploadRegistry] = None
+        self._auto_compact_task: Optional[asyncio.Task] = None
 
     @property
     def principal_id(self) -> str:
@@ -591,6 +622,85 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             bind = getattr(self._manager, "bind_event_publisher", None)
             if bind is not None:
                 bind(publisher)
+
+    def commit_turn_result(
+        self,
+        result: RuntimeTurnResult,
+        *,
+        turn_id: str,
+        conversation_id: Optional[str] = None,
+    ) -> None:
+        manager = self._manager
+        if manager is None:
+            return
+        snapshot = manager.context_usage()
+        self._maybe_schedule_auto_compact(manager, snapshot, conversation_id)
+
+    def _maybe_schedule_auto_compact(
+        self,
+        manager,
+        snapshot: ContextUsageSnapshot,
+        conversation_id: Optional[str],
+    ) -> None:
+        policy = getattr(manager, "context_compaction_policy", None)
+        if policy is None or not policy.enabled or not snapshot.compaction_supported:
+            return
+        if snapshot.budget_tokens <= 0:
+            return
+        active = snapshot.active_conversation_id
+        if not active or (conversation_id is not None and conversation_id != active):
+            return
+        if snapshot.used_tokens < policy.threshold * snapshot.budget_tokens:
+            return
+        if self._auto_compact_task is not None and not self._auto_compact_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._auto_compact_task = loop.create_task(self._auto_compact(conversation_id))
+
+    async def _auto_compact(self, conversation_id: Optional[str]) -> None:
+        manager = self._manager
+        if manager is None:
+            return
+        try:
+            result = await manager.compact_context(conversation_id, reason="auto")
+        except ContextError as error:
+            logger.info("[LangGraphBackend] auto-compaction skipped: %s", error)
+            return
+        except Exception as error:
+            logger.warning("[LangGraphBackend] auto-compaction failed: %s", error)
+            return
+        logger.info(
+            "[LangGraphBackend] auto-compacted conversation context: %s -> %s tokens",
+            result.before_tokens,
+            result.after_tokens,
+        )
+
+    def context_usage(self) -> ContextUsageSnapshot:
+        manager = self._require_started_manager()
+        return manager.context_usage()
+
+    async def compact_context(
+        self, conversation_id: Optional[str]
+    ) -> tuple[bool, int, int]:
+        manager = self._require_started_manager()
+        result = await manager.compact_context(conversation_id, reason="manual")
+        return result.changed, result.before_tokens, result.after_tokens
+
+    def set_context_auto_compact(self, enabled: bool) -> ContextUsageSnapshot:
+        if type(enabled) is not bool:
+            raise ValueError("auto_compact must be a boolean")
+        manager = self._require_started_manager()
+        manager.context_compaction_policy.set_enabled(enabled)
+        return manager.context_usage()
+
+    def _require_started_manager(self):
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        return manager
 
     async def start(self) -> None:
         if self._manager is not None:
@@ -1322,6 +1432,17 @@ class AgentRuntimeBackend(RuntimeBackend):
 
     def bind_context_summary_work(self, work=None):
         return self._delegate.bind_context_summary_work(work)
+
+    def context_usage(self) -> ContextUsageSnapshot:
+        return self._delegate.context_usage()
+
+    async def compact_context(
+        self, conversation_id: Optional[str]
+    ) -> tuple[bool, int, int]:
+        return await self._delegate.compact_context(conversation_id)
+
+    def set_context_auto_compact(self, enabled: bool) -> ContextUsageSnapshot:
+        return self._delegate.set_context_auto_compact(enabled)
 
     async def bind_memory_provider(self, provider) -> None:
         await self._delegate.bind_memory_provider(provider)
