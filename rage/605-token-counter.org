@@ -1,0 +1,32 @@
+* Run identity
+- Consumed issue :: #605 (Forgejo; "bug: _default_token_counter charges 1 token per byte — effective context budget 4-8x smaller than configured (#529 potential-solution 2)")
+- Branch :: =fix/605-token-counter=
+- RAGE start commit :: =bc4a31143= (=master= WITH PR #600's leg-trim floor descent merged)
+
+* Consumption and queue reasoning (2026-12-15)
+- Consumed issue :: #605, the explicitly deferred slice from the #529 iteration: #600 landed trim-ladder floor descent (potential solution 1's survival path) while deliberately leaving "potential solution 2" — the counter itself — open because "every budget-calibrated test and the trim/summary/audit paths need re-derivation".
+- Scope guard :: this slice OWNS =zara/agent/context.py= (the counter) + honest re-derivation of budget-calibrated tests. It does NOT touch =zara/agent/model_limits.py= (#547 model-derived budget), the trim ladder tiers/floors, or #600's tier-test assertions.
+
+* Research (2026-12-15, start commit bc4a31143)
+
+** Defect confirmed at fresh master
+- =_default_token_counter= now lives at =zara/agent/context.py:1112-1118= (the issue cites 905-911 pre-#600; #600's additions shifted it): charges =64 + len(json.dumps(model_dump).encode("utf-8"))= per message — one token per byte of rendered JSON.
+- Real tokenization is ~4 bytes/token for English/code (worse for dense JSON/logs), so durable-history counts run ~4x (up to ~8x) above reality: the effective budget is 4-8x smaller than configured. The issue's live consequence: 17 bash tool results x 4000-char fresh floor ≈ 68k counted "tokens" against the static 32000 budget — impossible at any tier before #600's descent; comfortably inside budget under realistic counting.
+
+** Coupling surface (grepped, then read)
+- Single canonical counter: =ContextManager._count= wraps the injected =token_counter= (default =_default_token_counter=, =context.py:543=). ALL budget semantics flow through it: =check_provider_context= (context.py:49), =trim_provider_context= ladder fitting (166-194), =build_messages= final gate (752-754) + skill sub-budget (725, charges =_count([SystemMessage(skill_context)])= against =skill_max_tokens=), =commit_result=/_bound_committed_history= degrade bounds (774-809), =context_usage()= meter (569-575), summary validation (1034), compaction.
+- Production wiring: =AgentManager._new_context_manager= (zara/agent/__init__.py:525) injects NO counter → production accounting changes globally with this fix, exactly as the issue intends.
+- Repo convention check: =zara/agent/skills.py:443= already uses the ~4-byte heuristic =(len(text)+3)//4= for skill budgets — context.py was the odd one out.
+- graph.py: trim engages only when =manager._count(messages) > budget= (context.py:153); "trimmed ... for this leg" warning at graph.py:379-385 fires only on a real trim.
+
+** Design decision
+- Formula (pinned exactly): per message = =_MESSAGE_OVERHEAD_TOKENS + ceil(rendered_utf8_bytes / _BYTES_PER_TOKEN)= with constants =_BYTES_PER_TOKEN = 4=, =_MESSAGE_OVERHEAD_TOKENS = 64= (the issue says "keeping the fixed per-message overhead"). Ceiling rounding matches skills.py's round-up convention; no provider-tokenizer branch in this slice (the seam stays =token_counter= injection at context.py:543).
+- Kept unchanged: the 64 per-message overhead value, the =model_dump(exclude={"response_metadata","usage_metadata"})= rendering, and every tier/floor constant of #600's ladder. #600's tier tests are char-counter based and must stay green UNCHANGED — verified below.
+- Accepted consequence (the point of the slice): the recorded 17x4700-char turn shape (turn 191703fd71e4) no longer overflows a 32000 budget at all — tests pinning "trim recovers the recorded shape" flip to "the recorded shape fits without trimming", while trim recovery stays exercised at honest scaling.
+- Rejected alternatives: provider tokenizer integration (out of slice scope, needs per-provider deps); charging content-only bytes (drops structural JSON overhead from the estimate and diverges from the rendered-prompt reality); fractional bytes/token (< 4) or dropping the overhead constant (not what the issue specifies).
+
+* TDD evidence (2026-12-15)
+[TO BE FILLED: red/green commands and results]
+
+* Re-derived test expectations (2026-12-15)
+[TO BE FILLED: old value, new value, why — per test]
