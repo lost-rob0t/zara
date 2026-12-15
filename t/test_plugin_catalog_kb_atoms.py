@@ -15,8 +15,15 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 KB_FILE = REPO_ROOT / ".prolog" / "kb" / "plugin_catalog.pl"
+
+pytestmark = pytest.mark.skipif(
+    not KB_FILE.is_file(),
+    reason="operator-private .prolog/kb/plugin_catalog.pl is untracked local state and absent",
+)
 
 SINGLETON_SCAN = """
 main :-
