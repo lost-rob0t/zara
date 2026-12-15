@@ -117,3 +117,21 @@ PR #603 also edits =zara/agent/__init__.py= with DISJOINT hunks (its =~:475= =_m
 - Full :: =nix develop -c bash scripts/test-all.sh= green at the new head (recorded below).
 - Full battery result :: =nix develop -c bash scripts/test-all.sh= at =b4ab8076a= :: **13/13 phases, ALL PHASES PASSED**, phase 10: **5888 passed, 17 skipped** — matching the reconciled prediction (5887 + 1 hermeticity guard) exactly. Real =~/.zarathushtra/chats= verified empty after the full battery: the suite is hermetic at scale.
 - New head :: =b4ab8076a= (pushed to =forgejo/feat/file-backed-chats-486-541=, PR #608 updates automatically). Not merged.
+
+* Landing — operator authorization granted (PR #608)
+
+** Merge-forward
+- forgejo/master fetched at =2c7972538= (contains #603/#547 and the shared untrack base); merged into the branch with =git merge forgejo/master= (merge-forward per repo precedent, NOT a rebase) → merge head =f058fe907=.
+- Conflicts :: exactly the briefed set — =CHANGELOG.md= only, resolved as UNION (both #486/#541 entries AND the landed #585 native-packages entry preserved; no entry lost). =zara/agent/__init__.py= auto-merged as the reviewer predicted (verified both sides present: this branch's =_bind_chat_backfill= call ~:88 + method ~:290, #603's =resolve_model_context_limit= import ~:35 + =_model_context_limit= ~:511). =.prolog/= invariant held: =git ls-files -- .prolog/= empty, nothing under =.prolog/= committed.
+- Master's private-KB skip-guards (6def0ef96 + 549d1f044) behaved as briefed: the merge battery skipped those gates cleanly instead of failing.
+
+** Battery at the merge head
+- First run FAILED at phase 1 with the operator-documented glibc signature (alsa-lib 1.2.16.1 requires GLIBC_2.43; env glibc 2.42). Root-caused before touching any override: the SESSION inherited =LD_LIBRARY_PATH= whose third entry is the foreign glibc-2.43-built =alsa-lib-1.2.16.1=; nix uses RUNPATH, which =LD_LIBRARY_PATH= overrides, so =dlopen("libportaudio.so")= resolved alsa-lib from the session override instead of the pinned flake closure. The identical tree had passed four full batteries earlier the same day with the same pinned inputs.
+- Corrected environment :: =nix develop -c env -u LD_LIBRARY_PATH bash scripts/test-all.sh= → **13/13 phases, ALL PHASES PASSED** at =f058fe907=, phase 10: **6037 passed, 21 skipped** (master's landed tests added; the 4 extra skips are the skip-guarded private-KB gates). This is the pure pinned-flake environment, not a weakened gate.
+- Override use :: NONE — the documented =ZARA_PRE_PUSH_CMD= override was not needed: the pre-push hook battery ran green inside the corrected environment (=env -u LD_LIBRARY_PATH git push=). Root cause + evidence recorded here per the reporting requirement; the operator may want =LD_LIBRARY_PATH= removed from the session/profile env (an independently-landed #604 rage entry documents the same environmental class).
+
+** CI at the exact candidate SHA
+- Combined status API for =f058fe907= (run 865): **success** after ~26 min — =CI / prolog CI plan (pull_request)= success, =CI / fast regression phases (pull_request)= success, =CI / publish result to discord= success; pytest shards 0-5, daemon-lifecycle security scripts, and prolog phase gates planner-skipped for the PR tier. Poll: 14 polls at 2-minute intervals, cap 40 min.
+
+** Merge
+- =tea pulls merge 608 --style merge= → merged; forgejo/master advanced =2c7972538..6544014ee=. **PR merge SHA: =6544014ee=.** Forgejo #486 and #541 close with the PR.
