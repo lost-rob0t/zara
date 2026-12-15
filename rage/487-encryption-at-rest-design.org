@@ -1,0 +1,245 @@
+#+TITLE: RAGE — Forgejo #487 encrypted-at-rest DESIGN slice (docs-only)
+#+DATE: [2026-12-15 Tue]
+
+* Consumption
+
+- Consumed issue: Forgejo #487 (git.starintel.actor/nsaspy/zara) —
+  "[CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB
+  encryption + encrypted memory (opt-in, SQLCipher or field-level,
+  decrypt-on-read)".
+- RAGE start commit: =bc4a31143= (forgejo/master merge of PR #600,
+  issue #529 context floor).
+- Branch: =docs/487-encryption-design=
+- Worktree: =/home/unseen/git/worktrees/zarathushtra-docs-487-encryption-design=
+- Deliverable: =wiki/encryption-at-rest.org= — the complete implementable
+  design for council approval. NO production code in this slice.
+- Allowed files only: =wiki/encryption-at-rest.org= and this log.
+
+* TDD applicability
+
+TDD does NOT apply: no behavior change, no production code. The gate for
+this slice is the document's completeness against the consumed-issue
+outline + every file:line claim verified against source at =bc4a31143=.
+prolog-verify not used per task constraints; worktree kept clean.
+
+* Research — inventory re-verification (claimed vs found)
+
+Every claim from the issue text was re-checked against the worktree at
+=bc4a31143=. Verified claims carry current file:line; stale claims noted.
+
+- Canonical DB path: issue cited =zara/database.py:125-149= → CONFIRMED
+  (=resolve_db_path= :125-130, default =~/.local/share/zarathushtra/zara.db=
+  at :128; =[database].path= zara/config.py:288-290). Connect at :45-52;
+  single shared connection =check_same_thread=False= (:48);
+  =initialize_database()= at import time (:149) — a design-relevant fact
+  the issue missed: unlock must precede first =import zara.database=.
+- DB tables: 13 verified via =CREATE TABLE IF NOT EXISTS= grep:
+  schema_migrations, desktop_conversations, desktop_messages,
+  desktop_symbolic_projections, todos, todo_tags, todo_occurrences,
+  todo_reminders, agent_tasks, agent_task_steps,
+  repository_task_aliases, user_commands, user_command_triggers.
+  Observed zara.db 1,384,448 B 0600.
+- ".bak snapshots": issue said "plaintext .bak snapshots beside it" →
+  TRUE on disk (=zara.db.bak-agent-tasks= 319,488 B Oct 20;
+  =~/.config/zarathushtra/workspace.db.bak-agent-tasks=) but FALSE as a
+  code path: no =\.bak= creation in master; =git log --all -S
+  "bak-agent-tasks"= empty → stale artifacts of a past ad-hoc migration,
+  not a live mechanism. Design treats them as purge targets.
+- File-backed chat records (#569/#608 seam): issue's chat store path was
+  "~/.local/share/zarathushtra/chroma" for memory and the chat seam was
+  not in the issue table with this name → FOUND and added:
+  =zara/chat_records.py:140-146= default root
+  =~/.local/share/zarathushtra/chats=, plaintext JSON per conversation
+  (:229-245), 0700 dirs (:162,:215), 0600 files (:261), no-fsync atomic
+  write (:247-265). Observed on disk.
+- Chat export (org/json): =zara/chat_export.py:71-72= default root is
+  =~/.zarathushtra/chats= — NOT under XDG data (surprise found);
+  0700/0600 enforced (:287-288, :342-343, :352). =[chats]= config
+  zara/config.py:346. Marked perms-only (operator-directed export).
+- Project task state: issue cited repository_state.py:34-63 → CONFIRMED
+  (=.zara/task-state.sqlite3= :59, 0700 dir :40-41, projections :53-57,
+  gitignore :42-52).
+- Chroma: issue cited memory.py:182-187 → STALE line refs; current:
+  =[memory].persist_directory= zara/config.py:334-338,
+  =MemoryManager(persist_directory)= zara/memory.py:228-231. Observed
+  =chroma.sqlite3= 25 MB 0600 + segment dirs (one 0755 — perms hole).
+- Health: issue cited health_store.py:116-160 → CONFIRMED
+  (=HealthCipher= Protocol :116-119, =GpgCipher= :122+,
+  =HealthStoreLockedError= :108); store path =health.pl.gpg= /
+  =health.pl= zara/health_cli.py:43-45.
+- todos.org: NOT in the issue's inventory table → FOUND and added:
+  zara/org_todos.py:345-352, observed 0600 plaintext.
+- Latency/trace: =metrics_path= zara/latency.py:334-341; writer
+  =JSONLMetricsSink= :113-131 does NOT enforce 0600 (umask-dependent;
+  observed 0600). Metadata sanitizer (no transcripts) :344-355. #516
+  debug trace sink is on branch =fix/516-debug-trace=, NOT in
+  =bc4a31143= (verified =git merge-base --is-ancestor=); on that branch
+  =os.open(..., 0o600)= debug_trace.py:219, 4 MiB rotation :34 —
+  "already perms-hardened" confirmed as *upcoming*, noted in the doc.
+- Wake/security/pairing: security dir =~/.local/state/zarathushtra/security=
+  zara/server.py:60-70 + zara/pairing.py:806-811; 0700/0600 enforced
+  zara/security_state.py:286-294, :303-312, :345-358; contents
+  server-curve.json + clients.json observed. Wake debug log 0600-in-0700
+  zara/wake.py:84-89.
+- Config litter: observed 10× =config.toml.bak-*=, 2× =secrets.env.bak-*=,
+  =config.local.pl= 0644, =client-curve.json= 0600 — confirms the issue's
+  stranded-plaintext claim; owned by #621 slice 4, not #487.
+- LIKE scans: issue cited list_conversations store.py:226-266 → STALE;
+  current =lower(...) LIKE ?= at zara/desktop/conversation/store.py:319-333
+  (SQL :333). search_todos zara/todo_storage.py:266-272 → CONFIRMED.
+- 64 KiB/step bound: =tasks.step_log_chars= 1..65536 zara/config.py:661-663
+  → CONFIRMED.
+- sqlite choke point: only two =sqlite3.connect= in the tree —
+  zara/database.py:48 (all Zara-owned stores) and
+  zara/chat_import/providers/opencode.py:117 (external import source,
+  out of scope). Single-choke-point claim CONFIRMED.
+- Android: =ConversationStore(File(filesDir, "conversations.bin"))=
+  MainActivity.kt:509; binary format ConversationStore.kt:16-33
+  (ZARA-CONVERSATIONS/3, 4 MiB, 256×512). Keystore wrap pattern:
+  AndroidCredentialCipher.kt:39-46,76-77 (AES/GCM/NoPadding,
+  KeyGenParameterSpec); CloudApiKeyStore.kt:16-18 composes
+  =CredentialCipher=.
+- Desktop validators: SETTING_VALIDATORS zara/desktop/preferences.py:67+
+  → CONFIRMED (issue cited :67-108).
+
+* Research — dependency feasibility (bounded attempts)
+
+Pinned nixpkgs =9fbb54b33e91…= (flake.lock "nixpkgs", nixos-unstable;
+evaluated with =nix eval github:NixOS/nixpkgs/<rev>#…=, ~2 min total):
+
+- =sqlcipher= → 4.18.0 (packaged)
+- =python313Packages.pysqlcipher3= → REMOVED ("abandoned upstream and
+  broken") — the issue's "pysqlcipher3" framing is outdated
+- =python313Packages.sqlcipher3= → 0.6.2 (packaged successor binding)
+- =python313Packages.apsw= → 3.51.0.0 (second binding option)
+- =python313Packages.keyring= → 25.7.0; =secretstorage= → 3.5.0;
+  =cryptography= → 50.0.0 (matches issue's observed 50.0.0)
+- =nix search nixpkgs sqlcipher= attempt timed out in channel
+  evaluation — pinned-input =nix eval= used instead (noted as method).
+- flake.nix: =pythonLibs= :397-450 has none of the above;
+  =cryptography= only transitive via mcpV2 (:385);
+  =setup.py:84+= =install_requires= has none. Build proof (nix build of
+  sqlcipher3 against python313 + linking check) CANNOT run in this docs
+  slice → marked *verify in slice* in the design.
+
+* Research — #621 alignment (read-only, sibling worktree)
+
+rage/621-secret-resolution-slice2.org
+(=worktrees/zarathushtra-fix-621-secret-resolution=): keystore → GPG →
+env → plaintext source chain per family; =zara/provider_secrets.py= with
+lazy =keyring= import (service =zarathushtra=, account
+=provider:<family>=), GPG backend over =provider-<family>.asc= with
+injectable runner, fail-closed fall-through, diagnostics that never leak
+values; =keyring= not yet in =pythonLibs= (documented follow-up). The
+#487 design reuses this seam shape for storage KEKs and cites the #621
+slice-4 hygiene sweep for the config =.bak-*= litter instead of
+duplicating it.
+
+* Design decisions (summary — full detail in wiki/encryption-at-rest.org)
+
+1. *Mechanism*: SQLCipher via =sqlcipher3= recommended; field-level
+   AES-GCM documented fallback with the explicit trigger (slice-1
+   packaging gate failure). Rationale: LIKE content scans at
+   store.py:333 / todo_storage.py:269 are preserved by construction only
+   under whole-DB encryption; single choke point at
+   zara/database.py:45-52; packaging risk dropped (sqlcipher3 0.6.2
+   exists in the pin) but build proof deferred to the slice.
+2. *Key management*: envelope KEK (system keystore) → wrapped 32-byte
+   DEK per store + header file beside store; backends secret-service /
+   keyfile / gpg / Android-Keystore following HealthCipher + #621
+   seams; KEK rotation without data rewrite; key loss = permanent,
+   unrecoverable, explicit consent at enable.
+3. *Decrypt-on-read*: PRAGMA key first statement inside =connect=;
+   unlock before first =zara.database= import (import-time
+   initialization at :149 made an explicit, testable fail-closed
+   contract); =VACUUM INTO= encrypted snapshots; migration =
+   backup→rebuild→verify→atomic-swap→consent-purge; downgrade fails
+   closed; reverse =zara-storage decrypt= documented.
+4. *Failure modes*: keystore unavailable at startup → fail closed with
+   actionable message (read-only degraded mode rejected: the daemon's
+   core loop is DB writes; HealthStoreLockedError precedent);
+   missing-item vs locked-keystore get distinct messages; wrong-key vs
+   corruption documented as indistinguishable with restore path.
+5. *Memory*: encrypted snapshot files + RAM working set; plaintext
+   metadata index in snapshot header for filtering; mode switch is a
+   migration, no mixing.
+6. *Slices*: slice 1 = keystore module + DatabaseManager wiring +
+   packaging gate + enable flow; slice 2 = migration + encrypted memory;
+   Android parity flagged as council question (parity contract timing).
+
+* Gate (docs slice)
+
+- Completeness vs outline: threat model/goals ✓, inventory ✓ (all
+  11+ stores with disposition), key management ✓ (incl. #621 alignment
+  + recovery), mechanism decision + tradeoffs ✓ (recommendation +
+  alternative), decrypt-on-read semantics ✓ (lifecycle, snapshots,
+  migration, downgrade), failure modes ✓ (7 rows), memory/Chroma ✓,
+  slice boundary + gate commands ✓, open questions ✓ (7).
+- Every file:line claim verified at =bc4a31143= (list above).
+- Docs-only constraint honored: no code/tests/CHANGELOG/planning/
+  .zara/.prolog touched.
+
+* Implementation commits
+
+- =46bb29eed= docs(487): encryption-at-rest design — inventory
+  re-verified, SQLCipher recommended, envelope key management
+  (both deliverables, 628 insertions, pre-commit style gate green:
+  "no style-bearing changes").
+
+* Outcome
+
+- Gate: docs-only slice — completeness vs outline ✓ (all 9 required
+  areas), every file:line claim verified at =bc4a31143= (see research
+  section), docs-only constraint honored, worktree clean after commit.
+- HEAD after this log: see =git log docs/487-encryption-design=; design
+  commit =46bb29eed=.
+- Merge/push: owned by the coordinating session.
+
+* Review round 1 — R8 (APPROVE-WITH-FINDINGS)
+
+R8 reviewed =wiki/encryption-at-rest.org= at =15ead67e6=: zero
+fabricated claims, all spot-checks reproduced. Verdict
+APPROVE-WITH-FINDINGS. TDD n/a again (docs-only amendment).
+
+Findings landed (one commit, docs-only):
+
+- *F1 [Medium]* — new subsection =Unattended restart / unlock UX= under
+  Failure modes: gnome-keyring PAM login-unlock assumption for desktop
+  (locked-session/headless restart fails closed by design), keyfile
+  backend recommended for headless deployments, unlock UX
+  (prompt/retry/fail-closed policy, bounded attempts) ruled a slice-1
+  deliverable decision; slice-1 bullet added referencing it.
+- *F2 [Med-Low]* — migration steps gained step 0 (daemon-stopped /
+  single-owner-lock quiesce precondition before the plaintext backup)
+  and a step-5 requirement to delete stale plaintext-era =-wal=/=-shm=
+  sidecars so they can never replay onto the ciphertext.
+- *F3 [Low-Med]* — encrypted-memory metadata index specified to
+  digest/bounded-token forms only (=blake2s= principal digest per
+  zara/chat_records.py:134-137; validated bounded tokens per :27); the
+  plaintext-metadata exception added to the threat model's "Not
+  protected" list.
+- *F4 [Low]* — stray-purge ownership precedence stated: DB-era strays
+  → migration tool; config secret litter → #621 slice 4; either-or,
+  consent-gated, idempotent both ways.
+- *F5 [Low]* — in-place =PRAGMA rekey= alternative now carries the
+  power-loss caveat (interrupted rekey corrupts irrecoverably; not
+  crash-safe; =VACUUM INTO= rebuild preferred for that reason too).
+- *F6 [Info]* — slice-1 packaging test must enumerate all
+  =console_scripts= entry points programmatically
+  (=importlib.metadata.entry_points=) and assert =zara-storage= wiring.
+- *F7 [Info]* — explicit statement that the sqlite3→sqlcipher3 binding
+  swap happens inside =zara/database.py= (stock sqlite3 cannot open
+  SQLCipher files), with a lint/test guard against other sqlite3 imports
+  for Zara-owned stores.
+- F8: ignored per orchestrator instruction.
+
+New section =Council rulings (R8 recommendations, pending operator
+confirmation)= records R8's recommended rulings on open questions 1-7:
+(1) desktop-first Android parity with tracked follow-up issue opened
+BEFORE the desktop slice merges; (2) slice-1 gated on measured latency
+budget, p95 overhead ceiling ≤10%; (3) single global KEK; (4) GPG
+backend in slice 2 unless #621's GpgBackend drops in with zero rework;
+(5) shutdown-only memory snapshots; (6) drive-by perms hardening as a
+separate small PR; (7) latency/trace perms-only forever, code-enforced
+by =_sanitize_metadata=, transcript-adjacent growth = new council
+question. All rulings are explicitly pending operator confirmation.
