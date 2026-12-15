@@ -218,6 +218,27 @@ def test_full_chat_window_wires_the_gadget(tmp_path):
         close_window(window)
 
 
+def test_selection_failure_via_bridge_updates_error_and_keeps_state(tmp_path):
+    application, bridge, window = make_copilot(tmp_path)
+    try:
+        window.handle_command_completed(
+            ProviderCatalogReceipt(
+                request_id="cat-1",
+                providers=CATALOG,
+                active_provider="ollama",
+                active_model="llama3.2",
+            )
+        )
+        command = window.select_provider("anthropic", "claude-sonnet-4-20250514")
+        window.handle_command_failed(command.request_id, "ANTHROPIC_API_KEY is not set")
+        assert window.command_error_label.text() == "ANTHROPIC_API_KEY is not set"
+        assert window.provider_gadget.toolTip().startswith("Model: ollama")
+        window.handle_command_failed(command.request_id, "late duplicate")
+        assert window.command_error_label.text() == "ANTHROPIC_API_KEY is not set"
+    finally:
+        close_window(window)
+
+
 def test_selection_error_message_is_actionable():
     error = ProviderSelectionError("ANTHROPIC_API_KEY is not set")
     assert "ANTHROPIC_API_KEY" in str(error)

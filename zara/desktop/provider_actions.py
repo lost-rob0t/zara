@@ -50,10 +50,6 @@ class ProviderSelectionSupport:
                 active_provider=self._active_provider,
                 active_model=self._active_model,
             )
-        label = getattr(self, "provider_label", None)
-        if label is not None and self._active_provider:
-            model = self._active_model or "default"
-            label.setText(f"Provider: {self._active_provider}/{model}")
 
     def _handle_provider_receipt(self, receipt: object) -> bool:
         if isinstance(receipt, ProviderCatalogReceipt):
