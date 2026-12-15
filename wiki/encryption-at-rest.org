@@ -1,0 +1,440 @@
+#+title: Encryption at Rest
+
+Zara's durable stores hold full chat and voice transcripts, symbolic
+projections, todos, agent-task logs, long-term memory, and file-backed chat
+records — today all plaintext at rest. This design adds *opt-in* encryption
+at rest for those stores: system-keystore-wrapped envelope encryption with
+decrypt-on-read semantics, no query-feature loss, and an explicit recovery
+story. It is at-rest encryption, not sandboxing. (Forgejo #487; keystore
+seam aligns with #621's secret-resolution work.)
+
+* Threat model
+
+** Protected
+
+- Local disk theft or full-disk copies (laptop loss, disk imaging).
+- Stolen or leaked backups, including stray plaintext snapshot artifacts
+  (=zara.db.bak-*=, =config.toml.bak-*=, =secrets.env.bak-*=).
+- Other local users reading the data directories (defense in depth beyond
+  the existing 0700/0600 permission discipline).
+- Data at rest while the daemon is stopped, locked, or suspended.
+
+** Not protected (documented, accepted)
+
+- Compromise of the running user or root: the daemon must be able to
+  unlock the stores, so an attacker in that session can too.
+- Memory scraping while the working session is unlocked.
+- Plaintext while a DB connection is open (decrypt-on-read is transparent
+  inside the process).
+- Journald capture of stderr logging (log hygiene is a separate concern).
+
+The keystore unlocks the daemon's working session. Enabling encryption is
+an operator decision made with the explicit understanding that losing the
+key renders the data permanently unrecoverable (see [[*Key loss and recovery][Key loss and
+recovery]]).
+
+* Goals and non-goals
+
+Goals:
+
+- Opt-in: default behavior is unchanged with =[storage].encryption = "off"=.
+- No query-feature loss: =LIKE= content scans, metadata filters, ordering,
+  and every existing table semantic keep working unchanged.
+- Single key choke point per store; keys never touch config files or logs.
+- KEK rotation without data rewrite; DEK rotation with verified rewrite.
+- One-way plaintext→ciphertext migration with backup, verification, and
+  explicit consent before any plaintext purge.
+- Fail closed: a missing or unavailable key never falls back to plaintext.
+
+Non-goals:
+
+- Encrypting *external* stores Zara merely reads (e.g. the OpenCode
+  importer's source DB, zara/chat_import/providers/opencode.py:117).
+- Sandbox escape, process-hardening, or swap/mlock policy.
+- Changing ChromaDB's internal storage engine (worked around instead,
+  see [[*Encrypted memory][Encrypted memory]]).
+- Android parity in slice 1 (tracked as an open question; the Keystore
+  wrap pattern already exists on that surface).
+
+* Persistence inventory (verified at bc4a31143)
+
+Every row was re-verified against master source at start commit
+=bc4a31143=; file:line references are current. Disposition: =encrypt= /
+=perms-only= / =out-of-scope=.
+
+| Store | Path (default) | Contents | Today | Disposition |
+|---+---+---+---+---|
+| Canonical DB | =~/.local/share/zarathushtra/zara.db= (zara/database.py:125-130, default at :128; =[database].path= zara/config.py:288-290) | =desktop_conversations=, =desktop_messages=, =desktop_symbolic_projections=, =todos= + =todo_tags/occurrences/reminders=, =agent_tasks= + =agent_task_steps=, =repository_task_aliases=, =user_commands= + =user_command_triggers=, =schema_migrations= (13 tables, verified) | Plaintext sqlite3 via =DatabaseManager= (zara/database.py:48); observed 1.38 MB, 0600 | *encrypt* |
+| Stray DB snapshots | =zara.db.bak-agent-tasks= (319 KB, Oct 20), =~/.config/zarathushtra/workspace.db.bak-agent-tasks= | Old plaintext copies | On disk but *no code creates them*: =git log --all -S "bak-agent-tasks"= is empty | *purge at migration* |
+| File-backed chat records | =~/.local/share/zarathushtra/chats/<principal-digest>/<id>.json= (zara/chat_records.py:140-146, :211-223) | Full message text per conversation, plaintext JSON (zara/chat_records.py:229-245); 0700 dirs (:162,:215), 0600 files (:261) | Plaintext, perms-only | *encrypt* (inherits scope DEK; written per message append) |
+| Chat export | =~/.zarathushtra/chats= (zara/chat_export.py:71-72 — note: under =~/.zarathushtra=, not XDG data) | Org + JSON + sidecar transcripts, plaintext (0700 dir :287-288, 0600 files :352); =[chats]= zara/config.py:346 | Plaintext export surface | *perms-only* (operator-directed export; consent surface exists) |
+| Project task state | =<repo>/.zara/task-state.sqlite3= (zara/tasks/repository_state.py:59), 0700 dir (:40-41), JSON projections (:53-57), gitignored (:42-52) | Coding-task goals/step logs; same DatabaseManager | Plaintext | *encrypt* (global-scope DEK; avoids per-project key sprawl) |
+| ChromaDB memory | =~/.local/share/zarathushtra/chroma= (zara/config.py:334-338; zara/memory.py:228-231) | =chroma.sqlite3= observed 25 MB 0600 + segment dirs (one observed 0755); user facts, summaries, transcripts as plaintext documents | Chroma has no at-rest encryption | *encrypt* (snapshot + RAM working set, see below) |
+| Todos org | =~/.local/share/zarathushtra/todos.org= (zara/org_todos.py:345-352) | Todo headings/notes; observed 0600 | Plaintext (user-editable Org) | *perms-only* (owner-editable by design) |
+| Health | =~/.local/share/zarathushtra/health/health.pl.gpg= (zara/health_cli.py:43-45) | Wellness data | *Already GPG-encrypted* (zara/health_store.py:116-119 =HealthCipher= Protocol, =GpgCipher= :122, =HealthStoreLockedError= :108, 0600 atomic writes) | precedent, no work |
+| Latency/trace | =$XDG_STATE_HOME/zarathushtra/latency.jsonl= (zara/latency.py:334-341) | Structured metrics, *no transcript text by contract* (=_sanitize_metadata= zara/latency.py:344-355) | 0600 observed, but writer (zara/latency.py:113-131) does not enforce 0600 — umask-dependent | *perms-only* (+ tighten chmod as drive-by) |
+| Debug trace sink (#516) | =$XDG_STATE_HOME/zarathushtra/= (branch =fix/516-debug-trace=, not yet in bc4a31143) | Closed-vocabulary debug facts | =os.open(..., 0o600)= (zara/debug_trace.py:219 on that branch), 4 MiB rotation (:34) | *perms-only* (already hardened) |
+| Wake debug log | =$XDG_STATE_HOME/zarathushtra/zara_wakeword.log= (zara/wake.py:84-89) | Wake-word diagnostics, off by default | "0600 file inside a 0700 XDG state directory" (docstring) | *perms-only* |
+| Security/pairing | =~/.local/state/zarathushtra/security/= (zara/server.py:60-70; zara/pairing.py:806-811) | =server-curve.json= (private CURVE key), =clients.json= | 0700 dir enforced (zara/security_state.py:286-294), 0600 writes (:303-312, :345-358) | *perms-only* (acceptable: keys, not content) |
+| Config + secrets | =~/.config/zarathushtra/= (zara/config.py:425-433) | =config.toml= 0600, =client-curve.json= 0600, =approval_policies.json= 0600; *stranded plaintext*: 10× =config.toml.bak-*=, 2× =secrets.env.bak-*=, =config.local.pl= 0644 observed | 0600 files + retired .bak litter | *out-of-scope for #487* (secret hygiene sweep is #621 slice 4; migration tool may offer .bak purge) |
+| Pets | =~/.local/share/zarathushtra/pets/= | pet.json, spritesheet.png (0644) | Cosmetic, non-sensitive | *out-of-scope* |
+| Android mirror | =filesDir/conversations.bin= (android/.../MainActivity.kt:509; binary format constants ConversationStore.kt:16-33) | Full transcripts, custom binary, plaintext | Unencrypted | *parity target* (Keystore AES-GCM wrap pattern exists: AndroidCredentialCipher.kt:39-46,76-77) |
+| External sources | OpenCode import DB (zara/chat_import/providers/opencode.py:117) | Read-only import source | Not Zara-owned | *out-of-scope* |
+
+* Key management
+
+Envelope encryption, in the shape already proven by #621's
+=zara/provider_secrets.py= resolution chain (keystore → GPG → env, with
+lazy backend imports and fail-closed fall-through — see
+rage/621-secret-resolution-slice2.org in the fix-621 worktree).
+
+** Hierarchy
+
+#+begin_example
+system keystore (KEK, non-exportable where supported)
+  └── wraps (AES-256-GCM) ──> DEK (32 random bytes) per encrypted store
+        └── header file beside store: magic + version + wrapped DEK + nonce + tag
+              └── store ciphertext (SQLCipher page encryption / AES-GCM blobs)
+#+end_example
+
+- One 256-bit *KEK per scope* (global; project scope deliberately not
+  split in slice 1 — see open questions) held in the system keystore.
+- Store *DEKs* are random 32-byte keys wrapped under the KEK and stored in
+  a small header file beside each encrypted store (e.g.
+  =zara.db.enc-header=). The header carries nothing sensitive without the
+  KEK.
+- Item label: =zarathushtra/storage/<scope>/kek-v1=, mirroring #621's
+  =service "zarathushtra", account "provider:<family>"= convention.
+
+** Keystore backends (Protocol seam)
+
+Modeled on =HealthCipher= (zara/health_store.py:116-119) and #621's
+=KeystoreBackend=/=GpgBackend= shape:
+
+- *secret-service* (desktop default): Secret Service via =keyring=
+  (=secretstorage= underneath). Lazy import; when the package or daemon is
+  absent the backend reports /unavailable/. Host reality (verified
+  2026-12-09, issue #487): gnome-keyring-daemon running with
+  =org.freedesktop.secrets= live. Pinned nixpkgs has =keyring= 25.7.0 and
+  =secretstorage= 3.5.0 packaged; neither is in =pythonLibs= yet
+  (flake.nix:397-450) — adding =p.keyring= is the documented #621
+  follow-up and this design consumes it.
+- *keyfile* (headless servers): 0600 keyfile, same contract as the
+  discord-token / =secrets.env= pattern.
+- *gpg* (fallback, per #621's resolution order): KEK stored as an
+  encrypted =storage-kek-<scope>.asc= beside the other GPG secrets
+  (=provider-<family>.asc= convention), decrypted via the =gpg= CLI with
+  an injectable runner.
+- *Android*: Keystore AES-GCM wrap — the existing
+  =AndroidCredentialCipher= pattern (AES/GCM/NoPadding,
+  =KeyGenParameterSpec=, non-exportable key; AndroidCredentialCipher.kt:39-46,76-77).
+
+** Unlock, lock, rotation
+
+- *Unlock*: daemon startup resolves the KEK via the backend chain before
+  any =zara.database= import touches the DB (see [[*Connection lifecycle][Connection lifecycle]]),
+  unwraps the store DEKs, holds them in process memory only.
+- *Lock*: =zara-storage lock= (and optional idle auto-lock) drops the
+  in-memory KEK/DEKs and closes connections. Nothing is written in
+  plaintext by the lock path.
+- *KEK rotation*: decrypt DEKs, re-wrap under the new KEK version, rewrite
+  headers. No store data is rewritten.
+- *DEK rotation*: per-store rekey (SQLCipher =PRAGMA rekey= for DBs;
+  re-encrypt pass for snapshot stores) with verify-then-swap.
+
+** Key loss and recovery
+
+If the keystore entry is lost (keystore wiped, profile deleted, keyfile
+deleted) the DEKs are unwrappable and the data is *permanently
+unrecoverable*. There is no escrow, no recovery key, no brute-force path —
+that is the point. The enable flow states this in its confirmation output
+and requires explicit consent (=--i-understand-data-is-unrecoverable= or
+an interactive confirmation). Operators who need a backup of key material
+may export the KEK via the gpg backend at their own risk.
+
+* Encryption mechanism
+
+** Decision: SQLCipher (whole-DB) — field-level documented as fallback
+
+*Recommendation: SQLCipher page-level AES-256 for =zara.db= and
+=.zara/task-state.sqlite3=, via the =sqlcipher3= Python binding.*
+
+Rationale, in order of weight:
+
+1. *No query-feature loss, structurally.* The issue's hard requirement is
+   preserved by construction: =list_conversations= runs
+   =lower(c.title) LIKE ? OR lower(m.content) LIKE ?= over message content
+   (zara/desktop/conversation/store.py:319-333, SQL at :333) and
+   =search_todos= runs =lower(title) LIKE ? OR lower(notes) LIKE ?=
+   (zara/todo_storage.py:266-272, SQL at :269). Field-level encryption
+   breaks both scans on ciphertext and forces a parallel plaintext search
+   index — new state, new consistency problems, a strictly larger
+   blast radius for correctness.
+2. *Zero application changes above the choke point.* Every Zara-owned
+   SQLite write already flows through =DatabaseManager.connect=
+   (zara/database.py:45-52) — the only other =sqlite3.connect= in the
+   tree imports external data (zara/chat_import/providers/opencode.py:117,
+   out of scope). PRAGMA key at open is the entire mechanism.
+3. *Packaging feasibility improved since the issue was written.* Against
+   the *pinned* nixpkgs (=9fbb54b33e91…=, flake.lock): =sqlcipher= 4.18.0
+   is packaged; =pysqlcipher3= has been *removed* ("abandoned upstream and
+   broken") but its maintained successor =python313Packages.sqlcipher3=
+   0.6.2 *is packaged*, as is =apsw= 3.51.0.0 as a second binding option.
+   =cryptography= 50.0.0 is packaged (currently only transitive via mcpV2,
+   flake.nix:385). The slice-1 gate must still prove the build — marked
+   *verify in slice*, since this docs slice cannot run =nix build=.
+
+Fallback (if the slice-1 packaging gate fails): application-level
+field encryption for sensitive TEXT columns (message content, todo
+title/notes, task goal/step summaries) via =cryptography= AES-256-GCM
+above =DatabaseManager=, keyed by the same scope DEK, with a bounded
+plaintext search index rebuilt from decrypted values at unlock and keyed
+lookups decrypting per-row. Keep the =cryptography= KDF choice boring:
+DEKs are random (no password KDF on the DB path); a password KDF
+(=hashlib.scrypt= via OpenSSL, or PBKDF2) applies only to the keyfile
+backend's human-typed passphrase option. The fallback keeps semantics but
+is the documented second choice — do not reach for it preemptively.
+
+Dependency work required in slice 1 (all nix-first, per repo contract):
+
+- =flake.nix= =pythonLibs=: add =p.sqlcipher3= (plus =p.keyring= for the
+  keystore backend and =p.cryptography= as a direct entry).
+- Verify =sqlcipher3= links the packaged =sqlcipher= rather than bundling,
+  and builds for =python313= (nixpkgs expression check + =nix build=
+  proof). Mark inconclusive results explicitly in the slice log.
+- =setup.py= =install_requires=: add the direct entries (setup.py:84+).
+
+* Decrypt-on-read semantics
+
+** Connection lifecycle
+
+=DatabaseManager.connect= is the single choke point (zara/database.py:45-52):
+
+#+begin_example
+unlock (process start, before any zara.database import)
+  → DEK available in process memory
+connect(): sqlite3.connect(path) → PRAGMA key = "x'<DEK hex>'" (first statement)
+  → PRAGMA foreign_keys = ON → schema migrations (all ciphertext-aware)
+#+end_example
+
+- =PRAGMA key= must be the *first* statement on the connection; issuing it
+  inside =connect= before =foreign_keys= (:50) satisfies that.
+- *Import-order hazard, made explicit:* =zara/database.py:149= calls
+  =initialize_database()= at module import, so the DB opens during the
+  first =import zara.database=. Contract: the unlock step runs at every
+  entrypoint (daemon, CLI, desktop bootstrap) *before* importing
+  =zara.database=; if =encryption ≠ off= and no key has been provided by
+  the time =connect= runs, the connect *fails closed* with an actionable
+  error. This is testable deterministically.
+- The connection stays open and transparent for callers; =execute=,
+  =transaction=, =fetch_all=, =fetch_one= (zara/database.py:59-92) need no
+  changes. Journal/WAL sidecar files are ciphertext automatically.
+- Single shared connection (=check_same_thread=False=, :48) means the key
+  is applied exactly once per process — reconnection only after an
+  explicit lock, which re-requests the KEK through the backend.
+
+** Snapshots and backups
+
+- No current code writes =.bak= files (verified: no =\.bak= creation site
+  in master; the on-disk =bak-agent-tasks= artifacts predate the current
+  tree). Backups are therefore a *migration and tooling* concern, not a
+  code-path redesign.
+- Encrypted backups: =VACUUM INTO= on a keyed connection produces a
+  ciphertext snapshot that inherits page encryption. Snapshot-on-close
+  (or on demand via =zara-storage backup=) replaces the old plaintext
+  convention; ad-hoc file copies of the DB are already ciphertext.
+- *Stray artifact purge*: the one-time migration lists known plaintext
+  strays (=zara.db.bak-agent-tasks=,
+  =~/.config/zarathushtra/workspace.db.bak-agent-tasks=,
+  =config.toml.bak-*=, =secrets.env.bak-*=) and offers explicit,
+  per-file consent-gated deletion.
+
+** Migration path (plaintext → encrypted, opt-in)
+
+One-way, never silent, modeled on the health-store toggle's explicitness:
+
+#+begin_example
+zara-storage encrypt --scope global
+  1. preflight: unlock KEK, resolve DEK, check free space
+  2. backup: copy zara.db → zara.db.plaintext-migration (0600)
+  3. rebuild: open plaintext source → VACUUM INTO encrypted target
+     (or PRAGMA rekey in place; rebuild preferred for zero plaintext residue)
+  4. verify: keyed reopen of target; table-by-table row counts equal;
+     PRAGMA cipher_integrity_check clean; LIKE probe query matches source
+  5. swap: atomic rename target → zara.db; write enc-header
+  6. purge: delete the plaintext backup only after explicit consent
+     (prompt defaults to keep; --purge-plaintext to delete)
+#+end_example
+
+Interruption at any step leaves the original plaintext DB untouched until
+step 5's atomic swap. Project-scope (=.zara/task-state.sqlite3=) runs the
+same flow per repository.
+
+** Downgrade and uninstall
+
+- Downgrading to a non-SQLCipher build with =encryption= on: stock sqlite
+  cannot read ciphertext and fails at open ("file is not a database").
+  The unlock contract makes this a clean startup failure, not silent
+  corruption; documented in the config reference.
+- Explicit reverse migration (=zara-storage decrypt=) exists for
+  off-boarding, with the same backup→verify→swap→purge discipline.
+- Disposal path: delete the keystore entry *before* deleting the data
+  files renders them permanently unreadable.
+
+* Failure modes
+
+| Failure | Behavior | Rationale |
+|---+---+---|
+| Keystore unavailable at startup (locked keyring, daemon not yet unlocked) | *Fail closed*: process exits non-zero with an actionable message naming the backend and remedy ("unlock your keyring" / "set [storage].keyfile_path") | A degraded read-only mode is a false economy: the daemon's core loop *is* DB writes (conversation store, todos, tasks); half-working states create confusing partial-failure bugs. Precedent: =HealthStoreLockedError= raises rather than degrading (zara/health_store.py:108). Silent plaintext fallback would defeat the opt-in guarantee outright |
+| Keyring unlocked but item missing | Fail closed, distinct message ("keystore item zarathushtra/storage/global/kek-v1 not found — was the keystore reset?") | Distinguishes "unlock it" from "it is gone" (unrecoverable-data path) |
+| Wrong key / corrupted DB (HMAC failures are ambiguous) | Fail closed; message states "wrong key or corrupted database"; recovery = restore from encrypted backup | SQLCipher page HMACs cannot distinguish the two; do not guess |
+| Corruption mid-write | Inherited from SQLite journaling (rollback/WAL) — page-level encryption does not change atomicity; no extra work | Keep SQLite's guarantees, add none |
+| Partial migration (interrupted before swap) | Original plaintext DB untouched; encrypted target deleted or kept as =*.partial= and reported | Steps 2-4 are pure additions; step 5 is one atomic rename |
+| Backup/restore across machines | Restore works with the same keystore entry; without it, ciphertext is unreadable | Documented consequence of the recovery story; gpg-backend KEK export is the operator's explicit option |
+| Lock while connections open | Close connections, drop DEK/KEK; next access fails closed until unlock | Lock must actually lock |
+
+* Encrypted memory
+
+The issue's analysis stands (re-verified): ChromaDB has no at-rest
+encryption, and semantic embedding search cannot run over ciphertext —
+embedding needs plaintext on both sides. Design: *encrypted at rest,
+plaintext in RAM*:
+
+- Persist memory collections as AES-256-GCM snapshot files under the
+  scope DEK (=<data>/zarathushtra/memory/<collection>.snap=) instead of
+  Chroma's plaintext =chroma.sqlite3= + segment dirs when
+  =[memory].encrypted = true=.
+- On unlock, decrypt snapshots into the existing in-RAM collection path —
+  =MemoryManager= already maintains fallback in-memory lists
+  (=self._memories=, zara/memory.py:256; =_local_fallback= :264) and its
+  forget/dedup/list operations already run over in-Python scans, so those
+  semantics survive unchanged.
+- Embedding search serves from RAM. Very large corpora pay a one-time
+  unlock cost; that degradation is documented and bounded by snapshot
+  size, not query time.
+- Metadata filters (=kind=, tags, =principal_id=, =session_id=) stay
+  plaintext *in the snapshot header index* so filtering does not require
+  decrypting excluded records; facts/summaries/transcript text never hit
+  disk unencrypted in this mode.
+- Chroma stays available unencrypted when =[memory].encrypted = false=
+  (default); the two modes do not mix in one store — mode selection is
+  part of the enable flow, and switching modes is a migration.
+
+* Configuration and UX (house style)
+
+#+begin_src toml
+[storage]
+encryption = "off"       # "off" (default) | "keystore" | "keyfile" | "gpg"
+keystore_label = "zarathushtra/storage/global/kek-v1"
+keyfile_path = ""        # required when encryption = "keyfile"; must be 0600
+
+[memory]
+encrypted = false        # independent of DB scope; snapshot mode above
+#+end_src
+
+- Validation follows the central config contract and the
+  =[health].gpg_enabled= toggle pattern (fields at zara/config.py:66-73,
+  validation at :520-541): booleans reject integers, =keyfile_path= must
+  exist and be 0600 when =encryption = "keyfile"=, =ConfigError= on
+  inconsistency.
+- Desktop settings toggle via =SETTING_VALIDATORS=
+  (zara/desktop/preferences.py:67+), same registration shape as the
+  existing =llm.*= / =agent.*= entries.
+- One-way migration command only (=zara-storage encrypt=); never a silent
+  background conversion.
+- Prolog config authority note: when the #438 overlay authority lands,
+  these keys move under it like the rest of the user config surface.
+
+* Slice plan and gates
+
+** Slice 1 — mechanism + enable flow
+
+- =zara/keystore.py=: secret-service / keyfile / gpg backends behind the
+  Protocol seam, wrap/unwrap, lock, KEK rotation primitives; unit tests
+  with injected fake backends (never a real keystore in tests, per the
+  #621 testing contract).
+- =DatabaseManager= PRAGMA-key wiring + fail-closed unlock contract
+  (including the import-order test).
+- SQLCipher packaging gate: =flake.nix= =pythonLibs= entries; *verify in
+  slice* that =sqlcipher3= 0.6.2 builds and links against =sqlcipher=
+  4.18.0 on =python313=; if the gate fails, the documented field-level
+  fallback becomes the implementation with a recorded decision.
+- =[storage]= config + validation; fresh-DB enable flow; =zara-storage
+  encrypt= / =decrypt= / =lock= / =backup= commands.
+
+Gate sketch:
+
+#+begin_src bash
+nix build                                          # packaging incl. sqlcipher3
+nix flake check                                    # checks incl. wrapper imports
+nix develop -c pytest -q t/test_keystore.py t/test_database_encryption.py
+nix develop -c pytest -q t/test_storage_config.py  # config validation
+nix develop -c bash scripts/test-coverage.sh       # +2pt floor minimum
+nix develop -c bash scripts/test-all.sh            # full battery (ZARA-021 gate)
+#+end_src
+
+Acceptance: with =encryption = "keystore"=, =zara.db= bytes are SQLCipher
+ciphertext; removing the keystore item makes startup fail closed with the
+distinct missing-item message; =LIKE= search, todos, tasks, transcripts
+behave identically (existing suites green against an encrypted DB).
+CHANGELOG entry per the changelog contract.
+
+** Slice 2 — migration + memory
+
+- Plaintext→encrypted migration with backup/verify/swap/purge and stray
+  artifact purge (=zara.db.bak-agent-tasks=,
+  =workspace.db.bak-agent-tasks=, config =.bak-*= litter behind explicit
+  consent).
+- Encrypted memory snapshots + RAM working set + unlock flow;
+  =[memory].encrypted= validation; mode-switch migration.
+- Desktop settings toggle; wiki + changelog updates.
+
+Gate sketch:
+
+#+begin_src bash
+nix develop -c pytest -q t/test_storage_migration.py t/test_memory_encrypted.py
+nix develop -c bash scripts/test-all.sh
+nix flake check
+#+end_src
+
+Acceptance: one-way migration verified end-to-end on a populated
+plaintext DB; no plaintext fact/transcript bytes on disk in encrypted
+memory mode; semantic recall, forget, dedup, listing pass against the
+snapshot path.
+
+** Android parity (follow-up slice)
+
+=conversations.bin= wrapped with the existing =AndroidCredentialCipher=
+Keystore pattern + mirrored settings toggle. Tracked as a council open
+question (below) because the desktop/Android parity contract requires the
+behavior to land on both surfaces in the same branch once it ships.
+
+* Open questions for the council/operator
+
+1. *Android parity timing*: does conversations.bin KEK-wrap land in the
+   same merge train (strict parity reading) or does the operator approve
+   desktop-first delivery with Android as an explicitly tracked follow-up?
+2. *Performance budget*: SQLCipher page crypto on the voice critical path
+   (DB writes ride the runtime loop; =[latency.budgets]= gates exist,
+   zara/config.py:200-205). Acceptable overhead target? Slice 1 must run
+   the budget check with encryption on.
+3. *KEK scope granularity*: single global KEK (proposed) vs per-project
+   KEKs for =.zara/task-state.sqlite3=. Per-project keys mean per-project
+   keystore items and recovery exposure across many repositories; global
+   scope is simpler and the project DBs are gitignored already.
+4. *GPG backend in slice 1 or 2*: keystore + keyfile cover the desktop and
+   headless cases; GPG adds the #621-aligned fallback but also a fourth
+   test surface. Recommend GPG in slice 2 unless #621's GPG backend is
+   trivially reusable at slice-1 time.
+5. *Memory snapshot cadence*: decrypt-on-unlock + encrypt-on-shutdown only
+   (simplest, crash window loses recent memories until next seal) vs
+   periodic re-seal. Recommend shutdown-only for slice 2 with the crash
+   window documented.
+6. *Drive-by hardening*: chroma segment dirs observed 0755 and the
+   =latency.jsonl= writer does not enforce 0600 (umask-dependent,
+   zara/latency.py:113-131). Tighten both regardless of encryption? Cheap,
+   independent, recommended.
+7. *Latency/trace content contract*: latency.jsonl holds no transcript
+   text by contract (zara/latency.py:344-355) — confirm the council agrees
+   this stays perms-only forever, even as the debug trace sink (#516)
+   grows its event vocabulary.
