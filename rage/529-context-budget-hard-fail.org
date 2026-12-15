@@ -96,3 +96,11 @@
   - nix flake check: prolog-verify observed, "all checks passed!".
   - git diff --check origin/master...HEAD: clean.
 - prolog-verify check re-run at the final push head before push (documented below).
+
+* Close-out (2026-12-15)
+- Merged :: PR #600 merged into master as merge commit =bc4a31143= ("fix(context): leg trim floor descent — many tool results no longer kill the turn (#529)").
+- Final branch head :: =b887bc210= (fix + iteration log + gate evidence + master re-sync merges + close-out docs).
+- CI at head :: success — prolog CI plan, prolog phase gates (green after the inherited untrack-lineage sandbox failure was resolved by #606/#610 + the master merge), fast regression phases; pytest shards + daemon-lifecycle battery are the planner-skipped PR tier and run as the full-tier battery on master at the merge commit.
+- Master full-tier battery :: running at the merge commit per the merge worker's close-out convention (local pre-push hook battery already green 13/13 at the pushed head).
+- Issue :: #529 closed on Forgejo with the evidence trail in this log (red/green TDD, causal chain, merge + CI references).
+- Kiban :: finished move recorded with the merge SHA per the close-out convention.

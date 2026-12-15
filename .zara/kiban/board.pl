@@ -1034,3 +1034,11 @@ kiban_card(621, triage, 50, 'platform: generic provider registry + secret store 
 kiban_card(623, triage, 51, 'CI runner image drift: determinate-nix 3.25.0 profile collides with pinned portable nix 2.35.6 — fast-gates fails at Install Nix on every PR').
 kiban_card(624, triage, 52, 'bug: runner Install Nix profile conflict breaks every CI job — install-nix-portable.sh must self-heal stale/conflicting default profiles').
 kiban_move('2026-12-15T05:28:00Z', 624, triage, working, 'claimed: CI Install Nix self-heal — stale default/per-user profile link removal + flock installer race guard in scripts/install-nix-portable.sh (implementation commit 0bde5aeef), ubuntu:act-latest container red (exact Unable-to-build-profile conflict against a seeded determinate-nix-class profile) / green after fix / two-racer serialization + 12s lock-hold blocking proof; branch rage/624-nix-install-self-heal; gates then PR to master — finished move lands at merge per close-out convention').
+
+% ---- close-out finished moves 2026-12-15 (#529 / #604 / #624) ------------------
+% Close-out bookkeeping for the completed RAGE iterations: #529 leg trim
+% floor descent (PR 600), #604 clean-checkout skip guards (PR 606 + the
+% #610 sandbox ssh follow-up), #624 Install Nix self-heal (PR 627).
+kiban_move('2026-12-15T07:31:52Z', 529, triage, finished, 'fixed: leg trim floor descent keeps over-budget tool legs alive — desktop turns with many large tool results no longer die mid-turn; merged via PR 600 (merge commit bc4a31143), final branch head b887bc210, CI success at head (prolog phase gates + fast regression phases), master full-tier battery at the merge commit; log rage/529-context-budget-hard-fail.org').
+kiban_move('2026-12-15T07:31:52Z', 604, working, finished, 'fixed: clean-checkout skip guards landed via PR 606 (merge b7fdd3f4f) + sandbox ssh shebang fix via PR 610 (merge b98c30dd5) — prolog gates tier and flake pytest shard green on clean checkouts again; log rage/604-clean-checkout-skip-guards.org').
+kiban_move('2026-12-15T07:31:52Z', 624, working, finished, 'fixed: Install Nix self-heal (stale profile removal + flock race guard in scripts/install-nix-portable.sh) — merged via PR 627 (merge commit a578474f3), first in-situ green CI run 18057 since the outage began; log rage/624-nix-install-self-heal.org').
