@@ -18,6 +18,7 @@ from langgraph.types import Command, interrupt
 
 from zara.runtime import bridge as runtime_bridge
 from zara.runtime import events
+from zara import debug_trace
 from zara import provider_retry
 from zara.error_text import bounded_error_text as _bounded_error_text
 from zara.error_text import redact_secrets as _redact_secrets
@@ -423,15 +424,23 @@ def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_
             else configurable.get("latency_trace") or state.get("latency_trace")
         )
         request_index = int(state.get("step_count", 0))
+        provider_label = type(llm_client).__name__
+        trace_id = str(getattr(trace, "trace_id", "") or "")
         if trace is not None:
             trace.record(
                 "llm_request",
-                provider=type(llm_client).__name__,
+                provider=provider_label,
                 request_index=request_index,
             )
+        debug_trace.emit_isolated(
+            "llm_request",
+            trace_id=trace_id,
+            turn_id=str(turn_id or ""),
+            provider=provider_label,
+            request_index=request_index,
+        )
         start_time = time.monotonic()
         streaming = stream_publisher is not None and can_stream
-        provider_label = type(llm_client).__name__
         published = {"any": False}
         retries_consumed = 0
 
@@ -451,6 +460,16 @@ def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_
                     delay_ms=delay_ms,
                     error_kind=error_kind,
                 )
+            debug_trace.emit_isolated(
+                "llm_retry",
+                trace_id=trace_id,
+                turn_id=str(turn_id or ""),
+                provider=provider_label,
+                request_index=request_index,
+                retry_index=retry_index,
+                delay_ms=delay_ms,
+                error_kind=error_kind,
+            )
             logger.warning(
                 "[AgentNode] transient provider error; retry %d in %.0f ms (%s)",
                 retry_index,
@@ -505,8 +524,25 @@ def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_
                 turn_id=turn_id,
                 conversation_id=conversation_id,
             )
+            debug_trace.emit_isolated(
+                "llm_failed",
+                trace_id=trace_id,
+                turn_id=str(turn_id or ""),
+                provider=provider_label,
+                request_index=request_index,
+                error_kind=type(error).__name__,
+            )
             raise
         elapsed = time.monotonic() - start_time
+        debug_trace.emit_isolated(
+            "llm_response",
+            trace_id=trace_id,
+            turn_id=str(turn_id or ""),
+            provider=provider_label,
+            request_index=request_index,
+            duration_ms=elapsed * 1000.0,
+            output_chars=len(_content_text(response.content)),
+        )
 
         if trace is not None and not streaming:
             # ainvoke() buffers a complete AIMessage. Record the observable

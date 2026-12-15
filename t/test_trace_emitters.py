@@ -643,7 +643,7 @@ async def test_agent_node_emits_llm_failed_fact_without_response(tmp_path, monke
         await node(_turn_state(), None)
 
     leg_records = [r for r in records(mirror) if r["event"].startswith("llm_")]
-    assert leg_records == ["llm_request", "llm_failed"]
+    assert [r["event"] for r in leg_records] == ["llm_request", "llm_failed"]
     failed = leg_records[-1]
     assert failed["error_kind"] == "AuthenticationError"
     assert failed["request_index"] == 0
