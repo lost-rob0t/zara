@@ -16,9 +16,48 @@ from zara.agent.context import ContextUsageSnapshot
 from zara.context import (
     ContextAttachmentError, ContextSensitivity, validate_context_acquisition, validate_context_reference,
 )
+from zara.llm import (
+    ProviderCatalogEntry,
+    ProviderSelectionError,
+    SUPPORTED_LLM_PROVIDERS,
+)
 
 MAX_CONTEXT_IDS = 32
 MAX_CONTEXT_ID_CHARS = 128
+PROVIDER_ID_MAX_BYTES = 64
+MODEL_ID_MAX_BYTES = 128
+
+
+def _validate_provider_name(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{label} must be a non-empty string")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeError:
+        raise ValueError(f"{label} must contain valid UTF-8") from None
+    if len(encoded) > PROVIDER_ID_MAX_BYTES:
+        raise ValueError(f"{label} exceeds the byte limit")
+    if value not in SUPPORTED_LLM_PROVIDERS:
+        raise ValueError(
+            "provider must be one of: " + ", ".join(SUPPORTED_LLM_PROVIDERS)
+        )
+    return value
+
+
+def _validate_model_name(value: Any) -> Optional[str]:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("model must be a non-empty string when set")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeError:
+        raise ValueError("model must contain valid UTF-8") from None
+    if len(encoded) > MODEL_ID_MAX_BYTES:
+        raise ValueError("model exceeds the byte limit")
+    if any(ord(character) < 0x20 or ord(character) == 0x7F for character in value):
+        raise ValueError("model must not contain control characters")
+    return value
 
 
 def _request_id() -> str:
@@ -566,3 +605,35 @@ class SetFileAccess(RuntimeCommand):
             isinstance(self.expected_revision, bool) or not isinstance(self.expected_revision, int)
         ):
             raise ValueError("expected_revision must be an integer when set")
+
+
+@dataclass(frozen=True, kw_only=True)
+class SelectProvider(RuntimeCommand):
+    """Switch the session's live LLM provider/model between turns."""
+
+    provider: str
+    model: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        _validate_provider_name(self.provider, "provider")
+        object.__setattr__(self, "model", _validate_model_name(self.model))
+
+
+@dataclass(frozen=True, kw_only=True)
+class RequestProviderCatalog(RuntimeCommand):
+    """Read-only provider/model catalog request for the picker."""
+
+
+@dataclass(frozen=True)
+class ProviderSelectionReceipt(CommandReceipt):
+    provider: str = ""
+    model: str = ""
+    applied: bool = False
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class ProviderCatalogReceipt(CommandReceipt):
+    providers: tuple[Any, ...] = ()
+    active_provider: Optional[str] = None
+    active_model: Optional[str] = None

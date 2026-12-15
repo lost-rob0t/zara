@@ -195,6 +195,8 @@ class MainActivity : ComponentActivity() {
     private var decidedApprovalRuns by mutableStateOf(setOf<String>())
     private var approvalPolicies by mutableStateOf(mapOf<String, String>())
     private var fileModes by mutableStateOf(mapOf<String, String>())
+    private var providerCatalogState by mutableStateOf<ApprovalReceipt.ProviderCatalog?>(null)
+    private var providerBusy by mutableStateOf(false)
     private var allowedToolCounts by mutableStateOf(mapOf<String, Int>())
     private var contextUsage by mutableStateOf<ContextUsageSnapshot?>(null)
     private var contextCompactBusy by mutableStateOf(false)
@@ -393,6 +395,67 @@ class MainActivity : ComponentActivity() {
                     (receipt as? ApprovalReceipt.Policy)?.let { policyReceipt ->
                         allowedToolCounts =
                             allowedToolCounts + (conversationId to policyReceipt.allowedTools.size)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun primeProviderCatalog() {
+        if (runtimeState.server !is ServerConnection.Connected) return
+        appSession.providerCatalog().whenComplete { receipt, _ ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                (receipt as? ApprovalReceipt.ProviderCatalog)?.let { providerCatalogState = it }
+            }
+        }
+    }
+
+    private fun refreshProviderCatalog() {
+        appSession.providerCatalog().whenComplete { receipt, _ ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                (receipt as? ApprovalReceipt.ProviderCatalog)?.let { providerCatalogState = it }
+            }
+        }
+    }
+
+    private fun onProviderSelected(provider: String, model: String?) {
+        if (runtimeState.server !is ServerConnection.Connected) {
+            operationError = "Provider switching needs a connected remote runtime"
+            return
+        }
+        val previous = providerCatalogState
+        val fallbackModel = previous?.providers
+            ?.firstOrNull { it.id == provider }
+            ?.models
+            ?.firstOrNull()
+        providerCatalogState = previous?.copy(
+            activeProvider = provider,
+            activeModel = model ?: fallbackModel,
+        )
+        providerBusy = true
+        appSession.providerSelect(provider, model).whenComplete { receipt, error ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                providerBusy = false
+                if (error != null) {
+                    providerCatalogState = previous
+                    operationError = UiOperationFailure.summarize(error)
+                    return@runOnUiThread
+                }
+                (receipt as? ApprovalReceipt.ProviderSelection)?.let { selection ->
+                    if (selection.applied) {
+                        providerCatalogState = providerCatalogState?.copy(
+                            activeProvider = selection.provider,
+                            activeModel = selection.model.ifBlank { null },
+                        )
+                        refreshProviderCatalog()
+                    } else {
+                        providerCatalogState = previous
+                        operationError = selection.error.ifBlank {
+                            "Cannot switch to ${selection.provider}"
+                        }
                     }
                 }
             }
@@ -822,6 +885,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(currentRemoteConversationId, runtimeState.sessionId) {
                 primeApprovalScope(currentRemoteConversationId)
                 primeContextUsage(currentRemoteConversationId)
+                primeProviderCatalog()
             }
 
             ZaraApp(
@@ -969,6 +1033,10 @@ class MainActivity : ComponentActivity() {
                 contextCompactBusy = contextCompactBusy,
                 onToggleContextAutoCompact = ::onToggleContextAutoCompact,
                 onCompactContext = ::onCompactContext,
+                providerCatalog = providerCatalogState,
+                providerBusy = providerBusy,
+                providerLocalModel = localAiState.model?.id,
+                onProviderSelected = ::onProviderSelected,
                 onRefreshPluginCatalog = { refreshPluginCatalog() },
                 chatImportState = chatImportState,
                 onChatImportPickArchive = {

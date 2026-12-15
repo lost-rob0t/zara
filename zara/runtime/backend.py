@@ -430,6 +430,24 @@ class RuntimeBackend:
             "approval inputs are not available in this runtime backend"
         )
 
+    def select_provider(
+        self,
+        provider: str,
+        model: Optional[str] = None,
+    ) -> tuple[str, Optional[str]]:
+        """Switch the session's live LLM provider/model between turns."""
+        raise UnsupportedRuntimeCommand(
+            "provider selection is not available in this runtime backend"
+        )
+
+    def provider_catalog(
+        self,
+    ) -> tuple[tuple[Any, ...], Optional[str], Optional[str]]:
+        """Return (entries, active_provider, active_model) for the gadget."""
+        raise UnsupportedRuntimeCommand(
+            "provider catalog is not available in this runtime backend"
+        )
+
     async def query_prolog(
         self,
         goal: str,
@@ -615,6 +633,24 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             raise ToolApprovalError("tool approval is not pending")
         tool_name = controller.pending_tool_name(tool_run_id) or ""
         return tool_name, inputs
+
+    def select_provider(
+        self,
+        provider: str,
+        model: Optional[str] = None,
+    ) -> tuple[str, Optional[str]]:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        return manager.select_provider(provider, model)
+
+    def provider_catalog(
+        self,
+    ) -> tuple[tuple[Any, ...], Optional[str], Optional[str]]:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        return manager.provider_catalog()
 
     def bind_event_publisher(self, publisher) -> None:
         self._publisher = publisher

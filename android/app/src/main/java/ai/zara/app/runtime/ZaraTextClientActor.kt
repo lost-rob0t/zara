@@ -42,7 +42,7 @@ data class TextTurnResult(
     val activity: List<TurnActivityBlock> = emptyList(),
 )
 
-/** Receipt for one approval/file-access authority command (desktop parity). */
+/** Receipt for one approval/file-access/provider authority command (desktop parity). */
 sealed interface ApprovalReceipt {
     val requestId: String
 
@@ -67,6 +67,23 @@ sealed interface ApprovalReceipt {
         val conversationId: String,
         val mode: String,
         val revision: Long,
+    ) : ApprovalReceipt
+
+    /** `provider.selected`: applied=false carries a short actionable daemon error. */
+    data class ProviderSelection(
+        override val requestId: String,
+        val provider: String,
+        val model: String,
+        val applied: Boolean,
+        val error: String,
+    ) : ApprovalReceipt
+
+    /** `provider.catalog.completed`: bounded provider/model catalog + active selection. */
+    data class ProviderCatalog(
+        override val requestId: String,
+        val providers: List<ProviderCatalogEntryWire>,
+        val activeProvider: String?,
+        val activeModel: String?,
     ) : ApprovalReceipt
 }
 
@@ -730,6 +747,22 @@ class ZaraTextClientActor(
         ZaraTextCodec.encodeContextCompaction(requestId, sessionId, autoCompact, timestampNs)
     }
 
+    override fun providerCatalog(
+        generation: Long,
+        sessionId: String,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeProviderCatalog(requestId, sessionId, timestampNs)
+    }
+
+    override fun providerSelect(
+        generation: Long,
+        sessionId: String,
+        provider: String,
+        model: String?,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeProviderSelect(requestId, sessionId, provider, model, timestampNs)
+    }
+
     /**
      * Queue one authority command. The frame is sent on the executor: either
      * by the open turn stream (which drains the queue between event polls) or
@@ -850,6 +883,8 @@ class ZaraTextClientActor(
             is TextServerMessage.ApprovalPolicyAccepted -> message.replyTo
             is TextServerMessage.ApprovalInputsAccepted -> message.replyTo
             is TextServerMessage.FileAccessAccepted -> message.replyTo
+            is TextServerMessage.ProviderSelected -> message.replyTo
+            is TextServerMessage.ProviderCatalogCompleted -> message.replyTo
             else -> return false
         }
         val command = pendingApprovalAcks.remove(requestId) ?: return false
@@ -863,6 +898,15 @@ class ZaraTextClientActor(
                 )
                 is TextServerMessage.FileAccessAccepted -> ApprovalReceipt.FileAccess(
                     requestId, message.conversationId, message.mode, message.revision,
+                )
+                is TextServerMessage.ProviderSelected -> ApprovalReceipt.ProviderSelection(
+                    requestId, message.provider, message.model, message.applied, message.error,
+                )
+                is TextServerMessage.ProviderCatalogCompleted -> ApprovalReceipt.ProviderCatalog(
+                    requestId,
+                    message.providers,
+                    message.active?.provider,
+                    message.active?.model,
                 )
                 else -> ApprovalReceipt.Approved(requestId)
             }
@@ -1216,6 +1260,8 @@ class ZaraTextClientActor(
                     is TextServerMessage.ApprovalInputsAccepted,
                     is TextServerMessage.FileAccessAccepted,
                     is TextServerMessage.ContextUsage,
+                    is TextServerMessage.ProviderSelected,
+                    is TextServerMessage.ProviderCatalogCompleted,
                     -> throw ZaraWireException(
                         "unexpected response during assistant turn",
                         code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
@@ -1471,6 +1517,8 @@ class ZaraTextClientActor(
             is TextServerMessage.ApprovalInputsAccepted,
             is TextServerMessage.FileAccessAccepted,
             is TextServerMessage.ContextUsage,
+            is TextServerMessage.ProviderSelected,
+            is TextServerMessage.ProviderCatalogCompleted,
             -> return null
         }
     }

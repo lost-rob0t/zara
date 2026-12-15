@@ -17,6 +17,7 @@ import ai.zara.app.plugins.PluginCatalogState
 import ai.zara.app.projects.ProjectContext
 import ai.zara.app.projects.ProjectContextState
 import ai.zara.app.runtime.AssistantRole
+import ai.zara.app.runtime.ApprovalReceipt
 import ai.zara.app.runtime.BoxEntry
 import ai.zara.app.runtime.DEFAULT_BOX_REMOTE_PORT
 import ai.zara.app.runtime.DEFAULT_BOX_SSH_PORT
@@ -24,6 +25,8 @@ import ai.zara.app.runtime.ContextUsageSnapshot
 import ai.zara.app.runtime.EnrollmentReadiness
 import ai.zara.app.runtime.RuntimeState
 import ai.zara.app.runtime.RuntimeMode
+import ai.zara.app.runtime.ProviderCatalogEntryWire
+import ai.zara.app.runtime.ZaraProviders
 import ai.zara.app.runtime.LocalQueryResult
 import ai.zara.app.runtime.LocalServerPhase
 import ai.zara.app.runtime.LocalServerState
@@ -318,6 +321,10 @@ fun ZaraApp(
     contextCompactBusy: Boolean = false,
     onToggleContextAutoCompact: () -> Unit = {},
     onCompactContext: () -> Unit = {},
+    providerCatalog: ApprovalReceipt.ProviderCatalog? = null,
+    providerBusy: Boolean = false,
+    providerLocalModel: String? = null,
+    onProviderSelected: (String, String?) -> Unit = { _, _ -> },
     onSelectTheme: (ZaraTheme) -> Unit,
     onSelectRuntimeMode: (RuntimeMode) -> Unit,
     onSetLocalEmbeddingEnabled: (Boolean) -> Unit,
@@ -566,6 +573,10 @@ fun ZaraApp(
                                                     contextCompactBusy = contextCompactBusy,
                                                     onToggleContextAutoCompact = onToggleContextAutoCompact,
                                                     onCompactContext = onCompactContext,
+                                                    providerCatalog = providerCatalog,
+                                                    providerBusy = providerBusy,
+                                                    providerLocalModel = providerLocalModel,
+                                                    onProviderSelected = onProviderSelected,
                                                 )
                                             }
                                             AppSurface.Logic -> PrologStudioSurface(
@@ -1421,6 +1432,10 @@ private fun ChatSurface(
     contextCompactBusy: Boolean = false,
     onToggleContextAutoCompact: () -> Unit = {},
     onCompactContext: () -> Unit = {},
+    providerCatalog: ApprovalReceipt.ProviderCatalog? = null,
+    providerBusy: Boolean = false,
+    providerLocalModel: String? = null,
+    onProviderSelected: (String, String?) -> Unit = { _, _ -> },
 ) {
     var input by rememberSaveable { mutableStateOf("") }
     val remoteReady = state.server is ServerConnection.Connected &&
@@ -1603,6 +1618,11 @@ private fun ChatSurface(
             contextCompactBusy = contextCompactBusy,
             onToggleContextAutoCompact = onToggleContextAutoCompact,
             onCompactContext = onCompactContext,
+            providerCatalog = providerCatalog,
+            providerBusy = providerBusy,
+            providerLocalModel = providerLocalModel,
+            providerRemoteMode = runtimeMode == RuntimeMode.Remote,
+            onProviderSelected = onProviderSelected,
         )
         Text(
             chatFooter(
@@ -1767,6 +1787,11 @@ private fun CompactComposer(
     contextCompactBusy: Boolean = false,
     onToggleContextAutoCompact: () -> Unit = {},
     onCompactContext: () -> Unit = {},
+    providerCatalog: ApprovalReceipt.ProviderCatalog? = null,
+    providerBusy: Boolean = false,
+    providerLocalModel: String? = null,
+    providerRemoteMode: Boolean = false,
+    onProviderSelected: (String, String?) -> Unit = { _, _ -> },
 ) {
     val tokens = LocalZaraTokens.current
     Surface(
@@ -1854,6 +1879,14 @@ private fun CompactComposer(
                         tint = if (ready) tokens.accentCyan else tokens.textMuted,
                     )
                 }
+                ProviderGadgetChip(
+                    catalog = providerCatalog,
+                    busy = providerBusy,
+                    localModel = providerLocalModel,
+                    remoteMode = providerRemoteMode,
+                    enabled = ready,
+                    onProviderSelected = onProviderSelected,
+                )
                 PermissionChip(
                     available = permissionsAvailable,
                     approvalPolicy = approvalPolicy,
@@ -2172,6 +2205,118 @@ private fun PermissionChip(
         }
     }
 }
+
+/**
+ * Provider gadget in the composer row (issue #619). Remote mode opens the
+ * daemon provider catalog; Local/Symbolic modes stay honest by naming the
+ * on-device model and refusing to claim daemon provider switching.
+ */
+@Composable
+private fun ProviderGadgetChip(
+    catalog: ApprovalReceipt.ProviderCatalog?,
+    busy: Boolean,
+    localModel: String?,
+    remoteMode: Boolean,
+    enabled: Boolean,
+    onProviderSelected: (String, String?) -> Unit,
+) {
+    val tokens = LocalZaraTokens.current
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val activeProvider = catalog?.activeProvider
+    val activeModel = catalog?.activeModel
+    val summary = when {
+        !remoteMode -> "Model: on-device${localModel?.let { " $it" } ?: ""} — provider switching is a remote-runtime capability"
+        catalog == null -> "Model: connect to a remote runtime to load providers"
+        activeProvider == null -> "Model: remote providers available"
+        else -> "Model: ${ZaraProviders.LABELS[activeProvider] ?: activeProvider}/${activeModel ?: "default"}"
+    }
+    Box {
+        IconButton(
+            onClick = { menuOpen = true },
+            enabled = enabled && remoteMode && catalog != null && !busy,
+            modifier = Modifier.semantics {
+                contentDescription = summary
+            }.testTag("zara.composer.provider"),
+        ) {
+            Icon(
+                ProviderChipIcon,
+                contentDescription = null,
+                tint = when {
+                    !enabled -> tokens.textMuted.copy(alpha = 0.4f)
+                    remoteMode && catalog != null -> tokens.accentCyan
+                    else -> tokens.textMuted
+                },
+            )
+        }
+        if (remoteMode && catalog != null) {
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            "Model for this session",
+                            color = tokens.textMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                        )
+                    },
+                    enabled = false,
+                    onClick = {},
+                )
+                catalog.providers.forEach { entry ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                "${ZaraProviders.LABELS[entry.id] ?: entry.id} — needs API key",
+                                color = tokens.textMuted,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.sp,
+                            )
+                        },
+                        enabled = false,
+                        onClick = {},
+                    )
+                    entry.models.forEach { model ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    model,
+                                    color = tokens.text,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                )
+                            },
+                            leadingIcon = {
+                                if (entry.id == activeProvider && model == activeModel) {
+                                    Icon(CheckIcon, contentDescription = null, tint = tokens.accentCyan)
+                                }
+                            },
+                            onClick = {
+                                menuOpen = false
+                                onProviderSelected(entry.id, model)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Layered-arc provider glyph (24dp monochrome, desktop `provider` icon mirror). */
+private val ProviderChipIcon: ImageVector = ImageVector.Builder(
+    name = "ZaraProvider",
+    defaultWidth = 24.dp,
+    defaultHeight = 24.dp,
+    viewportWidth = 24f,
+    viewportHeight = 24f,
+).addPath(
+    pathData = addPathNodes(
+        "M3 8c0-2.2 2.5-4 5.5-2.5C10.5 3.5 14 4 14 8" +
+            "M3 8h5.5v8.5M6.5 16.5h4",
+    ),
+    name = "Provider",
+    fill = SolidColor(Color.Black),
+).build()
 
 /** Lock+person permissions glyph (24dp monochrome, desktop `permissions` icon mirror). */
 private val PermissionsIcon: ImageVector = ImageVector.Builder(

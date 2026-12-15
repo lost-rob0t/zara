@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from zara.llm import SUPPORTED_LLM_PROVIDERS
+
 DEFAULT_FILE_TOOL_MAX_BYTES = 20000
 DEFAULT_FILE_TOOL_MODE = "sandbox"
 DEFAULT_FILE_TOOL_GUEST_CEILING = "readonly"
@@ -565,8 +567,11 @@ class ZaraConfig:
         if not isinstance(llm_config, dict):
             raise ConfigError("Invalid [llm] configuration: expected a TOML table")
         llm_provider = llm_config.get("provider", "ollama")
-        if llm_provider not in {"anthropic", "openai", "openrouter", "ollama"}:
-            raise ConfigError(f"Unsupported LLM provider {llm_provider!r}")
+        if llm_provider not in set(SUPPORTED_LLM_PROVIDERS):
+            raise ConfigError(
+                f"Unsupported LLM provider {llm_provider!r}; choose one of: "
+                + ", ".join(SUPPORTED_LLM_PROVIDERS)
+            )
         for key in ("connect_timeout", "read_timeout", "total_timeout"):
             value = llm_config.get(key, 1.0)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:

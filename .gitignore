@@ -23,3 +23,4 @@ packaging/flatpak/staging/
 packaging/flatpak/repo/
 
 .flatpak-builder/
+.coverage
