@@ -1,0 +1,296 @@
+#+title: RAGE log — Forgejo #526 slice 3: desktop revoke affordance (+ Android codec pair)
+#+date: [2026-12-15]
+
+* Iteration 1
+
+- Consumed slice: Forgejo =nsaspy/zara#526* slice 3 — the revoke
+  AFFORDANCE: a desktop menu affordance (right-click a
+  previously-allowed tool row → revoke) so operators can actually reach
+  the =ClearToolAlways= wire path landed by slice 2. R4's security
+  review verified the wire plumbing is complete and
+  unreachable-by-UI only.
+- Start commit: =7edef5be1= (branch =fix/526-revoke-affordance=,
+  worktree =/home/unseen/git/worktrees/zarathushtra-fix-526-revoke-affordance=;
+  =bc4a31143= + merge of slices 1+2).
+- Slice evidence: =rage/526-approval-revocation.org= (slice 1: store
+  =forget_tool_always=, typed command, backends),
+  =rage/526-command-wiring.org= (slice 2: dispatch, ZARA/1 wire
+  =approval.always.clear= / =approval.always.clear.accepted=, client
+  encode, capability gate).
+- Worker scope constraints (from dispatching session): do not touch
+  =.prolog/kb/=, =CHANGELOG.md=, =planning/=, =.zara/=,
+  =zara/runtime/host.py=, =zara/protocol.py=, =zara/protocol_runtime.py=,
+  =zara/zmq_transport.py=, =zara/security_gateway.py=,
+  =zara/agent/context.py=, =zara/provider_retry.py=,
+  =zara/runtime/commands.py=, =zara/runtime/backend.py=,
+  =zara/agent/approval_policy.py= (slices 1-2 are frozen; consumed).
+  =kb/= and =modules/= Prolog untouched. No =scripts/test-all.sh=, no
+  push/merge.
+- Android UI mirror boundary (declared up front, per dispatch): the
+  full Android revoke UI surface needs Gradle, which this host lacks.
+  This slice lands the Android *codec pair* (authored, CI-validated,
+  not run locally) if — and only if — the Android client actually has a
+  runtime-command encoding path today; the Android UI affordance itself
+  is the flagged follow-up for the 589-android line.
+
+** Research (evidence)
+
+- Previously-allowed grants are displayed ONLY as a count today:
+  =zara/desktop/chat_widgets.py:803= =PermissionMenuButton= (the
+  lock+person chip) shows =allowed_count= in tooltip/accessibleName
+  (:870-874) but =build_menu()= (:825) renders no per-tool rows.
+  =zara/desktop/approval_actions.py:142=
+  (=sync_permission_scopes=) discards the names:
+  =allowed_count = len(approvals.allowed_tools(...))= — the
+  =ApprovalControl= protocol (=zara/desktop/permissions.py:33=)
+  already exposes =allowed_tools(conversation_id)= for both
+  =InProcessApprovalControl= (:63) and =RemoteApprovalControl= (:114,
+  cached from =ApprovalPolicyReceipt.allowed_tools= at :150).
+- Trusted command path (the one =AllowToolAlways= uses):
+  =approval_actions.py:44-53= =_decide_approval= builds the typed
+  command and calls =self.bridge.submit(command)=, tracking
+  =request_id → tool_run_id= in =_approval_requests=. Receipts arrive
+  via =handle_command_completed= → =_handle_approval_receipt=
+  (:72-92) which ingests =ApprovalPolicyReceipt= into the control and
+  calls =sync_permission_scopes=; failures arrive via
+  =handle_command_failed= → =_handle_approval_failure= (:94-114)
+  which surfaces =command_error_label=. Wire failures (remote runtime
+  errors, =authorization_denied=) reach the desktop as the
+  =command_failed(request_id, message)= signal carrying the
+  structured =ProtocolRemoteError= text (slice-2 log:
+  =zmq_transport.py:1597-1604= =except BaseException= →
+  =protocol_error= =runtime_error=).
+- Submit-side degraded state pattern (not-ready daemon):
+  =approval_actions.py:101-106= catches everything from
+  =client.submit= and returns a message; windows use
+  =try: bridge.submit(...) except Exception → _show_command_error=
+  (=windows/quick.py:615-625= =_compact_context=).
+- Right-click gesture precedent in the prompt area:
+  =chat_widgets.py:75-80= =ContextMeter.mousePressEvent= checks
+  =Qt.MouseButton.RightButton= and emits — the #618 compaction
+  toggle. The parity test =t/test_desktop_mobile_parity.py:895-912=
+  pins that gesture symmetric with Android long-press.
+- Receipt shapes (frozen slice-2 files, consumed):
+  =zara/runtime/commands.py:336= =ApprovalPolicyReceipt(revoked: bool
+  = True)=; host detail strings =zara/runtime/host.py:1009-1011=
+  "tool allow-always revoked" / "no matching allow-always grant";
+  client encoder =zmq_transport.py:3189-3198=
+  (="approval.always.clear"=, body ={"tool_name"}=, envelope
+  carries conversation_id); reply body ={"conversation_id", "policy",
+  "allowed_tools", "revoked"}= (=zara/protocol.py:714-736=, reply
+  envelope also carries conversation_id per the daemon response
+  builder =zmq_transport.py:1581-1590=).
+- Android codec reality: the Android client DOES send runtime
+  commands today — =android/.../runtime/ZaraTextCodec.kt= encodes
+  =encodeToolApprove= (:367), =encodeApprovalPolicy= (:390,
+  ="approval.policy"=), =encodeApprovalAlways= (:420,
+  ="approval.always"=), =encodeFileAccess= (:472),
+  =encodeContextUsage/= encodeContextCompact/= encodeContextCompaction=
+  (:502-542). So the FULL codec pair is in scope: request encode +
+  accepted-reply decode. The reply decode mirrors
+  =approval.policy.accepted= (:809-828) with =revoked= added via
+  =requireBoolean=. Helpers confirmed: =rejectUnknown= (:1151),
+  =requireBoolean= (:1172), =requireBoundedStringList= (:1016),
+  =wireApprovalConversation= (:1037 — body wins, envelope fallback),
+  =requireApprovalPolicy= (:988).
+- Kotlin compile-integrity: =ZaraTextClientActor.routeApprovalAck=
+  (:848-854) ends in =else -> return false= (new receipt type falls
+  through safely — unrouted until the UI slice wires it); the
+  turn-stream guard `when` (:1207-1227) is exhaustive over the sealed
+  =TextServerMessage= today, so the new subtype gets one guard line
+  there (a reply-only message mid-turn is genuinely unexpected); no
+  =allWarningsAsErrors= in gradle, so exhaustiveness is not a CI
+  break either way.
+- Android actor/controller/UI are NOT touched: =routeApprovalAck=
+  keeps =ApprovalAlwaysCleared= unrouted (the =else= arm) — the
+  Android revoke surface arrives with the future UI slice on the
+  589-android line. No unreachable protocol code invented beyond the
+  codec pair the dispatch explicitly orders.
+
+** Design decisions
+
+- Chip =PermissionMenuButton= gains =tool_revoke_requested = Signal(str)=
+  and an =allowed_tools= tuple: =set_scopes(..., allowed_tools: tuple[str,
+  ...] = ())= keeps =allowed_count= for the summary text (existing tests
+  unchanged) and adds the row list. =build_menu()= appends a separator +
+  disabled "Always allowed in this chat — right-click a tool to revoke"
+  header + one row per tool when tools are known; each row action carries
+  the tool name in its =data()= (the revocable marker).
+- Right-click on a row: a =PermissionMenu(QMenu)= subclass overrides
+  =mousePressEvent= — RightButton over an action with tool data closes the
+  chip menu and =popup()s =chip.build_row_menu(tool_name)= (non-blocking
+  popup, matching how QMenu submenus behave; =exec()= would block the GUI
+  thread and the offscreen tests). The row menu offers one action
+  ="Revoke always-allow"= (accessibleName carries the tool name) that
+  emits =tool_revoke_requested(tool_name)=. =build_row_menu= is the
+  deterministic test seam.
+- Window wiring: both =FullChatWindow= and =CopilotWindow= connect
+  =permission_chip.tool_revoke_requested → self.revoke_tool_always=
+  next to the existing =approval_policy_selected/file_mode_selected=
+  connects (=windows/chat.py:216-218=, =windows/quick.py:284-286=).
+- Mixin =ApprovalDecisionSupport= gains =revoke_tool_always(tool_name)=:
+  guards on the =_approvals= port availability, builds
+  =ClearToolAlways(conversation_id=self.current_conversation_id,
+  tool_name=tool_name)=, tracks =_revocation_requests[request_id] =
+  tool_name= (parallel to =_approval_requests=), submits through
+  =self.bridge.submit= — the same trusted path =AllowToolAlways= uses —
+  with a try/except that surfaces submit-side failures (not-ready
+  daemon) on =command_error_label= instead of crashing.
+- Receipt: =_handle_approval_receipt= pops the revocation request id,
+  ingests the =ApprovalPolicyReceipt= as today (fresh
+  =policy/allowed_tools= → =sync_permission_scopes= re-renders the chip
+  rows — the visible revoked=true feedback is the row disappearing), and
+  when the receipt is a tracked revocation with =revoked=False= shows the
+  no-op notice (receipt detail "no matching allow-always grant") on
+  =command_error_label=.
+- Failure: =_handle_approval_failure= checks =_revocation_requests= FIRST
+  → structured failure text (remote =ProtocolRemoteError= message or
+  =authorization_denied= capability refusal) on =command_error_label=,
+  resync, return True — no crash, chip stays alive.
+- =sync_permission_scopes= passes =allowed_tools=tuple(...)= alongside
+  =allowed_count= (one =allowed_tools()= read, names + count from it).
+- Android: =TextServerMessage.ApprovalAlwaysCleared(id, replyTo,
+  sessionId, conversationId, policy, allowedTools, revoked)= +
+  =encodeApprovalAlwaysClear(requestId, sessionId, conversationId,
+  toolName, timestampNs)= (body closed to ={"tool_name"}= — no
+  =tool_run_id=, mirroring the frozen Python encoder at
+  =zmq_transport.py:3189-3198=) + decode branch
+  ="approval.always.clear.accepted"= mirroring
+  =approval.policy.accepted= plus =requireBoolean(body, "revoked")=.
+  One guard line in the actor's turn-stream unexpected-message group.
+- Parity test: extend =t/test_desktop_mobile_parity.py= with a wire +
+  affordance vocabulary test pinning the desktop affordance markers and
+  the Android codec pair (the #589-style source-assertion pattern). The
+  Android UI affordance parity test is explicitly deferred with the UI
+  slice.
+
+** Planned tests (TDD)
+
+New =t/test_desktop_revoke_menu.py= (mirrors
+=t/test_desktop_permission_menu.py= style):
+
+1. (a) allowed tool row offers revoke: chip with =allowed_tools=("bash",)::
+   =build_menu()= lists a =bash= row with tool data; =build_row_menu("bash")=
+   offers "Revoke always-allow"; triggering it emits
+   =tool_revoke_requested("bash")=; right-press on the row opens the row
+   menu (=QMouseEvent= RightButton at the action geometry); no tools → no
+   rows section.
+2. (b) window submits the command, not store mutation: =FullChatWindow=
+   with =RecordingBridge= + =RemoteApprovalControl= primed by an
+   =ApprovalPolicyReceipt(allowed_tools=("bash",))= →
+   =revoke_tool_always("bash")= asserts a =ClearToolAlways= in
+   =bridge.submitted= with =conversation_id= and =tool_name=; no port →
+   silent no-op (same guard as =set_approval_policy=).
+3. (c) receipts: =revoked=True= receipt → chip menu no longer lists the
+   tool (fresh =allowed_tools=); =revoked=False= receipt →
+   =command_error_label= visible with the no-op detail, row stays.
+4. (d) remote failure: =bridge.command_failed.emit(request_id, "runtime
+   command failed: ...")= → label shows the structured message, window
+   alive, a later successful sync still renders.
+5. (e) capability-denied: same signal path with the
+   =authorization_denied= message → visible structured failure.
+6. Submit-side degraded: bridge raising on submit (DyingClient pattern)
+   → label shows the error, no crash.
+
+Kotlin (authored for CI, not run locally): extend
+=android/.../runtime/ApprovalWireCodecTest.kt= — exact-frame encode
+assertions mirroring the Python encoder bytes, decode of
+=revoked=true/=false receipts, and rejection of unknown fields /
+missing revoked / non-bool revoked / invalid policy.
+
+** Evidence
+
+- RED (first run, pre-implementation):
+  =prolog-verify observe -- nix develop -c pytest -q
+  t/test_desktop_revoke_menu.py= → 9 failed, 1 passed. Expected reasons:
+  =AttributeError: 'PermissionMenuButton' object has no attribute
+  'build_row_menu'= / =tool_revoke_requested= missing
+  (=AttributeError= on the signal), =TypeError: set_scopes() got an
+  unexpected keyword argument 'allowed_tools'=, and — a real latent
+  bug the new construction combination exposed —
+  =AssertionError= from =FullChatWindow.current_conversation_id=
+  during =__init__= (=chat.py:293= via =set_status= →
+  =resync_permissions_when_unprimed= → property assert before
+  =_open_initial_conversation= binds a chat; any FullChatWindow with
+  an approval control crashed at construction).
+- Harness repair (TDD harness-repair exception, one line):
+  =windows/chat.py= =__init__= now calls =_open_initial_conversation()=
+  BEFORE =set_status(INITIAL_STATUS)= — mirrored after CopilotWindow's
+  tolerant ordering. Documented as its own commit.
+- RED re-run (affordance still missing): 6 failed (chip menu, right
+  press, and the four receipt/failure window cases at
+  =StopIteration: no ClearToolAlways=); 4 passed (no-op guards already
+  correct).
+- GREEN (desktop): same command → 10 passed.
+- GREEN (required suites): =prolog-verify observe -- nix develop -c
+  pytest -q t/test_desktop_permission_menu.py
+  t/test_desktop_approval_prompt.py t/test_desktop_mobile_parity.py
+  t/test_desktop_revoke_menu.py= → 81 passed.
+- GREEN (broader battery): =prolog-verify observe -- nix develop -c
+  pytest -q t/test_tool_approval_policy.py t/test_runtime_tool_approval.py
+  t/test_zara1_tool_approvals.py t/test_protocol_runtime.py
+  t/test_daemon_security_gateway.py t/test_file_access_policy.py
+  t/test_desktop_permission_menu.py t/test_desktop_approval_prompt.py
+  t/test_desktop_revoke_menu.py t/test_desktop_mobile_parity.py= →
+  298 passed, 0 failed.
+- Kotlin cross-validation WITHOUT Gradle (this host): every exact
+  frame the authored Kotlin tests assert was decoded through the real
+  frozen Python codec =zara.protocol.decode_message= — the
+  =approval.always.clear= request envelope parses to
+  ={'tool_name': 'bash'}, conversation-1, session-1=; both reply
+  envelopes (=revoked=true= / =revoked=false=) parse; and all six
+  rejection cases (unknown field, missing revoked, non-bool revoked,
+  invalid policy, seq correlation, missing reply_to) raise
+  =ProtocolValidationError= on the daemon side exactly as the Kotlin
+  tests expect =ZaraWireException=. The authored Kotlin expectations
+  are therefore pinned to the wire contract the daemon actually
+  enforces; only their execution on the JVM awaits CI.
+
+** Outcome
+
+- Implementation commits (this branch, on top of start =7edef5be1=,
+  each referencing #526):
+  - =624c5b2af= fix(desktop): bind the initial conversation before
+    status-driven permission resync
+  - =6e74d1dbe= feat(desktop): right-click revoke affordance for
+    always-allowed tools
+  - =fd7b0aa3c= test(desktop): pin the tool-revoke affordance behaviors
+  - =60e8d711d= feat(android): codec pair for the tool revocation wire
+    contract
+  - =3c3d476ab= test(android): pin the approval revocation wire
+    contract
+  - =c074932d1= test(parity): pin the revoke affordance and revocation
+    wire pair across surfaces
+- Desktop revoke affordance is complete and user-reachable: the
+  permission chip lists always-allowed tools as rows; right-clicking a
+  row offers "Revoke always-allow"; the window submits =ClearToolAlways=
+  through the same trusted bridge path as =AllowToolAlways=; the
+  =revoked= receipt drives the row refresh (true) or the visible no-op
+  notice (false); remote =ProtocolRemoteError= failures and
+  =authorization_denied= capability refusals surface as structured
+  visible feedback without crashing.
+- Android boundary, stated honestly: this slice lands the codec pair
+  (encode + decode) so the wire types are understood on Android and the
+  parity contract is pinned; it does NOT land the Android revoke UI
+  surface — Gradle is absent on this host, so no Android UI work was
+  attempted and no Kotlin test was executed locally. The remaining
+  Android affordance scope (own follow-up slice, natural home the
+  589-android line): =ZaraTextClientActor.routeApprovalAck= should map
+  =ApprovalAlwaysCleared= into an =ApprovalReceipt= variant, a
+  controller method submits =encodeApprovalAlwaysClear=, and a Compose
+  affordance mirrors the desktop right-click (long-press, per the #618
+  gesture precedent) with the same revoked true/false + failure
+  feedback. Until then =routeApprovalAck='s =else= arm leaves the
+  receipt unrouted on Android (fail-closed, no phantom success).
+- Integration notes for other in-flight branches: this branch touches
+  =zara/desktop/chat_widgets.py= (chip menu + new PermissionMenu class),
+  =zara/desktop/approval_actions.py= (revocation request map + sync),
+  =zara/desktop/windows/quick.py= and =windows/chat.py= (one connect
+  line each; chat.py also reorders two =__init__= lines). Regions do
+  not overlap the 589-android codec regions in =ZaraTextCodec.kt=
+  (this slice adds one data class + one encoder + one decode branch;
+  the 589 branch's context-usage regions are untouched).
+- =CHANGELOG.md= untouched per scope constraints; proposed entry in
+  the final report.
+- Store version stays 1; no protocol or store schema changes in this
+  slice.

@@ -9,8 +9,10 @@ import org.junit.Test
 /**
  * ZARA/1 wire contract for the approval + file-access authority channel
  * (desktop slice 26 encoders mirrored on Android): `tool.approve`,
- * `approval.policy`, `approval.always`, `approval.inputs`, `file.access`,
- * plus the four receipt acknowledgements they trigger.
+ * `approval.policy`, `approval.always`, `approval.always.clear`,
+ * `approval.inputs`, `file.access`, plus the receipt acknowledgements they
+ * trigger. The clear pair mirrors the frozen desktop slice (#526); the
+ * Android revoke surface that submits it arrives with the UI slice.
  */
 class ApprovalWireCodecTest {
 
@@ -299,6 +301,113 @@ class ApprovalWireCodecTest {
             "{\"body\":$body,\"conversation_id\":\"c\",\"id\":\"ack\",\"payload_count\":0," +
                 "\"reply_to\":\"req\",\"session_id\":\"session-1\",\"timestamp_ns\":9," +
                 "\"type\":\"file.access.accepted\"}",
+        )
+    )
+
+    @Test fun `approval always clear sends the closed tool name body`() {
+        val frames = ZaraTextCodec.encodeApprovalAlwaysClear(
+            "req-16", "session-1", "conversation-1", "bash", 26L,
+        )
+        assertEquals(
+            "{\"body\":{\"tool_name\":\"bash\"},\"conversation_id\":\"conversation-1\",\"id\":\"req-16\"," +
+                "\"payload_count\":0,\"session_id\":\"session-1\",\"timestamp_ns\":26," +
+                "\"type\":\"approval.always.clear\"}",
+            frames[1].decodeToString(),
+        )
+    }
+
+    @Test fun `approval always clear rejects blank or oversized tool names`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            ZaraTextCodec.encodeApprovalAlwaysClear("req-17", "session-1", "conversation-1", "  ", 27L)
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.encodeApprovalAlwaysClear(
+                "req-18", "session-1", "conversation-1", "bash\u0007", 28L,
+            )
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.encodeApprovalAlwaysClear(
+                "req-19", "session-1", "conversation-1", "x".repeat(257), 29L,
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ZaraTextCodec.encodeApprovalAlwaysClear("req-20", "", "conversation-1", "bash", 30L)
+        }
+    }
+
+    @Test fun `approval always clear receipt decodes revocation with fresh policy state`() {
+        val receipt = ZaraTextCodec.decode(
+            frames(
+                "{\"body\":{\"allowed_tools\":[\"web_search\"],\"conversation_id\":\"conversation-1\"," +
+                    "\"policy\":\"ask\",\"revoked\":true},\"conversation_id\":\"conversation-1\"," +
+                    "\"id\":\"ack-6\",\"payload_count\":0,\"reply_to\":\"req-16\"," +
+                    "\"session_id\":\"session-1\",\"timestamp_ns\":31," +
+                    "\"type\":\"approval.always.clear.accepted\"}",
+            )
+        ) as TextServerMessage.ApprovalAlwaysCleared
+        assertEquals("req-16", receipt.replyTo)
+        assertEquals("conversation-1", receipt.conversationId)
+        assertEquals("ask", receipt.policy)
+        assertEquals(listOf("web_search"), receipt.allowedTools)
+        assertTrue(receipt.revoked)
+    }
+
+    @Test fun `approval always clear receipt decodes the no-op revocation`() {
+        val receipt = decodeClearAck(
+            "{\"allowed_tools\":[\"bash\"],\"conversation_id\":\"conversation-1\"," +
+                "\"policy\":\"ask\",\"revoked\":false}",
+        ) as TextServerMessage.ApprovalAlwaysCleared
+        assertEquals("req", receipt.replyTo)
+        assertEquals("bash", receipt.allowedTools.single())
+        assertFalse(receipt.revoked)
+    }
+
+    @Test fun `approval always clear receipt rejects invalid bodies`() {
+        assertThrows(ZaraWireException::class.java) {
+            decodeClearAck(
+                "{\"allowed_tools\":[],\"conversation_id\":\"c\",\"policy\":\"ask\",\"revoked\":true,\"extra\":1}",
+            )
+        }
+        assertThrows(ZaraWireException::class.java) {
+            decodeClearAck("{\"allowed_tools\":[],\"conversation_id\":\"c\",\"policy\":\"ask\"}")
+        }
+        assertThrows(ZaraWireException::class.java) {
+            decodeClearAck(
+                "{\"allowed_tools\":[],\"conversation_id\":\"c\",\"policy\":\"ask\",\"revoked\":\"yes\"}",
+            )
+        }
+        assertThrows(ZaraWireException::class.java) {
+            decodeClearAck(
+                "{\"allowed_tools\":[],\"conversation_id\":\"c\",\"policy\":\"chaos\",\"revoked\":true}",
+            )
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames(
+                    "{\"body\":{\"allowed_tools\":[],\"conversation_id\":\"c\",\"policy\":\"ask\",\"revoked\":true}," +
+                        "\"id\":\"ack\",\"payload_count\":0,\"reply_to\":\"req\",\"seq\":1," +
+                        "\"session_id\":\"session-1\",\"timestamp_ns\":7," +
+                        "\"type\":\"approval.always.clear.accepted\"}",
+                )
+            )
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames(
+                    "{\"body\":{\"allowed_tools\":[],\"conversation_id\":\"c\",\"policy\":\"ask\",\"revoked\":true}," +
+                        "\"id\":\"ack\",\"payload_count\":0," +
+                        "\"session_id\":\"session-1\",\"timestamp_ns\":7," +
+                        "\"type\":\"approval.always.clear.accepted\"}",
+                )
+            )
+        }
+    }
+
+    private fun decodeClearAck(body: String): TextServerMessage = ZaraTextCodec.decode(
+        frames(
+            "{\"body\":$body,\"conversation_id\":\"c\",\"id\":\"ack\",\"payload_count\":0," +
+                "\"reply_to\":\"req\",\"session_id\":\"session-1\",\"timestamp_ns\":7," +
+                "\"type\":\"approval.always.clear.accepted\"}",
         )
     )
 
