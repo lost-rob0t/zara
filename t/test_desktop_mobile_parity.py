@@ -954,3 +954,30 @@ def test_context_usage_wire_vocabulary_matches_on_both_surfaces() -> None:
     assert "sealed interface ContextReceipt" in android_actor
     assert "ContextCompactedReceipt" in desktop
     assert "ContextReceipt.Compacted" in android_actor
+
+
+def test_turn_failure_reason_is_carried_on_both_surfaces() -> None:
+    desktop_service = (REPO_ROOT / "zara" / "desktop" / "conversation" / "service.py").read_text(
+        encoding="utf-8"
+    )
+    android_codec = ANDROID_TEXT_CODEC.read_text(encoding="utf-8")
+    android_actor = ANDROID_TEXT_ACTOR.read_text(encoding="utf-8")
+    main_activity = ANDROID_MAIN_ACTIVITY.read_text(encoding="utf-8")
+
+    # Desktop: the message-row error field carries the wire failure reason,
+    # falling back to the generic text when the daemon sends none.
+    assert 'reason = event.reason or "assistant failed"' in desktop_service
+    assert "message.error = reason" in desktop_service
+
+    # Android: the codec accepts the extended failure body {"success", "reason"}
+    # and parses the reason as an optional bounded string.
+    assert 'rejectUnknown(body, setOf("success", "reason"), "turn.completed body")' in android_codec
+    assert 'reason = body["reason"]?.let { requireBoundedText(body, "reason") }' in android_codec
+
+    # Android: the decoded reason becomes the failed-turn terminal error details;
+    # successes never carry error details and blank reasons keep the fallback.
+    assert "errorDetails = event.reason?.takeIf { !event.success && it.isNotBlank() }" in android_actor
+
+    # Android back-compat: a reason-less failure keeps the legacy body shape
+    # (optional parse, no wireRequired) and the generic diagnostic fallback.
+    assert "result?.success == false -> result.errorDetails ?: appSession.captureChatError(" in main_activity

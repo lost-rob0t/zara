@@ -1142,6 +1142,7 @@ class ZaraTextClientActor(
                             turnId = accepted.turnId,
                             text = completion?.text ?: "",
                             success = event.success,
+                            errorDetails = event.reason?.takeIf { !event.success && it.isNotBlank() },
                             activity = activityTracker.blocks(),
                         )
                     }
