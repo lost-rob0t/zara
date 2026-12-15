@@ -7,6 +7,7 @@ import threading
 import time
 
 import pytest
+import httpx
 
 from zara.runtime import bridge as runtime_bridge
 from zara.runtime import events
@@ -225,6 +226,106 @@ def test_cancel_turn_is_idempotent_for_canonical_turn():
             and event.turn_id == receipt.turn_id
         ]
         assert len(cancelled) == 1
+    finally:
+        stop_host(host)
+
+
+class ProviderErrorBackend(ImmediateBackend):
+    """submit_turn raises a scripted provider exception for every turn."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.error = error
+
+    async def submit_turn(
+        self,
+        text: str,
+        *,
+        turn_id: str,
+        conversation_id=None,
+        context_ids=(),
+        latency_trace=None,
+        regenerate_of_turn=None,
+    ) -> RuntimeTurnResult:
+        raise self.error
+
+
+def _provider_status_error(status: int, retry_after: str | None = None) -> Exception:
+    import openai
+
+    request = httpx.Request("POST", "https://provider.unit/v1/chat/completions")
+    headers = {"retry-after": retry_after} if retry_after is not None else {}
+    response = httpx.Response(status, headers=headers, request=request)
+    error_cls = {
+        401: openai.AuthenticationError,
+        429: openai.RateLimitError,
+    }[status]
+    return error_cls(f"Error code: {status}", response=response, body=None)
+
+
+def test_transient_rate_limit_exhausted_degrades_gracefully():
+    backend = ProviderErrorBackend(_provider_status_error(429, retry_after="60"))
+    publisher = RecordingPublisher()
+    host = RuntimeHost(lambda: backend, publisher=publisher)
+
+    try:
+        host.start().result(timeout=5)
+        receipt = host.submit(
+            SubmitTurn(text="hello", conversation_id="conversation-1")
+        ).result(timeout=5)
+        assert publisher.output_ready.wait(timeout=5)
+
+        correlated = [
+            event for event in publisher.events if event.turn_id == receipt.turn_id
+        ]
+        assert [type(event) for event in correlated] == [
+            events.TurnStarted,
+            events.AgentStarted,
+            events.ResponseText,
+            events.AgentCompleted,
+            events.OutputReady,
+        ]
+        assert isinstance(correlated[2], events.ResponseText)
+        message = correlated[2].text.lower()
+        assert "rate limit" in message
+        assert "try again" in message
+        assert not any(isinstance(event, events.AgentFailed) for event in correlated)
+        assert correlated[3].success is True
+        # The degraded turn is presented but not committed as history.
+        assert backend.committed == []
+    finally:
+        stop_host(host)
+
+
+def test_non_transient_provider_error_still_fails_the_turn():
+    backend = ProviderErrorBackend(_provider_status_error(401))
+    publisher = RecordingPublisher()
+    host = RuntimeHost(lambda: backend, publisher=publisher)
+
+    try:
+        host.start().result(timeout=5)
+        receipt = host.submit(
+            SubmitTurn(text="hello", conversation_id="conversation-1")
+        ).result(timeout=5)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not any(
+            isinstance(event, events.AgentFailed) for event in publisher.events
+        ):
+            time.sleep(0.01)
+
+        correlated = [
+            event for event in publisher.events if event.turn_id == receipt.turn_id
+        ]
+        failures = [
+            event for event in correlated if isinstance(event, events.AgentFailed)
+        ]
+        assert len(failures) == 1
+        assert failures[0].reason == "Error code: 401"
+        assert not any(isinstance(event, events.ResponseText) for event in correlated)
+        assert not any(
+            isinstance(event, events.AgentCompleted) for event in correlated
+        )
+        assert backend.committed == []
     finally:
         stop_host(host)
 
