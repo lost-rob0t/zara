@@ -75,5 +75,16 @@
 - Resolution :: merged origin/master at 5ac05acbb; accepted master's DELETION of .prolog/kb/slice_contract.pl (untracked, operator-private per the privacy directive) — this iteration's closed milestone remains as operator-local ledger state, never re-added to git; CHANGELOG auto-merged with both Fixed entries preserved.
 - Re-verification at the merge head :: focused suites 51 passed; parity + changelog + master's new context tests 83 passed; contract gate 4/4 with the local closed ledger; full battery re-observed.
 
+** Outcome
+- Branch :: fix-592-icon-theme-refresh pushed; PR #612 (mergeable: true) at head 7023a3f7777e9bbda2bed882bf979bc4ee12be8a. NOT merged — reporting per the iteration contract.
+- Local gates at the final head :: prolog-verify check PASSED; battery ALL PHASES PASSED (5913 passed / 21 skipped / 0 failed, machine-observed, sanitized env); focused suites 51 passed; parity + changelog + master's context tests 83 passed; contract gate 4/4 with the local closed ledger.
+- CI at head 7023a3f77 :: plan job SUCCESS (PR planned into fast-gates; heavy tier correctly merge-only-skipped). fast regression phases FAILED at the Install Nix step BEFORE any repo gate: the runner's default profile carries determinate-nix-3.25.0 and the step installs upstream nix-2.35.6 into the same profile -> bin/nix-env file conflict -> user-environment.drv build failure. exact_source + whitespace pre-install markers PASSED; Phase markers EMPTY (no gate ran). Failure auto-reported by the repo plumbing to issue #383 (comment 23586). Run 18034 is the FIRST failure in recent runs history (all earlier push/PR runs success) — fresh runner-state regression affecting every concurrent lane (runs 868/869 queued behind it). Local identical command (nix develop -c bash scripts/test-fast.sh, sanitized env) exits 0.
+- Escalations for the operator / follow-up slices ::
+  1. CI runner: determinate-nix vs upstream-nix default-profile collision breaks Install Nix for all PRs (fix on the runner host or pin the install to a dedicated profile).
+  2. SSH-boxes lane: flake-check pytest-1 shard fails on hermetic-sandbox stub shebang (#!/usr/bin/env python3, no /usr/bin/env) — pre-existing at master 3178f9978, proven by identical control build.
+  3. Host session env: injected LD_LIBRARY_PATH (host audio libs, glibc-version mismatch) poisons nix develop for agent lanes on this machine; env -u LD_LIBRARY_PATH mitigation shared with the #604 lane.
+  4. #522 digest churn: untracked litter from battery runs remains an open hazard for prolog-verify observations.
+- Consumed issue #592 is implemented, tested, and review-ready; merge awaits runner repair + green CI at the exact head per the merge authority contract.
+
 ** Ledger close
 - Appended :: =done(icon_refresh_seam, '2554769c0', ...)= and =done(icon_theme_refresh_full_gate, '2554769c0', ...)= per the stage-1/stage-2 doctrine (stage-1 green-except-open-contract at the code head; stage-2 fully-green rerun at the milestone-closed head follows as the pre-push gate), then =milestone_done(icon_theme_refresh_2026_12)=. Append-only; no existing fact edited.
