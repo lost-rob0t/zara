@@ -69,6 +69,7 @@ from zara.runtime.commands import (
     ContextRevokedReceipt,
     ChatListReceipt,
     ChatRecordReceipt,
+    ClearToolAlways,
     ContextAutoCompactReceipt,
     ContextCompactedReceipt,
     ContextUsageReceipt,
@@ -116,6 +117,7 @@ RUNTIME_REQUEST_TYPES = frozenset(
         "tool.reject",
         "approval.policy",
         "approval.always",
+        "approval.always.clear",
         "approval.inputs",
         "file.access",
         "prolog.query",
@@ -1482,6 +1484,7 @@ class ZaraZmqGateway:
                 receipt_types = {
                     SetChatApprovalPolicy: ApprovalPolicyReceipt,
                     FetchChatApprovalPolicy: ApprovalPolicyReceipt,
+                    ClearToolAlways: ApprovalPolicyReceipt,
                     FetchApprovalInputs: ApprovalInputsReceipt,
                     FetchFileAccess: FileAccessReceipt,
                     SetFileAccess: FileAccessReceipt,
@@ -1505,6 +1508,7 @@ class ZaraZmqGateway:
                     "tool.reject": "tool.reject.accepted",
                     "approval.policy": "approval.policy.accepted",
                     "approval.always": "approval.always.accepted",
+                    "approval.always.clear": "approval.always.clear.accepted",
                     "approval.inputs": "approval.inputs.accepted",
                     "file.access": "file.access.accepted",
                     "prolog.query": "prolog.query.completed",
@@ -1538,6 +1542,8 @@ class ZaraZmqGateway:
                         "policy": receipt.policy,
                         "allowed_tools": list(receipt.allowed_tools),
                     }
+                    if isinstance(command, ClearToolAlways):
+                        response_body["revoked"] = receipt.revoked
                 elif isinstance(receipt, ApprovalInputsReceipt):
                     response_body = {
                         "tool_name": receipt.tool_name,
@@ -2481,6 +2487,7 @@ class ZmqZaraClient(ZaraClient):
                 "tool.reject.accepted",
                 "approval.policy.accepted",
                 "approval.always.accepted",
+                "approval.always.clear.accepted",
                 "approval.inputs.accepted",
                 "file.access.accepted",
                 "prolog.query.completed",
@@ -2647,6 +2654,32 @@ class ZmqZaraClient(ZaraClient):
                                 allowed_tools=tuple(
                                     tool for tool in allowed_tools if isinstance(tool, str)
                                 ),
+                            )
+                        )
+                elif message.type == "approval.always.clear.accepted":
+                    body = message.body or {}
+                    policy = body.get("policy")
+                    allowed_tools = body.get("allowed_tools")
+                    revoked = body.get("revoked")
+                    if (
+                        not isinstance(policy, str)
+                        or not policy
+                        or not isinstance(allowed_tools, list)
+                        or type(revoked) is not bool
+                    ):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid approval revocation response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ApprovalPolicyReceipt(
+                                request_id=message.reply_to or "",
+                                conversation_id=str(body.get("conversation_id", "")),
+                                policy=policy,
+                                allowed_tools=tuple(
+                                    tool for tool in allowed_tools if isinstance(tool, str)
+                                ),
+                                revoked=revoked,
                             )
                         )
                 elif message.type == "file.access.accepted":
@@ -3152,6 +3185,16 @@ class ZmqZaraClient(ZaraClient):
                 timestamp_ns=_now_ns(),
                 payload_count=0,
                 body=body,
+            )
+        elif isinstance(command, ClearToolAlways):
+            message = ProtocolMessage(
+                type="approval.always.clear",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={"tool_name": command.tool_name},
             )
         elif isinstance(command, SetChatApprovalPolicy):
             message = ProtocolMessage(

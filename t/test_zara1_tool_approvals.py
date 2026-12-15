@@ -21,6 +21,7 @@ from zara.runtime.commands import (
     ApprovalInputsReceipt,
     ApprovalPolicyReceipt,
     CancelTurn,
+    ClearToolAlways,
     CommandReceipt,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
@@ -971,6 +972,122 @@ def test_approval_policy_round_trip_over_zara1(
         client.close(timeout=1.0)
         service.close(timeout=1.0)
         stop_host(host)
+
+
+def test_clear_always_round_trip_revokes_and_reports_fresh_state(
+    zmq_context,
+    transport_config,
+    monkeypatch,
+    tmp_path,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    registry = SecurityRegistry()
+    principal = PrincipalContext("user:revoke", kind="authenticated")
+    public, secret = enroll(registry, principal, "revoke-client")
+    host, bus, _effects = build_production_host(
+        monkeypatch, principal, "unused-secret", tmp_path / "approval-config"
+    )
+    supervisor = HostSupervisor(principal, host, bus)
+    service = make_gateway(
+        endpoint,
+        zmq_context,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    client = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=public,
+        secret=secret,
+        server_public=server_public,
+    )
+    host.start().result(timeout=60.0)
+    service.start().result(timeout=30.0)
+    client.start().result(timeout=30.0)
+
+    try:
+        client.submit(
+            AllowToolAlways(
+                conversation_id="conversation-1",
+                tool_name="approval_effect",
+            )
+        ).result(timeout=30.0)
+        granted = client.submit(
+            FetchChatApprovalPolicy(conversation_id="conversation-1")
+        ).result(timeout=30.0)
+        assert granted.allowed_tools == ("approval_effect",)
+
+        cleared = client.submit(
+            ClearToolAlways(conversation_id="conversation-1", tool_name="approval_effect")
+        ).result(timeout=30.0)
+        assert isinstance(cleared, ApprovalPolicyReceipt)
+        assert cleared.revoked is True
+        assert cleared.conversation_id == "conversation-1"
+        assert cleared.policy == "ask"
+        assert cleared.allowed_tools == ()
+
+        refetched = client.submit(
+            FetchChatApprovalPolicy(conversation_id="conversation-1")
+        ).result(timeout=30.0)
+        assert refetched.allowed_tools == ()
+
+        again = client.submit(
+            ClearToolAlways(conversation_id="conversation-1", tool_name="approval_effect")
+        ).result(timeout=30.0)
+        assert isinstance(again, ApprovalPolicyReceipt)
+        assert again.revoked is False
+        assert again.allowed_tools == ()
+    finally:
+        client.close(timeout=1.0)
+        service.close(timeout=1.0)
+        stop_host(host)
+
+
+def test_missing_tool_approval_capability_denies_clear_always_before_dispatch(
+    zmq_context,
+    transport_config,
+):
+    endpoint = tcp_endpoint()
+    server_public, server_secret = keypair()
+    registry = SecurityRegistry()
+    supervisor = PrincipalSupervisor()
+    principal = PrincipalContext("user:limited-revoke", kind="authenticated")
+    public, secret = enroll(registry, principal, "limited-revoke", tool_approval=False)
+    service = make_gateway(
+        endpoint,
+        zmq_context,
+        transport_config,
+        supervisor=supervisor,
+        registry=registry,
+        server_public=server_public,
+        server_secret=server_secret,
+    )
+    limited = make_client(
+        endpoint,
+        zmq_context,
+        transport_config,
+        public=public,
+        secret=secret,
+        server_public=server_public,
+    )
+    service.start().result(timeout=1.0)
+    limited.start().result(timeout=1.0)
+
+    try:
+        with pytest.raises(ProtocolRemoteError) as denied:
+            limited.submit(
+                ClearToolAlways(conversation_id="conversation-1", tool_name="bash")
+            ).result(timeout=1.0)
+        assert denied.value.code == "authorization_denied"
+        assert supervisor.commands == []
+    finally:
+        limited.close(timeout=1.0)
+        service.close(timeout=1.0)
 
 
 def test_allow_always_round_trip_approves_pending_and_records_memory(

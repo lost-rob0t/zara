@@ -8,6 +8,7 @@ from zara.agent.approval_policy import (
     ChatApprovalPolicy,
     parse_approval_policy,
 )
+from zara.agent.tools.file_access import FileAccessPolicy
 from zara.agent.tools.registry import ToolRegistry
 from zara.config import ConfigError, ZaraConfig
 
@@ -108,6 +109,76 @@ def test_allow_tool_always_accepts_registry_shape_names():
         "web:fetch",
         "mcp.server_tool",
     )
+
+
+# --- allow-always revocation -----------------------------------------------------
+
+
+def test_forget_tool_always_removes_grant_and_persists(tmp_path):
+    store_path = tmp_path / "approval_policies.json"
+    store = ChatApprovalPolicy(default_enabled=True, store_path=store_path)
+    store.allow_tool_always("c1", "bash", actor="desktop")
+    store.allow_tool_always("c1", "code_environment", actor="desktop")
+
+    revoked = store.forget_tool_always("c1", "bash", actor="desktop")
+
+    assert revoked is True
+    assert store.allows_tool("c1", "bash") is False
+    assert store.allowed_tools("c1") == ("code_environment",)
+
+    reloaded = ChatApprovalPolicy(default_enabled=True, store_path=store_path)
+    assert reloaded.allows_tool("c1", "bash") is False
+    assert reloaded.allowed_tools("c1") == ("code_environment",)
+    document = json.loads(store_path.read_text(encoding="utf-8"))
+    assert document["version"] == 1
+    assert document["chats"]["c1"]["allowed"] == ["code_environment"]
+
+
+def test_forget_tool_always_missing_grant_is_clean_no_op(tmp_path):
+    store_path = tmp_path / "approval_policies.json"
+    store = ChatApprovalPolicy(default_enabled=True, store_path=store_path)
+    store.allow_tool_always("c1", "bash", actor="desktop")
+    raw_before = store_path.read_text(encoding="utf-8")
+
+    assert store.forget_tool_always("c1", "web:fetch", actor="desktop") is False
+    assert store.forget_tool_always("missing-chat", "bash", actor="desktop") is False
+
+    assert store.allows_tool("c1", "bash") is True
+    assert store.allowed_tools("missing-chat") == ()
+    assert store_path.read_text(encoding="utf-8") == raw_before
+    assert store.audit_log()[-1]["action"] == "allow_always"
+
+
+def test_forget_tool_always_keeps_explicit_chat_policy():
+    store = ChatApprovalPolicy(default_enabled=True)
+    store.set_policy("c1", "allow_all", actor="desktop")
+    store.allow_tool_always("c1", "bash", actor="desktop")
+
+    assert store.forget_tool_always("c1", "bash", actor="desktop") is True
+    assert store.allowed_tools("c1") == ()
+    assert store.policy_for("c1") == "allow_all"
+
+
+@pytest.mark.parametrize(
+    "tool_name", ["", "bad name", "x" * 129, None, "bash;rm", "../escape"]
+)
+def test_forget_tool_always_validates_tool_names(tool_name):
+    store = ChatApprovalPolicy(default_enabled=True)
+    with pytest.raises(ValueError, match="tool name"):
+        store.forget_tool_always("c1", tool_name, actor="desktop")
+
+
+def test_forget_always_is_audited_with_actor_and_target():
+    store = ChatApprovalPolicy(default_enabled=True)
+    store.allow_tool_always("c1", "bash", actor="desktop")
+
+    store.forget_tool_always("c1", "bash", actor="settings-menu")
+
+    entry = store.audit_log()[-1]
+    assert entry["action"] == "forget_always"
+    assert entry["actor"] == "settings-menu"
+    assert entry["conversation"] == "c1"
+    assert entry["target"] == "bash"
 
 
 # --- persistence ----------------------------------------------------------------
@@ -287,6 +358,40 @@ def test_registry_allow_always_memory_disables_approval_for_that_chat():
 
     assert registry.requires_approval("bash", conversation_id="c1") is False
     assert registry.requires_approval("bash", conversation_id="c2") is True
+
+
+def test_registry_allow_always_answers_file_access_ask_until_revoked(tmp_path):
+    policy = ChatApprovalPolicy(default_enabled=True)
+    file_access = FileAccessPolicy(default_mode="sandbox", store_path=tmp_path / "file_access_modes.json")
+    file_access.set_mode("c1", "ask", expected_revision=0, actor="desktop")
+    registry = _registry_with_policy(policy)
+    registry.attach_file_access_policy(file_access)
+
+    policy.allow_tool_always("c1", "write_file", actor="desktop")
+    assert registry.requires_approval("write_file", conversation_id="c1") is False
+
+    assert policy.forget_tool_always("c1", "write_file", actor="desktop") is True
+    assert registry.requires_approval("write_file", conversation_id="c1") is True
+
+
+def test_composed_invocation_stays_fail_closed_despite_allow_always_memory(tmp_path):
+    policy = ChatApprovalPolicy(default_enabled=True)
+    file_access = FileAccessPolicy(default_mode="sandbox", store_path=tmp_path / "file_access_modes.json")
+    file_access.set_mode("c1", "ask", expected_revision=0, actor="desktop")
+    registry = _registry_with_policy(policy)
+    registry.attach_file_access_policy(file_access)
+    policy.allow_tool_always("c1", "write_file", actor="desktop")
+
+    with pytest.raises(PermissionError):
+        registry.invoke_composed_tool(
+            "write_file", {"path": "notes.txt", "content": "hi"}
+        )
+
+    policy.forget_tool_always("c1", "write_file", actor="desktop")
+    with pytest.raises(PermissionError):
+        registry.invoke_composed_tool(
+            "write_file", {"path": "notes.txt", "content": "hi"}
+        )
 
 
 def test_registry_without_conversation_keeps_existing_gates():
