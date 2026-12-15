@@ -120,6 +120,7 @@ sealed interface TextServerMessage {
         val turnId: String,
         val sequence: Long,
         val success: Boolean,
+        val reason: String? = null,
     ) : TextServerMessage
 
     data class AssistantResponse(
@@ -668,7 +669,7 @@ object ZaraTextCodec {
                 )
             }
             "turn.completed" -> {
-                rejectUnknown(body, setOf("success"), "turn.completed body")
+                rejectUnknown(body, setOf("success", "reason"), "turn.completed body")
                 TextServerMessage.TurnCompleted(
                     id = id,
                     sessionId = wireRequired(sessionId, "turn.completed requires session_id"),
@@ -676,6 +677,7 @@ object ZaraTextCodec {
                     turnId = wireRequired(turnId, "turn.completed requires turn_id"),
                     sequence = wireRequired(sequence, "turn.completed requires seq"),
                     success = requireBoolean(body, "success"),
+                    reason = body["reason"]?.let { requireBoundedText(body, "reason") },
                 )
             }
             "assistant.response" -> {
