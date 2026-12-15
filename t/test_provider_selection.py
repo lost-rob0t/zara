@@ -536,6 +536,20 @@ def test_host_catalog_receipt():
         stop_host(host)
 
 
+def test_provider_wire_capabilities():
+    from zara.security import Capability
+    from zara.security_gateway import SecureZaraZmqGateway
+
+    assert (
+        SecureZaraZmqGateway._capability_for("provider.catalog")
+        is Capability.SESSION_BASIC
+    )
+    assert (
+        SecureZaraZmqGateway._capability_for("provider.select")
+        is Capability.TOOL_APPROVE
+    )
+
+
 # ---------------------------------------------------------------------------
 # ZARA/1 transport round trip
 

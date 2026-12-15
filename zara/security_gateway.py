@@ -137,6 +137,7 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
             "conversation.open",
             "capability.snapshot",
             "plugin.catalog",
+            "provider.catalog",
             "device.action.accepted",
             "device.action.result",
             "device.action.error",
@@ -155,7 +156,17 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
             return Capability.TURN_SUBMIT
         if message_type in {"turn.cancel", "audio.input.cancel"}:
             return Capability.TURN_CANCEL
-        if message_type in {"tool.approve", "tool.reject", "approval.policy", "approval.always", "approval.inputs", "file.access", "context.compact", "context.compaction"}:
+        if message_type in {
+            "tool.approve",
+            "tool.reject",
+            "approval.policy",
+            "approval.always",
+            "approval.inputs",
+            "file.access",
+            "context.compact",
+            "context.compaction",
+            "provider.select",
+        }:
             return Capability.TOOL_APPROVE
         if message_type in {
             "import.upload.begin",
