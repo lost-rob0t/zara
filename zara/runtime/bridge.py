@@ -18,6 +18,7 @@ import weakref
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from zara import debug_trace
 from . import events
 
 logger = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ class RuntimeEventSubscription:
         self._queue: queue.Queue[EventEnvelope] = queue.Queue(maxsize=maxsize)
         self._closed = False
         self._dropped = 0
+        self._pending_drops: list[_QueueDrop] = []
         self._lock = threading.Lock()
 
     @property
@@ -86,19 +88,63 @@ class RuntimeEventSubscription:
         # oldest envelope so the consumer converges toward current state. The
         # default maxsize=0 is unbounded/lossless for control-plane consumers.
         try:
-            self._queue.get_nowait()
+            evicted = self._queue.get_nowait()
         except queue.Empty:
-            pass
+            evicted = None
         with self._lock:
             self._dropped += 1
+            self._pending_drops.append(_QueueDrop(
+                maxsize=self._queue.maxsize,
+                dropped_total=self._dropped,
+                evicted_event=type(evicted.event).__name__ if evicted else "",
+                evicted_sequence=evicted.sequence if evicted else 0,
+                turn_id=str(getattr(envelope.event, "turn_id", "") or ""),
+            ))
+            if len(self._pending_drops) > _MAX_PENDING_DROPS:
+                del self._pending_drops[0]
         try:
             self._queue.put_nowait(envelope)
         except queue.Full:  # defensive: another producer may have raced us
             with self._lock:
                 self._dropped += 1
 
+    def take_pending_drops(self) -> list["_QueueDrop"]:
+        with self._lock:
+            pending = self._pending_drops[:]
+            self._pending_drops.clear()
+        return pending
+
 
 LegacySink = Callable[[events.RuntimeEvent], None]
+
+_MAX_PENDING_DROPS = 64
+
+
+@dataclass(frozen=True)
+class _QueueDrop:
+    """One bounded-subscriber overflow, flushed to the debug trace later."""
+
+    maxsize: int
+    dropped_total: int
+    evicted_event: str
+    evicted_sequence: int
+    turn_id: str
+
+
+def _trace_queue_drop(drop: _QueueDrop) -> None:
+    # Issue #516: give the drop-oldest counter a queryable reader. A
+    # tracing failure must never fail the publish path.
+    try:
+        debug_trace.emit(
+            "event_queue_dropped",
+            turn_id=drop.turn_id,
+            queue_maxsize=drop.maxsize,
+            dropped_total=drop.dropped_total,
+            evicted_event=drop.evicted_event,
+            evicted_sequence=drop.evicted_sequence,
+        )
+    except Exception:
+        logger.debug("debug trace queue-drop emission failed", exc_info=True)
 
 
 class RuntimeEventBus:
@@ -165,6 +211,12 @@ class RuntimeEventBus:
                     event,
                     exc_info=True,
                 )
+
+        # Queue-drop trace facts flush outside the bus lock for the same
+        # reason: file I/O must never serialize publishers.
+        for subscription in subscriptions:
+            for drop in subscription.take_pending_drops():
+                _trace_queue_drop(drop)
         return envelope
 
 
