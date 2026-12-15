@@ -264,7 +264,7 @@ class TestBackfillWriter:
         manager = make_manager()
 
         class ExplodingBackfill:
-            def record_imported(self, record, memory_id):
+            def record_imported(self, record):
                 raise RuntimeError("simulated backfill outage")
 
         manager.bind_chat_backfill(ExplodingBackfill())
@@ -333,7 +333,14 @@ CHATS_TEMPLATE_BLOCK = """enabled = false
 
 
 class TestAgentWiring:
-    def _manager(self, tmp_path: Path, chats_body: str) -> AgentManager:
+    def _manager(self, tmp_path: Path, chats_body: str, monkeypatch=None):
+        """Build an AgentManager with [chats] overridden in the template.
+
+        Hermetic by construction: HOME is pinned inside tmp_path so
+        global-scope [chats] resolves its export root under pytest's tree
+        instead of the operator's real ~/.zarathushtra/chats.
+        """
+
         config_file = tmp_path / "config.toml"
         config_file.write_text(
             DEFAULT_CONFIG_TOML.replace(
@@ -343,20 +350,24 @@ class TestAgentWiring:
             ),
             encoding="utf-8",
         )
+        if monkeypatch is not None:
+            monkeypatch.setenv("HOME", str(tmp_path / "home"))
+            (tmp_path / "home").mkdir()
         from zara.config import ZaraConfig
 
         return AgentManager(ZaraConfig(str(config_file)))
 
-    def test_agent_binds_the_backfill_writer_when_enabled(self, tmp_path):
+    def test_agent_binds_the_backfill_writer_when_enabled(self, tmp_path, monkeypatch):
         manager = self._manager(
             tmp_path,
             'enabled = true\nmode = "org+json"\nscope = "global"\n',
+            monkeypatch,
         )
 
         assert manager.memory_manager._chat_backfill is not None
 
-    def test_agent_binds_nothing_when_disabled(self, tmp_path):
-        manager = self._manager(tmp_path, "enabled = false\n")
+    def test_agent_binds_nothing_when_disabled(self, tmp_path, monkeypatch):
+        manager = self._manager(tmp_path, "enabled = false\n", monkeypatch)
 
         assert manager.memory_manager._chat_backfill is None
 
@@ -376,10 +387,11 @@ class TestAgentWiring:
 
         assert manager.memory_manager.bind_chat_backfill is None
 
-    def test_agent_backfill_writes_records_on_apply(self, tmp_path):
+    def test_agent_backfill_writes_records_on_apply(self, tmp_path, monkeypatch):
         manager = self._manager(
             tmp_path,
             'enabled = true\nmode = "org+json"\nscope = "global"\n',
+            monkeypatch,
         )
         global_root = Path(
             manager.memory_manager._chat_backfill._export._roots[0]
@@ -390,3 +402,33 @@ class TestAgentWiring:
         )
 
         assert (global_root / "gpt-conv-1.org").is_file()
+        assert global_root.is_relative_to(tmp_path)
+
+    def test_global_scope_wiring_never_touches_the_process_home(
+        self, tmp_path, tmp_path_factory, monkeypatch
+    ):
+        """Hermeticity guard: global-scope wiring must resolve inside tmp_path.
+
+        The wiring tests have no injected root, so a non-hermetic run writes
+        the synthetic fixture into the operator's real ~/.zarathushtra/chats.
+        The spy home lives outside tmp_path on purpose: any resolved root
+        under it proves the suite leaked past pytest's tmp tree.
+        """
+
+        spy_home = tmp_path_factory.mktemp("process-home-spy")
+        monkeypatch.setenv("HOME", str(spy_home))
+
+        manager = self._manager(
+            tmp_path,
+            'enabled = true\nmode = "org+json"\nscope = "global"\n',
+            monkeypatch,
+        )
+        manager.memory_manager.apply_imported_records(
+            [make_record()], source="chatgpt"
+        )
+
+        leaked = sorted(
+            str(path) for path in spy_home.rglob("*") if path.is_file()
+        )
+        assert leaked == [], leaked
+        assert not (spy_home / ".zarathushtra" / "chats").exists()

@@ -92,3 +92,26 @@
 - PR :: [[https://git.starintel.actor/nsaspy/zara/pulls/608][#608]] — open, base master, not merged (review wave follows).
 - Final checks :: =git diff --check= clean; =git status --short= clean (nothing under =.prolog/= committed — the directory is git-excluded).
 - Base divergence (reported, not resolved) :: forgejo/master never received the operator-local untrack commit 7827fcad5 (local master is ahead of the Forgejo ref and behind its #599/#601 merges), so Forgejo shows modify/delete conflicts on every .prolog file the base untracked plus concurrent CHANGELOG.md edits. No zara/, t/, or wiki/ file on this branch overlaps master's changes; collapsing the conflicts requires pushing/reconciling the operator's local master — an operator/reviewer decision, out of this worker's contract (do-not-merge).
+
+* Review round 1 — Reviewer B verdict SHIP-AFTER (PR #608)
+
+** Verdict
+SHIP-AFTER: design, both issue implementations, evidence chain, and ledger honesty passed. One REQUIRED fix plus NICE items; applied below. Not merged.
+
+** REQUIRED — hermetic TestAgentWiring (applied)
+- Finding :: the two =scope="global"= wiring tests constructed AgentManager with no injected root, so =build_chat_backfill= resolved the real =default_global_root()= and =ChatExportStore= mkdir'd/wrote the synthetic fixture into the operator's real =~/.zarathushtra/chats/gpt-conv-1.{org,json}= during battery runs. Reviewer deleted the polluted files; this round makes the suite hermetic so they cannot recur.
+- RED :: new guard test =test_global_scope_wiring_never_touches_the_process_home= monkeypatches HOME to a spy home OUTSIDE tmp_path (pytest-managed =tmp_path_factory= dir), runs the exact global-scope scenario, and asserts the spy home stays empty. Before the fix it FAILED with =['.../process-home-spy0/.local/share/zarathushtra/zara.db', '.../.zarathushtra/chats/gpt-conv-1.json', '.../.zarathushtra/chats/gpt-conv-1.org']= — the leak reproduced.
+- GREEN :: =_manager= now pins HOME to =tmp_path/home= (inner monkeypatch overrides the outer spy for every wiring test) and the apply test additionally asserts the resolved root =is_relative_to(tmp_path)=. 18/18 in the file; real =~/.zarathushtra/chats= verified empty after the run.
+
+** NICE fixes (all applied)
+- Counts correction (append-only): the per-file collections quoted earlier in this log (39/14/8) were focused-run summaries from before the last cycle-D additions; measured collections at the gated heads are 40 + 15 + 8 = 63 (slice 1) and the backfill file grew 16 -> 17 at =fbc184f71= (tolerance test) -> 18 now (hermeticity guard). Total new tests = 81. Battery delta reconciles exactly: 5870 (slice-1 head, collecting those 63) + 17 = 5887 (final gated head); the +1 guard test lands after that head, so the next phase-10 should read 5888. The ledger =done/3= facts are unaffected (they gate on battery runs, not counts).
+- =_bind_chat_backfill='s silent =except Exception: return= now logs =chat backfill unavailable= via a local =logging.getLogger(__name__)= call, matching the neighboring =_reply_format=/org-normalization failure paths; no chat content.
+- =ChatImportBackfill.record_imported= dropped the unused =memory_id= parameter (the record's =conversation_id= is the file key; the memory id is unrelated to the chat record); =MemoryManager._record_chat_backfill= and its call site updated, as was the failure-isolation fake.
+- CHANGELOG stray blank line between the new entries and the ChatGPT entry removed.
+
+** Reviewer conflict-mapping correction (recorded)
+PR #603 also edits =zara/agent/__init__.py= with DISJOINT hunks (its =~:475= =_model_context_limit= rewrite and import block vs this branch's =~:84= =_bind_chat_backfill()= call and =~:286-306= method). After rebasing over #603 at merge time, this branch MUST rerun the full battery — the earlier adjacent-suite green does not carry across a rebase.
+
+** Gate (this round)
+- Focused :: =nix develop -c pytest -q t/test_chat_export.py t/test_conversation_chat_export.py t/test_chats_config.py t/test_chat_import_backfill.py t/test_desktop_mobile_parity.py= (recorded below).
+- Full :: =nix develop -c bash scripts/test-all.sh= green at the new head (recorded below).

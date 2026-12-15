@@ -302,7 +302,12 @@ class AgentManager:
                 get_chats_config(),
                 principal_id=getattr(self.memory_manager, "principal_id", ""),
             )
-        except Exception:
+        except Exception as error:  # noqa: BLE001 - backfill must never break startup
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "[AgentManager] chat backfill unavailable: %s", error
+            )
             return
         if writer is not None:
             self.memory_manager.bind_chat_backfill(writer)

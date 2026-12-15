@@ -459,7 +459,7 @@ class ChatImportBackfill:
         self._export = export
         self._principal_id = principal_id
 
-    def record_imported(self, record: Any, memory_id: Optional[str] = None) -> None:
+    def record_imported(self, record: Any) -> None:
         self._export.export(_imported_snapshot(record, self._principal_id))
 
 

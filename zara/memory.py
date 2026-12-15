@@ -1094,7 +1094,7 @@ class MemoryManager:
             )
             if memory_id:
                 record_ids.append(memory_id)
-                self._record_chat_backfill(record, memory_id)
+                self._record_chat_backfill(record)
         return ImportApplicationResult(
             source=source,
             stored=len(record_ids),
@@ -1108,13 +1108,13 @@ class MemoryManager:
 
         self._chat_backfill = writer
 
-    def _record_chat_backfill(self, record: Any, memory_id: str) -> None:
+    def _record_chat_backfill(self, record: Any) -> None:
         """Best-effort file-backed backfill; the import itself always wins."""
 
         if self._chat_backfill is None:
             return
         try:
-            self._chat_backfill.record_imported(record, memory_id)
+            self._chat_backfill.record_imported(record)
         except Exception as error:
             logger.warning(
                 "[MemoryManager] chat backfill failed for %s: %s",
