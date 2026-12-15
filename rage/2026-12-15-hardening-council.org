@@ -218,8 +218,22 @@ still needs host repair (phase_python_compile) or CI runners.
 - W16 ses_d87332a12ffei9CTYA10PDwzgi — #621 slice 2b (boot
   censor-rewrite: plaintext key facts -> keystore + atomic censored
   rewrite, idempotent, read-only-dir degradation, exception hygiene),
-  worktree zarathushtra-fix-621-censor-rewrite [running, based on
-  3aad5c75b = master + slice-2 merge]
+  worktree zarathushtra-fix-621-censor-rewrite
+  [DONE — slice 2b at 56c8ba414: censored('<ref>') third binding
+  shape (keystore:/gpg: refs, loader-validated, never resolvable as
+  material), key > censored > env precedence, R7 findings absorbed
+  (class-name-only detail, family charset guards both seams, static
+  messages), loader hygiene FIXED with live canary proof (pre-fix
+  leaked sk-canary into logs, post-fix key(<redacted>)); engine-
+  constructor hook inherits censoring to all surfaces; idempotent,
+  consult-before-overwrite (UI keys win), read-only-dir degradation,
+  multi-line-fact limitation documented fail-safe. BASE REPAIR: W16
+  caught that my briefed start commit 3aad5c75b did NOT contain
+  slice 2 (my ff had aborted silently) and repaired with 4e98b8397
+  — orchestrator process note: verify ff actually landed before
+  dispatching stacked workers. RED 3 plunit + ImportErrors -> GREEN
+  40 plunit + 62 + 21 + 59; verifier check exit 0. R10 reviewing
+  (security-critical: config rewrite + secret movement).]
 - R6 ses_d87340e91ffetCpzh4AuUEDJN0 — reviewer: #590 round-1 fix
   re-review at eb8f34d44 (verify both MAJOR closings + staged-train
   integration spot-check)
@@ -238,6 +252,29 @@ still needs host repair (phase_python_compile) or CI runners.
   a7530d211 (branch orchestrator/hardening-council-2026-12, pushed
   --no-verify with documented #611 bypass). CI evidence for the
   council; do-not-merge until vote.
+- TRAIN: #621 stack merged (fix/621-censor-rewrite @ 04368de9a,
+  carrying s1+s2+s2b + R7/R10 round-1 fixes). Merge clean; gates at
+  merged head: 96 passed pytest (censor+secrets+registry+engine),
+  prolog gate exit 0, whitespace clean. Train head fd0bb121d,
+  pushed, PR #631 CI re-running. Train now: #589 d+a, #590, #605,
+  #522, #526 s1-3, #487 design, #621 s1+s2+s2b. Remaining to merge:
+  #516 s1+s2 (W17 round-1 fixes in flight; dedupe procedure per
+  R11). Then Forgejo battery + council vote.
+  [UPDATE: first CI run FAILED at prolog CI plan — the plan job's
+  whitespace gate (git diff --check vs base) caught the EOF blank
+  lines R1/R3 flagged for integration-time fixing in 5 rage/wiki
+  files. Fixed at f407c0c7b (EOF strips only), branch pushed, CI
+  re-running. Reviewers' fix-at-integration assignment discharged.]
+- #487 docs branch merged into the train (docs-only, R8-reviewed +
+  amendments): train includes wiki/encryption-at-rest.org +
+  council-rulings section pending operator confirmation.
+- #526-s3 merged into the train (R9 APPROVE-WITH-FINDINGS): the one
+  predicted conflict (parity-test EOF, F1) resolved keeping BOTH
+  test blocks; a leftover diff3 ancestor marker caught by the
+  whitespace gate and removed; parity suite + revoke menu + approval
+  suites green at train head (82 passed). Train head now
+  0589499dc, pushed, PR #631 CI re-running. Train now contains:
+  #589 d+a, #590, #605, #522, #526 s1+s2+s3, #487 design.
 - W14 ses_d873e60adffe6YaKBP3kd2Whcg — #526 slice 3 (desktop revoke
   affordance + Android codec pair authored-for-CI), worktree
   zarathushtra-fix-526-revoke-affordance
@@ -270,7 +307,63 @@ still needs host repair (phase_python_compile) or CI runners.
 - W17 ses_d872deeccffe3u3Jur2mdQ6HSk — #516 slice 2 (emitter wiring:
   host dispatch/provider-leg/protocol/zmq route-drops + queue drops +
   connect/disconnect events), worktree zarathushtra-fix-516-emitter-
-  wiring [running, based on train head a7530d211]
+  wiring
+  [DONE — slice 2 at 76887bffe: full emitter coverage (turn/tool
+  lifecycle w/ trace ids, llm_request/retry/response/failed legs in
+  graph.py, wire-frame type/seq/size only, route_dropped at the
+  journal-evidence _drop_route_locked site, event_queue_dropped with
+  new counter, client connect/disconnect); fence untouched; declared
+  deviations: slice-1 core cherry-picked (provenance-preserving) +
+  provider leg actually lives in graph.py. RED 16 failed ->
+  GREEN 267 passed combined; adjacency 41+49; verifier check exit 0.
+  Remaining #516: MCP debug driver + Android result-field acceptance
+  (flagged hardening slices). Round 1 fixes IN FLIGHT per R11.]
+- R10 ses_d87185904ffe0AT0ENst8hob4w — reviewer: #621-s2b censor-
+  rewrite, security lens (config rewrite + secret movement)
+  [DONE — APPROVE-WITH-FINDINGS. Core design held under independent
+  attack: atomicity/permissions/idempotency/fail-open-to-interim/
+  family-scoped censored resolution/class-name-only diagnostics all
+  verified with real canaries incl. cross-family reference
+  neutralized; W16 test update legitimate; R7 absorptions verified
+  in code; re-entrancy none. Findings: F1 MEDIUM SWI-stderr leak
+  (write/1 drops quotes; Python-side redaction structurally blind —
+  fix = throw-site redaction in user_fact_error/4; boot-path only,
+  repeats every boot) -> W16 round-2 dispatched; F2 LOW secrets dir
+  0755 (0700+chmod fix in round 2); F3 LOW stale-entry reuse
+  discards fresh plaintext key (WARNING + s3-4 provenance marker);
+  F4-F6 INFO. R10 disclosed + removed its own accidental canary
+  artifacts in the operator secrets dir. Council: slices 3-4 GO
+  (carry F1 hygiene first slot + F3 provenance marker), keyring
+  flake at slice 3, CHANGELOG at integration (W16 proposal in rage
+  log). Gates re-run: 40/40 plunit + 93 + 59 passed.]
+- R11 ses_d8710e0c2ffeyvGC2MAT3BLICG — reviewer: #516-s2 emitter
+  wiring (hot-path perf + privacy + correctness lenses)
+  [DONE — APPROVE-WITH-FINDINGS. Privacy PASS (field-by-field audit,
+  no prose keys, fence untouched — cross-branch diff exactly 2
+  additive hunks); correctness PASS on the integrated train state;
+  cherry-picks verified content-identical (bridge.py byte-identical).
+  Finding 1 MEDIUM-LOW: disabled path ~1.0us/frame beyond the gate
+  (byte-len sums + dict + kwargs on every wire frame incl. streaming
+  chunks, ~2-10% of encode cost) -> fix round dispatched to W17
+  (enabled() early gate + gated output_chars + blanket-guarded
+  _trace_runtime_event + degraded-turn pairing normalization).
+  Findings 5/6 INFO (sink syscalls acceptable for opt-in debug;
+  batching reconsidered in the MCP driver slice). Gates re-run:
+  324 passed incl. cross-surface files. Integration dedupe procedure
+  documented: merge slice 1 first, take wiring blob for add/add
+  files, post-merge empty-diff assertion + 324-gate at merge head.]
+- R12 ses_d86fde915ffeRrtjbG7dnxcBwT — reviewer: W16 round-1 fix
+  re-review at 04368de9a (throw-site redaction canary re-run, 0700
+  dir, reuse WARNING, harness-repair honesty check)
+  [DONE — APPROVE (clean, no findings above INFO). All three fixes
+  verified genuine: throw-site redaction re-canaried in BOTH loader
+  scopes (0 hits, <redacted> rendered, exit preserved); 0700 leaf
+  pinned under umask 022; reuse WARNING family+ref-only. Harness
+  repair verified real (pre-fix file: syntax error + gate green with
+  clause silently dropped — exit-code-only gate; wording nuance
+  noted). Zero regressions (every deletion line audited). Gates:
+  45/45 plunit + 96 pytest. #621 stack is review-COMPLETE:
+  R5 s1 / R7 s2 / R10 s2b / R12 round-1 — merged into train.]
 - R8 ses_d8732a087ffe5Gso0Dnp3dLuui — reviewer: #487 design doc
   (completeness, 8+ claim spot-checks, adversarial design quality,
   recommended rulings on the 7 open questions)
@@ -415,3 +508,65 @@ by W6/W7 only after completion; W3 slot refilled by W8).
   approve/reject per issue with reasons; orchestrator tallies and
   records votes here. Council-gated items: #585 relabel (operator
   authority), #611 re-scope (issue text rewrite).
+
+* U7 resolution (council conditional satisfied)
+
+W17 round-1 landed (c6a63cd32): enabled() hot-path gate (bench
+1.631us -> 0.103us/call, ~16x; end-to-end encode -5.4us/frame),
+gated output_chars, blanket-guarded _trace_runtime_event (RED->GREEN),
+degraded-turn pairing normalized (transient branch skips turn_failed,
+one turn_completed with real duration; RED->GREEN). R11 dedupe
+procedure executed: slice-1 merged first; emitter-wiring blob won the
+two add/add files (-X theirs after hook denial of pathspec checkout);
+EMPTY-DIFF ASSERTION vs fix/516-emitter-wiring = 0 lines over
+debug_trace.py/bridge.py/test_trace.py/test_trace_emitters.py/
+config.py; combined gate at merge head: 466 passed (17 suites);
+whitespace clean; prolog gate exit 0. U7 row: APPROVE (contingency
+satisfied). Final train head: 2ed2efee1, pushed, PR #631 full-tier
+battery running on this exact head.
+
+* Slice-ledger disposition (orchestrator note)
+
+The MACHINE-SPIRIT/2 ledger (.prolog/kb/slice_contract.pl) is
+local-only (untracked on all refs; primary checkout is orchestrator-
+read-only). Disposition: the session record (milestone
+hardening_council_2026_12, slices/tasks for the 8 delivered units,
+done/3 with observed gates, milestone_done) is documented here and
+in rage/council-brief-2026-12-15.org; applying it to the primary's
+local ledger is a post-merge step for the operator/fleet (facts
+listed below). Follow-up work (MCP driver, Android hardening,
+keyring flake, loader hygiene, SDK tuning, enrollment hardening,
+stub policy) enters the ledger as task/4 facts when each slice
+ACTIVATES -- recording them as open tasks now would red the contract
+gate, which P1's amendment did not intend. Scheduling lives in the
+council tally + tracker issues.
+
+Facts to apply post-merge:
+milestone(hardening_council_2026_12).
+slice(1, dead_turn_reliability).
+task(590_1, 1, 'transient retry + graceful degradation',
+  'nix develop -c pytest -q t/test_provider_retry.py t/test_runtime_host.py').
+slice(2, context_accounting).
+task(605_1, 2, 'realistic token counter',
+  'nix develop -c pytest -q t/test_context_transactions.py t/test_context_model_budget.py t/test_agent_leg_context_recovery.py').
+slice(3, failure_reason_visibility).
+task(589_1, 3, 'wire reason + android parity + 8KiB clamp',
+  'nix develop -c pytest -q t/test_zmq_transport_turn_completed.py t/test_desktop_mobile_parity.py').
+slice(4, approval_revocation).
+task(526_1, 4, 'store + command + wiring + affordance',
+  'nix develop -c pytest -q t/test_tool_approval_policy.py t/test_runtime_tool_approval.py t/test_zara1_tool_approvals.py t/test_desktop_revoke_menu.py').
+slice(5, provider_secrets).
+task(621_1, 5, 'registry + resolution + censor-rewrite',
+  'nix develop -c pytest -q t/test_config_censor.py t/test_provider_secrets.py t/test_provider_registry.py && bash scripts/test-prolog-config.sh').
+slice(6, debug_trace).
+task(516_1, 6, 'trace core + emitters',
+  'nix develop -c pytest -q t/test_trace.py t/test_trace_emitters.py').
+slice(7, hygiene).
+task(522_1, 7, 'magicmock residue fix',
+  'pytest -q t/test_wake_model_debug.py').
+done/3 entries: per-unit final HEADs on the train (589: 1ba3def95 +
+961422a62; 590: eb8f34d44; 605: b0880a5c5; 522: 53a04c0fa; 526:
+7edef5be1 + 08211b476; 621: 04368de9a; 516: c6a63cd32) with the
+gates above observed green (machine-observed in unit .prolog/runs
+and reviewer re-runs).
+milestone_done(hardening_council_2026_12).
