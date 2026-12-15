@@ -144,6 +144,8 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
             return Capability.SESSION_BASIC
         if message_type == "runtime.status":
             return Capability.RUNTIME_STATUS
+        if message_type == "context.usage":
+            return Capability.RUNTIME_STATUS
         if message_type in {
             "turn.submit",
             "audio.input.start",
@@ -153,7 +155,7 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
             return Capability.TURN_SUBMIT
         if message_type in {"turn.cancel", "audio.input.cancel"}:
             return Capability.TURN_CANCEL
-        if message_type in {"tool.approve", "tool.reject", "approval.policy", "approval.always", "approval.inputs", "file.access"}:
+        if message_type in {"tool.approve", "tool.reject", "approval.policy", "approval.always", "approval.inputs", "file.access", "context.compact", "context.compaction"}:
             return Capability.TOOL_APPROVE
         if message_type in {
             "import.upload.begin",

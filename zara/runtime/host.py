@@ -37,10 +37,15 @@ from .commands import (
     ChatListReceipt,
     ChatRecordReceipt,
     CommandReceipt,
+    CompactContext,
     ContextAcquiredReceipt,
     ContextRevokedReceipt,
+    ContextAutoCompactReceipt,
+    ContextCompactedReceipt,
+    ContextUsageReceipt,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
+    FetchContextUsage,
     FetchFileAccess,
     FileAccessReceipt,
     ImportForget,
@@ -66,6 +71,7 @@ from .commands import (
     RuntimeCommand,
     RunPrologQuery,
     SetChatApprovalPolicy,
+    SetContextAutoCompact,
     SetFileAccess,
     ShutdownRuntime,
     StartVoice,
@@ -1021,6 +1027,31 @@ class RuntimeHost:
                     conversation_id=command.conversation_id,
                     mode=mode,
                     revision=revision,
+                )
+            if isinstance(command, FetchContextUsage):
+                return ContextUsageReceipt(
+                    request_id=command.request_id,
+                    detail="context usage",
+                    snapshot=self._require_backend().context_usage(),
+                )
+            if isinstance(command, CompactContext):
+                changed, before_tokens, after_tokens = await self._require_backend().compact_context(
+                    command.conversation_id
+                )
+                return ContextCompactedReceipt(
+                    request_id=command.request_id,
+                    detail="context compacted",
+                    snapshot=self._require_backend().context_usage(),
+                    changed=bool(changed),
+                    before_tokens=int(before_tokens),
+                    after_tokens=int(after_tokens),
+                )
+            if isinstance(command, SetContextAutoCompact):
+                snapshot = self._require_backend().set_context_auto_compact(command.enabled)
+                return ContextAutoCompactReceipt(
+                    request_id=command.request_id,
+                    detail="auto-compaction updated",
+                    snapshot=snapshot,
                 )
             if isinstance(command, RunPrologQuery):
                 solutions = await self._require_backend().query_prolog(

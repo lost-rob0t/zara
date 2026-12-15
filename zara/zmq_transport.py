@@ -44,6 +44,8 @@ from zara.protocol import (
 from zara.protocol_runtime import (
     RuntimeCodecError,
     command_from_message,
+    context_usage_body,
+    context_usage_from_wire,
     import_receipt_body,
     plugin_catalog_body,
     plugin_catalog_entries_from_wire,
@@ -62,12 +64,17 @@ from zara.runtime.commands import (
     ApproveTool,
     CancelTurn,
     CommandReceipt,
+    CompactContext,
     ContextAcquiredReceipt,
     ContextRevokedReceipt,
     ChatListReceipt,
     ChatRecordReceipt,
+    ContextAutoCompactReceipt,
+    ContextCompactedReceipt,
+    ContextUsageReceipt,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
+    FetchContextUsage,
     FetchFileAccess,
     FileAccessReceipt,
     ImportForget,
@@ -91,6 +98,7 @@ from zara.runtime.commands import (
     RuntimeCommand,
     RunPrologQuery,
     SetChatApprovalPolicy,
+    SetContextAutoCompact,
     SetFileAccess,
     SubmitTurn,
 )
@@ -116,6 +124,9 @@ RUNTIME_REQUEST_TYPES = frozenset(
         "chats.read",
         "context.text.acquire",
         "context.text.revoke",
+        "context.usage",
+        "context.compact",
+        "context.compaction",
         "import.upload.begin",
         "import.upload.chunk",
         "import.upload.commit",
@@ -1480,6 +1491,9 @@ class ZaraZmqGateway:
                     ImportUploadCancel: ImportUploadCancelledReceipt,
                     ImportRun: ImportResultReceipt,
                     ImportForget: ImportResultReceipt,
+                    FetchContextUsage: ContextUsageReceipt,
+                    CompactContext: ContextCompactedReceipt,
+                    SetContextAutoCompact: ContextAutoCompactReceipt,
                 }
                 expected_receipt = receipt_types.get(type(command))
                 if expected_receipt is not None and not isinstance(receipt, expected_receipt):
@@ -1499,6 +1513,9 @@ class ZaraZmqGateway:
                     "chats.read": "chats.read.completed",
                     "context.text.acquire": "context.text.acquired",
                     "context.text.revoke": "context.text.revoked",
+                    "context.usage": "context.usage.ok",
+                    "context.compact": "context.compact.ok",
+                    "context.compaction": "context.compaction.ok",
                     "import.upload.begin": "import.upload.accepted",
                     "import.upload.chunk": "import.upload.chunk.accepted",
                     "import.upload.commit": "import.upload.committed",
@@ -1551,6 +1568,11 @@ class ZaraZmqGateway:
                     response_body = chat_list_body(receipt)
                 if isinstance(receipt, ChatRecordReceipt):
                     response_body = chat_record_body(receipt)
+                if isinstance(
+                    receipt,
+                    (ContextUsageReceipt, ContextCompactedReceipt, ContextAutoCompactReceipt),
+                ):
+                    response_body = context_usage_body(receipt)
                 response = ProtocolMessage(
                     type=response_types[message.type],
                     id=_message_id(),
@@ -2467,6 +2489,9 @@ class ZmqZaraClient(ZaraClient):
                 "chats.read.completed",
                 "context.text.acquired",
                 "context.text.revoked",
+                "context.usage.ok",
+                "context.compact.ok",
+                "context.compaction.ok",
                 "import.upload.accepted",
                 "import.upload.chunk.accepted",
                 "import.upload.committed",
@@ -2707,6 +2732,48 @@ class ZmqZaraClient(ZaraClient):
                                 record=record,
                             )
                         )
+                elif message.type in {
+                    "context.usage.ok",
+                    "context.compact.ok",
+                    "context.compaction.ok",
+                }:
+                    try:
+                        snapshot = context_usage_from_wire(message.body or {})
+                    except (RuntimeCodecError, KeyError, TypeError, ValueError) as error:
+                        pending.future.set_exception(
+                            ProtocolValidationError(f"invalid context usage response: {error}")
+                        )
+                    else:
+                        request_id = message.reply_to or ""
+                        if message.type == "context.compact.ok":
+                            body = message.body or {}
+                            changed = body.get("changed")
+                            before = body.get("before_tokens")
+                            after = body.get("after_tokens")
+                            if (
+                                type(changed) is not bool
+                                or isinstance(before, bool) or not isinstance(before, int)
+                                or isinstance(after, bool) or not isinstance(after, int)
+                            ):
+                                pending.future.set_exception(
+                                    ProtocolValidationError("invalid compaction response")
+                                )
+                            else:
+                                pending.future.set_result(ContextCompactedReceipt(
+                                    request_id=request_id,
+                                    snapshot=snapshot,
+                                    changed=changed,
+                                    before_tokens=before,
+                                    after_tokens=after,
+                                ))
+                        elif message.type == "context.compaction.ok":
+                            pending.future.set_result(ContextAutoCompactReceipt(
+                                request_id=request_id, snapshot=snapshot,
+                            ))
+                        else:
+                            pending.future.set_result(ContextUsageReceipt(
+                                request_id=request_id, snapshot=snapshot,
+                            ))
                 else:
                     pending.future.set_result(
                         CommandReceipt(request_id=message.reply_to or "", turn_id=message.turn_id)
@@ -3180,6 +3247,24 @@ class ZmqZaraClient(ZaraClient):
                 timestamp_ns=_now_ns(),
                 payload_count=0,
                 body={"conversation_id": command.conversation_id},
+            )
+        elif isinstance(command, (FetchContextUsage, CompactContext)):
+            message = ProtocolMessage(
+                type="context.usage" if isinstance(command, FetchContextUsage) else "context.compact",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+            )
+        elif isinstance(command, SetContextAutoCompact):
+            message = ProtocolMessage(
+                type="context.compaction",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={"auto_compact": command.enabled},
             )
         else:
             raise TypeError(
