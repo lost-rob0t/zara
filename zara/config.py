@@ -22,6 +22,29 @@ def _file_access_mode_names() -> tuple[str, ...]:
     from zara.agent.tools.file_access import FILE_ACCESS_MODE_NAMES
 
     return FILE_ACCESS_MODE_NAMES
+
+
+CHAT_EXPORT_MODES = ("org+json", "org", "json")
+CHAT_EXPORT_SCOPES = ("project", "global", "both")
+
+
+def _validated_chats_config(section: Any) -> Dict[str, Any]:
+    """Validate the [chats] section; invalid values fail loud either way (#486)."""
+
+    if not isinstance(section, dict):
+        raise ConfigError("Invalid [chats] configuration: expected a TOML table")
+    enabled = section.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ConfigError("chats.enabled must be true or false")
+    mode = section.get("mode", "org+json")
+    scope = section.get("scope", "project")
+    if mode not in CHAT_EXPORT_MODES:
+        raise ConfigError(f"chats.mode must be one of {CHAT_EXPORT_MODES}")
+    if scope not in CHAT_EXPORT_SCOPES:
+        raise ConfigError(f"chats.scope must be one of {CHAT_EXPORT_SCOPES}")
+    return {"enabled": enabled, "mode": mode, "scope": scope}
+
+
 DEFAULT_OLLAMA_ENDPOINT = "http://localhost:11434/api/chat"
 
 # Use tomllib (Python 3.11+) or fallback to tomli
@@ -314,6 +337,16 @@ top_k = 5
 max_chars = 1200
 summary_max_chars = 4000
 
+[chats]
+# File-backed chat export: serialized org/json copies of conversations
+# written beside the SQLite store (which stays the source of truth).
+# Disabled means zero file writes. Files land in the configured data dir:
+# project scope uses <project>/.zara/chats/ (falling back to the global
+# root when no project is active), global scope uses ~/.zarathushtra/chats/.
+enabled = false
+# mode = "org+json"   # org+json | org | json   (only when enabled)
+# scope = "project"   # project | global | both  (only when enabled)
+
 [modules]
 # Module/plugin search paths
 # Paths can be absolute or relative to home directory (~)
@@ -434,6 +467,7 @@ class ZaraConfig:
         agent_config = config.get("agent", {})
         if not isinstance(agent_config, dict):
             raise ConfigError("Invalid [agent] configuration: expected a TOML table")
+        _validated_chats_config(config.get("chats", {}))
         if agent_config.get("backend", "langgraph") not in {"langgraph", "prolog_rlm", "prolog-rlm"}:
             raise ConfigError("agent.backend must be langgraph or prolog_rlm")
         if agent_config.get("backend", "langgraph") in {"prolog_rlm", "prolog-rlm"}:
@@ -1006,6 +1040,10 @@ class ZaraConfig:
             "enabled": bool(experts_config.get("enabled", True)),
             "extra_roots": list(experts_config.get("extra_roots", ["~/.dotfiles/.zara/experts"])),
         }
+
+    def get_chats_config(self) -> Dict[str, Any]:
+        """Return validated file-backed chat export settings (issue #486)."""
+        return _validated_chats_config(self.get_section("chats"))
 
     def get_tasks_config(self) -> Dict[str, Any]:
         """Return validated long-horizon task runner settings."""

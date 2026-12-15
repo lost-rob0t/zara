@@ -965,3 +965,72 @@ kiban_move('2026-12-15T00:16:49Z', 566, triage, finished, 'closed upstream on Fo
 
 % ---- #604 claim 2026-12-14 ----------------------------------------------------
 kiban_move('2026-12-14T23:44:00Z', 604, untriaged, working, 'claimed: clean-checkout skip guards since the operator-private KB untrack (7827fcad5) — t/test_desktop_copilot_kb_atoms.py lacks the absence skipif the contract test carries, breaking the prolog-gates tier and the flake pytest shard on clean checkouts; fix branch rage/604-clean-checkout-skip-guards; ledger clean_checkout_skip_guards').
+
+% ---- mirror refresh + #624 claim 2026-12-15 (314 issues) ---------------------
+% Refresh after the #624 CI outage surfaced one day of upstream drift:
+%   1. #486/#541 (chat-import wave) and #604 (clean-checkout skip guards, fixed
+%      by the operator-private KB untrack) closed upstream — authored cards
+%      retired per the squash-shift convention, triage tail renumbered for
+%      contiguity.
+%   2. Twelve newcomers (#611, #613-#621, #623, #624) are carded triage-only at
+%      the next free ranks in ascending issue order; severity triage stays with
+%      the operator.
+%   3. #624 is claimed immediately by the rage/624-nix-install-self-heal slice
+%      (append-only claim move below, #604 claim precedent).
+:- dynamic(kiban_card/4).
+:- retractall(kiban_card(486, _, _, _)).
+:- retractall(kiban_card(541, _, _, _)).
+:- retractall(kiban_card(604, _, _, _)).
+:- retractall(kiban_card(487, triage, 22, _)).
+kiban_card(487, triage, 21, '[CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read)').
+:- retractall(kiban_card(490, triage, 23, _)).
+kiban_card(490, triage, 22, 'grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources').
+:- retractall(kiban_card(491, triage, 24, _)).
+kiban_card(491, triage, 23, 'inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice').
+:- retractall(kiban_card(511, triage, 25, _)).
+kiban_card(511, triage, 24, 'enhancement: launch pets from the desktop tray and desktop UI — no terminal path today').
+:- retractall(kiban_card(512, triage, 26, _)).
+kiban_card(512, triage, 25, 'enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history').
+:- retractall(kiban_card(516, triage, 27, _)).
+kiban_card(516, triage, 26, 'Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening').
+:- retractall(kiban_card(522, triage, 28, _)).
+kiban_card(522, triage, 27, 'test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent)').
+:- retractall(kiban_card(526, triage, 29, _)).
+kiban_card(526, triage, 28, 'approvals: allow-always memory has no revocation surface + doc the file-access Ask override').
+:- retractall(kiban_card(529, triage, 31, _)).
+kiban_card(529, triage, 29, 'context: turn-start budget hard-fails while budget is static and byte-inflated (4 dead desktop turns)').
+:- retractall(kiban_card(585, triage, 32, _)).
+kiban_card(585, triage, 30, 'GLM incorrectly labled all releases as stable').
+:- retractall(kiban_card(589, triage, 33, _)).
+kiban_card(589, triage, 31, 'bug: turn failure reason is dropped in the runtime wire codec — desktop can only ever show generic \'assistant failed\'').
+:- retractall(kiban_card(590, triage, 34, _)).
+kiban_card(590, triage, 32, 'bug: transient provider 429 rate limit kills the whole turn — one retry, then dead turn with no graceful degradation').
+:- retractall(kiban_card(592, triage, 35, _)).
+kiban_card(592, triage, 33, 'bug: Desktop icons keep stale theme colors after live theme preview').
+:- retractall(kiban_card(593, triage, 36, _)).
+kiban_card(593, triage, 34, 'bug: PrologHighlighter light-theme detection misses the light theme (dark token colors on light ground)').
+:- retractall(kiban_card(594, triage, 37, _)).
+kiban_card(594, triage, 35, 'prolog: memory ledger extension — kb_fact gains Rev, superseded/4 event, supersede_fact verb, allowlist (both kb_fact arities + superseded/4 + chroma_doc/3), replay projection, memory_validation.pl drift gate').
+:- retractall(kiban_card(595, triage, 38, _)).
+kiban_card(595, triage, 36, 'memory: MemoryResolver + unified memory tool + Chroma mirror + mirror journal recorder (C1)').
+:- retractall(kiban_card(596, triage, 39, _)).
+kiban_card(596, triage, 37, 'rlm: project RLM tool packs into LangChain — zara/agent/tools/rlm_tools.py').
+:- retractall(kiban_card(597, triage, 40, _)).
+kiban_card(597, triage, 38, 'memory: flip agent memory backend to the pack-backed resolver (C3)').
+:- retractall(kiban_card(602, triage, 41, _)).
+kiban_card(602, triage, 39, 'bug: Desktop client aborts on ProtocolRemoteError when the runtime restarts mid-session').
+:- retractall(kiban_card(605, triage, 43, _)).
+kiban_card(605, triage, 40, 'bug: _default_token_counter charges 1 token per byte — effective context budget 4-8x smaller than configured (#529 potential-solution 2)').
+kiban_card(611, triage, 41, '[infra] Forgejo Actions jobs systemically red for months while GitHub CI passes').
+kiban_card(613, triage, 42, 'vision: screenshot tools return data URLs the model never sees — plumb image content blocks through the LangChain ToolsNode (capability-gated)').
+kiban_card(614, triage, 43, 'prolog-rlm: ZARA-RUNTIME/1 flattens images to text — image host-tool results and image context documents need protocol support').
+kiban_card(615, triage, 44, 'attachments: IMAGE/SCREENSHOT context kinds exist but the attachment contract is text-only — shared store needs a bounded image payload both runtimes consume').
+kiban_card(616, triage, 45, 'desktop: images never render in chat — markdown ![...] shows as text, no screenshot/attachment image display in bubbles').
+kiban_card(617, triage, 46, 'enhancement: image-generation tool — config-gated, output lands as an image attachment, rendered in chat').
+kiban_card(618, triage, 47, 'Context usage meter + compaction controls in the prompt area (desktop + Android, parity gate)').
+kiban_card(619, triage, 48, 'Provider gadget in the prompt area: multi-provider model/provider selection (desktop + Android)').
+kiban_card(620, triage, 49, 'check: pytest shard sandbox breaks the box-tunnel stub ssh — nix flake check red on master (box family fails with [Errno 2] / exit 255)').
+kiban_card(621, triage, 50, 'platform: generic provider registry + secret store — keystore/gpg-backed secrets with boot censor-rewrite, desktop/Android key UI, all provider families').
+kiban_card(623, triage, 51, 'CI runner image drift: determinate-nix 3.25.0 profile collides with pinned portable nix 2.35.6 — fast-gates fails at Install Nix on every PR').
+kiban_card(624, triage, 52, 'bug: runner Install Nix profile conflict breaks every CI job — install-nix-portable.sh must self-heal stale/conflicting default profiles').
+kiban_move('2026-12-15T05:28:00Z', 624, triage, working, 'claimed: CI Install Nix self-heal — stale default/per-user profile link removal + flock installer race guard in scripts/install-nix-portable.sh (implementation commit 0bde5aeef), ubuntu:act-latest container red (exact Unable-to-build-profile conflict against a seeded determinate-nix-class profile) / green after fix / two-racer serialization + 12s lock-hold blocking proof; branch rage/624-nix-install-self-heal; gates then PR to master — finished move lands at merge per close-out convention').

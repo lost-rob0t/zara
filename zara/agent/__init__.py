@@ -85,6 +85,7 @@ class AgentManager:
         self.memory_manager = memory_manager
         if memory_manager is None and self._memory_provider_plugin is None:
             self.memory_manager = build_memory_manager(memory_config, principal=principal)
+            self._bind_chat_backfill()
         self.memory_context_limit = int(memory_config.get("max_chars", 1200))
         self.memory_top_k = int(memory_config.get("top_k", 5))
 
@@ -285,6 +286,35 @@ class AgentManager:
                 "[ReplyFormat] org normalization applied %s", summary
             )
         return normalized
+
+    def _bind_chat_backfill(self) -> None:
+        """Bind the #541 import backfill writer onto the manager we just built.
+
+        Injected memory managers stay owned by their injector; only a manager
+        built here from the operator config gets the [chats]-gated writer.
+        Config surfaces without a chats section (test doubles, minimal
+        runtime configs) simply bind nothing.
+        """
+
+        get_chats_config = getattr(self.config, "get_chats_config", None)
+        if not callable(get_chats_config):
+            return
+        try:
+            from ..chat_export import build_chat_backfill
+
+            writer = build_chat_backfill(
+                get_chats_config(),
+                principal_id=getattr(self.memory_manager, "principal_id", ""),
+            )
+        except Exception as error:  # noqa: BLE001 - backfill must never break startup
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "[AgentManager] chat backfill unavailable: %s", error
+            )
+            return
+        if writer is not None:
+            self.memory_manager.bind_chat_backfill(writer)
 
     def _create_llm_client(self, llm_config: Dict[str, Any]):
         provider = llm_config.get("provider", "ollama")
