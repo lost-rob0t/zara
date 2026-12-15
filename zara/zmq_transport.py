@@ -2805,7 +2805,7 @@ class ZmqZaraClient(ZaraClient):
             if bool(body.get("success", False)):
                 event = events.AgentCompleted(success=True, **common)
             else:
-                event = events.AgentFailed(**common)
+                event = events.AgentFailed(reason=str(body.get("reason", "")), **common)
         elif message.type == "assistant.started":
             event = events.AssistantStarted(**common)
         elif message.type == "assistant.delta":

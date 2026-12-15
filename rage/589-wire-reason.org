@@ -1,0 +1,63 @@
+#+TITLE: RAGE — Forgejo #589: turn failure reason dropped in runtime wire codec
+#+DATE: <2026-12-15 Tue>
+
+* Iteration 1
+** Consumed issue
+- Forgejo issue: git.starintel.actor/nsaspy/zara#589 (open) — "turn failure
+  reason is dropped in the runtime wire codec — desktop can only ever show
+  generic 'assistant failed'".
+- Related: #529 (reopened), 429-turn-kill issue. Do NOT touch zara/runtime/host.py
+  (#590 owned by another worker).
+** Start commit
+- Worktree: /home/unseen/git/worktrees/zarathushtra-fix-589-wire-reason
+- Branch: fix/589-wire-reason
+- Start commit: bb578df00
+** Host GLIBC drift deviation (harness-repair exception)
+
+`nix develop -c ...` is broken on this host (#611 GLIBC drift:
+libportaudio/alas-lib needs GLIBC_2.43, host glibc is 2.42-84). Per
+orchestrator instruction the focused pytest gate runs under the store env
+python instead:
+
+  /nix/store/x3szsmsmjyky3xcpj3khw89r4f1q1vnp-python3-3.13.15-env/bin/python3 -m pytest -q t/<file>.py ...
+
+Verified working: zara.protocol_runtime and zara.zmq_transport import; the
+pre-existing t/test_zmq_transport_turn_completed.py passes under it. No host
+nix repairs attempted. The orchestrator re-runs gates under a repaired
+environment at integration.
+
+** Research
+
+- Encode site (verified current): zara/protocol_runtime.py:487-488 —
+  `elif type(event) in {events.AgentFailed, events.TurnFailed}:`
+  `message_type, body = "turn.completed", {"success": False}` — reason dropped.
+- Decode site (verified current): zara/zmq_transport.py:2804-2808 —
+  `turn.completed` failure branch reconstructs `events.AgentFailed(**common)`
+  with no reason.
+- Desktop fallback (verified, unchanged by this slice):
+  zara/desktop/conversation/service.py:438 — `reason = event.reason or "assistant failed"`.
+- Event shapes: zara/runtime/events.py:59,74 — TurnFailed/AgentFailed both
+  carry `reason: str = ""`.
+- History: reason collapse introduced in 979470af8 (#463 era) to give remote
+  surfaces a failure terminal. rage/463-turn-failure-signal.org shows reasons
+  are ALREADY bounded/redacted at source (_bounded_error_text: collapse,
+  redact secrets, 400-char ellipsis) before reaching runtime events — the
+  wire drop was a side effect of the terminal-collapse design, not a
+  documented secrecy requirement. Issue #589 (operator, 2026-12-14, newer)
+  explicitly supersedes: encode the reason.
+- t/test_protocol_runtime.py pins AgentFailed/TurnFailed → {"success": False}
+  in the allowlist table (must be updated); t/test_zmq_turn_session_demux.py
+  test_runtime_failure_before_acceptance_closes_turn_without_reason_leak pins
+  body == {"success": False} AND "backend failed" not in repr (superseded by
+  #589 — updated to pin the new deliberate carry).
+- Android wire consumers: android/.../runtime/ZaraTextCodec.kt:671 validates
+  turn.completed bodies with rejectUnknown(body, setOf("success"), ...) —
+  STRICT closed-set. Old APKs will throw ZaraWireException on failure frames
+  that carry a non-empty reason (mitigated: reason is emitted only when
+  non-empty, so reason-less failures keep the exact legacy shape). Android
+  codec mirror (allowed set + reason surfacing) is a REQUIRED follow-up
+  slice; flagged to orchestrator, not implemented here (host cannot run
+  Gradle; untested Kotlin would violate the TDD contract).
+- Desktop fallback behavior needs NO production change: populated
+  event.reason wins; empty reason keeps "assistant failed".
+
