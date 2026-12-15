@@ -45,6 +45,30 @@ def _validated_chats_config(section: Any) -> Dict[str, Any]:
     return {"enabled": enabled, "mode": mode, "scope": scope}
 
 
+DEFAULT_DEBUG_TRACE_MAX_BYTES = 4 * 1024 * 1024
+
+
+def _validated_debug_config(section: Any) -> Dict[str, Any]:
+    """Validate the [debug] section; invalid values fail loud (#516)."""
+
+    if not isinstance(section, dict):
+        raise ConfigError("Invalid [debug] configuration: expected a TOML table")
+    enabled = section.get("enabled", False)
+    if not isinstance(enabled, bool):
+        raise ConfigError("debug.enabled must be true or false")
+    trace_path = section.get("trace_path", "")
+    if not isinstance(trace_path, str):
+        raise ConfigError("debug.trace_path must be a string")
+    max_bytes = section.get("max_bytes", DEFAULT_DEBUG_TRACE_MAX_BYTES)
+    if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 1024:
+        raise ConfigError("debug.max_bytes must be an integer >= 1024")
+    return {
+        "enabled": enabled,
+        "trace_path": trace_path,
+        "max_bytes": max_bytes,
+    }
+
+
 DEFAULT_OLLAMA_ENDPOINT = "http://localhost:11434/api/chat"
 
 # Use tomllib (Python 3.11+) or fallback to tomli
@@ -353,6 +377,17 @@ enabled = false
 # mode = "org+json"   # org+json | org | json   (only when enabled)
 # scope = "project"   # project | global | both  (only when enabled)
 
+[debug]
+# Structured chat-path debug trace (#516): appends closed-vocabulary
+# Prolog facts plus a JSONL mirror for turn lifecycle, LLM legs, tool
+# calls, wire frames, route drops, and client disconnects. Never
+# transcript text, prompts, credentials, or audio bytes. Disabled means
+# zero file writes. Empty trace_path uses
+# $XDG_STATE_HOME/zarathushtra/debug_trace.pl / .jsonl.
+enabled = false
+trace_path = ""
+max_bytes = 4194304
+
 [modules]
 # Module/plugin search paths
 # Paths can be absolute or relative to home directory (~)
@@ -474,6 +509,7 @@ class ZaraConfig:
         if not isinstance(agent_config, dict):
             raise ConfigError("Invalid [agent] configuration: expected a TOML table")
         _validated_chats_config(config.get("chats", {}))
+        _validated_debug_config(config.get("debug", {}))
         if agent_config.get("backend", "langgraph") not in {"langgraph", "prolog_rlm", "prolog-rlm"}:
             raise ConfigError("agent.backend must be langgraph or prolog_rlm")
         if agent_config.get("backend", "langgraph") in {"prolog_rlm", "prolog-rlm"}:
@@ -1066,6 +1102,10 @@ class ZaraConfig:
     def get_chats_config(self) -> Dict[str, Any]:
         """Return validated file-backed chat export settings (issue #486)."""
         return _validated_chats_config(self.get_section("chats"))
+
+    def get_debug_config(self) -> Dict[str, Any]:
+        """Return validated chat-path debug trace settings (#516)."""
+        return _validated_debug_config(self.get_section("debug"))
 
     def get_tasks_config(self) -> Dict[str, Any]:
         """Return validated long-horizon task runner settings."""
