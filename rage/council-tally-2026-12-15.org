@@ -19,8 +19,48 @@ orchestrator records the final tally + disposition below.
 - The operator reserves final confirmation on #487's rulings (release
   maturity analogue) — vote records the recommendation.
 
-* P1 — repo-policy / AGENTS compliance
-(voter fills)
+* P1 — repo-policy / AGENTS compliance (voter ses_d86f301d6ffe; recorded)
+
+U1: APPROVE-WITH-FINDINGS — MAJORs closed round-1 with re-run gates;
+mirroring contract honored; --no-verify = disclosed #611 bypass.
+U2: APPROVE — R6 APPROVE/ADVANCE; MAJORs canary-verified closed;
+CHANGELOG landed at a7530d211.
+U3: APPROVE-WITH-FINDINGS — 8 numbers reproduced EXACT; tier pins
+re-run by node ID; EOF nits discharged at f407c0c7b.
+U4: APPROVE-WITH-FINDINGS — RED reproduced by R3; deviation honestly
+documented; stub-harness referred to ruling row.
+U5: APPROVE — personally spot-checked (11 commits, fail-closed
+validation, single-line gateway addition, RED phases with file:line
+reasons, store commit minimal).
+U6: APPROVE-WITH-FINDINGS — review chain R5/R7/R10/R12 complete with
+canary proofs. MERGE-BLOCKING FINDING: #621 CHANGELOG entry absent
+at fd0bb121d -> FIXED by orchestrator (Added entry for registry +
+secret seam + censor-rewrite; commit on train, pushed).
+U7: DEFERRED — R5+R11 establish APPROVE-WITH-FINDINGS conditioned on
+hot-path gate fix + R11 dedupe procedure.
+U8: APPROVE-WITH-FINDINGS — docs-only; F1-F7 amendments landed; no
+CHANGELOG required (not behavior).
+
+CLOSES: #620 CLOSE, #602 CLOSE, #547 CLOSE, #585 CLOSE (all
+evidence-sufficient per observation contract).
+#611 RE-SCOPE: APPROVE — evidence-accurate, correctly supersedes the
+contradicted claim with the 29/11 stat.
+#487 RULINGS Q1-Q7: CONFIRM ALL (Q1 amendment: parity follow-up
+tracked as slice-ledger task/4, not merely an issue; Q3 operator
+reserves final; Q7 operator authority preserved).
+FOLLOW-UPS: ENDORSE with amendments — follow-ups enter
+.prolog/kb/slice_contract.pl as task/4 with exact gates before
+merge; #516 finding-3 = normalize (W17 round-1) with residual in
+MCP driver slice; stub harness = check in t/stubs/; merge
+authority sequence: #621 CHANGELOG -> #516 dedupe merge ->
+full-tier battery green at exact merged head -> merge PR #631.
+FINDINGS: 1 MEDIUM (#621 CHANGELOG absent) -> FIXED; 3 INFO
+(disclosed --no-verify bypasses compensated by Forgejo CI; W17
+worktree dirty consistent with DEFERRED; #522 no entry, acceptable).
+SPOT-CHECK: U5 #526 verified personally (commits, diffs, host.py +
+security_gateway hunks, rage evidence section, slice-1 store commit
+minimality); CHANGELOG ancestors grep-confirmed at fd0bb121d; no
+forbidden files in any inspected diff; nothing modified.
 
 * P2 — reliability / TDD evidence
 (voter fills)
