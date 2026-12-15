@@ -131,5 +131,3 @@ orchestrator re-runs gates under a repaired environment at integration.
 - Secrets: reasons are already redacted/bounded at source per #463
   (_bounded_error_text: collapse, redact secrets, 400-char ellipsis); the
   wire now carries that bounded text, not raw provider errors.
-
-

@@ -532,4 +532,3 @@ restart / unlock UX]]), F2 quiesce + sidecar cleanup (migration steps
 0/5), F3 metadata token forms + threat-model exception, F4 purge
 ownership precedence, F5 rekey power-loss caveat, F6 entry-point
 enumeration test, F7 binding-swap-in-database.py statement.
-

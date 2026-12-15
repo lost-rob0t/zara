@@ -71,4 +71,3 @@ New tests added: =test_default_counter_charges_four_bytes_per_rendered_byte_plus
 - #600 tier tests, by node id, unchanged :: 9 passed (ladder shape, descended-tier metadata, fresh-floor keep, terminal-floor loud failure, dead-tier descent shown=693, reduced-lead shown=512, non-string skip, no-shred guard, leg-level metadata).
 - prolog-verify :: =prolog-verify init --task issue-605=; gate commands observed via =prolog-verify observe=; final =prolog-verify check= re-run at the final HEAD (evidence in local .prolog/runs/, untracked).
 - Constraints honored :: focused tests only (no scripts/test-all.sh), no push/merge, plain =nix develop -c pytest= worked on this host (no fallback env needed), no audio/wake imports.
-

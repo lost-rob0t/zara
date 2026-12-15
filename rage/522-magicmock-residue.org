@@ -217,6 +217,3 @@
 - Final HEAD sha: recorded in the parent session's final report; this
   file is part of that commit, so the sha is =git rev-parse HEAD= on the
   branch.
-
-
-

@@ -227,4 +227,3 @@ point that knows about it. Bound is referenced from ChatErrorDetails
 - Commit on fix/589-android-reason-parity on top of 36363e2f4: fix(android)
   truncate wire failure reasons to the persisted error-details bound (#589).
 - Local gate green and machine-observed; worktree clean; not pushed.
-
