@@ -7,11 +7,13 @@ import atexit
 import json
 import logging
 import math
+import re
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from zara.config_censor import censor_user_provider_secrets
 from zara.runtime.frames import FrameStatus, IntentFrame
 
 try:
@@ -41,6 +43,22 @@ class PrologQueryError(PrologEngineError):
 
 class PrologSerializationError(PrologEngineError):
     """Raised when a Python value cannot be represented as a Prolog term."""
+
+
+_SECRET_LITERAL_PATTERN = re.compile(
+    r"key\(\s*(?:\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')\s*\)"
+)
+
+
+def redact_secret_text(text: str) -> str:
+    """Mask quoted literals inside key(...) terms in error text.
+
+    The config loader's domain_error exception carries the offending
+    fact term, so a malformed provider_secret key literal would surface
+    secret material in consult failure logs (issue #621 slice 2b
+    hygiene). Family names and shapes stay visible for debugging.
+    """
+    return _SECRET_LITERAL_PATTERN.sub("key(<redacted>)", str(text))
 
 
 def locate_main_pl(explicit: Optional[str] = None) -> Path:
@@ -349,6 +367,27 @@ class PrologEngine:
 
         if main_file is not None:
             self.consult(main_file)
+            self._censor_plaintext_provider_secrets()
+
+    def _censor_plaintext_provider_secrets(self) -> None:
+        """Boot censor-rewrite (issue #621 slice 2b).
+
+        Plaintext provider_secret key literals in the user config are
+        moved into the secret store and the config file is rewritten
+        censored; the file keeps working, plaintext never persists.
+        Runs right after the config load, gated on a plaintext key fact
+        being present, and is best-effort: censoring must never break a
+        boot.
+        """
+        try:
+            censor_user_provider_secrets(
+                engine=self, reload_hook=self.reload_config
+            )
+        except Exception as error:
+            self.logger.error(
+                "[ConfigCensor] boot censor-rewrite failed: %s",
+                type(error).__name__,
+            )
 
     def _install_shutdown_hook(self) -> None:
         if type(self)._shutdown_hook_installed:
@@ -425,7 +464,8 @@ class PrologEngine:
                     )
         except Exception as error:
             raise PrologStartupError(
-                f"Failed to consult Prolog file {resolved_path}: {error}"
+                f"Failed to consult Prolog file {resolved_path}: "
+                f"{redact_secret_text(str(error))}"
             ) from error
 
         if not load_state or load_state[0].get("Failed") != "false":
@@ -518,10 +558,10 @@ class PrologEngine:
     def get_provider_secret(self, family: str) -> Optional[Tuple[str, str]]:
         """Resolve a family's secret binding as (shape, value).
 
-        Shape is "key" (value is the secret literal or, after the boot
-        censor-rewrite, a censored store reference) or "env" (value is
-        the environment variable name). Returns None when the family has
-        no binding. The returned value is configuration, not yet secret
+        Shape is "key" (interim plaintext literal), "censored" (the boot
+        censor-rewrite's store entry reference) or "env" (the
+        environment variable name). Returns None when the family has no
+        binding. The returned value is configuration, not yet secret
         material; zara.provider_secrets resolves it through the store
         chain.
         """
