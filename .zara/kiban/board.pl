@@ -877,3 +877,80 @@ kiban_move('2026-12-12T22:20:00Z', 569, p2, finished, 'fixed COMPLETE (operator 
 :- retractall(kiban_card(547, triage, 45, _)).
 kiban_card(547, p1, 46, 'context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556').
 kiban_card_labels(547, [bug]).
+
+% ---- #570 close-out 2026-12-15 -------------------------------------------------
+% RAGE iteration consumed #570 (bug-first kiban pick): the wire
+% receipt/validator/decoder atoms quoted and the desktop_host_method
+% regression rule comma repaired, t/test_plugin_catalog_kb_atoms.py pins the
+% readback. Merged via PR 607 (merge commit 003f43cdb), issue closed on
+% Forgejo with the evidence comment. Authored card retired per the
+% squash-shift convention; #547 renumbered for p1 contiguity.
+:- retractall(kiban_card(570, _, _, _)).
+:- retractall(kiban_card(547, p1, 46, _)).
+kiban_card(547, p1, 45, 'context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556').
+kiban_move('2026-12-15T00:22:00Z', 570, p1, finished, 'fixed: plugin_catalog.pl consults clean — wire receipt/validator/decoder carry verified quoted atoms (PluginCatalogReceipt / _validate_plugin_catalog_envelope / PluginCatalogWire) and the desktop_host_method regression rule parses; merged via PR 607 (merge commit 003f43cdb) with red proof 3/1 at base, conformance gate 4 passed, full battery 13/13 at a9a629a30; issue closed on Forgejo with evidence comment').
+
+% ---- mirror refresh sync 2026-12-15T00:16:49Z (302 issues) ----------------------
+% Refresh after the #570 close surfaced two days of upstream drift:
+%   1. The chat-import epic children #532-#546 (minus open #541) and #566
+%      (fleet signing split) closed upstream — authored cards retired per the
+%      squash-shift convention with finished state kept as append-only
+%      history; #566 also carried a stale duplicate p2 card (triage 45 +
+%      p2 45 both existed) — both retired, p2 needs no renumbering.
+%   2. #529 reopened upstream (PR 600 pending) — new authored triage card
+%      plus a finished->triage move so replay restores it (the #495 reopen
+%      precedent); content-derived bug label per the #547 precedent.
+%   3. Twelve newcomers (#585 #589-#597 open subset, #602, #604, #605) are
+%      carded triage-only at the next free ranks in ascending issue order;
+%      severity triage stays with the operator. Triage tail renumbered for
+%      contiguity (#541 survives at rank 30).
+:- dynamic(kiban_card/4).
+:- retractall(kiban_card(532, _, _, _)).
+:- retractall(kiban_card(533, _, _, _)).
+:- retractall(kiban_card(534, _, _, _)).
+:- retractall(kiban_card(535, _, _, _)).
+:- retractall(kiban_card(536, _, _, _)).
+:- retractall(kiban_card(537, _, _, _)).
+:- retractall(kiban_card(538, _, _, _)).
+:- retractall(kiban_card(539, _, _, _)).
+:- retractall(kiban_card(540, _, _, _)).
+:- retractall(kiban_card(541, _, _, _)).
+:- retractall(kiban_card(542, _, _, _)).
+:- retractall(kiban_card(543, _, _, _)).
+:- retractall(kiban_card(544, _, _, _)).
+:- retractall(kiban_card(545, _, _, _)).
+:- retractall(kiban_card(546, _, _, _)).
+:- retractall(kiban_card(566, _, _, _)).
+kiban_card(541, triage, 30, 'chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories').
+kiban_card(529, triage, 31, 'context: turn-start budget hard-fails while budget is static and byte-inflated (4 dead desktop turns)').
+kiban_card(585, triage, 32, 'GLM incorrectly labled all releases as stable').
+kiban_card(589, triage, 33, 'bug: turn failure reason is dropped in the runtime wire codec — desktop can only ever show generic \'assistant failed\'').
+kiban_card(590, triage, 34, 'bug: transient provider 429 rate limit kills the whole turn — one retry, then dead turn with no graceful degradation').
+kiban_card(592, triage, 35, 'bug: Desktop icons keep stale theme colors after live theme preview').
+kiban_card(593, triage, 36, 'bug: PrologHighlighter light-theme detection misses the light theme (dark token colors on light ground)').
+kiban_card(594, triage, 37, 'prolog: memory ledger extension — kb_fact gains Rev, superseded/4 event, supersede_fact verb, allowlist (both kb_fact arities + superseded/4 + chroma_doc/3), replay projection, memory_validation.pl drift gate').
+kiban_card(595, triage, 38, 'memory: MemoryResolver + unified memory tool + Chroma mirror + mirror journal recorder (C1)').
+kiban_card(596, triage, 39, 'rlm: project RLM tool packs into LangChain — zara/agent/tools/rlm_tools.py').
+kiban_card(597, triage, 40, 'memory: flip agent memory backend to the pack-backed resolver (C3)').
+kiban_card(602, triage, 41, 'bug: Desktop client aborts on ProtocolRemoteError when the runtime restarts mid-session').
+kiban_card(604, triage, 42, 'bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard').
+kiban_card(605, triage, 43, 'bug: _default_token_counter charges 1 token per byte — effective context budget 4-8x smaller than configured (#529 potential-solution 2)').
+% Content-derived bug label: #529 describes a defect (4 dead desktop turns,
+% fix pending PR 600) but the tracker carries no label; the #547 precedent.
+kiban_card_labels(529, [bug]).
+kiban_move('2026-12-15T00:16:49Z', 529, finished, triage, 'issue reopened upstream on Forgejo (PR 600 pending); confirmed open by the 2026-12-15T00:16:49Z mirror refresh — returned to triage per the #495 reopen precedent').
+kiban_move('2026-12-15T00:16:49Z', 532, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 533, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 534, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 535, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 536, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 537, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 538, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 539, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 540, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 542, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 543, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 544, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 545, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 546, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
+kiban_move('2026-12-15T00:16:49Z', 566, triage, finished, 'closed upstream on Forgejo — fleet signing split landed; stale duplicate p2 card retired with the refresh').
