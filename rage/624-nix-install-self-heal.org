@@ -137,3 +137,19 @@ ghcr.io/catthehacker/ubuntu:act-latest, /nix absent)
 - Residual risk noted: a determinate-style profile under a DIFFERENT
   user account on a shared volume would not match the invoking user's
   per-user glob; the single-user CI containers observed all run as root.
+
+* Close-out (2026-12-15)
+- Merged :: PR #627 merged into master as merge commit =a578474f3=
+  ("fix(ci): self-heal stale Nix profiles + lock installer races
+  (#624)") — stale default/per-user profile link removal + flock
+  installer race guard in scripts/install-nix-portable.sh.
+- First in-situ green CI run :: 18057 — the first green CI run since
+  the profile-conflict outage began; sibling runs without the fix stay
+  red, confirming the fix is the causal delta.
+- Downstream confirmation :: the rage/529-context-budget-hard-fail line
+  merged master a578474f3 (merge 70bcd7e55) and observed nix flake
+  check "all checks passed!" plus battery ALL 13 PHASES PASSED at that
+  head; PR #600's previously red prolog phase gates went green on CI
+  with the fix landed.
+- Issue :: #624 closed on Forgejo; kiban finished move recorded with
+  the merge SHA per the close-out convention.

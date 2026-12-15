@@ -4,8 +4,8 @@ canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
 synced: forgejo nsaspy/zara 2026-12-15T05:26:26Z — 314 issues (155 open, 159 closed)
 
-Next (bug-first): #624 — bug: runner Install Nix profile conflict breaks every CI job — install-nix-portable.sh must self-heal stale/conflicting default profiles [working, rank 1, bug]
-> bug: runner Install Nix profile conflict breaks every CI job — install-nix-portable.sh must self-heal stale/conflicting default profiles
+Next (bug-first): #547 — context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) [p1, rank 45, bug]
+> context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556
 
 ## Triage (`triage`)
 
@@ -39,7 +39,6 @@ Next (bug-first): #624 — bug: runner Install Nix profile conflict breaks every
 | 26 | #516 | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening | - | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening |
 | 27 | #522 | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees (digest churn) | - | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent) |
 | 28 | #526 | approvals: allow-always memory has no revocation surface + doc the file-access Ask override | - | approvals: allow-always memory has no revocation surface + doc the file-access Ask override |
-| 29 | #529 | context: turn-start budget hard-fails while budget is static and byte-inflated (4 dead desktop turns) | bug | context: turn-start budget hard-fails while budget is static and byte-inflated (4 dead desktop turns) |
 | 30 | #585 | GLM incorrectly labled all releases as stable | - | GLM incorrectly labled all releases as stable |
 | 31 | #589 | bug: turn failure reason is dropped in the runtime wire codec — desktop can only ever show generic 'assistant failed' | bug | bug: turn failure reason is dropped in the runtime wire codec — desktop can only ever show generic 'assistant failed' |
 | 32 | #590 | bug: transient provider 429 rate limit kills the whole turn — one retry, then dead turn with no graceful degradation | bug | bug: transient provider 429 rate limit kills the whole turn — one retry, then dead turn with no graceful degradation |
@@ -189,7 +188,6 @@ Next (bug-first): #624 — bug: runner Install Nix profile conflict breaks every
 
 | # | issue | title | bug | reason |
 |---|-------|-------|-----|--------|
-| 1 | #624 | bug: runner Install Nix profile conflict breaks every CI job — install-nix-portable.sh must self-heal stale/conflicting default profiles | bug | bug: runner Install Nix profile conflict breaks every CI job — install-nix-portable.sh must self-heal stale/conflicting default profiles |
 
 ## validate (`validate`)
 
@@ -201,18 +199,20 @@ Next (bug-first): #624 — bug: runner Install Nix profile conflict breaks every
 
 | # | issue | title | bug | reason |
 |---|-------|-------|-----|--------|
+| 1 | #624 | bug: runner Install Nix profile conflict breaks every CI job — install-nix-portable.sh must self-heal stale/conflicting default profiles | bug | bug: runner Install Nix profile conflict breaks every CI job — install-nix-portable.sh must self-heal stale/conflicting default profiles |
+| 2 | #529 | context: turn-start budget hard-fails while budget is static and byte-inflated (4 dead desktop turns) | bug | context: turn-start budget hard-fails while budget is static and byte-inflated (4 dead desktop turns) |
 
 ## summary
 
 | column | cards |
 |--------|-------|
-| triage | 51 |
+| triage | 50 |
 | update | 5 |
 | p0 | 8 |
 | p1 | 45 |
 | p2 | 44 |
-| working | 1 |
+| working | 0 |
 | validate | 1 |
-| finished | 0 |
+| finished | 2 |
 
 selection: resume `working` head, else first open bug (p0<p1<p2<triage), else tier heads.

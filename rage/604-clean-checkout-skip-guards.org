@@ -186,3 +186,16 @@
   identical across all runs; delta untouched). Battery re-observed green
   with =env -u LD_LIBRARY_PATH=: ALL 13 PHASES PASSED at the same head;
   push and hook run sanitized for CI parity.
+
+* Close-out (2026-12-15)
+- Guard landed :: #606 (merge commit =b7fdd3f4f=) — absence skip guards
+  on the operator-private-KB-gated tests restore clean-checkout prolog
+  gates and the flake pytest shard.
+- Sandbox ssh fix landed :: #610 (merge commit =b98c30dd5=) — stub ssh
+  shebang no longer breaks the Nix sandbox pytest shards (the box
+  family's [Errno 2]/exit 255 failures on clean trees).
+- Merged into this worktree's line :: master re-sync merges 2435260ec
+  (b98c30dd5) and 70bcd7e55 (a578474f3); flake check "all checks
+  passed!" and battery ALL 13 PHASES PASSED observed at 70bcd7e55.
+- Issue :: #604 closed on Forgejo; kiban finished move recorded with the
+  merge SHAs per the close-out convention.
