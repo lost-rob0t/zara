@@ -131,6 +131,35 @@
 - Gates at the rebased head e78b1fd0f..64edacf0a: battery ALL 13 PHASES
   PASSED (exit 0, machine-observed); =nix flake check= all checks passed.
 
+** Guard superseded in parallel; final delta is the stub-ssh sandbox fix
+
+- origin master (3178f9978) landed the untrack (7827fcad5) via the #606
+  theme merge (c1d0b1c4a) AND an equivalent skip guard for
+  t/test_desktop_copilot_kb_atoms.py (b7fdd3f4f, =is_file()= variant);
+  6def0ef96 guarded the slice-contract gate. The rebase therefore DROPPED
+  my guard commit (e781.. lineage) as redundant — #610's remaining delta
+  is the stub-ssh shebang sandbox fix (d4da lineage, still novel:
+  t/test_zara_box.py was last touched by #599 itself) plus the gate
+  evidence and the kiban claim record.
+- Rebase =--onto origin/master 003f43cdb= hit exactly the anticipated
+  board.pl conflict (#609's mirror refresh appended #570 close-out +
+  302-issue refresh incl. a new authored =kiban_card(604, triage, 42)=
+  while my commit carried the claim move). Union-resolved preserving both
+  sides verbatim: #609's block kept whole, my
+  =kiban_move(... 604, untriaged, working ...)= re-appended after it;
+  replay is from-column-agnostic (=last(Moves, Column)=), so #604's
+  effective column is =working= on top of the authored triage card.
+  BOARD.md regenerated via =swipl -q .zara/plugins/kiban/render.pl= (#604
+  renders as the bug-first pick, working rank 1);
+  =t/test_kiban_board.py= 24 passed.
+- Note: origin master now tracks exactly two KB files
+  (=slice_contract.pl=, =plugin_catalog.pl= — resurrected by the #606
+  merge lineage after the untrack); =desktop_copilot_ui.pl= and
+  =agent_tool_domains.pl= remain untracked, so a clean checkout skips the
+  atom gate via #606's guard (verified: trio =43 passed, 4 skipped= with
+  skip reason =operator-private .prolog/kb/desktop_copilot_ui.pl is
+  untracked local state and absent=).
+
 ** Log
 - 2026-12-14T23:39:14Z: worktree claimed at c29190d0e; RED proof recorded
   in the clean export.
@@ -144,3 +173,7 @@
   the untrack ancestry per the accepted merge-order handoff; zero
   conflicts; battery ALL 13 PHASES PASSED and flake check green at the
   rebased head; force-push follows.
+- 2026-12-15T04:30:00Z: guard superseded in parallel by #606 (b7fdd3f4f);
+  rebased onto 3178f9978 keeping only the stub-ssh fix, the kiban claim
+  record (union with #609's refresh) and the rage log; board render
+  regenerated; final gates follow.
