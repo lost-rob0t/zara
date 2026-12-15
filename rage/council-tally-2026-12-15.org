@@ -166,7 +166,7 @@ existed nowhere on disk -> now committed; branch ancestry verified.
 | U4 #522 MagicMock residue | | | | | |
 | U5 #526 revocation s1-3 | | | | | |
 | U6 #621 registry+secrets+censor | | | | | |
-| U7 #516 debug trace s1+s2 | | | | | |
+| U7 #516 debug trace s1+s2 | | | | | APPROVED — contingency satisfied: W17 round-1 landed (c6a63cd32, bench 16x hot-path, 4/4 R11 items), R11 dedupe executed (empty-diff 0 lines), 466-gate green at merge head 2ed2efee1; battery confirmation on this head pending at vote time — merge authority per P1/P4 sequence |
 | U8 #487 design | | | | | |
 
 * Close votes
