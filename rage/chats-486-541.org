@@ -115,3 +115,5 @@ PR #603 also edits =zara/agent/__init__.py= with DISJOINT hunks (its =~:475= =_m
 ** Gate (this round)
 - Focused :: =nix develop -c pytest -q t/test_chat_export.py t/test_conversation_chat_export.py t/test_chats_config.py t/test_chat_import_backfill.py t/test_desktop_mobile_parity.py= (recorded below).
 - Full :: =nix develop -c bash scripts/test-all.sh= green at the new head (recorded below).
+- Full battery result :: =nix develop -c bash scripts/test-all.sh= at =b4ab8076a= :: **13/13 phases, ALL PHASES PASSED**, phase 10: **5888 passed, 17 skipped** — matching the reconciled prediction (5887 + 1 hermeticity guard) exactly. Real =~/.zarathushtra/chats= verified empty after the full battery: the suite is hermetic at scale.
+- New head :: =b4ab8076a= (pushed to =forgejo/feat/file-backed-chats-486-541=, PR #608 updates automatically). Not merged.
