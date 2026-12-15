@@ -337,6 +337,7 @@ class ApprovalPolicyReceipt(CommandReceipt):
     conversation_id: str = ""
     policy: str = ""
     allowed_tools: tuple[str, ...] = ()
+    revoked: bool = True
 
 
 _EMPTY_CONTEXT_USAGE_SNAPSHOT = ContextUsageSnapshot(

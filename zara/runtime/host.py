@@ -36,6 +36,7 @@ from .commands import (
     CancelTurn,
     ChatListReceipt,
     ChatRecordReceipt,
+    ClearToolAlways,
     CommandReceipt,
     CompactContext,
     ContextAcquiredReceipt,
@@ -995,6 +996,24 @@ class RuntimeHost:
                     conversation_id=command.conversation_id,
                     policy=policy,
                     allowed_tools=allowed_tools,
+                )
+            if isinstance(command, ClearToolAlways):
+                revoked, policy, allowed_tools = self._require_backend().clear_tool_always(
+                    command.conversation_id, command.tool_name
+                )
+                if policy not in ("ask", "allow_all"):
+                    raise RuntimeHostError("runtime backend returned an invalid approval policy")
+                return ApprovalPolicyReceipt(
+                    request_id=command.request_id,
+                    detail=(
+                        "tool allow-always revoked"
+                        if revoked
+                        else "no matching allow-always grant"
+                    ),
+                    conversation_id=command.conversation_id,
+                    policy=policy,
+                    allowed_tools=allowed_tools,
+                    revoked=revoked,
                 )
             if isinstance(command, FetchApprovalInputs):
                 tool_name, inputs = self._require_backend().approval_inputs(command.tool_run_id)
