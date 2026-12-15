@@ -1,3 +1,4 @@
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ class CapturingLLM:
 
 
 class ContextConfig:
-    config_dir = Path("/nonexistent-zara-task-context-config")
+    config_dir = Path(tempfile.mkdtemp(prefix="zara-task-context-config-"))
 
     def get_llm_config(self):
         return {}

@@ -288,6 +288,7 @@ def test_host_degraded_turn_emits_completed_with_real_duration(tmp_path):
 
 
 def test_publish_delivers_even_when_trace_observer_raises(tmp_path):
+    use_trace(tmp_path)
     publisher = RecordingPublisher()
     host = RuntimeHost(lambda: ImmediateBackend(), publisher=publisher)
 
@@ -311,6 +312,58 @@ def test_publish_delivers_even_when_trace_observer_raises(tmp_path):
         event for event in publisher.events if isinstance(event, events.ToolCompleted)
     ]
     assert len(delivered) == 1
+
+
+def test_enabled_trace_wraps_publisher_bound_into_backend(tmp_path):
+    mirror = use_trace(tmp_path)
+
+    class BindingBackend(RuntimeBackend):
+        def __init__(self) -> None:
+            self.publisher = None
+
+        def bind_event_publisher(self, publisher) -> None:
+            self.publisher = publisher
+
+        async def submit_turn(self, text, *, turn_id, conversation_id=None,
+                              context_ids=(), latency_trace=None,
+                              regenerate_of_turn=None) -> RuntimeTurnResult:
+            self.publisher(events.ToolStarted(
+                turn_id=turn_id,
+                tool_run_id="tool-1",
+                tool_name="calculator",
+                label="binding-backend",
+            ))
+            return RuntimeTurnResult(response="done")
+
+    backend = BindingBackend()
+    delivered: list[events.RuntimeEvent] = []
+    output_ready = threading.Event()
+
+    def publisher(event: events.RuntimeEvent) -> None:
+        delivered.append(event)
+        if isinstance(event, events.OutputReady):
+            output_ready.set()
+
+    host = RuntimeHost(lambda: backend, publisher=publisher)
+    try:
+        host.start().result(timeout=5)
+        receipt = host.submit(
+            SubmitTurn(text="hello", conversation_id="conversation-1")
+        ).result(timeout=5)
+        assert output_ready.wait(timeout=5)
+    finally:
+        stop_host(host)
+
+    assert backend.publisher is not publisher
+    assert any(
+        isinstance(event, events.ToolStarted) and event.tool_name == "calculator"
+        for event in delivered
+    )
+    tool_records = [r for r in records(mirror) if r["event"] == "tool_started"]
+    assert tool_records[0]["tool_run_id"] == "tool-1"
+    started_records = [r for r in records(mirror) if r["event"] == "turn_started"]
+    assert tool_records[0]["trace_id"] == started_records[0]["trace_id"]
+    assert tool_records[0]["trace_id"]
 
 
 def test_host_disabled_trace_emits_nothing(tmp_path):
