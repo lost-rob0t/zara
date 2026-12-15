@@ -10,7 +10,8 @@
         command_argv/3,
         user_config_fact_kind/5,
         validate_user_fact/3,
-        validate_server_user_fact/3
+        validate_server_user_fact/3,
+        redact_secret_fact/2
     ]).
 
 :- use_module(library(filesex)).
@@ -215,7 +216,8 @@ read_server_user_terms(Stream, Path, Facts) :-
     ; validate_server_user_fact(Term, Module, Fact)
     -> Facts = [Module-Fact | Rest],
        read_server_user_terms(Stream, Path, Rest)
-    ; throw(error(domain_error(zarathushtra_server_config_fact, Term),
+    ; redact_secret_fact(Term, SafeTerm),
+      throw(error(domain_error(zarathushtra_server_config_fact, SafeTerm),
                   context(Path, 'server-inappropriate or invalid user configuration fact')))
     ).
 
@@ -247,9 +249,31 @@ read_user_terms(Stream, Path, Facts) :-
     -> Facts = [Module-Fact | Rest],
        read_user_terms(Stream, Path, Rest)
     ; user_fact_error_message(Term, Message),
-      throw(error(domain_error(zarathushtra_user_config_fact, Term),
+      redact_secret_fact(Term, SafeTerm),
+      throw(error(domain_error(zarathushtra_user_config_fact, SafeTerm),
                   context(Path, Message)))
     ).
+
+%% redact_secret_fact(+Term, -SafeTerm) is det.
+%
+%  Replace the VALUE inside a provider_secret key binding with
+%  '<redacted>' before the term is carried in a domain_error exception
+%  (issue #621 slice 2b, R10 finding F1). SWI renders the thrown term
+%  to stderr on load failures and write/1 drops quotes on quote-free
+%  atoms, so redaction downstream of the throw (a regex over rendered
+%  text) structurally cannot keep up: the literal must be gone from the
+%  term itself. Every downstream surface — SWI stderr, plunit reports,
+%  pyswip exceptions, Python logs — then renders a safe term regardless
+%  of quoting. Shape and family stay visible for diagnostics.
+redact_secret_fact(Term, SafeTerm) :-
+    Term = Module:provider_secret(family(Family), key(_)),
+    !,
+    SafeTerm = Module:provider_secret(family(Family), key('<redacted>')).
+redact_secret_fact(Term, SafeTerm) :-
+    Term = provider_secret(family(Family), key(_)),
+    !,
+    SafeTerm = provider_secret(family(Family), key('<redacted>')).
+redact_secret_fact(Term, Term).
 
 user_fact_error_message(Term, Message) :-
     ( hyphenated_subterm(Term)

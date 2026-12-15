@@ -351,4 +351,43 @@ test(oversized_censored_ref_is_rejected,
     write_config(Path, Config),
     config_loader:reload_user_config.
 
+%% ---- Loader throw-site secret redaction (issue #621 slice 2b, R10 F1) ----
+
+test(redact_secret_fact_replaces_key_value_keeps_shape) :-
+    config_loader:redact_secret_fact(
+        provider_secret(family(search), key('plainlowercanary-secret')),
+        Safe),
+    Safe == provider_secret(family(search), key('<redacted>')).
+
+test(redact_secret_fact_handles_qualified_terms) :-
+    config_loader:redact_secret_fact(
+        kb_config:provider_secret(family(search), key(skplaincanary)),
+        Safe),
+    Safe == kb_config:provider_secret(family(search), key('<redacted>')).
+
+test(redact_secret_fact_passes_non_secret_terms_through) :-
+    config_loader:redact_secret_fact(llm_provider(openai), Same),
+    Same == llm_provider(openai).
+
+test(malformed_secret_fact_throws_redacted_term) :-
+    %% A quote-free atom longer than the 4096 bound fails validation and
+    %% the thrown domain_error term must carry '<redacted>' where the
+    %% literal was: SWI renders the thrown term to stderr and write/1
+    %% drops quotes on quote-free atoms, so redaction downstream of the
+    %% throw cannot keep up (R10 F1).
+    config_loader:user_config_path(Path),
+    length(Parts, 300),
+    maplist(=(plainlowercanary), Parts),
+    atomic_list_concat(Parts, Giant),
+    atom_length(Giant, GiantLength),
+    assertion(GiantLength > 4096),
+    format(string(Config), "provider_secret(family(search), key(~w)).~n", [Giant]),
+    write_config(Path, Config),
+    ( catch(config_loader:reload_user_config,
+           error(domain_error(zarathushtra_user_config_fact, Redacted), _),
+           true)
+    -> assertion(Redacted == provider_secret(family(search), key('<redacted>')))
+    ; assertion(fail)
+    ).
+
 :- end_tests(provider_registry).
