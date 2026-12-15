@@ -19,11 +19,13 @@ import pytest
 from zara.config import ConfigError, ZaraConfig
 from zara.debug_trace import (
     DEFAULT_MAX_BYTES,
+    EVENT_FIELD_KEYS,
     TRACE_EVENTS,
     DebugTraceError,
     DebugTraceSink,
     configure_sink,
     emit,
+    emit_isolated,
     reset_debug_trace,
     sink_from_config,
     trace_paths,
@@ -375,3 +377,52 @@ def test_bridge_overflow_is_silent_when_trace_disabled(tmp_path):
 
 def test_default_max_bytes_is_bounded():
     assert 1024 <= DEFAULT_MAX_BYTES <= 64 * 1024 * 1024
+
+
+# --- slice 2: llm_retry vocabulary + emit isolation ---------------------------------
+
+
+def test_llm_retry_vocabulary_carries_retry_index_and_delay_ms(tmp_path):
+    facts = tmp_path / "trace.pl"
+    mirror = tmp_path / "trace.jsonl"
+    sink = DebugTraceSink(facts, mirror)
+
+    sink.emit(
+        "llm_retry",
+        trace_id="turn-abc-0006",
+        turn_id="t1",
+        provider="ChatOllama",
+        request_index=0,
+        retry_index=1,
+        delay_ms=500.0,
+        error_kind="RateLimitError",
+    )
+
+    record = json.loads(mirror.read_text(encoding="utf-8").splitlines()[0])
+    assert record["retry_index"] == 1
+    assert record["delay_ms"] == 500.0
+    assert record["error_kind"] == "RateLimitError"
+    assert {"retry_index", "delay_ms"} <= EVENT_FIELD_KEYS["llm_retry"]
+
+
+def test_emit_isolated_swallows_fence_rejections_without_writes(tmp_path):
+    facts = tmp_path / "trace.pl"
+    mirror = tmp_path / "trace.jsonl"
+    configure_sink(DebugTraceSink(facts, mirror))
+
+    emit_isolated("turn_started", trace_id="t", text="free prose must never land")
+    emit_isolated("not_a_real_event", trace_id="t")
+    emit_isolated("turn_started", trace_id="t", backend={"dict": 1})
+
+    assert not facts.exists()
+    assert not mirror.exists()
+
+
+def test_emit_isolated_writes_valid_events(tmp_path):
+    facts = tmp_path / "trace.pl"
+    configure_sink(DebugTraceSink(facts, tmp_path / "trace.jsonl"))
+
+    emit_isolated("route_dropped", trace_id="t", active_turns=2, principal_id="user:local")
+
+    assert facts.exists()
+    assert "debug_trace(route_dropped, [" in facts.read_text(encoding="utf-8")
