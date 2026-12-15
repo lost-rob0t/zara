@@ -46,7 +46,7 @@ def test_failed_task_context_cannot_change_interactive_transcript(monkeypatch):
     manager = build_manager(llm)
     manager.conversation_manager.conversation_history = [HumanMessage(content="private chat")]
     with pytest.raises(ContextBudgetError):
-        asyncio.run(manager.process_async("task", conversation_history=[], extra_system_context="x" * 100000))
+        asyncio.run(manager.process_async("task", conversation_history=[], extra_system_context="x" * 150000))
     assert [message.content for message in manager.conversation_manager.conversation_history] == ["private chat"]
     assert llm.calls == []
 

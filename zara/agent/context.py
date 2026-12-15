@@ -967,6 +967,7 @@ class ContextManager:
         clipped = list(messages)
         clipped_results: list[str] = []
         suffix_length = len(_LEG_TOOL_TRUNCATION_SUFFIX)
+        demand = overflow
         while overflow > 0:
             reduced = False
             for index, message in enumerate(clipped):
@@ -976,7 +977,7 @@ class ContextManager:
                     continue
                 if len(message.content) <= _LEG_TOOL_FLOOR + suffix_length:
                     continue
-                keep = max(_LEG_TOOL_FLOOR, len(message.content) - overflow - suffix_length)
+                keep = max(_LEG_TOOL_FLOOR, len(message.content) - demand - suffix_length)
                 replacement = message.model_copy(
                     update={"content": message.content[:keep] + _LEG_TOOL_TRUNCATION_SUFFIX}
                 )
@@ -987,7 +988,9 @@ class ContextManager:
                     clipped_results.append(message.tool_call_id)
                     reduced = True
             if not reduced:
-                break
+                demand *= _BYTES_PER_TOKEN
+                if demand > _CLIP_DEMAND_CEILING:
+                    break
         return clipped, tuple(clipped_results)
 
     async def _compress_to_budget(
@@ -1109,10 +1112,15 @@ def _normalize_kind(kind: str) -> str:
     return normalized or "runtime"
 
 
+_BYTES_PER_TOKEN = 4
+_MESSAGE_OVERHEAD_TOKENS = 64
+_CLIP_DEMAND_CEILING = 1 << 20
+
+
 def _default_token_counter(messages: Sequence[BaseMessage]) -> int:
     total = 0
     for message in messages:
         payload = message.model_dump(exclude={"response_metadata", "usage_metadata"})
         rendered = json.dumps(payload, ensure_ascii=False, default=str)
-        total += 64 + len(rendered.encode("utf-8"))
+        total += _MESSAGE_OVERHEAD_TOKENS + math.ceil(len(rendered.encode("utf-8")) / _BYTES_PER_TOKEN)
     return total

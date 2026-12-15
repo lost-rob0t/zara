@@ -238,7 +238,7 @@ async def test_turn_start_never_clips_user_input():
 
 
 @pytest.mark.asyncio
-async def test_turn_start_clipping_fits_the_default_byte_counter():
+async def test_turn_start_clipping_fits_the_default_token_counter():
     manager = ContextManager(
         system_prompt="base",
         config=ContextConfig(
@@ -249,7 +249,7 @@ async def test_turn_start_clipping_fits_the_default_byte_counter():
             skill_max_tokens=20,
         ),
     )
-    manager.replace_history(_tool_group("0", 800) + _tool_group("1", 800))
+    manager.replace_history(_tool_group("0", 4000) + _tool_group("1", 4000))
     lease = manager.begin_turn("overflow")
 
     build = await manager.build_messages(lease, "tiny input")
