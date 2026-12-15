@@ -65,9 +65,10 @@ sequence is `llm_request -> llm_first_token -> llm_final_token`.
 
 `ContextManager.build_messages` packs the turn to `[context].max_tokens` at
 turn start; every tool leg appends provider-visible messages
-(`_default_token_counter` counts `64 + JSON bytes` per message, so multi-KB
-tool payloads multiply fast). The next leg's `check_provider_context` then
-raised `ContextBudgetError` and the turn died as "assistant failed".
+(`_default_token_counter` charged `64 + JSON bytes` per message before issue
+#605 — one token per byte, so multi-KB tool payloads multiplied fast; it now
+charges `64 + ~4 bytes per token`). The next leg's `check_provider_context`
+then raised `ContextBudgetError` and the turn died as "assistant failed".
 
 Recovery now lives in `zara/agent/context.py::trim_provider_context` plus the
 `agent_node` catch: per-leg trimming (oldest groups → clipped tool outputs →
