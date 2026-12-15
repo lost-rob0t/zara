@@ -155,3 +155,76 @@
   Android = this slice).
 - Reason text is already redacted/bounded at source (400 chars, secret
   redaction); the codec adds its own byte bound on top. No new secret surface.
+
+* Review round 1 (R1: APPROVE-WITH-FINDINGS)
+
+** Finding (android MAJOR): reason bound mismatch
+
+ZaraTextCodec.requireBoundedText bounds the wire reason at 1 MiB
+(maxTextBytes, ZaraTextCodec.kt:244) while
+ConversationStore.completeTurn requires errorDetails within
+1..ChatErrorDetails.MAX_BYTES = 8 KiB (ChatErrorDetails.kt:6,
+ConversationStore.kt:262) and THROWS otherwise. A daemon reason in
+(8 KiB, 1 MiB] passed the codec, reached completeTurn through
+MainActivity:742, threw, and lost the failed-turn record. Newly
+reachable once the desktop wire-reason slice lands (the pre-#589 codec
+rejected the whole body fail-closed instead).
+
+** Fix
+
+Actor-side truncation (R1's recommended shape): the terminal mapping now
+reads =errorDetails = event.reason?.takeIf
+{ !event.success && it.isNotBlank() }?.let(::truncateToErrorDetailsLimit)=
+(ZaraTextClientActor.kt) with a small private byte-safe helper that
+returns the reason unchanged within the bound and otherwise cuts at
+MAX_BYTES walking back over UTF-8 continuation bytes so no character is
+split (single canonical path; no second normalization layer anywhere
+else). The codec bound stays as-is: the wire may carry up to its text
+bound; the persistence boundary enforces its own contract at the last
+point that knows about it. Bound is referenced from ChatErrorDetails
+(not duplicated).
+
+** TDD / RED-GREEN
+
+- RED (production untouched), machine-observed: parity test extended with
+  the truncation markers (chained mapping marker, ChatErrorDetails import,
+  in-bound pass-through marker, UTF-8 continuation-byte walk marker):
+
+  nix develop -c pytest -q t/test_desktop_mobile_parity.py::test_turn_failure_reason_is_carried_on_both_surfaces
+
+  → FAILED t/test_desktop_mobile_parity.py:979 AssertionError on the
+  chained =?.let(::truncateToErrorDetailsLimit)= marker; 1 failed in 3.87s.
+
+- GREEN (import + mapping chain + helper):
+
+  nix develop -c pytest -q t/test_desktop_mobile_parity.py
+  → 32 passed, 1 warning in 4.03s (machine-observed via prolog-verify
+  observe; requirement 'parity-suite' re-observed at the final clean HEAD
+  followed by check).
+
+** Kotlin tests (authored, execution DEFERRED-TO-CI)
+
+- ZaraTextClientActorTest.kt gains two real end-to-end behavior tests over
+  ScriptedTextDealer (chosen over a codec test because truncation is actor
+  behavior; the harness exists in that file):
+  - =failure reason within the bound flows to error details unchanged=
+    (pass-through, errorDetails == "rate limit reached");
+  - =oversized failure reason truncates to the persisted error details
+    bound= — reason = 8191 'a' + "é" (2 bytes straddling the 8 KiB cut) +
+    "tail"; asserts success == false, errorDetails byte length <=
+    ChatErrorDetails.MAX_BYTES, no U+FFFD replacement char (UTF-8 boundary
+    respected), and exact prefix preservation (="a".repeat(8191)).
+- TurnFailureReasonContractTest.kt: terminal marker tightened to the
+  chained truncation form + new =reason is truncated to the persisted
+  error details byte bound= source pin (import, in-bound return,
+  continuation-byte walk).
+- Still NOT run locally: gradle absent from host and nix dev shell
+  (bounded attempt recorded in iteration 1). No Kotlin result claimed;
+  CI android+wear gate must pass before merge.
+
+** Outcome
+
+- Commit on fix/589-android-reason-parity on top of 36363e2f4: fix(android)
+  truncate wire failure reasons to the persisted error-details bound (#589).
+- Local gate green and machine-observed; worktree clean; not pushed.
+

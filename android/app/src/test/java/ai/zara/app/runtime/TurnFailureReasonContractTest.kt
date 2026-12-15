@@ -35,9 +35,19 @@ class TurnFailureReasonContractTest {
 
     @Test fun `decoded reason reaches the failed turn terminal as error details`() {
         assertTrue(
-            turnTerminal.contains("errorDetails = event.reason?.takeIf { !event.success && it.isNotBlank() }")
+            turnTerminal.contains(
+                "errorDetails = event.reason?.takeIf { !event.success && it.isNotBlank() }?.let(::truncateToErrorDetailsLimit)"
+            )
         )
         assertTrue(mainActivity.contains("result.errorDetails ?: appSession.captureChatError("))
+    }
+
+    @Test fun `reason is truncated to the persisted error details byte bound`() {
+        val helper = actor.substringAfter("private fun truncateToErrorDetailsLimit(")
+            .substringBefore("private fun notifyTurnStream(")
+        assertTrue(actor.contains("import ai.zara.app.diagnostics.ChatErrorDetails"))
+        assertTrue(helper.contains("if (bytes.size <= ChatErrorDetails.MAX_BYTES) return reason"))
+        assertTrue(helper.contains("(bytes[limit].toInt() and 0xC0) == 0x80"))
     }
 
     @Test fun `reason-less failures keep the legacy body shape and generic fallback`() {

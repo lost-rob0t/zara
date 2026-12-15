@@ -976,8 +976,15 @@ def test_turn_failure_reason_is_carried_on_both_surfaces() -> None:
 
     # Android: the decoded reason becomes the failed-turn terminal error details;
     # successes never carry error details and blank reasons keep the fallback.
-    assert "errorDetails = event.reason?.takeIf { !event.success && it.isNotBlank() }" in android_actor
+    assert "errorDetails = event.reason?.takeIf { !event.success && it.isNotBlank() }?.let(::truncateToErrorDetailsLimit)" in android_actor
 
     # Android back-compat: a reason-less failure keeps the legacy body shape
     # (optional parse, no wireRequired) and the generic diagnostic fallback.
     assert "result?.success == false -> result.errorDetails ?: appSession.captureChatError(" in main_activity
+
+    # Android: the reason is truncated to the persisted error-details bound —
+    # ConversationStore.completeTurn throws beyond ChatErrorDetails.MAX_BYTES,
+    # so an oversized daemon reason must never reach the store untruncated.
+    assert "import ai.zara.app.diagnostics.ChatErrorDetails" in android_actor
+    assert "if (bytes.size <= ChatErrorDetails.MAX_BYTES) return reason" in android_actor
+    assert "(bytes[limit].toInt() and 0xC0) == 0x80" in android_actor
