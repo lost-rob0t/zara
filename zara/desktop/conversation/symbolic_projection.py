@@ -697,6 +697,7 @@ class SymbolicProjectionMixin:
                 )
                 if cursor.rowcount != 1:
                     raise RuntimeError("stale symbolic projection write rejected")
+        self._sync_chat_export(projection.conversation_id)
         return stored
 
 

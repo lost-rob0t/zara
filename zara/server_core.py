@@ -265,6 +265,9 @@ class RuntimeSupervisor:
             from zara.chat_records import bind_live_chat_records
 
             chat_records = bind_live_chat_records(conversations)
+            from zara.chat_export import bind_live_chat_export
+
+            bind_live_chat_export(conversations, config.get_chats_config())
         except Exception as error:
             logger.warning(
                 "[ServerCore] live chat records unavailable for %s: %s",

@@ -1,0 +1,69 @@
+#+title: File-backed chats (org/json export)
+
+Tracking: issue #486 (file-backed chat persistence), issue #541 (import
+backfill writer).
+
+Chats persist in the SQLite =ConversationStore= (desktop + embedded runtime
+hosts) and, when enabled, serialize as private per-conversation files in the
+local Zara data dir. The database stays the runtime source of truth: the
+files are an additive durable export written through on turn completion, and
+corrupt or missing files never break chat.
+
+* Configuration
+
+#+begin_src toml
+[chats]
+enabled = false
+# mode = "org+json"   # org+json | org | json   (only when enabled)
+# scope = "project"   # project | global | both  (only when enabled)
+#+end_src
+
+- =enabled = false= (default): zero file writes, zero overhead — no export
+  store is built or bound.
+- =mode=: =org+json= (default), =org=, or =json=.
+- =scope=: =project= (<project>/.zara/chats/, global-root fallback when no
+  project root is active), =global= (~/.zarathushtra/chats/), or =both=.
+
+* File layout
+
+Each conversation owns one file pair in every configured root:
+
+| File                | Content                                                            |
+|---------------------+--------------------------------------------------------------------|
+| =<id>.org=          | human/grep/diff view: properties drawer (id, started, updated,     |
+|                     | principal, provider, model, source), one heading per turn with     |
+|                     | role + timestamp and a per-turn properties drawer (message id,     |
+|                     | sequence, turn id, status, tool run id), tool activity and         |
+|                     | symbolic command turns in rendered order, a symbolic projection    |
+|                     | section when present                                               |
+| =<id>.json=         | lossless machine sidecar (=zara-chat-export/1=): full message      |
+|                     | records exactly as the store persists them, the symbolic           |
+|                     | projection payload, and optional provenance/gist for imports       |
+| =<id>.partNNNN.*=   | immutable rollover parts holding older windows when a conversation |
+|                     | exceeds 500 turns (oldest first; the unnumbered pair always holds  |
+|                     | the newest window)                                                 |
+
+Writes are atomic (temp file + rename, no fsync — exports are a rebuildable
+projection) and private: 0700 directories, 0600 files. Content-unchanged
+rewrites are skipped, and transcript content lines starting with =*=, =#=,
+or =:= are space-prefixed so chat text can never inject Org structure.
+
+* Recovery
+
+The =<id>.json= sidecar is the documented recovery path when the store is
+unavailable or corrupt: it carries full message records and can be replayed
+by tooling. There is no automatic re-import; import tooling is a follow-up.
+
+* Imported chats (backfill)
+
+Imported conversations (epic #532 chat import) are first-class citizens of
+this store when enabled: applying imported records writes the same
+per-conversation file pair with the record's real created/updated
+timestamps, the provider as the =SOURCE= property (=import:<provider>=), and
+a provenance header (=export_sha= + =conversation_id=) in the sidecar. The
+stored body is the normalized gist the import pipeline persists; the
+registered archive stays the archive-faithful source behind
+=chat_import.fetch=. Memory gists carry the =conversation_id= metadata, so
+recall can deep-link into the stored chat record. Because records carry
+their real dates, grepping the =STARTED:= property across the chats
+directory interleaves imported and live chats chronologically.
