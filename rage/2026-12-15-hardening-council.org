@@ -609,3 +609,36 @@ merge authority") is recorded HEREBY; the master full-tier battery
 merge commit and is the post-merge watch. Merge authority EXECUTES
 per the recorded council disposition (4/4 lenses APPROVE, zero
 REJECT, both merge-blocking findings resolved).
+
+* MERGE EXECUTED + CLOSES EXECUTED (2026-12-15)
+
+PR #631 head dadfef1c4 green (plan/prolog-gates/fast-regression
+success, {'success': 4, 'skipped': 7}); council disposition executed:
+MERGED to master -> 3b769be99 ("Merge pull request 'Hardening train:
+#589 #590 #605 #522 #526 #621 #516 + #487 design (council APPROVED
+4/4 lenses)' (#631)"). Note en route: master had advanced (PR #625
+provider gadget, #619 close-out) -> union merge resolved in the
+orchestrator worktree (gateway capability-set union incl.
+provider.select + approval.always.clear; chat.py both-sides keeps
+permission-chip connect + provider gadget; CHANGELOG union; one
+stray diff3 marker removed post-hoc). Verification at the union
+head 3b5ba8103: 214 passed (gateway/approvals/revoke/parity/
+secrets/trace) + 154 passed (retry/error_text/host/context/censor)
++ CI {'success': 4, 'skipped': 7} on the exact pushed head; merged
+as 3b769be99.
+
+Post-merge master battery (full tier: shards 0-5 + daemon-lifecycle
+security scripts + android gate + prolog gates) RUNNING on the
+merge commit -- watch active; red => fix-forward per contract.
+
+TRACKER CLOSES EXECUTED (evidence comments from the kit posted,
+then closed): #620 CLOSED, #602 CLOSED, #547 CLOSED, #585 CLOSED.
+#611 body REPLACED with the audited re-scope (audio-chain-specific
+wording per P2's precision amendment); stays OPEN for operator
+items 2-3.
+
+Landscape after execution: solved/landed = #529 #590 #589 #605 #522
+#526 #621 #516 #487(design) #618(landed by fleet) #619(landed by
+fleet); falsified/closed = #620 #602 #547 #585 #624; open =
+#611 (re-scoped, operator actions), #632-#637 (council-endorsed
+follow-ups), + feature backlogs out of scope.
