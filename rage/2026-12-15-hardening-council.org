@@ -570,3 +570,24 @@ done/3 entries: per-unit final HEADs on the train (589: 1ba3def95 +
 gates above observed green (machine-observed in unit .prolog/runs
 and reviewer re-runs).
 milestone_done(hardening_council_2026_12).
+
+* Follow-up issues filed (council-endorsed scheduling executed)
+
+#632 MCP debug driver (parent #516 deliverable 2; sink batching +
+pairing disposition + bridge untraced drop fold-in).
+#633 Android hardening (result-field acceptance, AssistantFailed
+mapping, revoke UI affordance; P4 PRIORITY before next Android
+stable).
+#634 #621 slice 3 (keyring flake + integration test, entry
+provenance marker, keystore write API, loader hygiene leftovers).
+#635 ClientEnrollmentStore.for_config hardening (fail loud on
+non-str/PathLike; operator prune note for pre-fix enroll records).
+#636 stub harness policy (t/stubs/ checked in; repaired-env battery
+stays authoritative).
+#637 review hardening leftovers (case-insensitive token redaction,
+corrupt-SDK classification guard, SDK max_retries tuning, trace
+misc).
+
+Battery poller running on PR #631 head e16cfdf0d (45-min window,
+/tmp/opencode/train-battery-poll.log); polls 1-2 all 11 jobs still
+pending.
