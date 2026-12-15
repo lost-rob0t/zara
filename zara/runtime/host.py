@@ -1352,16 +1352,22 @@ class RuntimeHost:
                 )
                 trace_id, duration_ms = self._take_turn_duration(turn_id)
                 if await self._turn_is_active(turn_id):
-                    debug_trace.emit_isolated(
-                        "turn_failed",
-                        trace_id=trace_id,
-                        turn_id=turn_id,
-                        reason_kind=type(error).__name__,
-                        duration_ms=duration_ms,
-                    )
                     if is_transient_provider_error(error):
-                        self._publish_degraded_turn(turn_id, command.conversation_id, error)
+                        self._publish_degraded_turn(
+                            turn_id,
+                            command.conversation_id,
+                            error,
+                            trace_id=trace_id,
+                            duration_ms=duration_ms,
+                        )
                     else:
+                        debug_trace.emit_isolated(
+                            "turn_failed",
+                            trace_id=trace_id,
+                            turn_id=turn_id,
+                            reason_kind=type(error).__name__,
+                            duration_ms=duration_ms,
+                        )
                         self._publisher(
                             events.AgentFailed(
                                 turn_id=turn_id,
@@ -1472,6 +1478,9 @@ class RuntimeHost:
         turn_id: str,
         conversation_id: Optional[str],
         error: Exception,
+        *,
+        trace_id: str = "",
+        duration_ms: Optional[float] = None,
     ) -> None:
         if getattr(error, "status_code", None) == 429:
             message = PROVIDER_RATE_LIMIT_MESSAGE
@@ -1500,7 +1509,6 @@ class RuntimeHost:
                 success=True,
             )
         )
-        trace_id, duration_ms = self._take_turn_duration(turn_id)
         debug_trace.emit_isolated(
             "turn_completed",
             trace_id=trace_id,
