@@ -954,3 +954,43 @@ def test_context_usage_wire_vocabulary_matches_on_both_surfaces() -> None:
     assert "sealed interface ContextReceipt" in android_actor
     assert "ContextCompactedReceipt" in desktop
     assert "ContextReceipt.Compacted" in android_actor
+
+
+# --- tool revoke affordance parity (#526 slice 3): desktop chips right-click ---
+# --- a previously-allowed tool row to revoke it; Android lands the wire codec ---
+# --- pair now and the mirror surface (its own revoke UI) with the UI slice ---
+
+DESKTOP_APPROVAL_ACTIONS = REPO_ROOT / "zara" / "desktop" / "approval_actions.py"
+
+
+def test_tool_revoke_affordance_and_wire_pair_match_on_both_surfaces() -> None:
+    widgets = DESKTOP_CHAT_WIDGETS.read_text(encoding="utf-8")
+    actions = DESKTOP_APPROVAL_ACTIONS.read_text(encoding="utf-8")
+    quick = DESKTOP_QUICK_WINDOW.read_text(encoding="utf-8")
+    chat = (REPO_ROOT / "zara" / "desktop" / "windows" / "chat.py").read_text(encoding="utf-8")
+    android_codec = ANDROID_TEXT_CODEC.read_text(encoding="utf-8")
+    android_actor = ANDROID_TEXT_ACTOR.read_text(encoding="utf-8")
+
+    # Desktop affordance: rows for always-allowed tools + right-click revoke.
+    assert "tool_revoke_requested = Signal(str)" in widgets
+    assert "class PermissionMenu(QMenu)" in widgets
+    assert "Revoke always-allow" in widgets
+    assert "right-click a tool to revoke" in widgets
+    # The command goes through the trusted bridge path, not store mutation.
+    assert "ClearToolAlways(" in actions
+    assert "def revoke_tool_always(self, tool_name: str) -> None:" in actions
+    assert "_revocation_requests" in actions
+    assert "if receipt.revoked:" in actions
+    for window_source in (quick, chat):
+        assert (
+            "self.permission_chip.tool_revoke_requested.connect(self.revoke_tool_always)"
+            in window_source
+        )
+
+    # Android codec pair mirrors the frozen desktop wire contract (#526 slice 2).
+    for wire_type in ("approval.always.clear", "approval.always.clear.accepted"):
+        assert f'"{wire_type}"' in android_codec, wire_type
+    assert "fun encodeApprovalAlwaysClear(" in android_codec
+    assert "ApprovalAlwaysCleared(" in android_codec
+    assert 'requireBoolean(body, "revoked")' in android_codec
+    assert "ApprovalAlwaysCleared" in android_actor
