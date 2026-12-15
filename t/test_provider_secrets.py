@@ -20,6 +20,7 @@ from zara.provider_secrets import (
     EnvVarSource,
     GpgBackend,
     GpgDecryptionError,
+    GpgEncryptionError,
     KeystoreBackend,
     KeystoreUnavailable,
     MissingSecret,
@@ -330,8 +331,28 @@ def test_unavailable_keystore_is_reported_and_skipped() -> None:
     )
     assert isinstance(result, ResolvedSecret)
     assert result.attempts[0].outcome == "unavailable"
-    assert result.attempts[0].detail == "keyring not installed"
+    # R7 finding 1 (absorbed into slice 2b): the detail is the exception
+    # class name only — symmetric with every other failure path.
+    assert result.attempts[0].detail == "KeystoreUnavailable"
     assert result.source == "env"
+
+
+def test_unavailable_detail_is_class_name_only() -> None:
+    # A future raiser embedding backend context (secret-shaped canary
+    # included) must not flow into diagnostics.
+    canary = f"backend context leaked: {CANARY_KEY}"
+    result = resolve_secret_binding(
+        "image",
+        ("env", "IMAGE_API_KEY"),
+        keystore=FakeSource("keystore", error=KeystoreUnavailable(canary)),
+        gpg=FakeSource("gpg", result="sk-gpg"),
+        environ={"IMAGE_API_KEY": CANARY_ENV_VALUE},
+    )
+    assert isinstance(result, ResolvedSecret)
+    assert result.attempts[0].outcome == "unavailable"
+    assert result.attempts[0].detail == "KeystoreUnavailable"
+    assert canary not in repr(result)
+    assert CANARY_KEY not in repr(result)
 
 
 # ---- interim plaintext + empty-value guards ----
@@ -624,3 +645,274 @@ def test_resolve_provider_secret_default_chain_still_resolves_interim(
     outcomes = {attempt.source: attempt.outcome for attempt in result.attempts}
     assert outcomes["keystore"] == "unavailable"
     assert outcomes["gpg"] == "miss"
+
+
+# ---- censored binding shape (issue #621 slice 2b placeholders) ----
+#
+# After the boot censor-rewrite the winning fact is
+# provider_secret(family(F), censored('<entry-ref>')). The censored
+# reference is configuration, never secret material: the chain consults
+# the family-scoped stores only — no env slot, no plaintext slot.
+
+
+def test_censored_binding_consults_only_family_scoped_stores() -> None:
+    calls: List[str] = []
+    keystore = FakeSource("keystore", result="sk-store", calls=calls)
+    gpg = FakeSource("gpg", result="sk-gpg", calls=calls)
+    env = FakeSource("env", result=CANARY_ENV_VALUE, calls=calls)
+    result = resolve_secret_binding(
+        "image",
+        ("censored", "keystore:provider:image"),
+        keystore=keystore,
+        gpg=gpg,
+        env_source=env,
+        environ={"IMAGE_API_KEY": CANARY_ENV_VALUE},
+    )
+    assert calls == ["keystore"]
+    assert isinstance(result, ResolvedSecret)
+    assert result.source == "keystore"
+    assert result.secret == "sk-store"
+    assert result.interim is False
+
+
+def test_censored_binding_falls_through_keystore_miss_to_gpg() -> None:
+    calls: List[str] = []
+    result = resolve_secret_binding(
+        "image",
+        ("censored", "gpg:provider-image"),
+        keystore=FakeSource("keystore", calls=calls),
+        gpg=FakeSource("gpg", result="sk-gpg", calls=calls),
+    )
+    assert calls == ["keystore", "gpg"]
+    assert isinstance(result, ResolvedSecret)
+    assert result.source == "gpg"
+    assert result.interim is False
+
+
+def test_censored_binding_missing_yields_structured_diagnostic() -> None:
+    # Stores lost the entry: fail closed. The env var stays shadowed
+    # (the operator chose key precedence) and the censored reference is
+    # never returned as a value.
+    calls: List[str] = []
+    result = resolve_secret_binding(
+        "image",
+        ("censored", "keystore:provider:image"),
+        keystore=FakeSource("keystore", calls=calls),
+        gpg=FakeSource("gpg", calls=calls),
+        env_source=FakeSource("env", result=CANARY_ENV_VALUE, calls=calls),
+        environ={"IMAGE_API_KEY": CANARY_ENV_VALUE},
+    )
+    assert isinstance(result, MissingSecret)
+    assert result.binding == "censored"
+    assert [attempt.source for attempt in result.attempts] == ["keystore", "gpg"]
+    rendered = repr(result)
+    assert "keystore:provider:image" not in rendered
+    assert CANARY_ENV_VALUE not in rendered
+
+
+def test_get_provider_secret_decodes_censored_binding(
+    registry: PrologEngine,
+) -> None:
+    registry.query_all(
+        "assertz(kb_config:provider_secret(family(image), "
+        "censored('keystore:provider:image')))"
+    )
+    assert registry.get_provider_secret("image") == (
+        "censored",
+        "keystore:provider:image",
+    )
+
+
+def test_censored_fact_beats_env_fact_through_engine(
+    registry: PrologEngine,
+) -> None:
+    registry.query_all(
+        "assertz(kb_config:provider_secret(family(image), env('IMAGE_API_KEY'))), "
+        "assertz(kb_config:provider_secret(family(image), "
+        "censored('keystore:provider:image')))"
+    )
+    assert registry.get_provider_secret("image") == (
+        "censored",
+        "keystore:provider:image",
+    )
+    assert registry.get_provider_secret("image")[0] == "censored"
+
+
+def test_key_fact_beats_censored_fact_through_engine(
+    registry: PrologEngine,
+) -> None:
+    # A hand-edited fresh plaintext key beats the censored ghost of the
+    # older key it replaces.
+    registry.query_all(
+        "assertz(kb_config:provider_secret(family(image), "
+        "censored('keystore:provider:image'))), "
+        "assertz(kb_config:provider_secret(family(image), key('sk-fresh')))"
+    )
+    assert registry.get_provider_secret("image") == ("key", "sk-fresh")
+
+
+def test_resolve_provider_secret_censored_end_to_end(
+    registry: PrologEngine,
+) -> None:
+    registry.query_all(
+        "assertz(kb_config:provider_secret(family(image), "
+        "censored('keystore:provider:image')))"
+    )
+    result = resolve_provider_secret(
+        "image",
+        registry,
+        keystore=FakeSource("keystore", result="sk-store"),
+        gpg=FakeSource("gpg"),
+    )
+    assert isinstance(result, ResolvedSecret)
+    assert result.source == "keystore"
+    assert result.secret == "sk-store"
+    assert result.interim is False
+
+
+# ---- R7 findings absorbed into slice 2b ----
+
+
+def test_gpg_traversal_family_rejected_at_python_seam(tmp_path) -> None:
+    # Defense-in-depth: the same charset rule as the Prolog loader's
+    # provider_family/1, enforced where entry names are built.
+    backend = GpgBackend(secrets_dir=tmp_path)
+    for hostile in ("../evil", "UPPER", "has space", "x" * 40, ""):
+        with pytest.raises(ValueError):
+            backend.entry_path(hostile)
+
+
+def test_keystore_traversal_family_rejected_at_python_seam() -> None:
+    backend = KeystoreBackend()
+    for hostile in ("../evil", "UPPER", "has space", "x" * 40, ""):
+        with pytest.raises(ValueError):
+            backend.entry_account(hostile)
+
+
+def test_traversal_family_fails_closed_through_resolution(tmp_path) -> None:
+    # A hostile family reaching a real backend surfaces as a recorded
+    # error attempt and resolution falls through — never a crash, never
+    # a path built from the hostile string.
+    entry = tmp_path / "provider-evil.asc"
+    entry.write_text("unrelated")
+    result = resolve_secret_binding(
+        "../evil", None, keystore=FakeSource("keystore"), gpg=GpgBackend(secrets_dir=tmp_path)
+    )
+    assert isinstance(result, MissingSecret)
+    assert result.attempts[1].outcome == "error"
+
+
+def test_unknown_shape_error_message_is_static() -> None:
+    with pytest.raises(ValueError) as excinfo:
+        resolve_secret_binding(
+            "image",
+            ("weird-shape-xyz", "value"),
+            keystore=FakeSource("keystore"),
+            gpg=FakeSource("gpg"),
+        )
+    assert "weird-shape-xyz" not in str(excinfo.value)
+
+
+# ---- store writes (the censor-rewrite's move step; fakes only) ----
+
+
+def test_keystore_backend_store_writes_entry(monkeypatch) -> None:
+    import sys
+    import types
+
+    seen = {}
+
+    def fake_set_password(service, account, password):
+        seen.update(service=service, account=account, password=password)
+
+    monkeypatch.setitem(
+        sys.modules,
+        "keyring",
+        types.SimpleNamespace(
+            get_password=lambda service, account: None,
+            set_password=fake_set_password,
+        ),
+    )
+    KeystoreBackend().store("image", "sk-moved")
+    assert seen == {
+        "service": "zarathushtra",
+        "account": "provider:image",
+        "password": "sk-moved",
+    }
+
+
+def test_keystore_store_unavailable_without_keyring(monkeypatch) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "keyring", None)
+    with pytest.raises(KeystoreUnavailable):
+        KeystoreBackend().store("image", "sk-moved")
+
+
+def test_keystore_store_rejects_hostile_family(monkeypatch) -> None:
+    import sys
+    import types
+
+    monkeypatch.setitem(
+        sys.modules,
+        "keyring",
+        types.SimpleNamespace(set_password=lambda *args: None),
+    )
+    with pytest.raises(ValueError):
+        KeystoreBackend().store("../evil", "sk-moved")
+
+
+def test_gpg_store_encrypts_to_the_entry_path(tmp_path) -> None:
+    seen = {}
+
+    def encrypt_runner(argv, input_bytes):
+        seen["argv"] = argv
+        seen["input"] = input_bytes
+        # Simulate gpg writing the --output target.
+        Path(argv[argv.index("--output") + 1]).write_bytes(b"ciphertext")
+        return 0, b"", b""
+
+    backend = GpgBackend(secrets_dir=tmp_path, encrypt_runner=encrypt_runner)
+    backend.store("image", "sk-moved")
+    entry = backend.entry_path("image")
+    assert entry.is_file()
+    argv = seen["argv"]
+    assert argv[0] == "gpg"
+    assert "--encrypt" in argv
+    assert "--default-recipient-self" in argv
+    assert str(entry) in argv
+    # The secret travels through stdin, never argv.
+    assert "sk-moved" not in " ".join(argv)
+    assert seen["input"] == b"sk-moved"
+
+
+def test_gpg_store_failure_raises_typed_error_without_secret(tmp_path) -> None:
+    def failing_encrypt_runner(argv, input_bytes):
+        return 2, b"", b"gpg says no"
+
+    backend = GpgBackend(
+        secrets_dir=tmp_path, encrypt_runner=failing_encrypt_runner
+    )
+    with pytest.raises(GpgEncryptionError) as excinfo:
+        backend.store("image", CANARY_KEY)
+    assert "exit 2" in str(excinfo.value)
+    assert CANARY_KEY not in str(excinfo.value)
+
+
+def test_gpg_store_does_not_write_plaintext_entry_on_failure(tmp_path) -> None:
+    def failing_encrypt_runner(argv, input_bytes):
+        return 1, b"", b""
+
+    backend = GpgBackend(
+        secrets_dir=tmp_path, encrypt_runner=failing_encrypt_runner
+    )
+    with pytest.raises(GpgEncryptionError):
+        backend.store("image", CANARY_KEY)
+    assert not backend.entry_path("image").exists()
+
+
+def test_entry_ref_naming_conventions(tmp_path) -> None:
+    assert KeystoreBackend().entry_ref("image") == "keystore:provider:image"
+    backend = GpgBackend(secrets_dir=tmp_path)
+    assert backend.entry_ref("image") == "gpg:provider-image"
+    assert backend.entry_ref("image").startswith("gpg:provider-")

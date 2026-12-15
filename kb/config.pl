@@ -28,7 +28,7 @@
         provider/2,                 % provider(family(Family), id(Id)); first clause wins
         provider_model/2,           % provider_model(family(Family), Model)
         provider_models_allowlist/2, % provider_models_allowlist(family(Family), [Model,...])
-        provider_secret/2,          % provider_secret(family(Family), key(Secret)|env(Var)); key wins
+        provider_secret/2,          % provider_secret(family(Family), key(Secret)|censored(Ref)|env(Var)); key wins
         reply_format/1,             % org (default) | markdown
         file_repository/2,          % named absolute Git worktree path
         remote_request_timeout_ms/1, % ZARA/1 handshake/acknowledgement wait
@@ -221,6 +221,8 @@ llm_endpoint("http://localhost:11434/api/chat").
 %
 %   provider_secret(family(image), env('IMAGE_API_KEY')).
 %   provider_secret(family(image), key('sk-...')).   % interim plaintext
+%   provider_secret(family(image),
+%                   censored('keystore:provider:image')).  % boot censor-rewrite placeholder
 %
 % When both shapes exist for a family the key fact wins and the env
 % fact is ignored entirely. Plaintext key literals are interim: the

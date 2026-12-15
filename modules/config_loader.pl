@@ -469,15 +469,20 @@ bounded_text(Value, Max) :-
 bounded_text_limit(Max, Value) :-
     bounded_text(Value, Max).
 
-%% Provider secret bindings (issue #621 slice 2): structural validation
-%% only. Families stay an open set; binding shapes are exactly key/Value
-%% (interim plaintext literal, censored by the boot rewrite in a later
-%% slice) and env/VarName. Validators only ever see shapes and lengths —
-%% a failing key value must not be echoed into diagnostics by callers.
+%% Provider secret bindings (issue #621 slices 2/2b): structural
+%% validation only. Families stay an open set; binding shapes are
+%% exactly key/Value (interim plaintext literal, moved into the store
+%% and replaced by the boot censor-rewrite), censored/Ref (the
+%% censor-rewrite placeholder: a keystore or GPG entry reference, e.g.
+%% keystore:provider:image — configuration, never secret material) and
+%% env/VarName. Validators only ever see shapes and lengths — a failing
+%% key value must not be echoed into diagnostics by callers.
 provider_secret_binding(env(Name)) :-
     env_var_name(Name).
 provider_secret_binding(key(Value)) :-
     bounded_text(Value, 4096).
+provider_secret_binding(censored(Ref)) :-
+    bounded_text(Ref, 64).
 
 env_var_name(Name) :-
     bounded_text(Name, 128),

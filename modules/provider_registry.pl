@@ -55,19 +55,25 @@ resolved_provider_models_allowlist(Family, Models) :-
 
 %% resolved_provider_secret(+Family, ?Shape, ?Value) is semidet.
 %
-%  Secret binding for Family: Shape is key or env and Value is the
-%  secret literal or the environment variable name respectively
-%  (issue #621 slice 2). The first key clause wins and shadows every
-%  env clause — the cut lands before Shape unification, so with a key
-%  fact present even a Shape-bound env query fails cleanly and "key
-%  fact wins over env fact" holds for every consumer regardless of how
-%  it queries. Value stays opaque here: turning a binding into secret
-%  material is zara/provider_secrets.py's job (keystore -> GPG -> env
-%  -> config plaintext).
+%  Secret binding for Family: Shape is key, censored or env and Value
+%  is the secret literal, the boot censor-rewrite placeholder's store
+%  entry reference, or the environment variable name respectively
+%  (issue #621 slices 2/2b). The first key clause wins and shadows
+%  censored and env clauses; a censored clause (the placeholder that
+%  replaced an interim plaintext key fact) wins over env — the cut
+%  lands before Shape unification, so precedence holds for every
+%  consumer regardless of how it queries. Value stays opaque here:
+%  turning a binding into secret material is zara/provider_secrets.py's
+%  job (keystore -> GPG -> env -> config plaintext); a censored
+%  reference resolves through the family-scoped stores only.
 resolved_provider_secret(Family, Shape, Value) :-
     kb_config:provider_secret(family(Family), key(Candidate)), !,
     Shape = key,
     Value = Candidate.
+resolved_provider_secret(Family, Shape, Ref) :-
+    kb_config:provider_secret(family(Family), censored(Candidate)), !,
+    Shape = censored,
+    Ref = Candidate.
 resolved_provider_secret(Family, env, Name) :-
     kb_config:provider_secret(family(Family), env(Candidate)), !,
     Name = Candidate.

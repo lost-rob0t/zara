@@ -21,8 +21,11 @@ GPG entries live at ``<XDG_DATA_HOME>/zarathushtra/secrets/provider-<family>.asc
 (fallback ``~/.local/share/...``) and decrypt through the ``gpg`` CLI.
 
 The plaintext source reads the literal from the config fact and is
-interim only: the boot censor-rewrite (slice 2b) moves those literals
-into the keystore and replaces them with censored placeholders.
+interim only: the boot censor-rewrite (slice 2b, ``zara/config_censor``)
+moves those literals into the keystore and replaces them in the file
+with ``censored('<entry-ref>')`` placeholder bindings. A censored
+binding consults the family-scoped stores only — the reference itself is
+configuration, never secret material.
 
 Secret material never enters diagnostics, logs, or reprs. Resolution
 results carry the secret in a repr-masked field for adapters, and
@@ -32,6 +35,7 @@ environment variable contents, never gpg stderr.
 
 import logging
 import os
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,8 +56,16 @@ logger = logging.getLogger(__name__)
 
 SECRET_SERVICE_NAME = "zarathushtra"
 CONFIG_PLAINTEXT_SOURCE = "config_plaintext"
+CENSORED_BINDING = "censored"
 
 GpgRunner = Callable[[List[str]], Tuple[int, bytes, bytes]]
+GpgEncryptRunner = Callable[[List[str], bytes], Tuple[int, bytes, bytes]]
+
+# Same charset rule as the Prolog loader's provider_family/1: lowercase
+# first letter, then alnum/underscore, 1-32 chars. Enforced where entry
+# names are built so a hostile family can never shape a keystore account
+# or a filesystem path (defense-in-depth; the loader validates first).
+_FAMILY_PATTERN = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 
 
 class KeystoreUnavailable(Exception):
@@ -62,6 +74,21 @@ class KeystoreUnavailable(Exception):
 
 class GpgDecryptionError(Exception):
     """A GPG-encrypted entry exists but could not be decrypted."""
+
+
+class GpgEncryptionError(Exception):
+    """A secret could not be encrypted into a GPG entry."""
+
+
+def validated_family(family: str) -> str:
+    """Reject families outside the loader's charset at the Python seam.
+
+    The message is static: exception texts flow into diagnostics and a
+    hostile family string must never be echoed back out.
+    """
+    if not isinstance(family, str) or not _FAMILY_PATTERN.match(family):
+        raise ValueError("invalid provider secret family")
+    return family
 
 
 @dataclass(frozen=True)
@@ -118,12 +145,19 @@ class KeystoreBackend(SecretSource):
         self.service = service
 
     def entry_account(self, family: str) -> str:
-        return f"provider:{family}"
+        return f"provider:{validated_family(family)}"
+
+    def entry_ref(self, family: str) -> str:
+        return f"keystore:{self.entry_account(family)}"
 
     def lookup(self, family: str) -> Optional[str]:
         keyring = self._import_keyring()
         password = keyring.get_password(self.service, self.entry_account(family))
         return password or None
+
+    def store(self, family: str, secret: str) -> None:
+        keyring = self._import_keyring()
+        keyring.set_password(self.service, self.entry_account(family), secret)
 
     def _import_keyring(self):
         try:
@@ -143,15 +177,22 @@ class GpgBackend(SecretSource):
         secrets_dir: Optional[os.PathLike] = None,
         gpg_bin: str = "gpg",
         runner: Optional[GpgRunner] = None,
+        encrypt_runner: Optional[GpgEncryptRunner] = None,
     ) -> None:
         self.secrets_dir = (
             Path(secrets_dir) if secrets_dir is not None else default_secrets_dir()
         )
         self.gpg_bin = gpg_bin
         self._runner: GpgRunner = runner if runner is not None else _run_gpg
+        self._encrypt_runner: GpgEncryptRunner = (
+            encrypt_runner if encrypt_runner is not None else _run_gpg_encrypt
+        )
 
     def entry_path(self, family: str) -> Path:
-        return self.secrets_dir / f"provider-{family}.asc"
+        return self.secrets_dir / f"provider-{validated_family(family)}.asc"
+
+    def entry_ref(self, family: str) -> str:
+        return f"gpg:provider-{validated_family(family)}"
 
     def lookup(self, family: str) -> Optional[str]:
         entry = self.entry_path(family)
@@ -166,6 +207,24 @@ class GpgBackend(SecretSource):
         except UnicodeDecodeError as exc:
             raise GpgDecryptionError("gpg entry is not valid utf-8") from exc
         return secret.rstrip("\n") or None
+
+    def store(self, family: str, secret: str) -> None:
+        entry = self.entry_path(family)
+        self.secrets_dir.mkdir(parents=True, exist_ok=True)
+        argv = [
+            self.gpg_bin,
+            "--batch",
+            "--quiet",
+            "--yes",
+            "--default-recipient-self",
+            "--output",
+            str(entry),
+            "--encrypt",
+        ]
+        returncode, _stdout, _stderr = self._encrypt_runner(argv, secret.encode("utf-8"))
+        if returncode != 0:
+            raise GpgEncryptionError(f"gpg encrypt failed with exit {returncode}")
+        os.chmod(entry, 0o600)
 
 
 class EnvVarSource(SecretSource):
@@ -212,6 +271,15 @@ def _run_gpg(argv: List[str]) -> Tuple[int, bytes, bytes]:
     return completed.returncode, completed.stdout, completed.stderr
 
 
+def _run_gpg_encrypt(
+    argv: List[str], input_bytes: bytes
+) -> Tuple[int, bytes, bytes]:
+    completed = subprocess.run(
+        argv, input=input_bytes, capture_output=True, check=False, timeout=15
+    )
+    return completed.returncode, completed.stdout, completed.stderr
+
+
 def resolve_secret_binding(
     family: str,
     binding: Optional[Tuple[str, str]],
@@ -224,14 +292,20 @@ def resolve_secret_binding(
 ) -> SecretResolution:
     """Resolve one family binding through the target source chain.
 
-    ``binding`` is ``("key", literal)`` or ``("env", var_name)`` as
-    produced by ``PrologEngine.get_provider_secret``, or None when the
-    family has no fact. Keystore and GPG are family-scoped stores and
-    are consulted for every family so UI-written entries (slice 3-4)
-    resolve without a config fact. Every chain slot is injectable so
-    tests can drive the full order with fakes. An empty value from any
-    source counts as a miss; backend errors are recorded and resolution
-    falls through.
+    ``binding`` is ``("key", literal)``, ``("env", var_name)`` or
+    ``("censored", entry_ref)`` as produced by
+    ``PrologEngine.get_provider_secret`` (``censored`` is the boot
+    censor-rewrite's placeholder shape: the value is a store entry
+    reference, never secret material), or None when the family has no
+    fact. Keystore and GPG are family-scoped stores and are consulted
+    for every family so UI-written entries (slice 3-4) resolve without a
+    config fact. Every chain slot is injectable so tests can drive the
+    full order with fakes. An empty value from any source counts as a
+    miss; backend errors are recorded and resolution falls through. A
+    censored binding consults only the family-scoped stores — no env
+    slot (the placeholder keeps the key precedence of the fact it
+    replaced) and no plaintext slot (a reference must never be usable
+    as secret material).
     """
     sources: List[SecretSource] = [
         keystore if keystore is not None else KeystoreBackend(),
@@ -249,15 +323,22 @@ def resolve_secret_binding(
                 if plaintext_source is not None
                 else PlaintextSource(value)
             )
-        else:
-            raise ValueError(f"unknown provider secret binding shape: {shape}")
+        elif shape != CENSORED_BINDING:
+            # Static message: caller-supplied shapes must not be
+            # interpolated into exception text.
+            raise ValueError("unknown provider secret binding shape")
 
     attempts: List[SourceAttempt] = []
     for source in sources:
         try:
             secret = source.lookup(family)
         except KeystoreUnavailable as exc:
-            attempts.append(SourceAttempt(source.name, "unavailable", str(exc)))
+            # Class name only, symmetric with the generic error path: a
+            # future raiser embedding backend context must not flow
+            # into diagnostics (R7 finding, absorbed into slice 2b).
+            attempts.append(
+                SourceAttempt(source.name, "unavailable", type(exc).__name__)
+            )
             continue
         except Exception as exc:
             attempts.append(SourceAttempt(source.name, "error", type(exc).__name__))

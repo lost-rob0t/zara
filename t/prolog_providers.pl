@@ -256,6 +256,44 @@ test(provider_secret_reload_is_idempotent) :-
     findall(B, kb_config:provider_secret(family(image), B), Bindings),
     Bindings = [env('IMAGE_API_KEY')].
 
+%% ---- Provider secret censored placeholder (issue #621 slice 2b) ----
+
+test(provider_secret_censored_fact_resolves_with_ref,
+     [setup(reset_provider_registry), cleanup(reset_provider_registry)]) :-
+    assertz(kb_config:provider_secret(family(image),
+                                      censored('keystore:provider:image'))),
+    provider_registry:resolved_provider_secret(image, censored,
+                                               'keystore:provider:image').
+
+test(provider_secret_censored_fact_shadows_env_fact,
+     [setup(reset_provider_registry), cleanup(reset_provider_registry)]) :-
+    assertz(kb_config:provider_secret(family(image), env('IMAGE_API_KEY'))),
+    assertz(kb_config:provider_secret(family(image),
+                                      censored('keystore:provider:image'))),
+    provider_registry:resolved_provider_secret(image, censored,
+                                               'keystore:provider:image'),
+    %% Strict shadowing: the censored ghost of a key fact keeps the key
+    %% precedence, so an env-shape query fails cleanly.
+    \+ provider_registry:resolved_provider_secret(image, env, _).
+
+test(provider_secret_key_fact_beats_censored_fact,
+     [setup(reset_provider_registry), cleanup(reset_provider_registry)]) :-
+    assertz(kb_config:provider_secret(family(image),
+                                      censored('keystore:provider:image'))),
+    assertz(kb_config:provider_secret(family(image), key('sk-fresh'))),
+    provider_registry:resolved_provider_secret(image, key, 'sk-fresh'),
+    \+ provider_registry:resolved_provider_secret(image, censored, _).
+
+test(provider_secret_censored_fact_is_loader_accepted) :-
+    config_loader:user_config_path(Path),
+    config_loader:user_local_config_path(LocalPath),
+    remove_config(LocalPath),
+    write_config(Path,
+                 'provider_secret(family(image), censored(\'keystore:provider:image\')).\n'),
+    config_loader:reload_user_config,
+    provider_registry:resolved_provider_secret(image, censored,
+                                               'keystore:provider:image').
+
 test(empty_provider_secret_key_is_rejected,
      [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
     config_loader:user_config_path(Path),
@@ -293,9 +331,24 @@ test(empty_env_var_name_is_rejected,
     config_loader:reload_user_config.
 
 test(unknown_provider_secret_binding_shape_is_rejected,
-     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _)]) :-
     config_loader:user_config_path(Path),
     write_config(Path, 'provider_secret(family(image), gpg(\'provider-image.asc\')).\n'),
+    config_loader:reload_user_config.
+
+test(empty_censored_ref_is_rejected,
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, 'provider_secret(family(image), censored("")).\n'),
+    config_loader:reload_user_config.
+
+test(oversized_censored_ref_is_rejected,
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+    config_loader:user_config_path(Path),
+    format(atom(Ref), "keystore:provider-~w-~w",
+           ["image", "oversized-ref-padding-padding-padding-padding-padding"]),
+    format(string(Config), "provider_secret(family(image), censored('~w')).~n", [Ref]),
+    write_config(Path, Config),
     config_loader:reload_user_config.
 
 :- end_tests(provider_registry).
