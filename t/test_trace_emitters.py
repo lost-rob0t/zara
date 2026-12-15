@@ -381,7 +381,8 @@ def test_wire_frame_seq_recorded_when_present(tmp_path):
     mirror = use_trace(tmp_path)
     chunk = ProtocolMessage(
         type="audio.output.chunk", id="m3", timestamp_ns=2,
-        payload_count=1, seq=7,
+        payload_count=1, seq=7, turn_id="turn-trace-1", stream_id="stream-1",
+        content_type="audio/pcm;codec=pcm_s16le",
     )
 
     frames = encode_message(chunk, payloads=[b"\x00\x00"])
