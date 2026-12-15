@@ -1,0 +1,240 @@
+#+title: RAGE log — Forgejo #526 slice 2: ClearToolAlways end-to-end wiring
+#+date: [2026-12-15]
+
+* Iteration 1
+
+- Consumed slice: Forgejo =nsaspy/zara#526* slice 2 — wire the typed
+  =ClearToolAlways= command end-to-end so it is actually user-reachable
+  (RuntimeHost dispatch, ZARA/1 wire request/reply, client encode +
+  receipt map, gateway capability mapping).
+- Start commit: =3af9129f9= (branch =fix/526-command-wiring=, worktree
+  =/home/unseen/git/worktrees/zarathushtra-fix-526-command-wiring=; =
+  bc4a31143= + merge of =fix/526-approval-revocation=).
+- Slice-1 evidence: =rage/526-approval-revocation.org= (store
+  =forget_tool_always=, typed =ClearToolAlways= in
+  =zara/runtime/commands.py:196=, backend =clear_tool_always(...) ->
+  (revoked, policy, allowed_tools)= on abstract =RuntimeBackend=,
+  =AgentRuntimeBackend=, delegate facade, and =prolog_rlm= backend).
+- Coexistence constraint: #590 (transient retry) will modify
+  =zara/runtime/host.py= around =_run_turn= and =zara/agent/graph.py=;
+  this slice must not touch =_run_turn= or =graph.py=, and reports its
+  exact =host.py= regions for the integrator.
+- Worker scope exclusions: =.prolog/kb/=, =CHANGELOG.md=, =.zara/=,
+  =planning/=, =zara/provider_retry.py=, =zara/agent/graph.py=,
+  =zara/agent/context.py=, =zara/desktop/=; =t/test_zmq_*.py= and
+  =t/test_runtime_host.py= may only gain new cases. No
+  =scripts/test-all.sh=, no push/merge.
+
+** Research (evidence)
+
+- Dispatch + receipt pattern: =zara/runtime/host.py:966-997=. Existing
+  approval commands are routed by =isinstance= in =_dispatch=;
+  =AllowToolAlways= calls =backend.allow_tool_always= and returns a
+  plain =CommandReceipt=; =SetChatApprovalPolicy= /
+  =FetchChatApprovalPolicy= validate the returned policy against
+  =("ask", "allow_all")= (raising =RuntimeHostError= otherwise) and
+  emit =ApprovalPolicyReceipt(request_id, detail,
+  conversation_id, policy, allowed_tools)=. Unknown command types hit
+  =raise TypeError(f"unsupported runtime command type: ...")= at
+  =host.py:1132=; =UnsupportedRuntimeCommand= from the backend is
+  re-raised as-is (fail closed, =host.py:1133-1135=).
+- Backend contract (landed by slice 1): =clear_tool_always(
+  conversation_id, tool_name, actor) -> (revoked, policy,
+  allowed_tools)= — abstract raises =UnsupportedRuntimeCommand=
+  (=zara/runtime/backend.py:401=), =AgentRuntimeBackend= delegates to
+  the policy store and returns fresh state (:583), delegate facade
+  forwards (:1565), =prolog_rlm= backend mirrors (:746).
+- Receipt dataclass: =zara/runtime/commands.py:336=
+  =ApprovalPolicyReceipt(CommandReceipt)= currently carries
+  =conversation_id/policy/allowed_tools= and no revocation marker; the
+  wire round-trip must preserve =revoked=, so the receipt gains an
+  additive =revoked: bool = True= field (frozen dataclass, defaulted —
+  no breakage for set/fetch producers or existing decoders).
+- Wire command pattern: client encode
+  =zara/zmq_transport.py:3143-3172= (=_encode_command= maps typed
+  commands to =ProtocolMessage=, e.g. =AllowToolAlways= →
+  ="approval.always"= with =body={"tool_name", ...}=).
+  =RUNTIME_REQUEST_TYPES= (=zmq_transport.py:111=) gates which types
+  the daemon dispatches to the supervisor (:971). Daemon-side
+  =receipt_types= strict map (:1483) checks receipt type per command;
+  =response_types= (:1500) maps request type → reply type; response
+  body is built per receipt class (:1535). Client decode: the
+  =_PendingKind.COMMAND= accepted-type set (:2470) plus per-type
+  branches reconstructing receipts (:2633 for
+  =approval.policy.accepted=).
+- Codec: =zara/protocol_runtime.py:346-385= maps wire bodies to typed
+  commands via =_closed_body= (strict unknown-field rejection). Clear
+  requests decode to =ClearToolAlways(request_id, conversation_id,
+  tool_name)=.
+- Envelope validation: =zara/protocol.py= type registries
+  =CLIENT_MESSAGE_TYPES= (:60) and =SERVER_MESSAGE_TYPES= (:91) are
+  enforced by =KNOWN_MESSAGE_TYPES= at decode (=protocol.py:1580=
+  rejects unlisted types outright). Per-type correlation/body rules
+  live in the validator alongside =approval.policy= (:627),
+  =approval.always= (:642), =approval.policy.accepted= (:668),
+  =approval.always.accepted= (:690).
+- Capability gate: =zara/security_gateway.py:133-175= =_capability_for=
+  maps *wire message types* (not typed commands) to capabilities;
+  =approval.always= already maps to =Capability.TOOL_APPROVE= (enum
+  value ="tool.approve"=, =zara/security.py:51=) in the set at :158.
+  Unknown types raise =AuthorizationDenied("unknown daemon message
+  capability")= — the gate is fail-closed by default; the new type must
+  be added explicitly or it is unreachable for authorized clients.
+- Failure paths over the wire: an =UnsupportedRuntimeCommand= escaping
+  the host surfaces to the client as a structured =protocol_error=
+  (="runtime_error"= / "runtime command failed") via the daemon's
+  =completed= closure =except BaseException= path
+  (=zmq_transport.py:1597-1604=).
+- Android/client tolerance verdict (research only, no Android change in
+  this slice): =android/.../runtime/ZaraTextCodec.kt= decodes with
+  strict =rejectUnknown= on envelope *and* body fields (:580, :1151 —
+  "contains unknown fields") and rejects *unknown server message
+  types* outright: =else -> throw ZaraWireException("unsupported server
+  text message type", PROTOCOL_UNSUPPORTED_MESSAGE)= (:862). Hazard
+  assessment: the new reply type is only ever sent as a direct,
+  =reply_to=-correlated response to a client-solicited
+  =approval.always.clear= request; it is never broadcast/pushed. Old
+  Android clients never encode the new request (no such encoder
+  branch), so they can never receive the new reply — no desync. The
+  parity follow-up: when the Android revoke affordance lands,
+  =ZaraTextCodec.kt= must learn the request encode + reply decode pair
+  (plus the desktop affordance per AGENTS.md UI mirroring). Flagged
+  for the integrator.
+
+** Design decisions
+
+- Wire types: request ="approval.always.clear"=, reply
+  ="approval.always.clear.accepted"* (slice-1 log already named this
+  shape; follows the =X → X.accepted= convention).
+- Request body is closed to ={"tool_name"}= (no =tool_run_id= — the
+  typed command has none; revocation is memory-scoped, not run-scoped).
+  Conversation correlation required, matching =approval.always=.
+- Reply body carries fresh policy state *plus* =revoked=:
+  ={"conversation_id", "policy", "allowed_tools", "revoked"}=. The
+  existing =approval.policy.accepted= body stays closed at exactly
+  three fields (changing an existing message shape would be an
+  Android-visible protocol break — exactly the hazard to avoid);
+  =revoked= is only added on the new reply type.
+- =ApprovalPolicyReceipt= gains =revoked: bool = True=: host dispatch
+  mirrors =SetChatApprovalPolicy= exactly (validate policy ∈
+  {"ask","allow_all"} → =RuntimeHostError=, emit =ApprovalPolicyReceipt=
+  with fresh state) and sets =revoked= from the backend tuple; client
+  decode of =approval.always.clear.accepted= round-trips =revoked=.
+  Default =True= keeps set/fetch semantics ("not a revocation") and
+  existing constructor sites unchanged.
+- Detail strings distinguish the two outcomes: "tool allow-always
+  revoked" vs "no matching allow-always grant" (=revoked=False= is an
+  idempotent no-op success, mirroring the store's non-raising
+  convention from slice 1).
+- Capability: ="approval.always.clear"= joins the
+  =Capability.TOOL_APPROVE= set in =_capability_for=. Without the
+  capability the gateway refuses with =authorization_denied= before
+  supervisor dispatch (structured =ProtocolRemoteError= on the client);
+  no store mutation.
+- Unsupported backend (e.g. bare =RuntimeBackend=): dispatch re-raises
+  =UnsupportedRuntimeCommand= → structured wire failure; no receipt, no
+  partial state.
+
+** Planned tests (TDD)
+
+1. Codec mapping (=t/test_protocol_runtime.py=, new cases):
+   =approval.always.clear= → =ClearToolAlways= preserving ids;
+   malformed bodies (non-string/blank tool_name, unknown fields,
+   missing tool_name, missing conversation_id) raise
+   =RuntimeCodecError=.
+2. Dispatch (=t/test_runtime_tool_approval.py=, new cases): host
+   dispatch of =ClearToolAlways= after =AllowToolAlways= →
+   =ApprovalPolicyReceipt= with =revoked=True= and fresh
+   =policy/allowed_tools=; second clear → =revoked=False=, no crash;
+   bare =RuntimeBackend= → =UnsupportedRuntimeCommand= through
+   dispatch (fail closed).
+3. ZARA/1 end-to-end (=t/test_zara1_tool_approvals.py=, new cases):
+   production gateway round trip — allow-always then clear → receipt
+   =revoked=True= + =allowed_tools= fresh, memory fetch confirms
+   revocation; second clear → =revoked=False=; client enrolled without
+   =Capability.TOOL_APPROVE= → =authorization_denied= before dispatch,
+   zero supervisor commands.
+4. Back-compat: existing suites stay green — old payloads without the
+   new types still decode (type registries are additive; all existing
+   validation branches untouched).
+
+** Evidence
+
+- Baseline: slice-1 suites green on start commit =3af9129f9= (store 55,
+  runtime approvals, prolog rlm; see slice-1 log).
+- RED (codec): =nix develop -c pytest -q t/test_protocol_runtime.py -k
+  "always_clear"= → 3 failed; reason =RuntimeCodecError: unsupported
+  runtime command message= (=protocol_runtime.py:461= fallthrough).
+- RED (capability): =nix develop -c pytest -q
+  t/test_daemon_security_gateway.py -k "clear_always_wire_type"= →
+  1 failed; reason =AuthorizationDenied: unknown daemon message
+  capability= (=security_gateway.py:175= — the gate is fail-closed for
+  the unlisted type).
+- RED (dispatch): =nix develop -c pytest -q
+  t/test_runtime_tool_approval.py::test_clear_tool_always_dispatch_revokes_and_reports_fresh_state
+  t/test_runtime_tool_approval.py::test_clear_tool_always_dispatch_without_bare_runtime_backend_fails_closed=
+  → 2 failed; reason =TypeError: unsupported runtime command type:
+  ClearToolAlways= (=host.py:1132= — the documented fail-closed staged
+  state; after wiring the bare-backend case flips to
+  =UnsupportedRuntimeCommand=).
+- RED (ZARA/1 e2e): =nix develop -c pytest -q t/test_zara1_tool_approvals.py
+  -k "clear_always"= → 2 failed; reason =TypeError: ZmqZaraClient does
+  not support this runtime command in ZARA/1 v1= (client encoder
+  fallthrough — fail-closed on both ends). Observed via prolog-verify.
+- GREEN (all new tests): =nix develop -c pytest -q
+  t/test_protocol_runtime.py -k "always_clear"= → 3 passed;
+  =nix develop -c pytest -q t/test_daemon_security_gateway.py -k
+  "clear_always_wire_type"= → 1 passed;
+  =t/test_runtime_tool_approval.py::test_clear_tool_always_dispatch_*
+  → 2 passed (bare-backend case now fails with
+  =UnsupportedRuntimeCommand= instead of the pre-wiring =TypeError=);
+  =nix develop -c pytest -q t/test_zara1_tool_approvals.py -k
+  "clear_always"= → 2 passed (revocation round trip returns
+  =revoked=True= + fresh policy state; second clear is an idempotent
+  =revoked=False= no-op; capability-missing client is denied with
+  =authorization_denied= before any supervisor dispatch).
+- GREEN (required suites): =nix develop -c pytest -q
+  t/test_tool_approval_policy.py t/test_runtime_tool_approval.py
+  t/test_prolog_rlm_backend.py= → 148 passed.
+- GREEN (wire/gateway suites): =nix develop -c pytest -q
+  t/test_zara1_tool_approvals.py t/test_protocol_runtime.py
+  t/test_daemon_security_gateway.py= → 108 passed (back-compat: every
+  pre-existing case passes unchanged — old payloads without the new
+  types still decode; type registries and validation are purely
+  additive).
+- GREEN (adjacent receipt consumers): =nix develop -c pytest -q
+  t/test_desktop_permission_menu.py t/test_desktop_approval_prompt.py
+  t/test_file_access_policy.py t/test_runtime_host.py= → 63 passed
+  (the additive =ApprovalPolicyReceipt.revoked= default breaks no
+  consumer).
+- =prolog-verify observe/check= recorded for the three focused
+  requirement commands at the final head (see runs journal).
+
+** Outcome
+
+- Implementation commits (this branch, on top of start =3af9129f9=):
+  listed in the final report; every commit references #526.
+- The typed =ClearToolAlways= command is now user-reachable end to end:
+  desktop/daemon clients encode =approval.always.clear=, the gateway
+  requires =Capability.TOOL_APPROVE=, the codec maps the request to the
+  typed command, RuntimeHost dispatches to the backend, and the
+  =approval.always.clear.accepted= reply carries =revoked= plus fresh
+  per-chat policy state.
+- host.py regions modified (for the #590 integrator — no =_run_turn=
+  or graph.py contact):
+  1. import block: one added name =ClearToolAlways= in the
+     =from .commands import (...)= list (~line 45);
+  2. =_dispatch=: one new =if isinstance(command, ClearToolAlways):
+     ...= block inserted directly after the =FetchChatApprovalPolicy=
+     branch and before =FetchApprovalInputs= (~lines 999-1018);
+  3. no other region of host.py touched.
+- Parity follow-ups flagged for the integrator (not this slice):
+  desktop menu affordance (=zara/desktop/=, later slice) and the
+  Android mirror — =android/.../runtime/ZaraTextCodec.kt= rejects
+  unknown server message types (=PROTOCOL_UNSUPPORTED_MESSAGE=) and
+  unknown body fields, so Android must learn the
+  =approval.always.clear= encode + =approval.always.clear.accepted=
+  decode pair when the revoke affordance ships. Old clients cannot
+  desync meanwhile: the new reply type is only ever sent as a direct
+  =reply_to=-correlated response to a request old clients never send.
+- Store version stays 1; revocation changes no schema.
