@@ -31,6 +31,9 @@ import ai.zara.app.samsunghealth.SamsungHealthUiController
 import ai.zara.app.samsunghealth.SamsungHealthUiState
 import ai.zara.app.runtime.RemoteBudgetSettings
 import ai.zara.app.runtime.ApprovalReceipt
+import ai.zara.app.runtime.BoxEntry
+import ai.zara.app.runtime.BoxInventory
+import ai.zara.app.runtime.BoxTunnelRegistry
 import ai.zara.app.runtime.RuntimeMode
 import ai.zara.app.runtime.RuntimeState
 import ai.zara.app.runtime.ServerConnection
@@ -106,6 +109,10 @@ private data class PairingDialogState(
 
 class MainActivity : ComponentActivity() {
     private lateinit var appSession: AndroidAppSession
+    private lateinit var boxInventory: BoxInventory
+    private lateinit var boxTunnels: BoxTunnelRegistry
+    private var boxes by mutableStateOf(emptyList<BoxEntry>())
+    private var activeBoxName by mutableStateOf<String?>(null)
     private lateinit var pairingCoordinator: AndroidPairingCoordinator
     private lateinit var conversationStore: ConversationStore
     private lateinit var localVoiceController: LocalAssistantVoiceController
@@ -360,6 +367,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         appSession = (application as ZaraApplication).appSession
+        boxInventory = BoxInventory(File(applicationContext.noBackupFilesDir, "zara/box-inventory.bin"))
+        boxTunnels = BoxTunnelRegistry()
+        refreshBoxes()
         localVoiceController = LocalAssistantVoiceController(            applicationContext,
             appSession,
             localVoiceFence,
@@ -1032,6 +1042,37 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 onScanPairingQr = ::scanPairingQr,
+                boxes = boxes,
+                activeBoxName = activeBoxName,
+                onAddBox = { entry ->
+                    operationError = null
+                    try {
+                        boxInventory.add(entry)
+                        refreshBoxes()
+                    } catch (error: Exception) {
+                        operationError = UiOperationFailure.summarize(error)
+                    }
+                },
+                onRemoveBox = { name ->
+                    operationError = null
+                    try {
+                        boxTunnels.stop(name)
+                        boxInventory.remove(name)
+                        refreshBoxes()
+                    } catch (error: Exception) {
+                        operationError = UiOperationFailure.summarize(error)
+                    }
+                },
+                onConnectBox = ::connectBox,
+                onDisconnectBox = { name ->
+                    operationError = null
+                    try {
+                        boxTunnels.stop(name)
+                    } catch (error: Exception) {
+                        operationError = UiOperationFailure.summarize(error)
+                    }
+                    refreshBoxes()
+                },
                 onNewConversation = {
                     operationError = null
                     try {
@@ -1501,7 +1542,53 @@ class MainActivity : ComponentActivity() {
             localVoiceController.close()
         }
         if (::pairingCoordinator.isInitialized) pairingCoordinator.close()
+        if (::boxTunnels.isInitialized) boxTunnels.stopAll()
         super.onDestroy()
+    }
+
+    private fun refreshBoxes() {
+        boxes = boxInventory.boxes()
+        activeBoxName = boxTunnels.activeNames().firstOrNull()
+    }
+
+    private fun connectBox(name: String) {
+        operationError = null
+        operationBusy = true
+        val entry = boxes.firstOrNull { it.name == name }
+        if (entry == null) {
+            operationBusy = false
+            operationError = "Box '$name' is no longer configured."
+            return
+        }
+        CompletableFuture.supplyAsync {
+            boxTunnels.start(name, entry)
+        }.whenComplete { endpoint, error ->
+            runOnUiThread {
+                if (error != null || endpoint == null) {
+                    operationBusy = false
+                    operationError = error?.let(UiOperationFailure::summarize)
+                        ?: "Tunnel for '$name' could not be established."
+                    refreshBoxes()
+                    return@runOnUiThread
+                }
+                try {
+                    boxInventory.setActive(name)
+                } catch (error: Exception) {
+                    boxTunnels.stop(name)
+                    operationBusy = false
+                    operationError = UiOperationFailure.summarize(error)
+                    refreshBoxes()
+                    return@runOnUiThread
+                }
+                refreshBoxes()
+                appSession.connect(endpoint).whenComplete { _, connectError ->
+                    runOnUiThread {
+                        operationBusy = false
+                        operationError = connectError?.let(UiOperationFailure::summarize)
+                    }
+                }
+            }
+        }
     }
 
     private fun shouldUseRemoteVoiceTransport(

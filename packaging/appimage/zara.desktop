@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Zara
+Comment=Local-first hybrid Python/Prolog voice assistant
+Exec=zara --desktop
+Icon=actor.starintel.zara
+Terminal=false
+Categories=Utility;
+StartupWMClass=zara

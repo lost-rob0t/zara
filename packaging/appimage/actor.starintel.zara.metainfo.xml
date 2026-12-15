@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>actor.starintel.zara</id>
+  <name>Zara</name>
+  <summary>Local-first hybrid Python/Prolog voice assistant</summary>
+  <developer_name translatable="no">nsaspy</developer_name>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <url type="homepage">https://github.com/lost-rob0t/zara</url>
+  <description>
+    <p>
+      Zara is a local-first voice agent: wake-word listening, dictation,
+      desktop chat, and an MCP-capable agent mode on top of a SWI-Prolog
+      knowledge base and intent resolver.
+    </p>
+  </description>
+  <launchable type="desktop-id">actor.starintel.zara.desktop</launchable>
+  <provides>
+    <binary>zara</binary>
+  </provides>
+  <releases>
+    <release version="0.5.3" date="2026-12-13"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

@@ -1,0 +1,51 @@
+{
+    "id": "actor.starintel.zara",
+    "runtime": "org.freedesktop.Platform",
+    "runtime-version": "24.08",
+    "sdk": "org.freedesktop.Sdk",
+    "command": "zara",
+    "finish-args": [
+        "--share=network",
+        "--share=ipc",
+        "--socket=x11",
+        "--socket=wayland",
+        "--socket=pulseaudio",
+        "--device=all",
+        "--filesystem=home"
+    ],
+    "modules": [
+        {
+            "name": "zara",
+            "buildsystem": "simple",
+            "build-commands": [
+                "cp -a bin lib python swipl /app/",
+                "install -Dm0644 actor.starintel.zara.desktop /app/share/applications/actor.starintel.zara.desktop",
+                "install -Dm0644 actor.starintel.zara.metainfo.xml /app/share/metainfo/actor.starintel.zara.metainfo.xml",
+                "install -Dm0644 zara-128.png /app/share/icons/hicolor/128x128/apps/actor.starintel.zara.png",
+                "install -Dm0644 LICENSE /app/share/licenses/zara/LICENSE"
+            ],
+            "sources": [
+                {
+                    "type": "dir",
+                    "path": "staging/payload"
+                },
+                {
+                    "type": "file",
+                    "path": "actor.starintel.zara.desktop"
+                },
+                {
+                    "type": "file",
+                    "path": "actor.starintel.zara.metainfo.xml"
+                },
+                {
+                    "type": "file",
+                    "path": "zara-128.png"
+                },
+                {
+                    "type": "file",
+                    "path": "LICENSE"
+                }
+            ]
+        }
+    ]
+}

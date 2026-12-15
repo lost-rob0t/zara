@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import pytest
 from PySide6.QtCore import QSettings
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication
@@ -23,6 +25,20 @@ from zara.desktop.theme import (
     resolve_theme,
 )
 from zara.desktop.windows import CopilotPresentation, CopilotWindow
+from zara.runtime.frame_summary import format_frame_summary
+from zara.runtime.frames import (
+    BoolValue,
+    DateTimeValue,
+    DurationValue,
+    FilledSlot,
+    FrameStatus,
+    IntentFrame,
+    NumberValue,
+    RefValue,
+    SlotOrigin,
+    SlotValue,
+    TextValue,
+)
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -578,3 +594,234 @@ def test_android_remote_chats_is_reachable_and_wired() -> None:
     assert "remoteChatsState" in activity
     assert "onRefreshRemoteChats" in activity
     assert "onOpenRemoteChat" in activity
+
+
+# --- zara-interpret summary parity (#154): Python formatter + shared fixture --
+
+ZARA_INTERPRET_CONTRACT_DOC = REPO_ROOT / "docs" / "intentframe-contract.md"
+ZARA_INTERPRET_SUMMARY_FORMATTER = (
+    REPO_ROOT / "zara" / "runtime" / "frame_summary.py"
+)
+ZARA_INTERPRET_SUMMARY_FIXTURE = (
+    REPO_ROOT / "t" / "fixtures" / "zara_interpret_summaries.json"
+)
+
+
+def _summary_slot_value(tagged: dict) -> SlotValue:
+    if "text" in tagged:
+        return TextValue(text=tagged["text"])
+    if "number" in tagged:
+        return NumberValue(value=tagged["number"])
+    if "duration" in tagged:
+        return DurationValue(seconds=tagged["duration"])
+    if "datetime" in tagged:
+        return DateTimeValue(**tagged["datetime"])
+    if "ref" in tagged:
+        return RefValue(kind=tagged["ref"]["kind"], id=tagged["ref"]["id"])
+    if "boolean" in tagged:
+        return BoolValue(value=tagged["boolean"])
+    return object()
+
+
+def _summary_frame(case_frame: dict) -> IntentFrame:
+    slots = tuple(
+        FilledSlot(
+            name=slot["name"],
+            value=_summary_slot_value(slot["value"]),
+            origin=SlotOrigin.UTTERANCE,
+        )
+        for slot in case_frame.get("slots", ())
+    )
+    return IntentFrame(
+        intent_ns=case_frame["intent_ns"],
+        intent_name=case_frame["intent_name"],
+        slots=slots,
+        status=FrameStatus(case_frame["status"]),
+        missing=tuple(case_frame.get("missing", ())),
+        alternatives=tuple(case_frame.get("alternatives", ())),
+        invalid_slot=case_frame.get("invalid_slot"),
+        invalid_reason=case_frame.get("invalid_reason"),
+    )
+
+
+def test_zara_interpret_summary_contract_is_pinned() -> None:
+    doc = ZARA_INTERPRET_CONTRACT_DOC.read_text(encoding="utf-8")
+    for marker in (
+        "zara-interpret summary grammar (v1)",
+        "missing=",
+        "alternatives=",
+        "invalid=",
+        "tool_name",
+        "280-character",
+        "event layer",
+        "t/fixtures/zara_interpret_summaries.json",
+    ):
+        assert marker in doc, marker
+
+    formatter = ZARA_INTERPRET_SUMMARY_FORMATTER.read_text(encoding="utf-8")
+    assert "def format_frame_summary(frames: Sequence[IntentFrame]) -> str:" in formatter
+
+    fixture = json.loads(ZARA_INTERPRET_SUMMARY_FIXTURE.read_text(encoding="utf-8"))
+    assert fixture["grammar"] == "zara-interpret-summary-v1"
+    for case in fixture["cases"]:
+        frames = [_summary_frame(case_frame) for case_frame in case["frames"]]
+        if "error" in case:
+            with pytest.raises(ValueError):
+                format_frame_summary(frames)
+        else:
+            assert format_frame_summary(frames) == case["expected"], case["name"]
+
+
+ANDROID_SUMMARY_FIXTURE = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "test"
+    / "resources"
+    / "zara_interpret_summaries.json"
+)
+ANDROID_SUMMARY_FORMATTER = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "ai"
+    / "zara"
+    / "app"
+    / "prolog"
+    / "FrameSummary.kt"
+)
+ANDROID_SYMBOLIC_CONTROLLER = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "ai"
+    / "zara"
+    / "app"
+    / "prolog"
+    / "PureSymbolicConversationController.kt"
+)
+
+
+def test_android_zara_interpret_fixture_is_byte_identical() -> None:
+    assert ANDROID_SUMMARY_FIXTURE.read_bytes() == ZARA_INTERPRET_SUMMARY_FIXTURE.read_bytes()
+
+
+def test_android_symbolic_controller_renders_resolver_route_as_zara_interpret_block() -> None:
+    source = ANDROID_SYMBOLIC_CONTROLLER.read_text(encoding="utf-8")
+
+    resolver_start = source.index("private fun resolverTurn")
+    explicit_start = source.index("private fun explicitTurn")
+    interpret = source.index('"zara-interpret"', resolver_start)
+    raw_join = source.index('joinToString("\\n")', explicit_start)
+
+    assert resolver_start < interpret < explicit_start < raw_join
+    resolver_region = source[resolver_start:explicit_start]
+    assert 'joinToString("\\n")' not in resolver_region
+    assert "TurnActivityBlock.Kind.Command(" in resolver_region
+    assert "CommandState.Succeeded" in resolver_region
+    assert "CommandState.Failed" in source
+
+
+def test_android_frame_summary_formatter_carries_canonical_grammar_markers() -> None:
+    formatter = ANDROID_SUMMARY_FORMATTER.read_text(encoding="utf-8")
+    for marker in (
+        "fun formatZaraInterpretSummary(",
+        'joinToString(", ")',
+        'joinToString("\\n")',
+        "missing=",
+        "alternatives=",
+        "invalid=",
+    ):
+        assert marker in formatter, marker
+
+
+# --- SSH box parity (#664 sibling of desktop `zara box`): both surfaces own ---
+# --- a named box inventory plus a managed tunnel to tcp://127.0.0.1:<port> ---
+
+DESKTOP_BOX_SOURCE = REPO_ROOT / "zara" / "remote" / "boxes.py"
+ANDROID_BOX_INVENTORY = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "ai"
+    / "zara"
+    / "app"
+    / "runtime"
+    / "BoxInventory.kt"
+)
+ANDROID_BOX_TUNNEL = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "ai"
+    / "zara"
+    / "app"
+    / "runtime"
+    / "BoxTunnel.kt"
+)
+ANDROID_BOX_UI = REPO_ROOT / "android/app/src/main/java/ai/zara/app/ui/ZaraApp.kt"
+ANDROID_BOX_CATALOG = REPO_ROOT / "android" / "gradle" / "libs.versions.toml"
+ANDROID_BOX_BUILD = REPO_ROOT / "android" / "app" / "build.gradle.kts"
+
+
+def test_both_surfaces_own_a_named_box_inventory_and_tunnel() -> None:
+    desktop = DESKTOP_BOX_SOURCE.read_text(encoding="utf-8")
+    for marker in (
+        "class BoxStore",
+        "class BoxTunnel",
+        "def connect_box",
+        "def disconnect_box",
+    ):
+        assert marker in desktop, marker
+
+    inventory = ANDROID_BOX_INVENTORY.read_text(encoding="utf-8")
+    for marker in (
+        "class BoxInventory",
+        "fun add(",
+        "fun remove(",
+        "fun setActive(",
+    ):
+        assert marker in inventory, marker
+
+    tunnel = ANDROID_BOX_TUNNEL.read_text(encoding="utf-8")
+    for marker in (
+        "class BoxTunnel",
+        "fun start(",
+        "fun stop(",
+        "fun assignedEndpoint(",
+    ):
+        assert marker in tunnel, marker
+
+    ui = ANDROID_BOX_UI.read_text(encoding="utf-8")
+    for marker in ("BOXES", "tunnel active", "DIRECT ENDPOINT"):
+        assert marker in ui, marker
+
+
+def test_loopback_tunnel_endpoint_form_is_shared_by_both_surfaces() -> None:
+    desktop = DESKTOP_BOX_SOURCE.read_text(encoding="utf-8")
+    assert 'f"tcp://127.0.0.1:{local_port}"' in desktop
+    android_tunnel = ANDROID_BOX_TUNNEL.read_text(encoding="utf-8")
+    assert 'String.format("tcp://127.0.0.1:%d", ' in android_tunnel
+
+
+def test_android_tunnels_use_the_sanctioned_jsch_dependency() -> None:
+    catalog = ANDROID_BOX_CATALOG.read_text(encoding="utf-8")
+    assert 'group = "com.github.mwiede"' in catalog
+    assert 'name = "jsch"' in catalog
+    assert "Apache-2.0" in catalog
+
+    build = ANDROID_BOX_BUILD.read_text(encoding="utf-8")
+    assert "implementation(libs.jsch)" in build

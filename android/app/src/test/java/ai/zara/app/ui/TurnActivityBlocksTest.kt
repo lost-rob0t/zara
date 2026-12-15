@@ -56,4 +56,23 @@ class TurnActivityBlocksTest {
             ).icon(),
         )
     }
+
+    @Test fun `zara interpret command renders a humanized label in terminal states`() {
+        val succeeded = TurnActivityBlock.Kind.Command(
+            "run-interpret",
+            "zara-interpret",
+            TurnActivityBlock.CommandState.Succeeded,
+            "complete, conversation:greet",
+        )
+        assertEquals("Zara Interpret", succeeded.humanizedToolName)
+        assertEquals("Zara Interpret", succeeded.label())
+
+        val failed = TurnActivityBlock.Kind.Command(
+            "run-interpret",
+            "zara-interpret",
+            TurnActivityBlock.CommandState.Failed,
+            null,
+        )
+        assertEquals("Zara Interpret — failed", failed.label())
+    }
 }

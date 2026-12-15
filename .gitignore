@@ -18,3 +18,8 @@ t/fixtures/audio/
 artifacts/
 .local/
 /zara-plugins
+
+packaging/flatpak/staging/
+packaging/flatpak/repo/
+
+.flatpak-builder/

@@ -313,6 +313,7 @@ def test_real_desktop_surface_reopens_durable_symbolic_clarification_without_mod
             for message in second_service.get_state(conversation_id).messages
         ] == [
             "timer",
+            "zara-interpret: missing, device:timer.set, missing=duration",
             "How long should I set the timer for?",
         ]
 
@@ -329,6 +330,7 @@ def test_real_desktop_surface_reopens_durable_symbolic_clarification_without_mod
         submitted = second_service.get_state(conversation_id)
         assert [message.content for message in submitted.messages] == [
             "timer",
+            "zara-interpret: missing, device:timer.set, missing=duration",
             "How long should I set the timer for?",
             "5 minutes",
         ]
@@ -352,8 +354,10 @@ def test_real_desktop_surface_reopens_durable_symbolic_clarification_without_mod
         state = second_service.get_state(conversation_id)
         assert [message.content for message in state.messages] == [
             "timer",
+            "zara-interpret: missing, device:timer.set, missing=duration",
             "How long should I set the timer for?",
             "5 minutes",
+            "zara-interpret: complete, device:timer.set, duration=300s",
             expected,
         ]
         assert state.active_turn_id is None
