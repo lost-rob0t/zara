@@ -1252,6 +1252,9 @@ class RuntimeHost:
             raise
 
     def _tracing_publisher(self, publisher: Callable[[events.RuntimeEvent], None]):
+        if not debug_trace.enabled():
+            return publisher
+
         def traced(event: events.RuntimeEvent) -> None:
             publisher(event)
             try:
