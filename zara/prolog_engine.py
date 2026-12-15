@@ -10,7 +10,7 @@ import math
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from zara.runtime.frames import FrameStatus, IntentFrame
 
@@ -508,6 +508,31 @@ class PrologEngine:
         goal = f"kb_device_providers:app_mapping({_prolog_atom(app_name)}, Cmd)"
         result = self.query_once(goal)
         return result.get("Cmd") if result else None
+
+    def get_provider(self, family: str) -> Optional[str]:
+        """Resolve the active provider id for a family via the generic registry."""
+        goal = f"provider_registry:resolved_provider({_prolog_atom(family)}, Id)"
+        result = self.query_once(goal)
+        return str(result.get("Id")) if result else None
+
+    def get_provider_secret(self, family: str) -> Optional[Tuple[str, str]]:
+        """Resolve a family's secret binding as (shape, value).
+
+        Shape is "key" (value is the secret literal or, after the boot
+        censor-rewrite, a censored store reference) or "env" (value is
+        the environment variable name). Returns None when the family has
+        no binding. The returned value is configuration, not yet secret
+        material; zara.provider_secrets resolves it through the store
+        chain.
+        """
+        goal = (
+            f"provider_registry:resolved_provider_secret("
+            f"{_prolog_atom(family)}, Shape, Value)"
+        )
+        result = self.query_once(goal)
+        if not result:
+            return None
+        return str(result.get("Shape")), str(result.get("Value"))
 
     def get_wake_words(self) -> List[str]:
         """Query wake words from ``kb_config:wake_word/1``."""

@@ -16,6 +16,7 @@
 :- use_module('modules/skill_rlm_bridge').
 :- use_module('modules/file_skill_resolver').
 :- use_module('modules/config_loader').
+:- use_module('modules/provider_registry'). % generic provider registry resolution (issue #621)
 :- use_module('modules/hooks_loader').
 :- use_module('modules/desktop_ade').
 :- discontiguous handle_input/1.
