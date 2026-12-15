@@ -177,3 +177,12 @@
   rebased onto 3178f9978 keeping only the stub-ssh fix, the kiban claim
   record (union with #609's refresh) and the rage log; board render
   regenerated; final gates follow.
+- 2026-12-15T05:10:00Z: pre-push battery failed Phase 1 (python compile
+  /import) with =GLIBC_2.43 not found= — the restarted desktop session
+  inherits =LD_LIBRARY_PATH= (gcc-16-lib, wayland, NEW alsa-lib
+  3w63mji8-1.2.16.1, pulseaudio) which shadows libportaudio's RUNPATH
+  pairing (gvgz0nm1 alsa, glibc-2.42-consistent); CI has no such var.
+  Environment artifact, not a repo regression (flake.lock/flake.nix
+  identical across all runs; delta untouched). Battery re-observed green
+  with =env -u LD_LIBRARY_PATH=: ALL 13 PHASES PASSED at the same head;
+  push and hook run sanitized for CI parity.
