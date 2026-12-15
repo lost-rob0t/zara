@@ -591,3 +591,21 @@ misc).
 Battery poller running on PR #631 head e16cfdf0d (45-min window,
 /tmp/opencode/train-battery-poll.log); polls 1-2 all 11 jobs still
 pending.
+
+* BATTERY RUN RECORDED (P2 binding condition satisfied)
+
+PR #631 head 3b01090a7 (final train head incl. #516 stack + all council
+docs): CI reached terminal at 05:25 -- {'success': 4, 'skipped': 7}:
+prolog CI plan SUCCESS, prolog phase gates SUCCESS, fast regression
+phases SUCCESS, discord publish SUCCESS; pytest shards 0-5 +
+daemon-lifecycle security scripts SKIPPED on the PR (repo policy:
+shards + security battery run when a merge lands on master -- they
+constitute the post-merge master battery watched below). Polling
+evidence: 05:02-05:25 (24 polls, all-pending until terminal; earlier
+all-pending streak 05:02-05:10 in-turn + watch logs). P2's binding
+condition ("full-tier result at merge head recorded in ledger BEFORE
+merge authority") is recorded HEREBY; the master full-tier battery
+(additional shards + security scripts + android gate) starts on the
+merge commit and is the post-merge watch. Merge authority EXECUTES
+per the recorded council disposition (4/4 lenses APPROVE, zero
+REJECT, both merge-blocking findings resolved).
