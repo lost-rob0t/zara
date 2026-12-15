@@ -9,7 +9,6 @@ accident.
 from __future__ import annotations
 
 import json
-import math
 import re
 from typing import Any, Sequence
 
@@ -609,7 +608,9 @@ def context_usage_body(receipt) -> dict[str, Any]:
         "used_tokens": int(snapshot.used_tokens),
         "budget_tokens": int(snapshot.budget_tokens),
         "auto_compact": bool(snapshot.auto_compact),
-        "auto_compact_threshold": float(snapshot.auto_compact_threshold),
+        "auto_compact_threshold_pct": min(
+            100, max(0, round(float(snapshot.auto_compact_threshold) * 100))
+        ),
         "compaction_supported": bool(snapshot.compaction_supported),
         "active_conversation_id": snapshot.active_conversation_id,
     }
@@ -626,7 +627,7 @@ _CONTEXT_USAGE_SNAPSHOT_FIELDS = frozenset(
         "used_tokens",
         "budget_tokens",
         "auto_compact",
-        "auto_compact_threshold",
+        "auto_compact_threshold_pct",
         "compaction_supported",
         "active_conversation_id",
     }
@@ -645,7 +646,7 @@ def context_usage_from_wire(body: Any) -> ContextUsageSnapshot:
     used = body["used_tokens"]
     budget = body["budget_tokens"]
     auto_compact = body["auto_compact"]
-    threshold = body["auto_compact_threshold"]
+    threshold_pct = body["auto_compact_threshold_pct"]
     compaction_supported = body["compaction_supported"]
     active_conversation_id = body["active_conversation_id"]
     if isinstance(used, bool) or not isinstance(used, int) or not 0 <= used <= MAX_WIRE_CONTEXT_USAGE_TOKENS:
@@ -654,13 +655,8 @@ def context_usage_from_wire(body: Any) -> ContextUsageSnapshot:
         raise RuntimeCodecError("context usage budget_tokens must be a bounded non-negative integer")
     if type(auto_compact) is not bool or type(compaction_supported) is not bool:
         raise RuntimeCodecError("context usage flags must be boolean")
-    if (
-        isinstance(threshold, bool)
-        or not isinstance(threshold, (int, float))
-        or not math.isfinite(float(threshold))
-        or not 0 <= float(threshold) <= 1
-    ):
-        raise RuntimeCodecError("context usage threshold must be a fraction in [0, 1]")
+    if isinstance(threshold_pct, bool) or not isinstance(threshold_pct, int) or not 0 <= threshold_pct <= 100:
+        raise RuntimeCodecError("context usage threshold must be a percentage from 0 to 100")
     if not isinstance(active_conversation_id, str):
         raise RuntimeCodecError("context usage active_conversation_id must be a string")
     if len(active_conversation_id.encode("utf-8")) > 128:
@@ -669,7 +665,7 @@ def context_usage_from_wire(body: Any) -> ContextUsageSnapshot:
         used_tokens=used,
         budget_tokens=budget,
         auto_compact=auto_compact,
-        auto_compact_threshold=float(threshold),
+        auto_compact_threshold=threshold_pct / 100.0,
         compaction_supported=compaction_supported,
         active_conversation_id=active_conversation_id,
     )

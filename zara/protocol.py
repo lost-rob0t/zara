@@ -847,7 +847,7 @@ _CONTEXT_USAGE_SNAPSHOT_BODY = {
     "used_tokens",
     "budget_tokens",
     "auto_compact",
-    "auto_compact_threshold",
+    "auto_compact_threshold_pct",
     "compaction_supported",
     "active_conversation_id",
 }
@@ -869,13 +869,9 @@ def _validate_context_usage_snapshot_body(
     for field in ("auto_compact", "compaction_supported"):
         if type(body[field]) is not bool:
             raise ProtocolValidationError(f"{message.type} {field} must be boolean")
-    threshold = body["auto_compact_threshold"]
-    if (
-        isinstance(threshold, bool)
-        or not isinstance(threshold, (int, float))
-        or not 0 <= float(threshold) <= 1
-    ):
-        raise ProtocolValidationError(f"{message.type} auto_compact_threshold must be a fraction in [0, 1]")
+    threshold_pct = body["auto_compact_threshold_pct"]
+    if isinstance(threshold_pct, bool) or not isinstance(threshold_pct, int) or not 0 <= threshold_pct <= 100:
+        raise ProtocolValidationError(f"{message.type} auto_compact_threshold_pct must be a percentage from 0 to 100")
     reference = _bounded_safe_text(
         "active_conversation_id", body["active_conversation_id"], max_bytes=128
     )

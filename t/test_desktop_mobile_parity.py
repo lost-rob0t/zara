@@ -825,3 +825,132 @@ def test_android_tunnels_use_the_sanctioned_jsch_dependency() -> None:
 
     build = ANDROID_BOX_BUILD.read_text(encoding="utf-8")
     assert "implementation(libs.jsch)" in build
+
+
+# --- context usage meter + compaction controls parity (#618): the prompt ---
+# --- area shows one runtime-owned usage snapshot on both surfaces, with ---
+# --- compaction disabled honestly on projection (prolog_rlm) runtimes ---
+
+DESKTOP_CHAT_WIDGETS = REPO_ROOT / "zara" / "desktop" / "chat_widgets.py"
+DESKTOP_QUICK_WINDOW = REPO_ROOT / "zara" / "desktop" / "windows" / "quick.py"
+ANDROID_ZARA_APP = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "ai" / "zara" / "app" / "ui" / "ZaraApp.kt"
+ANDROID_MAIN_ACTIVITY = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "ai" / "zara" / "app" / "MainActivity.kt"
+ANDROID_TEXT_CODEC = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "ai" / "zara" / "app" / "runtime" / "ZaraTextCodec.kt"
+ANDROID_TEXT_ACTOR = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "ai" / "zara" / "app" / "runtime" / "ZaraTextClientActor.kt"
+CONTEXT_USAGE_WIRE_COMMANDS = ("context.usage", "context.compact", "context.compaction")
+CONTEXT_USAGE_WIRE_RECEIPTS = (
+    "context.usage.ok",
+    "context.compact.ok",
+    "context.compaction.ok",
+)
+
+
+def test_context_meter_lives_in_the_prompt_area_on_both_surfaces() -> None:
+    widgets = DESKTOP_CHAT_WIDGETS.read_text(encoding="utf-8")
+    quick = DESKTOP_QUICK_WINDOW.read_text(encoding="utf-8")
+    zara_app = ANDROID_ZARA_APP.read_text(encoding="utf-8")
+
+    assert "class ContextMeter(QLabel):" in widgets
+    assert "auto_compact_toggled = Signal()" in widgets
+    composer_row = quick.split("composer_row = QHBoxLayout()", 1)[1].split(
+        "shell_layout.addLayout(composer_row)", 1
+    )[0]
+    assert "self.context_meter" in composer_row
+    assert "self.context_compact_button" in composer_row
+    assert composer_row.index("self.context_meter") < composer_row.index("self.composer,")
+    assert composer_row.index("self.context_compact_button") < composer_row.index(
+        "self.composer,"
+    )
+
+    android_row = zara_app.split("private fun CompactComposer(", 1)[1].split(
+        "private fun ContextMeterChip(", 1
+    )[0]
+    assert 'testTag("zara.composer.context-meter")' in zara_app
+    assert 'testTag("zara.composer.compact")' in android_row
+    assert android_row.index("ContextMeterChip(") < android_row.index("Spacer(Modifier.weight(1f))")
+    assert android_row.index("ContextMeterChip(") < android_row.index("CompactIcon")
+
+
+def test_context_meter_numbers_come_from_the_runtime_snapshot_on_both_surfaces() -> None:
+    widgets = DESKTOP_CHAT_WIDGETS.read_text(encoding="utf-8")
+    quick = DESKTOP_QUICK_WINDOW.read_text(encoding="utf-8")
+    zara_app = ANDROID_ZARA_APP.read_text(encoding="utf-8")
+    main_activity = ANDROID_MAIN_ACTIVITY.read_text(encoding="utf-8")
+
+    assert "def set_usage(self, usage: Optional[ContextUsageSnapshot]) -> None:" in widgets
+    assert "FetchContextUsage(conversation_id=self.current_conversation_id)" in quick
+    assert "ContextUsageReceipt" in quick
+    assert "snapshot.active_conversation_id != self.current_conversation_id" in quick
+
+    assert "appSession.fetchContextUsage(conversationId)" in main_activity
+    assert "applyContextUsageSnapshot(snapshot: ContextUsageSnapshot)" in main_activity
+    assert "snapshot.activeConversationId != conversationId" in main_activity
+    meter_chip = zara_app.split("private fun ContextMeterChip(", 1)[1].split(
+        "private fun contextMeterDescription(", 1
+    )[0]
+    assert "it.budgetTokens > 0L" in meter_chip
+    assert "(it.usedTokens * 100) / it.budgetTokens" in meter_chip
+
+
+def test_context_compaction_toggle_gesture_is_symmetric_and_deliberate() -> None:
+    widgets = DESKTOP_CHAT_WIDGETS.read_text(encoding="utf-8")
+    quick = DESKTOP_QUICK_WINDOW.read_text(encoding="utf-8")
+    zara_app = ANDROID_ZARA_APP.read_text(encoding="utf-8")
+    main_activity = ANDROID_MAIN_ACTIVITY.read_text(encoding="utf-8")
+
+    assert "Qt.MouseButton.RightButton" in widgets
+    assert "self.auto_compact_toggled.emit()" in widgets
+    assert "SetContextAutoCompact(enabled=not enabled)" in quick
+
+    chip = zara_app.split("private fun ContextMeterChip(", 1)[1].split(
+        "private fun contextMeterDescription(", 1
+    )[0]
+    assert "detectTapGestures(" in chip
+    assert "onLongPress = {" in chip
+    assert "onToggleContextAutoCompact" in main_activity
+    assert "setContextAutoCompact(next)" in main_activity
+    assert "contextUsage = previous" in main_activity, "a failed toggle rolls back"
+
+
+def test_projection_runtimes_disable_compaction_honestly_on_both_surfaces() -> None:
+    widgets = DESKTOP_CHAT_WIDGETS.read_text(encoding="utf-8")
+    quick = DESKTOP_QUICK_WINDOW.read_text(encoding="utf-8")
+    zara_app = ANDROID_ZARA_APP.read_text(encoding="utf-8")
+
+    assert "compaction is unavailable" in widgets
+    assert "supported = usage is not None and usage.compaction_supported" in widgets
+    assert "snapshot.compaction_supported" in quick
+    assert (
+        "Context compaction unavailable on this projection runtime" in zara_app
+    )
+    description = zara_app.split("private fun contextMeterDescription(", 1)[1].split(
+        "@Composable", 1
+    )[0]
+    assert '"Projection runtime: context usage not tracked, compaction unavailable"' in description
+
+
+def test_context_usage_wire_vocabulary_matches_on_both_surfaces() -> None:
+    desktop = (REPO_ROOT / "zara" / "zmq_transport.py").read_text(encoding="utf-8")
+    desktop_codec = (REPO_ROOT / "zara" / "protocol_runtime.py").read_text(encoding="utf-8")
+    android_codec = ANDROID_TEXT_CODEC.read_text(encoding="utf-8")
+    android_actor = ANDROID_TEXT_ACTOR.read_text(encoding="utf-8")
+
+    for command in CONTEXT_USAGE_WIRE_COMMANDS:
+        assert f'"{command}"' in desktop, command
+        assert f'"{command}"' in android_codec, command
+    for receipt in CONTEXT_USAGE_WIRE_RECEIPTS:
+        assert f'"{receipt}"' in desktop, receipt
+        assert f'"{receipt}"' in android_codec, receipt
+    for field in (
+        "used_tokens",
+        "budget_tokens",
+        "auto_compact",
+        "auto_compact_threshold_pct",
+        "compaction_supported",
+        "active_conversation_id",
+    ):
+        assert f'"{field}"' in desktop_codec, field
+        assert f'"{field}"' in android_codec, field
+    assert "sealed interface ContextReceipt" in android_actor
+    assert "ContextCompactedReceipt" in desktop
+    assert "ContextReceipt.Compacted" in android_actor

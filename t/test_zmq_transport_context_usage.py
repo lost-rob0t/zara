@@ -230,7 +230,7 @@ def test_gateway_replies_carry_the_closed_snapshot_body(zmq_context):
             "used_tokens": 1234,
             "budget_tokens": 8000,
             "auto_compact": True,
-            "auto_compact_threshold": 0.5,
+            "auto_compact_threshold_pct": 50,
             "compaction_supported": True,
             "active_conversation_id": "conv-7",
         }

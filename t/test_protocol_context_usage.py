@@ -103,7 +103,7 @@ def _snapshot_body() -> dict:
         "used_tokens": 1234,
         "budget_tokens": 8000,
         "auto_compact": True,
-        "auto_compact_threshold": 0.5,
+        "auto_compact_threshold_pct": 50,
         "compaction_supported": True,
         "active_conversation_id": "conv-7",
     }
@@ -119,8 +119,8 @@ def test_context_usage_ok_response_body_is_closed_and_bounded():
     for mutation in (
         {"used_tokens": -1},
         {"budget_tokens": True},
-        {"auto_compact_threshold": 1.5},
-        {"auto_compact_threshold": "half"},
+        {"auto_compact_threshold_pct": 150},
+        {"auto_compact_threshold_pct": "half"},
         {"compaction_supported": 1},
         {"active_conversation_id": "x" * 200},
         {"chaos": 1},
@@ -232,7 +232,7 @@ def test_wire_snapshot_reconstruction_rejects_bad_payloads():
     good = _snapshot_body()
     for mutation in (
         {"used_tokens": -5},
-        {"auto_compact_threshold": 2.0},
+        {"auto_compact_threshold_pct": 200},
         {"compaction_supported": None},
         {"active_conversation_id": 12},
         {"extra": True},

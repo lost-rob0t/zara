@@ -34,6 +34,8 @@ import ai.zara.app.runtime.ApprovalReceipt
 import ai.zara.app.runtime.BoxEntry
 import ai.zara.app.runtime.BoxInventory
 import ai.zara.app.runtime.BoxTunnelRegistry
+import ai.zara.app.runtime.ContextReceipt
+import ai.zara.app.runtime.ContextUsageSnapshot
 import ai.zara.app.runtime.RuntimeMode
 import ai.zara.app.runtime.RuntimeState
 import ai.zara.app.runtime.ServerConnection
@@ -194,6 +196,73 @@ class MainActivity : ComponentActivity() {
     private var approvalPolicies by mutableStateOf(mapOf<String, String>())
     private var fileModes by mutableStateOf(mapOf<String, String>())
     private var allowedToolCounts by mutableStateOf(mapOf<String, Int>())
+    private var contextUsage by mutableStateOf<ContextUsageSnapshot?>(null)
+    private var contextCompactBusy by mutableStateOf(false)
+
+    /** Issue #618 parity: the meter snapshots the runtime's active context only. */
+    private fun primeContextUsage(remoteConversationId: String?) {
+        contextUsage = null
+        val conversationId = remoteConversationId ?: return
+        if (runtimeState.server !is ServerConnection.Connected) return
+        appSession.fetchContextUsage(conversationId).whenComplete { receipt, _ ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                (receipt as? ContextReceipt.Usage)?.let { usage ->
+                    applyContextUsageSnapshot(usage.snapshot)
+                }
+            }
+        }
+    }
+
+    private fun applyContextUsageSnapshot(snapshot: ContextUsageSnapshot) {
+        val conversationId = selectedRemoteConversationId()
+        if (snapshot.activeConversationId.isNotEmpty() &&
+            snapshot.activeConversationId != conversationId
+        ) {
+            contextUsage = null
+            return
+        }
+        contextUsage = snapshot
+    }
+
+    private fun onToggleContextAutoCompact() {
+        val current = contextUsage
+        if (current?.compactionSupported != true) return
+        val previous = current
+        val next = !current.autoCompact
+        contextUsage = current.copy(autoCompact = next)
+        appSession.setContextAutoCompact(next).whenComplete { receipt, error ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                val applied = (receipt as? ContextReceipt.AutoCompact)?.snapshot
+                if (error != null || applied == null) {
+                    contextUsage = previous
+                    operationError = error?.let(UiOperationFailure::summarize)
+                        ?: "Auto-compaction toggle failed"
+                } else {
+                    applyContextUsageSnapshot(applied)
+                }
+            }
+        }
+    }
+
+    private fun onCompactContext() {
+        val conversationId = selectedRemoteConversationId() ?: return
+        if (contextCompactBusy || contextUsage?.compactionSupported != true) return
+        contextCompactBusy = true
+        appSession.compactContext(conversationId).whenComplete { receipt, error ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                contextCompactBusy = false
+                val applied = (receipt as? ContextReceipt.Compacted)?.snapshot
+                if (error != null) {
+                    operationError = UiOperationFailure.summarize(error)
+                } else if (applied != null) {
+                    applyContextUsageSnapshot(applied)
+                }
+            }
+        }
+    }
 
     private fun syncSteeringQueueEntries() {
         val conversationId = conversationState.selectedConversation?.id
@@ -708,6 +777,7 @@ class MainActivity : ComponentActivity() {
                                             operationError = UiOperationFailure.summarize(storeError)
                                         }
                                     }
+                                    primeContextUsage(selectedRemoteConversationId())
                                     drainSteeringQueue(conversationId, conversation, project)
                                 }
                             }
@@ -751,6 +821,7 @@ class MainActivity : ComponentActivity() {
                 currentRemoteConversationId != null
             LaunchedEffect(currentRemoteConversationId, runtimeState.sessionId) {
                 primeApprovalScope(currentRemoteConversationId)
+                primeContextUsage(currentRemoteConversationId)
             }
 
             ZaraApp(
@@ -894,6 +965,10 @@ class MainActivity : ComponentActivity() {
                 onAllowAlways = ::onAllowAlways,
                 onApprovalPolicySelected = ::onApprovalPolicySelected,
                 onFileModeSelected = ::onFileModeSelected,
+                contextUsage = contextUsage,
+                contextCompactBusy = contextCompactBusy,
+                onToggleContextAutoCompact = ::onToggleContextAutoCompact,
+                onCompactContext = ::onCompactContext,
                 onRefreshPluginCatalog = { refreshPluginCatalog() },
                 chatImportState = chatImportState,
                 onChatImportPickArchive = {

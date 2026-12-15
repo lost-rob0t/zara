@@ -75,4 +75,38 @@ class ComposerSlotsTest {
         assertTrue(!host.contains("dictationActive = true"))
         assertTrue(!host.contains("dictationActive = false"))
     }
+
+    @Test fun `context meter rides the composer row with long-press toggle and compact slot`() {
+        assertTrue(source.contains("testTag(\"zara.composer.context-meter\")"))
+        assertTrue(source.contains("testTag(\"zara.composer.compact\")"))
+        val composer = source.substringAfter("private fun CompactComposer(")
+            .substringBefore("private fun ContextMeterChip(")
+        assertTrue(composer.contains("ContextMeterChip("))
+        assertTrue(composer.contains("onLongClick = onToggleContextAutoCompact"))
+        assertTrue(composer.contains("contextUsage?.compactionSupported == true"))
+        val chip = source.substringAfter("private fun ContextMeterChip(")
+            .substringBefore("private fun PermissionChip(")
+        assertTrue(chip.contains("detectTapGestures("))
+        assertTrue(chip.contains("auto-compaction on at"))
+        assertTrue(chip.contains("auto-compaction off, long-press to turn on"))
+        assertTrue(chip.contains("\"Projection runtime: context usage not tracked, compaction unavailable\""))
+    }
+
+    @Test fun `context meter state comes from the runtime snapshot only`() {
+        val host = File("src/main/java/ai/zara/app/MainActivity.kt").readText()
+        assertTrue(host.contains("appSession.fetchContextUsage(conversationId)"))
+        assertTrue(host.contains("appSession.compactContext(conversationId)"))
+        assertTrue(host.contains("appSession.setContextAutoCompact(next)"))
+        assertTrue(host.contains("private fun applyContextUsageSnapshot(snapshot: ContextUsageSnapshot)"))
+        assertTrue(host.contains("snapshot.activeConversationId != conversationId"))
+        assertTrue(host.contains("primeContextUsage(selectedRemoteConversationId())"))
+    }
+
+    @Test fun `projection runtimes disable the compact control honestly`() {
+        val composer = source.substringAfter("private fun CompactComposer(")
+            .substringBefore("private fun ContextMeterChip(")
+        assertTrue(
+            composer.contains("\"Context compaction unavailable on this projection runtime\""),
+        )
+    }
 }
