@@ -40,8 +40,78 @@ from zara.desktop.icons import icon, make_icon_button
 from zara.desktop.org_markup import detect_markup, highlight_code, org_to_html, split_org_blocks
 from zara.desktop.permissions import APPROVAL_POLICY_DESCRIPTIONS, APPROVAL_POLICY_ITEMS
 from zara.desktop.theme import refresh_dynamic_style
+from zara.agent.context import ContextUsageSnapshot
 
 _FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
+
+
+class ContextMeter(QLabel):
+    """Prompt-area context usage meter.
+
+    One bounded snapshot from the runtime, rendered as a percentage with the
+    absolute numbers in the tooltip and accessible name. Right-click toggles
+    the runtime-owned auto-compaction switch. Backends without a token-counted
+    compaction target render a disabled, honestly labeled meter instead of a
+    guess.
+    """
+
+    auto_compact_toggled = Signal()
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("zaraContextMeter")
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setMinimumWidth(46)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._usage: Optional[ContextUsageSnapshot] = None
+        self._render(None)
+
+    def set_usage(self, usage: Optional[ContextUsageSnapshot]) -> None:
+        if usage == self._usage:
+            return
+        self._usage = usage
+        self._render(usage)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() == Qt.MouseButton.RightButton and self.isEnabled():
+            self.auto_compact_toggled.emit()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def _render(self, usage: Optional[ContextUsageSnapshot]) -> None:
+        supported = usage is not None and usage.compaction_supported
+        if not supported:
+            self.setText("–")
+            self.setEnabled(False)
+            self.setToolTip(
+                "Context usage is not tracked on this projection runtime; "
+                "compaction is unavailable."
+            )
+            self.setAccessibleName("Context usage unavailable")
+            self.setAccessibleDescription(
+                "This runtime keeps a bounded projection without a token budget, "
+                "so compaction is disabled."
+            )
+            self.setProperty("autoCompact", False)
+            refresh_dynamic_style(self)
+            return
+        percent = round(usage.used_tokens * 100 / usage.budget_tokens)
+        state = "on" if usage.auto_compact else "off"
+        threshold = round(usage.auto_compact_threshold * 100)
+        summary = (
+            f"Context: {usage.used_tokens:,} of {usage.budget_tokens:,} tokens "
+            f"({percent}%). Auto-compact {state}"
+            + (f" at {threshold}% of the budget" if usage.auto_compact else "")
+            + ". Right-click to toggle auto-compaction."
+        )
+        self.setText(f"{percent}%")
+        self.setEnabled(True)
+        self.setToolTip(summary)
+        self.setAccessibleName(f"Context {percent} percent used")
+        self.setAccessibleDescription(summary)
+        self.setProperty("autoCompact", usage.auto_compact)
+        refresh_dynamic_style(self)
 
 
 class _MessageBody(QTextBrowser):

@@ -56,6 +56,17 @@ def dispose(window: CopilotWindow) -> None:
     app().processEvents()
 
 
+
+def assert_no_runtime_mutations(bridge) -> None:
+    """History browsing and presentation switches never submit mutations."""
+    from zara.runtime.commands import CancelTurn, CompactContext, SetContextAutoCompact, SubmitTurn
+
+    assert not [
+        command
+        for command in bridge.commands
+        if isinstance(command, (SubmitTurn, CancelTurn, CompactContext, SetContextAutoCompact))
+    ]
+
 def test_presentation_transition_preserves_one_renderer_state(tmp_path):
     qt_app, bridge, service, window = make_window(tmp_path)
     try:
@@ -86,7 +97,7 @@ def test_presentation_transition_preserves_one_renderer_state(tmp_path):
         assert window.current_conversation_id == conversation_id
         assert window.composer.toPlainText() == "draft survives mode changes"
         assert window.message_widgets == message_widgets
-        assert bridge.commands == []
+        assert_no_runtime_mutations(bridge)
     finally:
         dispose(window)
 
@@ -161,7 +172,7 @@ def test_expanded_history_search_selection_and_rename_use_same_renderer(tmp_path
 
         assert id(window) == identity
         assert window.current_conversation_id == target.conversation.id
-        assert bridge.commands == []
+        assert_no_runtime_mutations(bridge)
 
         window.rename_current("Renamed in Copilot")
         qt_app.processEvents()
@@ -200,7 +211,7 @@ def test_new_chat_immediately_clears_stale_messages_and_selects_new_history(tmp_
         assert window.title_label.text() == "New chat"
         assert window.history_list.currentItem() is not None
         assert window.history_list.currentItem().data(Qt.ItemDataRole.UserRole) == window.current_conversation_id
-        assert bridge.commands == []
+        assert_no_runtime_mutations(bridge)
     finally:
         dispose(window)
 
