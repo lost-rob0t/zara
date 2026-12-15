@@ -12,6 +12,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
+from zara import debug_trace
+
 
 PROTOCOL_MARKER = b"ZARA/1"
 AUDIO_INPUT_CONTENT_TYPE = "audio/pcm;codec=pcm_s16le"
@@ -1738,6 +1740,7 @@ def decode_message(
     _validate_audio_input_payloads(message, payloads)
     _validate_audio_output_payloads(message, payloads)
     _validate_import_payloads(message, payloads)
+    _trace_wire_frame("wire_frame_received", message, frames[1], payloads)
     return DecodedMessage(message=message, payloads=payloads)
 
 
@@ -1771,7 +1774,25 @@ def encode_message(
         raise ProtocolValidationError("message body is not strict JSON") from error
     if len(envelope) > limits.max_envelope_bytes:
         raise ProtocolValidationError("envelope exceeds byte limit")
+    _trace_wire_frame("wire_frame_sent", message, envelope, normalized_payloads)
     return [PROTOCOL_MARKER, envelope, *normalized_payloads]
+
+
+def _trace_wire_frame(
+    event: str,
+    message: ProtocolMessage,
+    envelope: bytes,
+    payloads: Sequence[bytes],
+) -> None:
+    if not debug_trace.enabled():
+        return
+    fields: dict[str, Any] = {
+        "frame_type": message.type,
+        "body_bytes": len(envelope) + sum(len(payload) for payload in payloads),
+    }
+    if message.seq is not None:
+        fields["seq"] = message.seq
+    debug_trace.emit_isolated(event, **fields)
 
 
 __all__ = [

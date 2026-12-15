@@ -1,0 +1,384 @@
+#+TITLE: RAGE Work Log — Forgejo #516, Slice 2: Debug-Trace Emitter Wiring
+#+AUTHOR: rage-worker (opencode subagent)
+#+STARTUP: showall
+
+* Consumption
+
+- Consumed slice: Forgejo issue #516 (nsaspy/zara), slice 2 — wire the
+  debug-trace EMITTERS at the seams slice 1 could not touch.
+- RAGE start commit (immutable): =a7530d211= — the staged hardening
+  train (master bc4a31143 + #589 + #590 + #605 + #522 + #526 s1+s2).
+- Branch: =fix/516-emitter-wiring=
+- Worktree: =/home/unseen/git/worktrees/zarathushtra-fix-516-emitter-wiring=
+- Slice 1 log read (read-only, sibling worktree):
+  =/home/unseen/git/worktrees/zarathushtra-fix-516-debug-trace/rage/516-debug-trace-slice1.org=
+  — its "Future call-sites" section (lines 265-292) enumerates the
+  deferred emitters wired here.
+
+* Deviation from the dispatcher brief (recorded up front)
+
+The brief said =zara/debug_trace.py= would already exist on the train at
+=a7530d211=. It does NOT: slice 1 lives only on the sibling branch
+=fix/516-debug-trace= (commits c25734ddb, 698eeaa8f, directly on
+master). Without the sink core there is no emit API to consume and no
+gate to run. Resolution: cherry-picked exactly the two slice-1 CODE
+commits (=c25734ddb= sink core, =698eeaa8f= bridge queue-drop emission)
+onto this branch as =e15dcc4d6= and =a880a9925= (clean cherry-picks, no
+conflicts; provenance preserved). The sibling's rage-log commit was NOT
+carried (this log is the slice-2 record). Both branches deliver the
+same content, so the later branch integration is content-level clean.
+
+Second deviation: the brief placed the "provider leg" emitter in
+=zara/runtime/host.py=. There is no provider leg in host.py —
+=backend.submit_turn()= drives the agent graph, and the provider calls
+with the retry/latency scalars live in =zara/agent/graph.py=
+(create_agent_node). The llm_* emitters are wired THERE, alongside the
+existing =LatencyTrace.record= calls they mirror. =zara/agent/graph.py=
+is not on this slice's forbidden list and its previous owners (#526,
+#590) are already integrated into the start commit.
+
+* Research findings (at start commit a7530d211 + slice-1 cherry-picks)
+
+** Sink core (slice 1, now present)
+
+- =zara/debug_trace.py= — =TRACE_EVENTS= closed vocabulary;
+  =EVENT_FIELD_KEYS= per-event allowlist; =_SAFE_STRING=
+  =^[A-Za-z0-9_.:@/+~-]{0,256}$= fence (no whitespace, ≤256);
+  =DebugTraceError= raised BEFORE any I/O; =DebugTraceSink= dual append
+  (Prolog facts + JSONL); module =emit()= no-ops when no sink is
+  configured (=configure_sink=/=reset_debug_trace=).
+- =t/test_trace.py= injection pattern: =configure_sink(DebugTraceSink(facts,
+  mirror))= + autouse =reset_debug_trace= fixture; disabled-path tests
+  just leave the sink unset.
+
+** Host turn lifecycle (zara/runtime/host.py)
+
+- =_submit_turn= (1183) publishes =TurnStarted=; the latency trace id
+  IS =command.request_id= (=_build_turn_latency_trace= 1204-1221, 1217:
+  =LatencyTrace(trace_id=command.request_id)= even when latency metrics
+  are disabled) — so the debug-trace =trace_id= for a turn is the
+  request id, and tool events (which carry only =turn_id=) can be
+  correlated through a turn_id→request_id map.
+- =_run_turn= (1223): success → =AgentCompleted(success=True)= (1325);
+  non-transient failure → =AgentFailed= (1262); transient-exhausted →
+  =_publish_degraded_turn= (1343) which also ends =AgentCompleted=
+  success=True; invalid result → =AgentFailed= (1277); commit failure →
+  =AgentFailed= (1303). =AsyncioCancelledError= re-raises (cancellation
+  belongs to =_cancel_turn=).
+- =_cancel_turn= (1384) publishes =TurnCancelled= reason="cancel
+  command"; =_cancel_all_turns= (1493) publishes =TurnCancelled=
+  reason="runtime restart"/"runtime shutdown" — prose reasons, so
+  trace =reason_kind= is a slugified constant, never the prose.
+- =RuntimeTurnResult= (backend.py:235) carries =tool_results= tuple →
+  =steps= scalar for =turn_completed=.
+
+** Tool events reach host's publisher (verified seam)
+
+- LangGraph backend: =bind_event_publisher= (backend.py:635-641) binds
+  host's publisher down through AgentManager to =create_tools_node=
+  (graph.py:646-650 =publish = publisher or runtime_bridge.publish=);
+  tool events =ToolQueued/ToolStarted/ToolFailed/ToolCompleted= are
+  published there (graph.py:677,738,752,816,829) and
+  =_publish_tool_results= (backend.py:1022-1049) publishes
+  =ToolCompleted/ToolFailed= for the symbolic path.
+- Therefore wrapping =self._publisher= ONCE in =RuntimeHost.__init__
+  (host.py:154) captures every tool lifecycle event from every backend
+  without touching graph.py or the backends. ToolFailed.reason and
+  ToolCompleted.result are PROSE (events.py:244-264) — never emitted;
+  the fence-allowable subset per slice 1's deferred list is
+  tool_run_id/tool_name (+success/duration_ms on completion).
+
+** Provider legs (zara/agent/graph.py)
+
+- =create_agent_node=: =trace.record("llm_request", provider=type(llm_client).__name__,
+  request_index=state["step_count"])= at 426-431; =note_retry= closure
+  (442-459) records =llm_retry= with provider/request_index/retry_index/
+  delay_ms/error_kind — =retry_provider_call= passes =type(error).__name__=
+  as kind (provider_retry.py:136), e.g. "RateLimitError" — a safe token.
+- =elapsed= after =retry_provider_call= (509); =llm_first_token= buffered
+  proxy at 511-519; failure branch 497-508 has the exception for
+  =error_kind=. Both buffered and streaming paths return an aggregated
+  AIMessage (=_streamed_response= returns =aggregated=, 218) so
+  =output_chars=len(_content_text(response.content))= is uniform.
+
+** Wire codec (zara/protocol.py)
+
+- =decode_message= (1719-1741) and =encode_message= (1744-1774) are the
+  single codec boundary; envelope byte length is known at 1763-1774
+  (encode) and payload frames at 1733-1737 (decode). Mapping: encode →
+  =wire_frame_sent=, decode → =wire_frame_received=; fields frame_type
+  (=message.type=, wire token), seq (=message.seq=, optional — omitted
+  when None), body_bytes (=envelope + payloads= bytes, marker frame
+  excluded on both sides for symmetry). Bodies are NEVER touched.
+
+** Gateway transport (zara/zmq_transport.py)
+
+- =_drop_route_locked= (530-562): pops the route, computes
+  =orphaned_turns= (the journal-evidence count), already logs a warning
+  under the lock. Callers: =_drop_route= (564), =_handle_hello=
+  rehandshake (1198), =_enqueue_outbound= saturation (605). The path is
+  cold (disconnects/saturation) and already does warning logs +
+  future.set_exception under the lock, so ONE canonical
+  =route_dropped= emission inside =_drop_route_locked= (guarded by
+  emit_isolated) covers all three callers without re-plumbing counts.
+- Outbound drop-oldest (590-623): =event_queue_size= bound, rotates out
+  the oldest non-barrier; transport has NO drop counter today (slice-1
+  finding confirmed) → new =self._outbound_drop_total= counter.
+  =evicted_event= = dropped.message.type (wire token, dots are
+  fence-safe); =evicted_sequence= = message.seq (0 when None);
+  principal_id from the route state.
+- Client lifecycle: =_handle_hello= (1139-1249) replaces any previous
+  session via =_drop_route_locked(1198)= then registers the new
+  =_RouteState(principal_id=self._principal.principal_id, session_id)=
+  (1199-1205). =client_connected= emits after the new state is
+  registered; =client_disconnected= emits from =_drop_route_locked=
+  (reason_kind="route_lost") so every teardown — rehandshake, send
+  failure, gateway close path — emits exactly once; a rehandshake reads
+  as disconnected(old)+connected(new). No route popped = no emission.
+
+** Design decisions (pinned)
+
+- =debug_trace.py= additions (additive only, fence untouched):
+  1. =llm_retry= allowlist += {"retry_index", "delay_ms"} — the
+     dispatcher-specified scalars, matching the #590 latency vocabulary
+     exactly (slice 1 had "attempt" instead; both keys stay allowed).
+  2. =emit_isolated(event, trace_id=None, turn_id="", **fields)= — the
+     one canonical emit-isolation wrapper (bridge precedent
+     generalized): never raises, failures log at debug. All new
+     emitters call it; no emitter may let a trace failure break the
+     runtime path.
+- Host: wrapper publisher maps Tool* events only; turn_* emitted
+  directly at the lifecycle sites where the scalars are born
+  (reason_kind=type(error).__name__ for failures — real classification,
+  not prose). Turn trace meta = per-turn (request_id, start_monotonic)
+  with lock, pop-on-terminal, 256-entry insert cap.
+- Degraded (transient-exhausted) turns emit =turn_completed= (mirroring
+  =AgentCompleted success=True=) — the provider failure story lives in
+  the =llm_failed= fact from the graph leg; no contradictory
+  =turn_failed=.
+- Cancellation =reason_kind= slugs: "cancel_command", "runtime_restart",
+  "runtime_shutdown" (constants derived from the published reasons).
+- Gateway: =route_dropped= only when a route was actually removed;
+  =event_queue_dropped= only on the non-barrier eviction branch.
+
+* Test map (acceptance → tests, all in t/test_trace_emitters.py unless noted)
+
+- (a) enabled emissions: host turn_started/turn_completed facts with
+  trace_id; tool_queued/started/completed via wrapped publisher with
+  duration_ms; wire_frame_sent/received with type/seq/body_bytes only;
+  route_dropped on _drop_route; event_queue_dropped on outbound
+  overflow; client_connected/disconnected via hello/rehandshake;
+  llm_request/llm_retry/llm_response/llm_failed via agent node harness
+  (mimics t/test_provider_retry.py).
+- (b) disabled → zero emissions: host flow + wire codec without a
+  configured sink leave no files.
+- (c) fence still rejects: slice 1's parametrized rejections stay green
+  (t/test_trace.py untouched in semantics); emit_isolated swallows
+  fence rejections (no raise, no write); wire records carry no body
+  keys; tool records carry no result/reason keys.
+- (d) route_dropped on _drop_route_locked path: direct gateway calls.
+- Vocabulary additions: llm_retry retry_index/delay_ms accepted
+  (t/test_trace.py).
+
+* Iteration 1 — TDD record
+
+** RED (base: a7530d211 + slice-1 cherry-picks a880a9925)
+
+Command (vocabulary/isolation additions in t/test_trace.py):
+
+: nix develop -c pytest -q t/test_trace.py t/test_trace_emitters.py
+
+Failing tail — expected reasons: =emit_isolated= and the extended
+=llm_retry= allowlist do not exist yet; no emitter writes any fact:
+
+: ImportError: cannot import name 'emit_isolated' from 'zara.debug_trace'
+: ERROR t/test_trace.py
+: 16 failed, 3 passed in 4.75s   (t/test_trace_emitters.py, before the import fix)
+: FAILED ...::test_host_turn_emits_started_and_completed_facts
+: FAILED ...::test_encode_emits_wire_frame_sent_fact
+: FAILED ...::test_route_drop_emits_route_dropped_fact
+: FAILED ...::test_agent_node_emits_llm_request_retry_response_facts
+
+The 16 wiring failures are all empty-record assertions (IndexError /
+missing =debug_trace(...)= facts); the 3 passing tests are the
+disabled-path tests, which hold trivially before wiring exists.
+
+One test-side fix during GREEN (test bug, not production):
+=llm_failed= assertion compared records to strings; and the seq-bearing
+wire frame needed the full audio.output.chunk envelope
+(turn_id/stream_id/content_type) to pass protocol validation.
+
+** Implementation commits
+
+- =8bc925394= feat(debug): llm_retry retry scalars + emit_isolated
+  boundary helper (#516)
+- =0d5707313= feat(runtime): trace turn and tool lifecycle facts from
+  RuntimeHost (#516)
+- =4ba1493ab= feat(agent): trace llm_request/retry/response/failed
+  facts from the provider leg (#516)
+- =c2da461e8= feat(protocol): trace wire_frame_sent/received at the
+  codec boundary (#516)
+- =d08c44bfb= feat(transport): trace route drops, queue drops, and
+  client lifecycle (#516)
+
+** GREEN — combined focused gate (exact command)
+
+: nix develop -c pytest -q t/test_trace.py t/test_config.py \
+:   t/test_runtime_events.py t/test_runtime_host.py t/test_provider_retry.py \
+:   t/test_protocol_runtime.py t/test_zmq_transport_turn_completed.py \
+:   t/test_zara1_tool_approvals.py t/test_trace_emitters.py
+
+Passing tail:
+
+: 267 passed, 5 warnings in 10.01s
+
+** GREEN — transport/runtime adjacency (exact command)
+
+: nix develop -c pytest -q t/test_zmq_transient_backpressure.py \
+:   t/test_zmq_send_diagnostics.py t/test_zmq_tool_result_payload.py \
+:   t/test_zmq_transport_context_usage.py t/test_agent_turn_integrity.py \
+:   t/test_client.py
+
+Passing tail: =41 passed in 3.94s=
+
+Additional adjacency runs (all green): t/test_service_plugins.py
+t/test_actors.py t/test_agent_history.py → 49 passed; the zmq/daemon
+sweep (test_client_connection_resolution, test_daemon_client_config,
+test_daemon_connection_guards) included in the 84-passed run recorded
+below under Verification gate.
+
+One existing test needed a fixture-fidelity fix (NOT an assertion
+weakening): =t/test_zmq_transient_backpressure.py::`_live_gateway`=
+builds the gateway via =object.__new__= with a hand-picked attribute
+skeleton; it gained =gateway._outbound_drop_total = 0= so the skeleton
+stays faithful to the new counter (the fixture already sets every other
+touched attribute).
+
+** Verification gate (machine-observed)
+
+prolog-verify available; journal in local untracked .prolog/:
+
+: prolog-verify init --task issue-516-slice2
+: prolog-verify set-research not-required
+: prolog-verify require --id trace-gate -- <combined focused gate command>
+: prolog-verify require --id transport-adjacent-gate-2 -- <adjacency command>
+: prolog-verify observe -- <same two commands, exit 0 each>
+: prolog-verify check
+: verification passed
+
+Research does not require external evidence (all findings
+repository-local).
+
+* Review round 1 — R11 (APPROVE-WITH-FINDINGS), fixes
+
+All four findings fixed with tests or measured evidence; baseline gate
+324 passed → 327 passed (three new tests).
+
+** R11 #1 (MEDIUM-LOW) — disabled-path hot-path cost in the wire codec
+
+Fix: =debug_trace.enabled()= (cheap sink-presence check) exposed;
+=_trace_wire_frame= early-returns before any work, and the encode/
+decode call sites now pass envelope+payloads so =body_bytes= is
+computed only inside the gate.
+
+Micro-bench (10k iterations, this host, debug sink unset):
+
+| measurement | before | after |
+|---+---+---|
+| =_trace_wire_frame= direct call | 1.631 us/call | 0.103 us/call |
+| =encode_message= end-to-end | 21.377 us/call | 15.990 us/call |
+
+** R11 #2 (LOW) — output_chars text materialization per LLM call
+
+Fix: the =llm_response= emission (and its
+=len(_content_text(response.content))= full-text materialization) is
+gated behind =debug_trace.enabled()= (zara/agent/graph.py). Enabled
+behavior unchanged (pinned by
+=test_agent_node_emits_llm_request_retry_response_facts=).
+
+** R11 #4 (LOW) — publish path exposed to trace observer failures
+
+Fix: the publisher wrapper wraps =_trace_runtime_event= in the same
+blanket isolation contract (except Exception → logger.debug, host.py).
+Test =test_publish_delivers_even_when_trace_observer_raises= pins that
+a raising observer cannot break delivery (RED proof: the observer's
+RuntimeError propagated out of =host._publisher=).
+
+** R11 #3 (LOW) — degraded turns emitted contradictory facts
+
+Confirmed by RED: the transient branch emitted =turn_failed= AND a
+=turn_completed= with =duration_ms=null= (meta popped twice). Chosen
+normalization: skip =turn_failed= on the transient-degradation branch
+and emit =turn_completed= once with the REAL duration — the turn meta
+is taken exactly once in the failure branch and passed into
+=_publish_degraded_turn=. Pinned by
+=test_host_degraded_turn_emits_completed_with_real_duration=
+(RED showed =['turn_started', 'turn_failed', 'turn_completed']=).
+This section supersedes the "no contradictory turn_failed" wording in
+the original design decisions: it is now true, and the pairing rule is
+"transient degradation = turn_completed only; the provider failure
+story lives in the llm_failed leg fact".
+
+** Commits (review round 1)
+
+- =37054ead3= fix(runtime): isolate the publish path from trace
+  observer failures (#516)
+- =b0fcca67c= fix(runtime): degraded turns trace turn_completed only,
+  with real duration (#516)
+- =e54749f52= perf(debug): cheap enabled() gate for hot-path trace
+  emitters (#516)
+
+** Gate (review round 1, exact command)
+
+: nix develop -c pytest -q t/test_trace.py t/test_trace_emitters.py \
+:   t/test_config.py t/test_runtime_events.py t/test_runtime_host.py \
+:   t/test_provider_retry.py t/test_protocol_runtime.py \
+:   t/test_zmq_transport_turn_completed.py t/test_zara1_tool_approvals.py \
+:   t/test_runtime_tool_approval.py t/test_zmq_turn_session_demux.py
+
+Passing tail: =327 passed, 27 warnings in 13.03s= (baseline 324 + 3 new
+tests). prolog-verify observation at the final review-round-1 HEAD is
+recorded below in the Verification gate section.
+
+Process note: the first RED run (two new tests) was launched in the
+background and died silently with no output and no surviving process;
+it was re-run in the foreground under an explicit =timeout 220= and
+produced the expected RED reasons recorded above.
+
+* Outcome
+
+Delivered: Forgejo #516 slice 2 — the debug-trace emitters wired at
+every seam slice 1 deferred. The privacy fence semantics are untouched;
+the only debug_trace.py additions are the =llm_retry=
+retry_index/delay_ms allowlist entries (dispatcher-specified, tested)
+and the additive =emit_isolated= wrapper.
+
+Wiring map (final HEAD):
+
+| emitter | site | event + fields |
+|---|---|---|
+| turn lifecycle | zara/runtime/host.py =_submit_turn= (turn_started), =_run_turn= success/degraded (turn_completed), except/invalid/commit branches (turn_failed), =_cancel_turn= + =_cancel_all_turns= (turn_cancelled) | trace_id (latency trace id = request id), turn_id, backend / duration_ms, steps / reason_kind (error type name, commit_failed, invalid_turn_result) / reason_kind slug (cancel_command, runtime_restart, runtime_shutdown) |
+| tool lifecycle | zara/runtime/host.py =_trace_runtime_event= (publisher wrapped once in =__init__=) | tool_queued/tool_started/tool_completed(tool_run_id, tool_name, success, duration_ms)/tool_failed; trace_id via turn meta |
+| provider legs | zara/agent/graph.py agent node (request site, note_retry, elapsed site, failure branch) | llm_request(provider, request_index), llm_retry(provider, request_index, retry_index, delay_ms, error_kind), llm_response(provider, request_index, duration_ms, output_chars), llm_failed(provider, request_index, error_kind) |
+| wire frames | zara/protocol.py =encode_message= / =decode_message= via =_trace_wire_frame= | wire_frame_sent/wire_frame_received(frame_type, seq?, body_bytes) — never bodies |
+| route drops | zara/zmq_transport.py =_drop_route_locked= | route_dropped(principal_id, active_turns) |
+| client lifecycle | =_handle_hello= (connected), =_drop_route_locked= (disconnected) | client_connected(principal_id, session_id); client_disconnected(principal_id, session_id, reason_kind="route_lost") |
+| queue drops | zara/zmq_transport.py =_enqueue_outbound= drop-oldest branch | event_queue_dropped(queue_maxsize, dropped_total, evicted_event, evicted_sequence?, principal_id) |
+
+Risks / notes (remaining #516 scope):
+
+- The MCP debug driver (deliverable 2) is still its own future slice;
+  this slice delivers the emitter coverage the driver will read.
+- Android =result=-field acceptance (ZaraTextCodec =decodeToolEvent=)
+  and the =AssistantFailed= wire mapping remain the hardening slice's
+  scope, per slice 1's findings — not touched here.
+- Degraded (transient-exhausted) turns deliberately record
+  =turn_completed= (mirroring AgentCompleted success=True); the
+  provider failure story lives in the =llm_failed= leg fact.
+- The branch-wide ledger gate (t/test_prolog_todo_contract.py) reflects
+  the train's open milestone and is owned by the integration
+  controller; this slice's own gates are the two machine-observed
+  commands above.
+- Slice 1's code arrived here as cherry-picks (e15dcc4d6, a880a9925);
+  when the sibling branch and this branch both integrate, git's
+  content-level merge deduplicates them.

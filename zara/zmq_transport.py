@@ -25,6 +25,7 @@ from typing import Optional, Sequence
 
 import zmq
 
+from zara import debug_trace
 from zara.client import ZaraClient, ZaraClientState
 from zara.protocol import (
     AUDIO_INPUT_CHANNELS,
@@ -409,6 +410,7 @@ class ZaraZmqGateway:
         self._event_subscription = None
         self._lock = threading.RLock()
         self._generation = 0
+        self._outbound_drop_total = 0
 
     @property
     def is_alive(self) -> bool:
@@ -559,6 +561,18 @@ class ZaraZmqGateway:
                 self._device_actions.pop(action_id, None)
                 if not pending.future.done():
                     pending.future.set_exception(ClientDisconnected("device route disconnected"))
+        if state is not None:
+            debug_trace.emit_isolated(
+                "route_dropped",
+                principal_id=state.principal_id,
+                active_turns=len(orphaned_turns),
+            )
+            debug_trace.emit_isolated(
+                "client_disconnected",
+                principal_id=state.principal_id,
+                session_id=state.session_id,
+                reason_kind="route_lost",
+            )
         return state
 
     def _drop_route(self, route: bytes) -> None:
@@ -607,6 +621,7 @@ class ZaraZmqGateway:
                     outbound.rotate(-drop_index)
                     dropped = outbound.popleft()
                     outbound.rotate(drop_index)
+                    self._outbound_drop_total += 1
                     if dropped.message.type == "tool.waiting":
                         tool_run_id = dict(dropped.message.body or {}).get("tool_run_id")
                         state = self._routes.get(route)
@@ -621,6 +636,17 @@ class ZaraZmqGateway:
                         dropped.message.type,
                         self._config.event_queue_size,
                     )
+                    drop_fields: dict[str, object] = {
+                        "queue_maxsize": self._config.event_queue_size,
+                        "dropped_total": self._outbound_drop_total,
+                        "evicted_event": dropped.message.type,
+                    }
+                    if dropped.message.seq is not None:
+                        drop_fields["evicted_sequence"] = dropped.message.seq
+                    state = self._routes.get(route)
+                    if state is not None:
+                        drop_fields["principal_id"] = state.principal_id
+                    debug_trace.emit_isolated("event_queue_dropped", **drop_fields)
             if overflow_state is None:
                 outbound.append(item)
         if overflow_state is not None:
@@ -1206,6 +1232,11 @@ class ZaraZmqGateway:
             for key in continuing_turn_keys:
                 self._retired_turns.pop(key, None)
                 self._turn_routes[key] = route
+        debug_trace.emit_isolated(
+            "client_connected",
+            principal_id=state.principal_id,
+            session_id=state.session_id,
+        )
         self._cancel_audio_inputs(previous_state)
         try:
             self._route_ready(route, state)

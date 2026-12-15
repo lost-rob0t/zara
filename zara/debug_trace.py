@@ -60,7 +60,7 @@ EVENT_FIELD_KEYS = {
     "turn_failed": {"reason_kind", "duration_ms"},
     "turn_cancelled": {"reason_kind"},
     "llm_request": {"provider", "request_index"},
-    "llm_retry": {"provider", "request_index", "attempt", "error_kind"},
+    "llm_retry": {"provider", "request_index", "attempt", "retry_index", "delay_ms", "error_kind"},
     "llm_response": {"provider", "request_index", "duration_ms", "output_chars"},
     "llm_failed": {"provider", "request_index", "error_kind"},
     "tool_queued": {"tool_run_id", "tool_name"},
@@ -269,6 +269,11 @@ def reset_debug_trace() -> None:
     configure_sink(None)
 
 
+def enabled() -> bool:
+    """Whether a trace sink is configured; cheap gate for hot-path emitters."""
+    return _SINK is not None
+
+
 def emit(
     event: str,
     trace_id: Optional[str] = None,
@@ -280,3 +285,20 @@ def emit(
     if sink is None:
         return
     sink.emit(event, trace_id=trace_id, turn_id=turn_id, **fields)
+
+
+def emit_isolated(
+    event: str,
+    trace_id: Optional[str] = None,
+    turn_id: str = "",
+    **fields: Any,
+) -> None:
+    """Emit one trace event, isolating the runtime from tracing failures.
+
+    The boundary contract shared by every emitter: a rejected or failing
+    trace must never break the runtime path it observes.
+    """
+    try:
+        emit(event, trace_id=trace_id, turn_id=turn_id, **fields)
+    except Exception:
+        logger.debug("debug trace emission failed for %s", event, exc_info=True)

@@ -7,9 +7,11 @@ import concurrent.futures
 import enum
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+from zara import debug_trace
 from zara.actors import (
     CancelTurn as ActorCancelTurn,
     Drain,
@@ -94,6 +96,10 @@ PROVIDER_UNAVAILABLE_MESSAGE = (
 )
 
 
+def _trace_reason_kind(reason: str) -> str:
+    return reason.strip().lower().replace(" ", "_")
+
+
 class RuntimeHostError(RuntimeError):
     pass
 
@@ -151,8 +157,11 @@ class RuntimeHost:
         conversations=None,
     ) -> None:
         self._backend_factory = backend_factory or (lambda: AgentRuntimeBackend())
-        self._publisher = publisher
+        self._publisher = self._tracing_publisher(publisher)
         self._subscriber = subscriber
+        self._turn_trace_meta: dict[str, tuple[str, float]] = {}
+        self._tool_trace_starts: dict[str, float] = {}
+        self._trace_lock = threading.Lock()
         self._shutdown_timeout = max(0.1, float(shutdown_timeout))
         self._manage_plugins = backend_factory is None or plugin_paths is not None
         self._plugin_paths = None if plugin_paths is None else tuple(plugin_paths)
@@ -1180,18 +1189,104 @@ class RuntimeHost:
                     raise RuntimeHostError(reason) from None
             raise
 
+    def _tracing_publisher(self, publisher: Callable[[events.RuntimeEvent], None]):
+        def traced(event: events.RuntimeEvent) -> None:
+            publisher(event)
+            try:
+                self._trace_runtime_event(event)
+            except Exception:
+                logger.debug(
+                    "runtime event trace observation failed for %s",
+                    type(event).__name__,
+                    exc_info=True,
+                )
+
+        return traced
+
+    def _trace_runtime_event(self, event: events.RuntimeEvent) -> None:
+        if isinstance(event, events.ToolQueued):
+            self._emit_tool_trace("tool_queued", event)
+        elif isinstance(event, events.ToolStarted):
+            self._emit_tool_trace("tool_started", event)
+            if event.tool_run_id:
+                with self._trace_lock:
+                    if len(self._tool_trace_starts) >= 256:
+                        self._tool_trace_starts.pop(next(iter(self._tool_trace_starts)))
+                    self._tool_trace_starts[event.tool_run_id] = time.monotonic()
+        elif isinstance(event, events.ToolCompleted):
+            duration_ms = self._take_tool_duration(event.tool_run_id)
+            fields: dict[str, object] = {}
+            if duration_ms is not None:
+                fields["duration_ms"] = duration_ms
+            self._emit_tool_trace("tool_completed", event, success=bool(event.success), **fields)
+        elif isinstance(event, events.ToolFailed):
+            self._emit_tool_trace("tool_failed", event)
+
+    def _emit_tool_trace(self, event: str, event_record, **extra: object) -> None:
+        fields: dict[str, object] = dict(extra)
+        if event_record.tool_run_id:
+            fields["tool_run_id"] = event_record.tool_run_id
+        if event_record.tool_name:
+            fields["tool_name"] = event_record.tool_name
+        debug_trace.emit_isolated(
+            event,
+            trace_id=self._turn_trace_id(event_record.turn_id),
+            turn_id=str(event_record.turn_id or ""),
+            **fields,
+        )
+
+    def _take_tool_duration(self, tool_run_id: Optional[str]) -> Optional[float]:
+        if not tool_run_id:
+            return None
+        with self._trace_lock:
+            started = self._tool_trace_starts.pop(tool_run_id, None)
+        if started is None:
+            return None
+        return (time.monotonic() - started) * 1000.0
+
+    def _note_turn_trace(self, turn_id: str, trace_id: str) -> None:
+        with self._trace_lock:
+            if len(self._turn_trace_meta) >= 256:
+                self._turn_trace_meta.pop(next(iter(self._turn_trace_meta)))
+            self._turn_trace_meta[turn_id] = (trace_id, time.monotonic())
+
+    def _take_turn_duration(self, turn_id: str) -> tuple[str, Optional[float]]:
+        with self._trace_lock:
+            meta = self._turn_trace_meta.pop(turn_id, None)
+        if meta is None:
+            return "", None
+        return meta[0], (time.monotonic() - meta[1]) * 1000.0
+
+    def _turn_trace_id(self, turn_id: Optional[str]) -> str:
+        if not turn_id:
+            return ""
+        with self._trace_lock:
+            meta = self._turn_trace_meta.get(turn_id)
+        return meta[0] if meta else ""
+
+    def _trace_backend_name(self) -> str:
+        backend = self._backend
+        return type(backend).__name__ if backend is not None else "unknown"
+
     async def _submit_turn(self, command: SubmitTurn) -> CommandReceipt:
         reply = await self._coordinator_ask(StartTurn())
         if not isinstance(reply, TurnStartedReply):
             raise RuntimeHostError(f"unexpected turn coordinator reply: {reply!r}")
         turn_id = reply.turn_id
         lease = self._new_turn_capability_lease(turn_id)
+        self._note_turn_trace(turn_id, str(command.request_id or ""))
         self._publisher(
             events.TurnStarted(
                 turn_id=turn_id,
                 conversation_id=command.conversation_id,
                 label="runtime-host",
             )
+        )
+        debug_trace.emit_isolated(
+            "turn_started",
+            trace_id=str(command.request_id or ""),
+            turn_id=turn_id,
+            backend=self._trace_backend_name(),
         )
         task = asyncio.create_task(
             self._run_turn(command, turn_id, lease),
@@ -1255,10 +1350,24 @@ class RuntimeHost:
                     turn_id,
                     error,
                 )
+                trace_id, duration_ms = self._take_turn_duration(turn_id)
                 if await self._turn_is_active(turn_id):
                     if is_transient_provider_error(error):
-                        self._publish_degraded_turn(turn_id, command.conversation_id, error)
+                        self._publish_degraded_turn(
+                            turn_id,
+                            command.conversation_id,
+                            error,
+                            trace_id=trace_id,
+                            duration_ms=duration_ms,
+                        )
                     else:
+                        debug_trace.emit_isolated(
+                            "turn_failed",
+                            trace_id=trace_id,
+                            turn_id=turn_id,
+                            reason_kind=type(error).__name__,
+                            duration_ms=duration_ms,
+                        )
                         self._publisher(
                             events.AgentFailed(
                                 turn_id=turn_id,
@@ -1273,7 +1382,15 @@ class RuntimeHost:
                     latency_trace.flush()
 
             if not isinstance(result, RuntimeTurnResult):
+                trace_id, duration_ms = self._take_turn_duration(turn_id)
                 if await self._turn_is_active(turn_id):
+                    debug_trace.emit_isolated(
+                        "turn_failed",
+                        trace_id=trace_id,
+                        turn_id=turn_id,
+                        reason_kind="invalid_turn_result",
+                        duration_ms=duration_ms,
+                    )
                     self._publisher(
                         events.AgentFailed(
                             turn_id=turn_id,
@@ -1299,7 +1416,15 @@ class RuntimeHost:
                         conversation_id=command.conversation_id,
                     )
             except Exception as error:
+                trace_id, duration_ms = self._take_turn_duration(turn_id)
                 if await self._turn_is_active(turn_id):
+                    debug_trace.emit_isolated(
+                        "turn_failed",
+                        trace_id=trace_id,
+                        turn_id=turn_id,
+                        reason_kind="commit_failed",
+                        duration_ms=duration_ms,
+                    )
                     self._publisher(
                         events.AgentFailed(
                             turn_id=turn_id,
@@ -1330,6 +1455,14 @@ class RuntimeHost:
                     success=True,
                 )
             )
+            trace_id, duration_ms = self._take_turn_duration(turn_id)
+            debug_trace.emit_isolated(
+                "turn_completed",
+                trace_id=trace_id,
+                turn_id=turn_id,
+                duration_ms=duration_ms,
+                steps=len(result.tool_results),
+            )
             self._publisher(
                 events.OutputReady(
                     turn_id=turn_id,
@@ -1345,6 +1478,9 @@ class RuntimeHost:
         turn_id: str,
         conversation_id: Optional[str],
         error: Exception,
+        *,
+        trace_id: str = "",
+        duration_ms: Optional[float] = None,
     ) -> None:
         if getattr(error, "status_code", None) == 429:
             message = PROVIDER_RATE_LIMIT_MESSAGE
@@ -1373,6 +1509,13 @@ class RuntimeHost:
                 success=True,
             )
         )
+        debug_trace.emit_isolated(
+            "turn_completed",
+            trace_id=trace_id,
+            turn_id=turn_id,
+            duration_ms=duration_ms,
+            steps=0,
+        )
         self._publisher(
             events.OutputReady(
                 turn_id=turn_id,
@@ -1397,6 +1540,13 @@ class RuntimeHost:
                     label="runtime-host",
                     reason="cancel command",
                 )
+            )
+            trace_id, _ = self._take_turn_duration(command.turn_id)
+            debug_trace.emit_isolated(
+                "turn_cancelled",
+                trace_id=trace_id,
+                turn_id=command.turn_id,
+                reason_kind="cancel_command",
             )
             backend = self._backend
             if backend is not None:
@@ -1507,6 +1657,13 @@ class RuntimeHost:
             if isinstance(reply, TurnCancelledReply) and not reply.was_already_cancelled:
                 self._publisher(
                     events.TurnCancelled(turn_id=turn_id, reason=reason, label="runtime-host")
+                )
+                trace_id, _ = self._take_turn_duration(turn_id)
+                debug_trace.emit_isolated(
+                    "turn_cancelled",
+                    trace_id=trace_id,
+                    turn_id=turn_id,
+                    reason_kind=_trace_reason_kind(reason),
                 )
 
         backend = self._backend
