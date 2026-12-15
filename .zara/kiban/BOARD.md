@@ -2,10 +2,10 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-15T00:16:49Z — 302 issues (146 open, 156 closed)
+synced: forgejo nsaspy/zara 2026-12-15T05:26:26Z — 314 issues (155 open, 159 closed)
 
-Next (bug-first): #604 — bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard [working, rank 1, bug]
-> bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard
+Next (bug-first): #624 — bug: runner Install Nix profile conflict breaks every CI job — install-nix-portable.sh must self-heal stale/conflicting default profiles [working, rank 1, bug]
+> bug: runner Install Nix profile conflict breaks every CI job — install-nix-portable.sh must self-heal stale/conflicting default profiles
 
 ## Triage (`triage`)
 
@@ -31,28 +31,37 @@ Next (bug-first): #604 — bug: privacy untrack 7827fcad5 broke clean-checkout g
 | 18 | #459 | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) | - | Quick-model role for summaries and chat titles — reusable internal API (UI + Prolog + .conf mirror) |
 | 19 | #471 | model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block | - | enhancement: model thinking/reasoning renders as "..." — reasoning content dropped, no expandable thinking block |
 | 20 | #472 | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy | - | enhancement: humanized tool activity cards — display names, result preview, formatted expanded body, copy |
-| 21 | #486 | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept | - | file-backed chat persistence: serialized chat files in the local data dir (project or global), opt-in toggle + config mode, default org + json, DB path kept |
-| 22 | #487 | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) | - | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) |
-| 23 | #490 | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources | - | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources |
-| 24 | #491 | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice | - | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice |
-| 25 | #511 | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today | - | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today |
-| 26 | #512 | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history | - | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history |
-| 27 | #516 | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening | - | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening |
-| 28 | #522 | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees (digest churn) | - | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent) |
-| 29 | #526 | approvals: allow-always memory has no revocation surface + doc the file-access Ask override | - | approvals: allow-always memory has no revocation surface + doc the file-access Ask override |
-| 30 | #541 | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories | - | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories |
-| 31 | #529 | context: turn-start budget hard-fails while budget is static and byte-inflated (4 dead desktop turns) | bug | context: turn-start budget hard-fails while budget is static and byte-inflated (4 dead desktop turns) |
-| 32 | #585 | GLM incorrectly labled all releases as stable | - | GLM incorrectly labled all releases as stable |
-| 33 | #589 | bug: turn failure reason is dropped in the runtime wire codec — desktop can only ever show generic 'assistant failed' | bug | bug: turn failure reason is dropped in the runtime wire codec — desktop can only ever show generic 'assistant failed' |
-| 34 | #590 | bug: transient provider 429 rate limit kills the whole turn — one retry, then dead turn with no graceful degradation | bug | bug: transient provider 429 rate limit kills the whole turn — one retry, then dead turn with no graceful degradation |
-| 35 | #592 | Desktop icons keep stale theme colors after live theme preview | bug | bug: Desktop icons keep stale theme colors after live theme preview |
-| 36 | #593 | PrologHighlighter light-theme detection misses the light theme (dark token colors on light ground) | bug | bug: PrologHighlighter light-theme detection misses the light theme (dark token colors on light ground) |
-| 37 | #594 | prolog: memory ledger extension — kb_fact gains Rev, superseded/4 event, supersede_fact verb, allowlist (both kb_fact arities + superseded/4 + chroma_doc/3), replay projection, memory_validation.pl drift gate | - | prolog: memory ledger extension — kb_fact gains Rev, superseded/4 event, supersede_fact verb, allowlist (both kb_fact arities + superseded/4 + chroma_doc/3), replay projection, memory_validation.pl drift gate |
-| 38 | #595 | memory: MemoryResolver + unified memory tool + Chroma mirror + mirror journal recorder (C1) | - | memory: MemoryResolver + unified memory tool + Chroma mirror + mirror journal recorder (C1) |
-| 39 | #596 | rlm: project RLM tool packs into LangChain — zara/agent/tools/rlm_tools.py | - | rlm: project RLM tool packs into LangChain — zara/agent/tools/rlm_tools.py |
-| 40 | #597 | memory: flip agent memory backend to the pack-backed resolver (C3) | - | memory: flip agent memory backend to the pack-backed resolver (C3) |
-| 41 | #602 | Desktop client aborts on ProtocolRemoteError when the runtime restarts mid-session | bug | bug: Desktop client aborts on ProtocolRemoteError when the runtime restarts mid-session |
-| 43 | #605 | bug: _default_token_counter charges 1 token per byte — effective context budget 4-8x smaller than configured (#529 potential-solution 2) | bug | bug: _default_token_counter charges 1 token per byte — effective context budget 4-8x smaller than configured (#529 potential-solution 2) |
+| 21 | #487 | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) | - | [CONCEPT] Encrypted Zara at rest: system-keystore-wrapped DB encryption + encrypted memory (opt-in, SQLCipher or field-level, decrypt-on-read) |
+| 22 | #490 | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources | - | grounded answers by default: use known web search tools before recommendations/current-info requests and return org links to sources |
+| 23 | #491 | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice | - | inject user preferences + relevant memories before chat turns — preferences as a first-class store that steers tool choice |
+| 24 | #511 | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today | - | enhancement: launch pets from the desktop tray and desktop UI — no terminal path today |
+| 25 | #512 | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history | - | enhancement: inline tool-approval card below the pet overlay — auto-dismiss + past-decision history |
+| 26 | #516 | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening | - | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening |
+| 27 | #522 | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees (digest churn) | - | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent) |
+| 28 | #526 | approvals: allow-always memory has no revocation surface + doc the file-access Ask override | - | approvals: allow-always memory has no revocation surface + doc the file-access Ask override |
+| 29 | #529 | context: turn-start budget hard-fails while budget is static and byte-inflated (4 dead desktop turns) | bug | context: turn-start budget hard-fails while budget is static and byte-inflated (4 dead desktop turns) |
+| 30 | #585 | GLM incorrectly labled all releases as stable | - | GLM incorrectly labled all releases as stable |
+| 31 | #589 | bug: turn failure reason is dropped in the runtime wire codec — desktop can only ever show generic 'assistant failed' | bug | bug: turn failure reason is dropped in the runtime wire codec — desktop can only ever show generic 'assistant failed' |
+| 32 | #590 | bug: transient provider 429 rate limit kills the whole turn — one retry, then dead turn with no graceful degradation | bug | bug: transient provider 429 rate limit kills the whole turn — one retry, then dead turn with no graceful degradation |
+| 33 | #592 | Desktop icons keep stale theme colors after live theme preview | bug | bug: Desktop icons keep stale theme colors after live theme preview |
+| 34 | #593 | PrologHighlighter light-theme detection misses the light theme (dark token colors on light ground) | bug | bug: PrologHighlighter light-theme detection misses the light theme (dark token colors on light ground) |
+| 35 | #594 | prolog: memory ledger extension — kb_fact gains Rev, superseded/4 event, supersede_fact verb, allowlist (both kb_fact arities + superseded/4 + chroma_doc/3), replay projection, memory_validation.pl drift gate | - | prolog: memory ledger extension — kb_fact gains Rev, superseded/4 event, supersede_fact verb, allowlist (both kb_fact arities + superseded/4 + chroma_doc/3), replay projection, memory_validation.pl drift gate |
+| 36 | #595 | memory: MemoryResolver + unified memory tool + Chroma mirror + mirror journal recorder (C1) | - | memory: MemoryResolver + unified memory tool + Chroma mirror + mirror journal recorder (C1) |
+| 37 | #596 | rlm: project RLM tool packs into LangChain — zara/agent/tools/rlm_tools.py | - | rlm: project RLM tool packs into LangChain — zara/agent/tools/rlm_tools.py |
+| 38 | #597 | memory: flip agent memory backend to the pack-backed resolver (C3) | - | memory: flip agent memory backend to the pack-backed resolver (C3) |
+| 39 | #602 | Desktop client aborts on ProtocolRemoteError when the runtime restarts mid-session | bug | bug: Desktop client aborts on ProtocolRemoteError when the runtime restarts mid-session |
+| 40 | #605 | bug: _default_token_counter charges 1 token per byte — effective context budget 4-8x smaller than configured (#529 potential-solution 2) | bug | bug: _default_token_counter charges 1 token per byte — effective context budget 4-8x smaller than configured (#529 potential-solution 2) |
+| 41 | #611 | [infra] Forgejo Actions jobs systemically red for months while GitHub CI passes | - | [infra] Forgejo Actions jobs systemically red for months while GitHub CI passes |
+| 42 | #613 | vision: screenshot tools return data URLs the model never sees — plumb image content blocks through the LangChain ToolsNode (capability-gated) | - | vision: screenshot tools return data URLs the model never sees — plumb image content blocks through the LangChain ToolsNode (capability-gated) |
+| 43 | #614 | prolog-rlm: ZARA-RUNTIME/1 flattens images to text — image host-tool results and image context documents need protocol support | - | prolog-rlm: ZARA-RUNTIME/1 flattens images to text — image host-tool results and image context documents need protocol support |
+| 44 | #615 | attachments: IMAGE/SCREENSHOT context kinds exist but the attachment contract is text-only — shared store needs a bounded image payload both runtimes consume | - | attachments: IMAGE/SCREENSHOT context kinds exist but the attachment contract is text-only — shared store needs a bounded image payload both runtimes consume |
+| 45 | #616 | desktop: images never render in chat — markdown ![...] shows as text, no screenshot/attachment image display in bubbles | - | desktop: images never render in chat — markdown ![...] shows as text, no screenshot/attachment image display in bubbles |
+| 46 | #617 | enhancement: image-generation tool — config-gated, output lands as an image attachment, rendered in chat | - | enhancement: image-generation tool — config-gated, output lands as an image attachment, rendered in chat |
+| 47 | #618 | Context usage meter + compaction controls in the prompt area (desktop + Android, parity gate) | - | Context usage meter + compaction controls in the prompt area (desktop + Android, parity gate) |
+| 48 | #619 | Provider gadget in the prompt area: multi-provider model/provider selection (desktop + Android) | - | Provider gadget in the prompt area: multi-provider model/provider selection (desktop + Android) |
+| 49 | #620 | check: pytest shard sandbox breaks the box-tunnel stub ssh — nix flake check red on master (box family fails with [Errno 2] / exit 255) | bug | check: pytest shard sandbox breaks the box-tunnel stub ssh — nix flake check red on master (box family fails with [Errno 2] / exit 255) |
+| 50 | #621 | platform: generic provider registry + secret store — keystore/gpg-backed secrets with boot censor-rewrite, desktop/Android key UI, all provider families | - | platform: generic provider registry + secret store — keystore/gpg-backed secrets with boot censor-rewrite, desktop/Android key UI, all provider families |
+| 51 | #623 | CI runner image drift: determinate-nix 3.25.0 profile collides with pinned portable nix 2.35.6 — fast-gates fails at Install Nix on every PR | bug | CI runner image drift: determinate-nix 3.25.0 profile collides with pinned portable nix 2.35.6 — fast-gates fails at Install Nix on every PR |
 
 ## update issues (`update`)
 
@@ -180,7 +189,7 @@ Next (bug-first): #604 — bug: privacy untrack 7827fcad5 broke clean-checkout g
 
 | # | issue | title | bug | reason |
 |---|-------|-------|-----|--------|
-| 1 | #604 | bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard | bug | bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard |
+| 1 | #624 | bug: runner Install Nix profile conflict breaks every CI job — install-nix-portable.sh must self-heal stale/conflicting default profiles | bug | bug: runner Install Nix profile conflict breaks every CI job — install-nix-portable.sh must self-heal stale/conflicting default profiles |
 
 ## validate (`validate`)
 
@@ -197,7 +206,7 @@ Next (bug-first): #604 — bug: privacy untrack 7827fcad5 broke clean-checkout g
 
 | column | cards |
 |--------|-------|
-| triage | 42 |
+| triage | 51 |
 | update | 5 |
 | p0 | 8 |
 | p1 | 45 |

@@ -1,0 +1,139 @@
+* #624 CI Install Nix self-heal (stale profile recovery + installer race guard)
+
+- Consumed issue: Forgejo #624 (every CI job since 2026-12-15 ~04:40 UTC
+  fails at the Install Nix step with =error: Unable to build profile.
+  There is a conflict for the following files: "/nix/store/g3m57m0jcdj84
+  fas49lpiwpisacp20gr-nix-2.35.6/bin/nix-..."= — runs 867-870, different
+  heads; companion context: #623, the determinate-nix 3.25.0 runner-image
+  drift).
+- Start commit (master): c29190d0e "chore(prolog): untrack operator-private
+  KB state" (worktree HEAD before any commits; the branch carried no own
+  work, so it was fast-forwarded to origin/master 6544014ee before any
+  work landed, per the squad rebase precedent).
+- Branch: =rage/624-nix-install-self-heal= (worktree
+  zarathushtra-rage-624-nix-install-self-heal).
+- Implementation commit: 0bde5aeef "fix(ci): self-heal stale Nix profiles
+  + lock installer races (#624)" — scripts/install-nix-portable.sh only
+  (+ CHANGELOG entry per the changelog contract). No workflow edits, no
+  production code.
+
+** Research
+
+- The upstream installer (nix-2.35.6 tarball =install=) installs the
+  pinned nix with =nix-env -i /nix/store/g3m57...-nix-2.35.6= into the
+  default profile. =nix-env -i= replaces an existing profile member only
+  when the package *name* matches; a foreign-named package that provides
+  =bin/nix-*= (exactly what determinate-nix provisioning leaves behind,
+  #623) is not replaced, so the new user-environment build carries both
+  store paths and buildenv fails with the documented conflict error.
+- Container discovery (ubuntu:act-latest, root, no systemd -> single-user
+  path): the 2.35.6 installer resolves the default profile to
+  =/nix/var/nix/profiles/per-user/<user>/profile= (per-user profile
+  migration; the classic =default -> default-1-link= layout is ignored by
+  the installer). A wedge seeded in the classic layout does NOT engage the
+  installer; the wedge that breaks CI lives in the per-user profile. This
+  is why the issue's literal "remove =/nix/var/nix/profiles/default*="
+  recovery set is insufficient — proven empirically below.
+- The single-user path is also racy on Forgejo: shard-job containers share
+  the runner guest's persistent /nix volume and the installer invocation
+  had no serialization (runs 867-870 overlap within minutes).
+
+** Design
+
+- Single-user (non-systemd) path only, after =privileged()=:
+  1. Stale-profile recovery: when the default or the invoking user's
+     per-user profile links exist (file or dangling symlink), remove
+     =default=, =default-*-link=, the per-user =profile= and
+     =profile-*-link= links, and =~/.nix-profile= via =privileged rm -f=,
+     echoing the removal set. The /nix/store is content-addressed and
+     untouched, so the next installer run builds a fresh profile from the
+     existing store paths.
+  2. Install race guard: =privileged mkdir -p /nix= then
+     =flock /nix/.install-lock sh "$workdir/install" ...= — one flock
+     wrapper, no retry loop; concurrent shard jobs serialize.
+- Daemon path (GitHub) and the working-install early exit stay
+  byte-identical; nix.conf generation and checksum verification untouched.
+
+** Iteration 1 — container repro (docker ci-624-repro, fresh
+ghcr.io/catthehacker/ubuntu:act-latest, /nix absent)
+
+- GREEN baseline (current master script, piped in; =GITHUB_ENV=/
+  =GITHUB_PATH= stubbed to files to emulate the runner): =EXIT=0=,
+  =nix (Nix) 2.35.6= on the profile PATH.
+- Wedge (mirrors the #623 foreign-profile provisioning): a
+  =determinate-nix= store path built in-container (symlinks to the
+  nix-2.24.11 =bin/=), installed via =nix-env -p
+  /nix/var/nix/profiles/per-user/root/profile -i ...=; profile members:
+  =determinate-nix= only. Job-like PATH confirms =type -p nix= fails.
+- RED (current master script in the wedged container), =EXIT=1=:
+  #+begin_example
+  installing 'nix-2.35.6'
+  building '/nix/store/wv5i1awvlmalrjjn5ym9d4cp1sn3bj7l-user-environment.drv'...
+  error: Unable to build profile. There is a conflict for the following files:
+
+           "/nix/store/7mi3b2i8f31zyjsvj58c9myqpq8az0bg-determinate-nix/bin/nix-build"
+           "/nix/store/g3m57m0jcdj84fas49lpiwpisacp20gr-nix-2.35.6/bin/nix-build"
+  error: Cannot build '/nix/store/wv5i1awvlmalrjjn5ym9d4cp1sn3bj7l-user-environment.drv'.
+  .../install: unable to install Nix into your default profile
+  #+end_example
+  The colliding store path is the exact one named in the CI failures.
+- Literal-set insufficiency proof: removing only
+  =default= + =default-*-link= + =~/.nix-profile= leaves the per-user
+  wedge; the current script still fails with the same conflict (EXIT=1).
+  This evidence justifies the per-user link removal in the fix.
+- GREEN after fix (fixed script, same wedged container): =EXIT=0=, log
+  shows =Removing stale Nix profile links: /nix/var/nix/profiles/default*
+  /nix/var/nix/profiles/per-user/root/profile* /root/.nix-profile=, fresh
+  shell with the profile on PATH: =type -p nix -> /root/.nix-profile/bin/nix=,
+  =nix (Nix) 2.35.6=, profile members exactly =nix-2.35.6=.
+
+** Iteration 2 — race guard proof (docker ci-624-race, fresh container)
+
+- Baseline + wedge reseeded as above (fixed script's fresh-install path
+  with =mkdir -p /nix= + flock exercised first — EXIT=0 on a bare /nix).
+- Two concurrent fixed-script installs from two fresh shells: both
+  =EXIT=0=, both log full installer phases ("installing 'nix-2.35.6'" ->
+  "Installation finished"), serialized (race2 finished ~2.3 s before
+  race1), final profile coherent (=nix-2.35.6= only, one generation),
+  =/nix/.install-lock= present.
+- Lock-exclusivity probe: external =flock /nix/.install-lock -c 'sleep 12'=
+  held while a fixed-script install started — the script blocked 14041 ms
+  (lock wait + install) and finished =EXIT=0= with zero errors in the log,
+  proving the installer phase honors the lock.
+- Containers removed afterwards (=docker rm -f ci-624-repro ci-624-race=);
+  no other containers touched.
+
+** Gates (observed at the implementation commit unless noted)
+
+- =bash -n scripts/install-nix-portable.sh=: OK. =shellcheck=: not
+  available on the host PATH and deliberately not added to the flake.
+- Focused: =env -u LD_LIBRARY_PATH nix develop -c bash
+  scripts/test-prolog-gates.sh= — ALL PHASES PASSED (3/3) at 0bde5aeef.
+- Source-assertion tests over the script
+  (=t/test_ci_action_ref_portability.py=,
+  =t/test_nightly_flake_gate_memory_contract.py=): 17 passed.
+- Kiban: mirror regenerated (314 issues), stale cards on closed
+  #486/#541/#604 retired, 12 newcomers (#611, #613-#621, #623, #624)
+  carded triage-only, #624 claimed =triage -> working= (#604 claim
+  precedent), BOARD.md re-rendered; =env -u LD_LIBRARY_PATH nix develop
+  -c python -m pytest -q t/test_kiban_board.py= — 24 passed.
+- =env -u LD_LIBRARY_PATH TMPDIR=/var/tmp/opencode-build nix develop -c
+  bash scripts/test-all.sh=: ALL PHASES PASSED (13/13, BATTERY_EXIT=0) at 0bde5aeef; full log: /tmp/opencode/ci-624/battery.log (session scratch, not committed).
+- =env -u LD_LIBRARY_PATH nix develop -c nix flake check=:
+  "all checks passed!" (FLAKE_EXIT=0) at the docs head c4471fffb.
+- Follow-up observed evidence appended after c4471fffb: the focused
+  file-dependent set at the exact docs head (=t/test_kiban_board.py=
+  + =t/test_ci_action_ref_portability.py=
+  + =t/test_nightly_flake_gate_memory_contract.py=) — 41 passed; the
+  battery ran at 0bde5aeef content (13/13).
+- =git diff --check origin/master...HEAD=: clean.
+
+** Outcome
+
+- PR opened on Forgejo (title: fix(ci): self-heal stale Nix profiles +
+  lock installer races (#624)); no merge — close-out (finished kiban
+  move with the merge SHA, Forgejo evidence comment) belongs to the
+  merge worker per the close-out convention.
+- Residual risk noted: a determinate-style profile under a DIFFERENT
+  user account on a shared volume would not match the invoking user's
+  per-user glob; the single-user CI containers observed all run as root.
