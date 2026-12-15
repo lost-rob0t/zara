@@ -33,6 +33,7 @@ from .context import (
     provider_context_scope, check_provider_context,
 )
 from .skills import SkillRegistry
+from .model_limits import resolve_model_context_limit
 from .graph import run_conversation_loop
 from .hooks import AgentLoopAdviceRegistry, HookDiagnostic
 from .loops import AgentLoopBackendOverrideDisabled, AgentLoopDiagnostic, AgentLoopRegistry
@@ -44,6 +45,9 @@ from .user_hooks import UserHookLoader
 from ..config import ZaraConfig, get_config
 from ..memory import build_memory_manager, format_memory_stamp, memory_entry_date_suffix, memory_provider_plugin, social_entry_attribution, MemoryManager
 from ..latency import LatencyTrace
+
+
+_UNRESOLVED_MODEL_LIMIT = object()
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,7 @@ class AgentManager:
         self.memory_manager = memory_manager
         if memory_manager is None and self._memory_provider_plugin is None:
             self.memory_manager = build_memory_manager(memory_config, principal=principal)
+            self._bind_chat_backfill()
         self.memory_context_limit = int(memory_config.get("max_chars", 1200))
         self.memory_top_k = int(memory_config.get("top_k", 5))
 
@@ -283,6 +288,35 @@ class AgentManager:
             )
         return normalized
 
+    def _bind_chat_backfill(self) -> None:
+        """Bind the #541 import backfill writer onto the manager we just built.
+
+        Injected memory managers stay owned by their injector; only a manager
+        built here from the operator config gets the [chats]-gated writer.
+        Config surfaces without a chats section (test doubles, minimal
+        runtime configs) simply bind nothing.
+        """
+
+        get_chats_config = getattr(self.config, "get_chats_config", None)
+        if not callable(get_chats_config):
+            return
+        try:
+            from ..chat_export import build_chat_backfill
+
+            writer = build_chat_backfill(
+                get_chats_config(),
+                principal_id=getattr(self.memory_manager, "principal_id", ""),
+            )
+        except Exception as error:  # noqa: BLE001 - backfill must never break startup
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "[AgentManager] chat backfill unavailable: %s", error
+            )
+            return
+        if writer is not None:
+            self.memory_manager.bind_chat_backfill(writer)
+
     def _create_llm_client(self, llm_config: Dict[str, Any]):
         provider = llm_config.get("provider", "ollama")
         model = llm_config.get("model")
@@ -432,7 +466,7 @@ class AgentManager:
                 state["_zara_context_transients"].append(TransientContext("mcp", dynamic_text))
             if self.skill_registry is not None:
                 selection = self.skill_registry.select(
-                    user_input, max_tokens=context_owner.config.skill_max_tokens,
+                    user_input, max_tokens=context_owner.skill_max_tokens,
                     render_counter=lambda text: context_owner._count([SystemMessage(content=text)]),
                 )
                 state["_zara_skill_context"] = self.skill_registry.render(selection)
@@ -476,12 +510,11 @@ class AgentManager:
         }
 
     def _model_context_limit(self) -> Optional[int]:
-        profile = getattr(getattr(self, "llm_client", None), "profile", None)
-        if not isinstance(profile, dict):
-            return None
-        limit = profile.get("max_input_tokens")
-        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
-            return None
+        cache = self.__dict__.get("_model_context_limit_cache", _UNRESOLVED_MODEL_LIMIT)
+        if cache is not _UNRESOLVED_MODEL_LIMIT:
+            return cache
+        limit = resolve_model_context_limit(getattr(self, "llm_client", None))
+        self._model_context_limit_cache = limit
         return limit
 
     def _new_context_manager(self) -> ContextManager:

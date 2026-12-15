@@ -533,6 +533,14 @@ class ContextManager:
         return ContextUsage(self._count(self._history), self.effective_max_tokens)
 
     @property
+    def skill_max_tokens(self) -> int:
+        return min(self.config.skill_max_tokens, self.effective_max_tokens)
+
+    @property
+    def summary_max_tokens(self) -> int:
+        return min(self.config.summary_max_tokens, self.effective_max_tokens)
+
+    @property
     def audit(self) -> ContextAudit:
         return self._audit
 
@@ -672,7 +680,7 @@ class ContextManager:
         )
         if skill_context is not None and not skill_context.strip():
             skill_context = None
-        if skill_context is not None and self._count([SystemMessage(content=skill_context)]) > self.config.skill_max_tokens:
+        if skill_context is not None and self._count([SystemMessage(content=skill_context)]) > self.skill_max_tokens:
             raise ContextBudgetError("selected skill context exceeds skill budget")
 
         removed: list[tuple[str, ...]] = []
@@ -975,13 +983,13 @@ class ContextManager:
         if self._summarizer is None:
             raise ContextBudgetError("compression requires a summarizer")
         candidate = await self._summary_work.run(
-            self._summarizer, tuple(source), self.config.summary_max_tokens, self._summary_timeout,
+            self._summarizer, tuple(source), self.summary_max_tokens, self._summary_timeout,
         )
         self._require_active(lease)
         if not isinstance(candidate, str) or not candidate.strip():
             raise ContextBudgetError("summarizer returned an empty context summary")
         message = SystemMessage(content=candidate.strip(), id=_CONTEXT_SUMMARY_ID)
-        if self._count([message]) > self.config.summary_max_tokens:
+        if self._count([message]) > self.summary_max_tokens:
             raise ContextBudgetError("summarizer exceeded context summary token budget")
         return message
 

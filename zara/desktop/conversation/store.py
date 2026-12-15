@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Optional, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 
 from zara.conversation_schema import (
     LEGACY_LOCAL_PRINCIPAL_ID,
@@ -29,6 +30,14 @@ from .models import (
 logger = logging.getLogger(__name__)
 
 _INTERRUPTED_ERROR = "Interrupted when Zara stopped."
+
+_TERMINAL_MESSAGE_STATUSES = frozenset(
+    {
+        MessageStatus.COMPLETE.value,
+        MessageStatus.ERROR.value,
+        MessageStatus.CANCELLED.value,
+    }
+)
 
 
 def _now_iso() -> str:
@@ -65,6 +74,7 @@ class ConversationStore(SymbolicProjectionMixin):
             else self._principal.principal_id
         )
         self._chat_records: Optional["ChatRecordStore"] = None
+        self._chat_export: Optional[Any] = None
         self._ensure_schema()
         self._ensure_symbolic_policy_columns()
         self._claim_legacy_rows_for_local_owner()
@@ -78,6 +88,69 @@ class ConversationStore(SymbolicProjectionMixin):
         if self._chat_records is None:
             return
         self._chat_records.record_conversation(self, conversation_id)
+
+    def bind_chat_export(self, chat_export: Any) -> None:
+        """Keep a file-backed chat export synchronized with this store's mutations."""
+
+        self._chat_export = chat_export
+
+    def _sync_chat_export(self, conversation_id: str) -> None:
+        """Write through the durable export, never letting it break a save."""
+
+        if self._chat_export is None:
+            return
+        try:
+            snapshot = self._export_snapshot(conversation_id)
+            if snapshot is not None:
+                self._chat_export.export(snapshot)
+        except Exception as error:
+            logger.warning(
+                "[ConversationStore] chat export failed for %s: %s",
+                conversation_id,
+                error,
+            )
+
+    def _export_snapshot(self, conversation_id: str):
+        """Project the conversation losslessly using pure reads only."""
+
+        from zara.chat_export import ChatExportConversation
+
+        record = self.get_conversation(conversation_id)
+        if record is None:
+            return None
+        messages = tuple(
+            {
+                "id": message.id,
+                "conversation_id": message.conversation_id,
+                "sequence": message.sequence,
+                "turn_id": message.turn_id,
+                "role": message.role.value,
+                "content": message.content,
+                "status": message.status.value,
+                "error": message.error,
+                "tool_run_id": message.tool_run_id,
+                "created_at": message.created_at,
+                "updated_at": message.updated_at,
+            }
+            for message in self.load_messages(conversation_id)
+        )
+        projection = self.load_symbolic_projection(conversation_id)
+        symbolic = None
+        if projection is not None:
+            symbolic = dataclasses.asdict(projection)
+        return ChatExportConversation(
+            conversation={
+                "id": record.id,
+                "title": record.title,
+                "created_at": record.created_at,
+                "updated_at": record.updated_at,
+                "provider": record.provider,
+                "model": record.model,
+                "principal_id": self._storage_principal_id,
+            },
+            messages=messages,
+            symbolic=symbolic,
+        )
 
     @property
     def database(self) -> DatabaseManager:
@@ -214,6 +287,7 @@ class ConversationStore(SymbolicProjectionMixin):
         if cursor.rowcount != 1:
             raise KeyError(record.id)
         self._sync_chat_record(record.id)
+        self._sync_chat_export(record.id)
 
     def rename_conversation(self, conversation_id: str, title: str) -> ConversationRecord:
         clean_title = title.strip()
@@ -345,6 +419,8 @@ class ConversationStore(SymbolicProjectionMixin):
             (message.updated_at, message.conversation_id, owner),
         )
         self._sync_chat_record(message.conversation_id)
+        if message.status in _TERMINAL_MESSAGE_STATUSES:
+            self._sync_chat_export(message.conversation_id)
 
     def load_messages(self, conversation_id: str) -> list[MessageRecord]:
         if self.get_conversation(conversation_id) is None:

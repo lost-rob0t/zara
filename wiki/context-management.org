@@ -45,15 +45,27 @@ search_paths = []
 #+end_src
 
 Values are validated without coercing strings or booleans into numeric limits.
-When =max_tokens= is not configured, the budget derives from the already-built
-chat model's profile (=max_input_tokens=); models without a usable profile keep
-the static 32000 default. Every budget check (turn assembly, compact, commit
-bound, provider leg guard) uses that same effective budget.
+When =max_tokens= is not configured, the budget derives from the running
+model's context window: first from the provider's own =profile=
+(=max_input_tokens=, shipped for OpenAI models), then from provider metadata
+behind the same lazy seam — OpenAI-compatible endpoint model listings plus the
+documented GLM input windows (the z.AI coding endpoint and OpenRouter slots),
+Ollama =/api/show= model info with a user-configured =num_ctx= honored, and the
+documented Anthropic window table. Resolution happens once per agent (cached),
+with a short timeout, and returns nothing usable on any failure — offline
+startup falls back to the static 32000 default exactly like an unknown model.
+Every budget check (turn assembly, compact, commit bound, provider leg guard)
+uses that same effective budget, and the =summary_max_tokens= /
+=skill_max_tokens= sub-budgets clamp to it, so a small derived window also
+shrinks its sub-budgets instead of validating them against the static anchor.
 
 Protected context that cannot fit degrades the way the mid-turn leg path
 already does: oversized tool outputs in the assembled turn view are clipped to
-a bounded floor with a =[truncated]= marker before the request, while the
-persisted history keeps the full evidence. The turn still fails with an
+a bounded floor with a =[truncated]= marker before the request. Clipped tool
+output can also flow into the persisted history at commit time until
+commit-time bounding with the realistic counter lands (the commit currently
+degrades overlarge completed turns by clipping and dropping, so persisted
+evidence can carry the =zara_truncated= markers). The turn still fails with an
 explicit budget error when even clipping cannot fit (for example a base prompt
 larger than the whole budget), or when the user input itself is the overflow.
 

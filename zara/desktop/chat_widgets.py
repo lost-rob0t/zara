@@ -114,6 +114,14 @@ class ContextMeter(QLabel):
         refresh_dynamic_style(self)
 
 
+def _active_theme_key() -> str:
+    """Current desktop theme key from the app property, defaulting to outrun."""
+
+    app = QApplication.instance()
+    value = app.property("zaraTheme") if app is not None else None
+    return str(value) if value else "outrun"
+
+
 class _MessageBody(QTextBrowser):
     """Rich message text that never scrolls and never clips.
 
@@ -956,6 +964,7 @@ class MessageWidget(QFrame):
         self._content_available = True
         self.code_copy_buttons: list[QPushButton] = []
         self.code_blocks: list[str] = []
+        self.code_languages: list[str] = []
         self.code_bodies: list[_CodeBody] = []
         self.body_text = ""
 
@@ -1146,6 +1155,14 @@ class MessageWidget(QFrame):
             return
         QApplication.clipboard().setText(self.code_blocks[index])
 
+    def refresh_code_theme(self, theme_key: str) -> None:
+        """Re-render every tracked code block with one theme's token colors."""
+
+        for code, language, body in zip(
+            self.code_blocks, self.code_languages, self.code_bodies
+        ):
+            body.set_code_html(highlight_code(code, language, theme_key))
+
     def _copy_code_text(self, code: str) -> None:
         QApplication.clipboard().setText(code)
 
@@ -1171,6 +1188,7 @@ class MessageWidget(QFrame):
                 widget.deleteLater()
         self.code_copy_buttons.clear()
         self.code_blocks.clear()
+        self.code_languages.clear()
         self.code_bodies.clear()
 
         self._content_available = not (
@@ -1265,10 +1283,11 @@ class MessageWidget(QFrame):
         header.addWidget(copy_button)
 
         editor = _CodeBody()
-        editor.set_code_html(highlight_code(code, language))
+        editor.set_code_html(highlight_code(code, language, _active_theme_key()))
 
         self.code_blocks.append(code)
         self.code_copy_buttons.append(copy_button)
+        self.code_languages.append(language or "code")
         self.code_bodies.append(editor)
         layout.addLayout(header)
         layout.addWidget(editor)
