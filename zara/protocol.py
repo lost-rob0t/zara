@@ -80,6 +80,8 @@ CLIENT_MESSAGE_TYPES = frozenset(
         "context.usage",
         "context.compact",
         "context.compaction",
+        "provider.catalog",
+        "provider.select",
         "capability.snapshot",
         "device.action.accepted",
         "device.action.result",
@@ -114,6 +116,8 @@ SERVER_MESSAGE_TYPES = frozenset(
         "context.usage.ok",
         "context.compact.ok",
         "context.compaction.ok",
+        "provider.catalog.completed",
+        "provider.selected",
         "tool.queued",
         "tool.waiting",
         "tool.started",
@@ -1310,6 +1314,87 @@ def _validate_plugin_catalog_envelope(message: ProtocolMessage) -> None:
                 _validate_ascii_token("plugin capability", name, max_bytes=128)
 
 
+_PROVIDER_SUPPORTED_IDS = frozenset({"anthropic", "openai", "openrouter", "ollama"})
+_MAX_PROVIDER_CATALOG_ENTRIES = 8
+_MAX_PROVIDER_MODELS = 16
+_PROVIDER_MODEL_MAX_BYTES = 128
+
+
+def _validate_provider_envelope(message: ProtocolMessage) -> None:
+    if message.type == "provider.catalog":
+        if message.session_id is None or message.reply_to is not None:
+            raise ProtocolValidationError("provider.catalog requires only session correlation")
+        _validate_session_only_envelope(message)
+        body = dict(message.body or {})
+        if set(body):
+            raise ProtocolValidationError("provider.catalog does not accept a body")
+        return
+
+    if message.type == "provider.select":
+        if message.session_id is None or message.reply_to is not None:
+            raise ProtocolValidationError("provider.select requires only session correlation")
+        _validate_session_only_envelope(message)
+        body = dict(message.body or {})
+        if set(body) - {"provider", "model"} or "provider" not in body:
+            raise ProtocolValidationError("provider.select body has invalid fields")
+        if body["provider"] not in _PROVIDER_SUPPORTED_IDS:
+            raise ProtocolValidationError("provider.select provider is unsupported")
+        model = body.get("model")
+        if model is not None:
+            _bounded_safe_text("provider.select model", model, max_bytes=_PROVIDER_MODEL_MAX_BYTES)
+        return
+
+    if message.type == "provider.selected":
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError("provider.selected requires reply and session correlation")
+        _validate_session_only_envelope(message)
+        body = dict(message.body or {})
+        if set(body) != {"provider", "model", "applied", "error"}:
+            raise ProtocolValidationError("provider.selected body has invalid fields")
+        if body["provider"] not in _PROVIDER_SUPPORTED_IDS:
+            raise ProtocolValidationError("provider.selected provider is unsupported")
+        _bounded_safe_text("provider.selected model", body["model"], max_bytes=_PROVIDER_MODEL_MAX_BYTES)
+        if type(body["applied"]) is not bool:
+            raise ProtocolValidationError("provider.selected applied must be boolean")
+        _bounded_safe_text("provider.selected error", body["error"], max_bytes=256)
+        return
+
+    if message.type == "provider.catalog.completed":
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError(
+                "provider.catalog.completed requires reply and session correlation"
+            )
+        _validate_session_only_envelope(message)
+        body = dict(message.body or {})
+        if set(body) != {"providers", "active"}:
+            raise ProtocolValidationError("provider.catalog.completed body has invalid fields")
+        providers = body["providers"]
+        if not isinstance(providers, list) or len(providers) > _MAX_PROVIDER_CATALOG_ENTRIES:
+            raise ProtocolValidationError("provider.catalog.completed providers are invalid")
+        seen: set[str] = set()
+        for entry in providers:
+            if not isinstance(entry, dict) or set(entry) != {"id", "requires_key", "models"}:
+                raise ProtocolValidationError("provider catalog entry has invalid fields")
+            provider_id = entry["id"]
+            if provider_id not in _PROVIDER_SUPPORTED_IDS or provider_id in seen:
+                raise ProtocolValidationError("provider catalog entry id is invalid")
+            seen.add(provider_id)
+            if type(entry["requires_key"]) is not bool:
+                raise ProtocolValidationError("provider catalog requires_key must be boolean")
+            models = entry["models"]
+            if not isinstance(models, list) or not models or len(models) > _MAX_PROVIDER_MODELS:
+                raise ProtocolValidationError("provider catalog models are invalid")
+            for model in models:
+                _bounded_safe_text("provider catalog model", model, max_bytes=_PROVIDER_MODEL_MAX_BYTES)
+        active = body["active"]
+        if active is not None:
+            if not isinstance(active, dict) or set(active) != {"provider", "model"}:
+                raise ProtocolValidationError("provider catalog active is invalid")
+            if active["provider"] not in _PROVIDER_SUPPORTED_IDS:
+                raise ProtocolValidationError("provider catalog active provider is unsupported")
+            _bounded_safe_text("provider catalog active model", active["model"], max_bytes=_PROVIDER_MODEL_MAX_BYTES)
+
+
 _CHAT_ROLES = frozenset({"user", "assistant", "tool", "system"})
 _MAX_CHAT_SUMMARIES = 256
 _MAX_CHAT_MESSAGES = 500
@@ -1612,6 +1697,7 @@ def _message_from_mapping(data: Mapping[str, Any], limits: ProtocolLimits) -> Pr
     _validate_tool_envelope(message)
     _validate_prolog_envelope(message)
     _validate_plugin_catalog_envelope(message)
+    _validate_provider_envelope(message)
     _validate_chats_envelope(message)
     _validate_context_envelope(message)
     _validate_context_compaction_envelope(message)

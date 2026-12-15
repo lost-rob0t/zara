@@ -15,6 +15,7 @@ Important behavior:
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import sys
 import uuid
@@ -27,6 +28,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from .approval import ToolApprovalController
 from .approval_policy import ChatApprovalPolicy
 from .conversation import ConversationManager
+from .provider_selection import ProviderSelectionStore, resolve_selection_model
 from .context import (
     ContextCompactionPolicy, ContextConfig, ContextError, ContextManager,
     ContextUsageSnapshot, SummaryWork, TransientContext,
@@ -43,11 +45,21 @@ from .tools.registry import ToolRegistry
 from .tools.file_access import FileAccessPolicy, bind_file_access_scope
 from .user_hooks import UserHookLoader
 from ..config import ZaraConfig, get_config
+from ..llm import (
+    PROVIDER_KEY_ENV,
+    PROVIDER_MODEL_CATALOG,
+    ProviderCatalogEntry,
+    ProviderSelectionError,
+    SUPPORTED_LLM_PROVIDERS,
+    LLMClient,
+)
 from ..memory import build_memory_manager, format_memory_stamp, memory_entry_date_suffix, memory_provider_plugin, social_entry_attribution, MemoryManager
 from ..latency import LatencyTrace
 
 
 _UNRESOLVED_MODEL_LIMIT = object()
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -80,6 +92,12 @@ class AgentManager:
 
         llm_config = self.config.get_llm_config()
         self.llm_client = self._create_llm_client(llm_config)
+        self._provider_selection = (
+            str(llm_config.get("provider") or "ollama"),
+            llm_config.get("model") or None,
+        )
+        self._provider_store_instance = None
+        self._restore_provider_selection()
 
         memory_config = self.config.get_section("memory")
         self._memory_provider_plugin = memory_provider_plugin(memory_config)
@@ -367,6 +385,115 @@ class AgentManager:
             )
 
         raise ValueError(f"Unsupported LLM provider: {provider}")
+
+    def _provider_store_path(self) -> Optional[Path]:
+        config_dir = getattr(self.config, "config_dir", None)
+        if not config_dir:
+            return None
+        return Path(config_dir) / "provider_selection.json"
+
+    def _provider_store(self) -> Optional[ProviderSelectionStore]:
+        if self._provider_store_instance is None:
+            path = self._provider_store_path()
+            if path is None:
+                return None
+            self._provider_store_instance = ProviderSelectionStore(path)
+        return self._provider_store_instance
+
+    def _restore_provider_selection(self) -> None:
+        store = self._provider_store()
+        if store is None or store.env_override_active():
+            return
+        selection = store.load()
+        if selection is None:
+            return
+        provider, model = selection
+        if (provider, model) == self._provider_selection:
+            return
+        try:
+            self.select_provider(provider, model, persist=False)
+        except ProviderSelectionError as error:
+            logger.warning(
+                "[AgentManager] persisted provider selection not restored: %s", error
+            )
+
+    def select_provider(
+        self,
+        provider: str,
+        model: Optional[str] = None,
+        *,
+        persist: bool = True,
+    ) -> tuple[str, str]:
+        """Swap the live LLM client to provider/model before the next turn."""
+        if provider not in SUPPORTED_LLM_PROVIDERS:
+            raise ProviderSelectionError(
+                "Unsupported provider: "
+                + provider
+                + ". Use: "
+                + ", ".join(SUPPORTED_LLM_PROVIDERS)
+            )
+        base = self.config.get_llm_config()
+        candidate = dict(base)
+        candidate["provider"] = provider
+        candidate["model"] = model or None
+        if provider != base.get("provider"):
+            candidate["endpoint"] = None
+        self._require_provider_credentials(provider, candidate)
+        try:
+            new_client = self._create_llm_client(candidate)
+        except ProviderSelectionError:
+            raise
+        except Exception as error:
+            raise ProviderSelectionError(
+                f"cannot build the {provider} client: {error}"
+            ) from None
+        self.llm_client = new_client
+        self._provider_selection = (provider, model or None)
+        self.__dict__.pop("_model_context_limit_cache", None)
+        if persist:
+            store = self._provider_store()
+            if store is not None:
+                store.save(provider, model or None)
+        logger.info(
+            "[AgentManager] provider selected provider=%s model=%s",
+            provider,
+            resolve_selection_model(provider, model),
+        )
+        return provider, resolve_selection_model(provider, model)
+
+    def _require_provider_credentials(self, provider: str, llm_config: Dict[str, Any]) -> None:
+        key_map = {
+            "anthropic": llm_config.get("anthropic_api_key"),
+            "openai": llm_config.get("openai_api_key"),
+            "openrouter": llm_config.get("openrouter_api_key"),
+        }
+        env_name = PROVIDER_KEY_ENV.get(provider)
+        configured_key = key_map.get(provider) if env_name else None
+        try:
+            LLMClient._provider_config(
+                provider,
+                llm_config.get("model"),
+                llm_config.get("endpoint"),
+                configured_key,
+            )
+        except ValueError as error:
+            raise ProviderSelectionError(str(error)) from None
+
+    def provider_selection(self) -> tuple[str, str]:
+        provider, model = self._provider_selection
+        return provider, resolve_selection_model(provider, model)
+
+    def provider_catalog(self) -> tuple[tuple[ProviderCatalogEntry, ...], str, str]:
+        entries = tuple(
+            ProviderCatalogEntry(
+                id=provider,
+                requires_key=provider in PROVIDER_KEY_ENV,
+                models=PROVIDER_MODEL_CATALOG[provider],
+            )
+            for provider in SUPPORTED_LLM_PROVIDERS
+        )
+        provider, model = self.provider_selection()
+        return entries, provider, model
 
     def _get_agent_loop_advice(self) -> AgentLoopAdviceRegistry:
         registry = getattr(self, "agent_loop_advice", None)

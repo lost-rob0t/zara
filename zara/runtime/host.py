@@ -24,6 +24,8 @@ from zara.context import validate_context_reference
 from zara.plugins.api import RuntimeStatus
 from zara.plugins.manager import PluginDiagnostic, PluginManager, PluginState
 
+from zara.llm import ProviderCatalogEntry, ProviderSelectionError
+
 from . import bridge, events
 from .backend import AgentRuntimeBackend, RuntimeBackend, RuntimeTurnResult, UnsupportedRuntimeCommand
 from .clarification import ClarificationCoordinator, SessionCloseReason
@@ -63,13 +65,17 @@ from .commands import (
     MuteSpeech,
     PluginCatalogReceipt,
     PrologQueryReceipt,
+    ProviderCatalogReceipt,
+    ProviderSelectionReceipt,
     ReadPeerChat,
     RejectTool,
     RequestPluginCatalog,
+    RequestProviderCatalog,
     RevokeTextContext,
     RestartRuntime,
     RuntimeCommand,
     RunPrologQuery,
+    SelectProvider,
     SetChatApprovalPolicy,
     SetContextAutoCompact,
     SetFileAccess,
@@ -940,6 +946,58 @@ class RuntimeHost:
             context_id=command.context_id, revoked=revoked,
         )
 
+    def _select_provider(self, command: SelectProvider) -> ProviderSelectionReceipt:
+        try:
+            provider, model = self._require_backend().select_provider(
+                command.provider, command.model
+            )
+        except ProviderSelectionError as error:
+            return ProviderSelectionReceipt(
+                request_id=command.request_id,
+                provider=command.provider,
+                model=command.model or "",
+                applied=False,
+                error=str(error)[:256],
+            )
+        except UnsupportedRuntimeCommand:
+            return ProviderSelectionReceipt(
+                request_id=command.request_id,
+                provider=command.provider,
+                model=command.model or "",
+                applied=False,
+                error="provider selection is not available in this runtime backend",
+            )
+        if not isinstance(provider, str) or provider != command.provider:
+            raise RuntimeHostError("runtime backend returned an invalid provider selection")
+        if model is not None and not isinstance(model, str):
+            raise RuntimeHostError("runtime backend returned an invalid provider selection")
+        return ProviderSelectionReceipt(
+            request_id=command.request_id,
+            detail="provider selected",
+            provider=provider,
+            model=model or "",
+            applied=True,
+        )
+
+    def _provider_catalog(self, command: RequestProviderCatalog) -> ProviderCatalogReceipt:
+        try:
+            entries, active_provider, active_model = self._require_backend().provider_catalog()
+        except UnsupportedRuntimeCommand:
+            return ProviderCatalogReceipt(
+                request_id=command.request_id,
+                detail="provider catalog is not available in this runtime backend",
+            )
+        for entry in entries:
+            if not isinstance(entry, ProviderCatalogEntry):
+                raise RuntimeHostError("runtime backend returned an invalid provider catalog")
+        return ProviderCatalogReceipt(
+            request_id=command.request_id,
+            detail="provider catalog",
+            providers=tuple(entries),
+            active_provider=active_provider,
+            active_model=active_model,
+        )
+
     async def _dispatch(self, command: RuntimeCommand) -> CommandReceipt:
         try:
             if isinstance(command, (AcquireTextContext, RevokeTextContext)):
@@ -1053,6 +1111,10 @@ class RuntimeHost:
                     detail="auto-compaction updated",
                     snapshot=snapshot,
                 )
+            if isinstance(command, SelectProvider):
+                return self._select_provider(command)
+            if isinstance(command, RequestProviderCatalog):
+                return self._provider_catalog(command)
             if isinstance(command, RunPrologQuery):
                 solutions = await self._require_backend().query_prolog(
                     command.goal,

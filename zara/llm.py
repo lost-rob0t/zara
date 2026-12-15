@@ -15,6 +15,61 @@ logger = logging.getLogger(__name__)
 DEFAULT_HISTORY_LENGTH = 20
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
+SUPPORTED_LLM_PROVIDERS = ("anthropic", "openai", "openrouter", "ollama")
+
+PROVIDER_DEFAULT_MODELS = {
+    "anthropic": "claude-sonnet-4-20250514",
+    "openai": "gpt-4o-mini",
+    "openrouter": "openrouter/free",
+    "ollama": "llama3.2",
+}
+
+PROVIDER_MODEL_CATALOG = {
+    "anthropic": (
+        "claude-sonnet-4-20250514",
+        "claude-opus-4-20250514",
+        "claude-3-5-haiku-20241022",
+        "claude-3-5-sonnet-20241022",
+    ),
+    "openai": (
+        "gpt-4o-mini",
+        "gpt-4o",
+        "gpt-4.1-mini",
+        "o4-mini",
+    ),
+    "openrouter": (
+        "openrouter/free",
+        "openrouter/auto",
+    ),
+    "ollama": (
+        "llama3.2",
+        "llama3.1",
+        "qwen2.5",
+        "mistral",
+    ),
+}
+
+PROVIDER_KEY_ENV = {
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "openrouter": "OPENROUTER_API_KEY",
+}
+
+
+def provider_requires_key(provider: str) -> bool:
+    return provider in PROVIDER_KEY_ENV
+
+
+class ProviderSelectionError(RuntimeError):
+    """A provider/model selection cannot be applied; message is user-facing."""
+
+
+@dataclass(frozen=True)
+class ProviderCatalogEntry:
+    id: str
+    requires_key: bool
+    models: tuple[str, ...]
+
 
 @dataclass(frozen=True)
 class LLMResult:
