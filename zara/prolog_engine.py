@@ -509,6 +509,12 @@ class PrologEngine:
         result = self.query_once(goal)
         return result.get("Cmd") if result else None
 
+    def get_provider(self, family: str) -> Optional[str]:
+        """Resolve the active provider id for a family via the generic registry."""
+        goal = f"provider_registry:resolved_provider({_prolog_atom(family)}, Id)"
+        result = self.query_once(goal)
+        return str(result.get("Id")) if result else None
+
     def get_wake_words(self) -> List[str]:
         """Query wake words from ``kb_config:wake_word/1``."""
         results = self.query_all("kb_config:wake_word(W)", max_solutions=64)
