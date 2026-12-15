@@ -28,6 +28,7 @@ from zara.debug_trace import (
     sink_from_config,
     trace_paths,
 )
+from zara.runtime import bridge, events
 
 
 @pytest.fixture(autouse=True)
@@ -342,6 +343,34 @@ def test_append_survives_simulated_mid_write_crash(tmp_path):
 
 
 # --- bridge-level queue drop reader ----------------------------------------------------
+
+
+def test_bridge_subscription_overflow_emits_queue_drop_fact(tmp_path):
+    facts = tmp_path / "trace.pl"
+    mirror = tmp_path / "trace.jsonl"
+    configure_sink(DebugTraceSink(facts, mirror))
+
+    bus = bridge.RuntimeEventBus()
+    bus.subscribe(maxsize=1)
+    bus.publish(events.AgentStarted(label="one"))
+    bus.publish(events.AgentStarted(label="two"))
+
+    fact_text = facts.read_text(encoding="utf-8")
+    assert "debug_trace(event_queue_dropped, [" in fact_text
+    assert "dropped_total(1)" in fact_text
+    assert "queue_maxsize(1)" in fact_text
+    record = json.loads(mirror.read_text(encoding="utf-8").splitlines()[0])
+    assert record["event"] == "event_queue_dropped"
+    assert record["dropped_total"] == 1
+    assert record["evicted_event"] == "AgentStarted"
+
+
+def test_bridge_overflow_is_silent_when_trace_disabled(tmp_path):
+    bus = bridge.RuntimeEventBus()
+    bus.subscribe(maxsize=1)
+    bus.publish(events.AgentStarted(label="one"))
+    bus.publish(events.AgentStarted(label="two"))
+    assert not (tmp_path / "trace.pl").exists()
 
 
 def test_default_max_bytes_is_bounded():
