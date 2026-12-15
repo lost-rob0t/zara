@@ -21,6 +21,11 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = REPO_ROOT / ".prolog" / "kb" / "slice_contract.pl"
 
+pytestmark = pytest.mark.skipif(
+    not CONTRACT.is_file(),
+    reason="operator-private .prolog/kb/slice_contract.pl is untracked local state and absent",
+)
+
 STRUCTURE_PROGRAM = """
 (   duplicate_task_ids(Dupes), Dupes \\= []
 ->  format("duplicate task ids: ~w~n", [Dupes]), halt(1)

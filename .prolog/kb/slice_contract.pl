@@ -2462,3 +2462,22 @@ done(plugin_catalog_atoms_570, 'e83edafb2',
     '#570 fixed at e83edafb2: the three unquoted capitalized identifiers in kb/plugin_catalog.pl (wire receipt RequestPluginCatalog_PluginCatalogReceipt, validator _validate_plugin_catalog_envelope, decoder PluginCatalogWire) are quoted atoms verified against the code (commands.py:257 PluginCatalogReceipt paired with RequestPluginCatalog :212; protocol.py:1112; PluginCatalog.kt:61), and the desktop_host_method regression rule gains the missing comma (regression_rule/3) so the file consults clean. Gate: nix develop -c python -m pytest -q t/test_plugin_catalog_kb_atoms.py red at base 3 failed/1 passed (SWI named the three singletons at :31/:32/:35 and the 46:94 Operator-expected syntax error; the consult-only returncode gate passed on the broken file and was strengthened to require empty stderr), green 4 passed at e83edafb2 (prolog-verify observed); neighbors desktop_copilot_kb_atoms + changelog 12 passed; full battery at the branch final head recorded in the milestone close').
 
 milestone_done(kb_plugin_catalog_atoms_570).
+
+% Slices number globally per the slice(43)/slice(46) precedent.
+milestone(chat_code_theme_2026_12, [slice(48)]).
+
+slice(48, "chat code-block highlighting derives Pygments token colors from the selected desktop theme and re-renders on live theme preview; skip-with-reason guards keep the two operator-private-fixture gates honest in fresh checkouts").
+task(chat_code_theme_render, 48,
+    'org_markup.highlight_code(code, language, theme_key) builds cached per-theme Pygments styles (token roots mapped to theme roles, luminance light-ground detection, no painted background so themed QSS shows through); chat widgets read the zaraTheme app property, track per-block languages, and MessageWidget.refresh_code_theme re-renders blocks on controller.apply_theme',
+    'nix develop -c pytest -q t/test_desktop_org_render.py t/test_desktop_theme.py').
+task(operator_fixture_skip_guards, 48,
+    't/test_desktop_copilot_kb_atoms.py and t/test_prolog_todo_contract.py skip with a clear reason when their untracked operator-private fixtures are absent, so fresh checkouts and the CI prolog phase gates job pass while the gates stay active wherever the operator-local fixtures exist',
+    'nix develop -c pytest -q t/test_desktop_copilot_kb_atoms.py t/test_prolog_todo_contract.py').
+
+done(chat_code_theme_render, '2a84eba84',
+    'screenshot-verified white-on-white bug (Pygments default style inlined background:#f8f8f8 plus dark-on-light token colors inside dark-themed zaraCodeEditor) fixed by theme-derived styles; 53/53 focused green at 2a84eba84; full battery 5808 passed / 22 skipped, the only 4 failures being the then-unskipped private-fixture atoms tests (prolog-verify observed); records reconstructed verbatim after the .prolog re-track merge conflict - the original local-only ledger strings were never tracked on either side').
+
+done(operator_fixture_skip_guards, '6def0ef96',
+    'atoms gate 4 passed with the restored local fixture (git show 7827fcad5^ copy) and 4 skipped when absent; contract gate 4 passed with the local ledger and 4 skipped when absent; pre-push battery passed at b7fdd3f4f and 6def0ef96; CI prolog phase gates green on 6def0ef96 after being red on every PR (#600, #606) since 7827fcad5 untracked .prolog').
+
+milestone_done(chat_code_theme_2026_12).

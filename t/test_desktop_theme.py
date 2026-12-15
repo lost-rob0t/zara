@@ -1,15 +1,26 @@
 from __future__ import annotations
 
+import concurrent.futures
 import os
+from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QTextBrowser
 
 import zara.desktop.app as desktop_app
+from zara.database import DatabaseManager
 from zara.desktop.chat_widgets import ChatComposer, MessageWidget
-from zara.desktop.conversation import MessageRecord, MessageRole, MessageStatus
+from zara.desktop.controller import DesktopController
+from zara.desktop.conversation import (
+    ConversationService,
+    ConversationStore,
+    MessageRecord,
+    MessageRole,
+    MessageStatus,
+)
 from zara.desktop.theme import MIN_TEXT_CONTRAST, apply_readable_palette, contrast_ratio, repair_palette
 from zara.desktop.theme import (
     SIGNAL_CABIN_COLORS,
@@ -19,6 +30,8 @@ from zara.desktop.theme import (
     build_signal_cabin_palette,
     desktop_stylesheet,
 )
+from zara.runtime import events
+from zara.runtime.commands import CommandReceipt
 
 _GROUPS = (
     QPalette.ColorGroup.Active,
@@ -456,3 +469,141 @@ def test_create_application_repairs_palette_before_controller_construction(monke
         qt_app.setApplicationName(original_app_name)
         qt_app.setOrganizationName(original_org_name)
         qt_app.setPalette(original)
+
+
+class _FakeBridge(QObject):
+    runtime_event = Signal(object)
+    command_completed = Signal(object)
+    command_failed = Signal(str, str)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.commands = []
+
+    def submit(self, command):
+        self.commands.append(command)
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        future.set_result(None)
+        return future
+
+    def close(self) -> None:
+        pass
+
+
+class _FakeHost:
+    def start(self):
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        future.set_result(None)
+        return future
+
+    def shutdown(self, reason=""):
+        future: concurrent.futures.Future = concurrent.futures.Future()
+        future.set_result(None)
+        return future
+
+
+class _FakeTray(QObject):
+    toggle_requested = Signal()
+    restart_requested = Signal()
+    diagnostics_requested = Signal()
+    quit_requested = Signal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.hide_calls = 0
+
+    def show_if_available(self) -> bool:
+        return False
+
+    def set_status(self, status) -> None:
+        pass
+
+    def hide(self) -> None:
+        self.hide_calls += 1
+
+
+def _make_theme_controller(tmp_path):
+    qt_app = app()
+    bridge = _FakeBridge()
+    tray = _FakeTray()
+    service = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "theme-preview.db"))
+    )
+    controller = DesktopController(
+        qt_app,
+        _FakeHost(),  # type: ignore[arg-type]
+        bridge,  # type: ignore[arg-type]
+        tray_factory=lambda: tray,  # type: ignore[arg-type]
+        conversation_service=service,
+    )
+    qt_app.processEvents()
+    return qt_app, controller, bridge, service
+
+
+def _dispose_theme_controller(controller: DesktopController) -> None:
+    controller.bridge.close()
+    controller.tray.hide()
+    controller.window.prepare_for_quit()
+    controller.window.close()
+    controller.window.deleteLater()
+    controller.setParent(None)
+    controller.deleteLater()
+
+
+def test_controller_theme_preview_re_renders_live_chat_code_blocks(tmp_path):
+    qt_app, controller, bridge, service = _make_theme_controller(tmp_path)
+    original_palette = QPalette(qt_app.palette())
+    original_stylesheet = qt_app.styleSheet()
+    previous_theme = qt_app.property("zaraTheme")
+    qt_app.setProperty("zaraTheme", "outrun")
+    try:
+        conversation_id = controller.window.current_conversation_id
+        controller.window.composer.setPlainText("show code")
+        controller.window.submit_current_text()
+        submit = bridge.commands[-1]
+        bridge.command_completed.emit(
+            CommandReceipt(request_id=submit.request_id, turn_id="turn-theme")
+        )
+        qt_app.processEvents()
+
+        bridge.runtime_event.emit(
+            SimpleNamespace(
+                event=events.AssistantStarted(
+                    conversation_id=conversation_id,
+                    turn_id="turn-theme",
+                )
+            )
+        )
+        bridge.runtime_event.emit(
+            SimpleNamespace(
+                event=events.AssistantDelta(
+                    conversation_id=conversation_id,
+                    turn_id="turn-theme",
+                    text='Look:\n\n```python\nx = "hi"\n```\n',
+                )
+            )
+        )
+        qt_app.processEvents()
+
+        state = service.get_state(conversation_id)
+        assistant = state.latest_message(role=MessageRole.ASSISTANT, turn_id="turn-theme")
+        widget = controller.window.message_widgets[assistant.id]
+        assert len(widget.code_bodies) == 1
+        dark_html = widget.code_bodies[0].toHtml().lower()
+        assert "#ffd166" in dark_html  # outrun active renders the string
+
+        controller.apply_theme("light")
+        qt_app.processEvents()
+
+        assert len(widget.code_bodies) == 1
+        light_html = widget.code_bodies[0].toHtml().lower()
+        assert "#8a5a00" in light_html
+        assert "#ffd166" not in light_html
+        assert controller.window.message_widgets[assistant.id] is widget
+        assert qt_app.property("zaraTheme") == "light"
+    finally:
+        _dispose_theme_controller(controller)
+        qt_app.setPalette(original_palette)
+        qt_app.setStyleSheet(original_stylesheet)
+        qt_app.setProperty("zaraTheme", previous_theme)
+        qt_app.processEvents()
