@@ -1,0 +1,188 @@
+* #604 clean-checkout skip guards (operator-private KB atom gate)
+
+- Consumed issue: Forgejo #604 (clean checkouts fail the prolog-gates tier
+  and the =nix flake check= pytest shard since the operator-private KB
+  state left the git tree).
+- Start commit (master): c29190d0e "chore(prolog): untrack operator-private
+  KB state" — the re-landed equivalent of 7827fcad5 (the original untrack
+  commit on the primary checkout's line; 7827fcad5 branched from 999417097
+  and is not an ancestor of c29190d0e, same subject, both removed
+  =.prolog/kb/{slice_contract,desktop_copilot_ui,agent_tool_domains}.pl=).
+- Branch: =rage/604-clean-checkout-skip-guards= (worktree
+  zarathushtra-rage-604-clean-checkout-skip-guards).
+- Root cause: =t/test_desktop_copilot_kb_atoms.py= gates
+  =.prolog/kb/desktop_copilot_ui.pl= unconditionally (swipl singleton scan
+  + ground-fact assertions) with no absence guard, while
+  =t/test_prolog_todo_contract.py:53= already carries the correct
+  precedent: =@pytest.mark.skipif(not CONTRACT.exists(), reason="slice
+  contract missing")=. CI surfaces: =scripts/test-prolog-gates.sh:19=
+  (phase_ci_planner_contract, scripts/phases.sh:118-120) and the
+  =nix flake check= pytest shard (sandbox sees tracked content only).
+
+** Iteration 1 — RED (clean tree export, decisive evidence)
+
+- Export: =git archive HEAD | tar -x= into /tmp/opencode/clean-604
+  (reproduces exactly what CI runners and the Nix sandbox see).
+- Command: =nix develop -c python -m pytest -q
+  t/test_desktop_copilot_kb_atoms.py t/test_prolog_todo_contract.py
+  t/test_ci_planner_contract.py=
+- Result: =4 failed, 30 passed in 1.35s=. Failure pattern exactly as the
+  issue predicted:
+  - all four =test_desktop_copilot_kb_atoms.py= tests FAILED with
+    =script_file '...desktop_copilot_ui.pl' does not exist= (load,
+    singleton scan, readback, mismatch probe);
+  - =test_prolog_todo_contract.py= SKIPPED via its existing absence guard;
+  - =test_ci_planner_contract.py= passed (it only passes
+    =.prolog/kb/agent_tool_domains.pl= as a planner input string, never
+    reads the file).
+
+** Iteration 1 — fix (TDD green)
+
+- Minimal change, 7 insertions in =t/test_desktop_copilot_kb_atoms.py=:
+  =import pytest= + module-level
+  =pytestmark = pytest.mark.skipif(not KB_FILE.exists(), reason=
+  "operator-private desktop_copilot_ui KB missing")=, mirroring the
+  contract test's guard style. No other changes.
+- Commit: 8eaa4b036 "fix(tests): skip operator-private KB atom gate when
+  the file is absent (#604)".
+- GREEN (same clean export, re-exported from 8eaa4b036): =30 passed, 4
+  skipped in 1.27s= — the four atom-gate tests skip with the exact reason
+  (shown via =-rs=), planner and contract tests unchanged.
+
+** Local proof (operator keeps the KB file locally)
+
+- Restored the operator-private files into the worktree's git-excluded
+  =.prolog/kb/= by COPY from the #529 worktree (never moved/modified):
+  =desktop_copilot_ui.pl= and =agent_tool_domains.pl=. The worktree
+  already carried a local =slice_contract.pl= (245099 bytes, 238 =done/3=
+  records, closes =symbolic_parity_2026_12=) that is NEWER than the #529
+  copy (233777 bytes, 232 =done/3=, closes =failure_turn_terminal_2026_12=
+  ), so the older ledger was deliberately not copied over it — copying
+  #529's slice ledger would have discarded six newer completion records.
+  Both ledgers end on a closed milestone, so the contract test is green
+  against either; deviation flagged here for the coordinator.
+- Trio pytest locally at 8eaa4b036: =34 passed in 1.28s= —
+  =test_desktop_copilot_kb_atoms.py= RUNS (4 passed, not skipped) and
+  passes with the file present; guard only skips on absence.
+- =git status --short= clean: the restored files stay untracked.
+
+** Gates at head
+
+- =nix develop -c bash scripts/test-prolog-gates.sh= — green (exit 0,
+  machine-observed via prolog-verify at 38c795496).
+- =TMPDIR=/var/tmp/opencode-build nix develop -c bash scripts/test-all.sh=
+  — ALL 13 PHASES PASSED (exit 0, machine-observed at 38c795496); the
+  pre-push hook re-runs the battery at the pushed head.
+- =nix flake check= — all checks passed (exit 0) at 66bb07cbd, after the
+  shard-sandbox repair documented below.
+- Kiban: one append-only =kiban_move/5= claim record for #604
+  (untriaged -> working) appended to =.zara/kiban/board.pl=;
+  =t/test_kiban_board.py= 24 passed.
+- Changelog intentionally untouched: test-gate repair, not user-facing.
+- No other unguarded reader of the untracked KB files was found in the
+  trio; =test_ci_planner_contract.py= only references the path as a
+  string.
+
+** Discovery during the flake gate: #599 pytest-shard sandbox regression
+
+- First =nix flake check= at 38c795496 FAILED — but NOT on the KB shard.
+  Shard =pytest-0= failed 8 tests in =t/test_zara_box.py= (SSH boxes from
+  PR #599 / symbolic_parity_2026_12): =cannot start ssh for box 'core':
+  [Errno 2...=. The guarded desktop-copilot test lives in shard =pytest-5=
+  and PASSED in the sandbox.
+- Pre-existence proven: built master's (c29190d0e) =pytest-0= check from a
+  throwaway clone (/tmp/opencode/master-604): identical failure, =8
+  failed, 913 passed, 17 skipped=. Master's =nix flake check= has been red
+  since #599, independent of this branch.
+- Root cause: =install_stub_ssh= wrote =STUB_SSH_SOURCE= with a static
+  =#!/usr/bin/env python3= shebang. The Nix sandbox has no =/usr/bin/env=,
+  so the stub cannot execute (dev hosts have it, which is why the local
+  battery was green). The tests never use real ssh (they stub it), so an
+  openssh input in the shard env was tried first, reverted — unnecessary.
+- Fix (66bb07cbd, +2/-2 in =t/test_zara_box.py=): the stub is written with
+  =f"#!{sys.executable}\n"= + the stub body; =sys= added to the test
+  module's stdlib imports. Widening flagged for the coordinator: this
+  repairs the flake-shard regression left by #599 so #604's flake gate
+  can actually go green; split into its own issue if preferred.
+- Evidence: shard-0 RED at master and at 38c795496 (sandbox), GREEN at
+  66bb07cbd; local =t/test_zara_box.py= 39 passed; full =nix flake check=
+  all checks passed at 66bb07cbd.
+
+** Rebase onto origin/master (merge-order handoff accepted)
+
+- The coordinator accepted the merge-order handoff: the untrack ancestry
+  (=c29190d0e=, local-only) is dropped from this branch; untrack
+  propagation to origin master is delegated to the #600 merge. The branch
+  now carries ONLY the skip guard, the stub-ssh shebang fix, and the two
+  docs(rage) commits.
+- Rebase form: =git rebase --onto origin/master c29190d0e= after a plain
+  =git rebase origin/master= stopped on the untrack commit itself
+  (modify/delete on =.prolog/kb/plugin_catalog.pl= vs #607).
+- Conflicts: NONE on the four replayed commits — origin never touched
+  =.zara/kiban/board.pl= (the anticipated union resolution was not
+  needed), =t/test_zara_box.py=, or =t/test_desktop_copilot_kb_atoms.py=.
+  rage/604-*.org is a new file.
+- With origin's KB files tracked again in the tree, the absence guard is
+  inert: trio pytest =34 passed= (atom tests RUN against origin's
+  tracked =desktop_copilot_ui.pl=, contract test green against origin's
+  #607 =slice_contract.pl=). Local operator-private copies were backed up
+  to /tmp/opencode/kb-backup-604/ and removed so tracked content owns the
+  worktree.
+- Gates at the rebased head e78b1fd0f..64edacf0a: battery ALL 13 PHASES
+  PASSED (exit 0, machine-observed); =nix flake check= all checks passed.
+
+** Guard superseded in parallel; final delta is the stub-ssh sandbox fix
+
+- origin master (3178f9978) landed the untrack (7827fcad5) via the #606
+  theme merge (c1d0b1c4a) AND an equivalent skip guard for
+  t/test_desktop_copilot_kb_atoms.py (b7fdd3f4f, =is_file()= variant);
+  6def0ef96 guarded the slice-contract gate. The rebase therefore DROPPED
+  my guard commit (e781.. lineage) as redundant — #610's remaining delta
+  is the stub-ssh shebang sandbox fix (d4da lineage, still novel:
+  t/test_zara_box.py was last touched by #599 itself) plus the gate
+  evidence and the kiban claim record.
+- Rebase =--onto origin/master 003f43cdb= hit exactly the anticipated
+  board.pl conflict (#609's mirror refresh appended #570 close-out +
+  302-issue refresh incl. a new authored =kiban_card(604, triage, 42)=
+  while my commit carried the claim move). Union-resolved preserving both
+  sides verbatim: #609's block kept whole, my
+  =kiban_move(... 604, untriaged, working ...)= re-appended after it;
+  replay is from-column-agnostic (=last(Moves, Column)=), so #604's
+  effective column is =working= on top of the authored triage card.
+  BOARD.md regenerated via =swipl -q .zara/plugins/kiban/render.pl= (#604
+  renders as the bug-first pick, working rank 1);
+  =t/test_kiban_board.py= 24 passed.
+- Note: origin master now tracks exactly two KB files
+  (=slice_contract.pl=, =plugin_catalog.pl= — resurrected by the #606
+  merge lineage after the untrack); =desktop_copilot_ui.pl= and
+  =agent_tool_domains.pl= remain untracked, so a clean checkout skips the
+  atom gate via #606's guard (verified: trio =43 passed, 4 skipped= with
+  skip reason =operator-private .prolog/kb/desktop_copilot_ui.pl is
+  untracked local state and absent=).
+
+** Log
+- 2026-12-14T23:39:14Z: worktree claimed at c29190d0e; RED proof recorded
+  in the clean export.
+- 2026-12-14T23:47:00Z: fix committed at 8eaa4b036; GREEN proof in the
+  re-exported clean tree; local restored-files proof 34 passed.
+- 2026-12-15T00:14:00Z: battery ALL 13 PHASES PASSED at 38c795496.
+- 2026-12-15T00:20:00Z: flake gate red on shard-0 (zara_box stub shebang);
+  pre-existence proven against master; fixture repaired at 66bb07cbd;
+  flake check all checks passed.
+- 2026-12-15T02:20:00Z: rebased --onto origin/master (003f43cdb) dropping
+  the untrack ancestry per the accepted merge-order handoff; zero
+  conflicts; battery ALL 13 PHASES PASSED and flake check green at the
+  rebased head; force-push follows.
+- 2026-12-15T04:30:00Z: guard superseded in parallel by #606 (b7fdd3f4f);
+  rebased onto 3178f9978 keeping only the stub-ssh fix, the kiban claim
+  record (union with #609's refresh) and the rage log; board render
+  regenerated; final gates follow.
+- 2026-12-15T05:10:00Z: pre-push battery failed Phase 1 (python compile
+  /import) with =GLIBC_2.43 not found= — the restarted desktop session
+  inherits =LD_LIBRARY_PATH= (gcc-16-lib, wayland, NEW alsa-lib
+  3w63mji8-1.2.16.1, pulseaudio) which shadows libportaudio's RUNPATH
+  pairing (gvgz0nm1 alsa, glibc-2.42-consistent); CI has no such var.
+  Environment artifact, not a repo regression (flake.lock/flake.nix
+  identical across all runs; delta untouched). Battery re-observed green
+  with =env -u LD_LIBRARY_PATH=: ALL 13 PHASES PASSED at the same head;
+  push and hook run sanitized for CI parity.

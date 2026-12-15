@@ -1,9 +1,11 @@
 package ai.zara.app.prolog
 
+import ai.zara.app.conversations.TurnActivityBlock
 import ai.zara.app.runtime.LocalQueryResult
 import java.util.concurrent.CompletableFuture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -16,8 +18,12 @@ class PureSymbolicConversationControllerTest {
         activations = emptyMap(),
     )
 
+    private fun greetFrames() = listOf(
+        ZaraInterpretFrame("conversation", "greet", emptyList(), ZaraInterpretStatus.Complete),
+    )
+
     @Test
-    fun `natural text uses canonical frame resolver with hard zero usage budget`() {
+    fun `natural text resolves frames into canonical summary with zara-interpret block`() {
         val queries = mutableListOf<String>()
         val resolves = mutableListOf<String>()
         val controller = PureSymbolicConversationController(
@@ -28,9 +34,7 @@ class PureSymbolicConversationControllerTest {
             },
             resolve = { text ->
                 resolves += text
-                CompletableFuture.completedFuture(
-                    LocalQueryResult("resolve_frames", listOf("response_act(help)"), 4),
-                )
+                CompletableFuture.completedFuture(greetFrames())
             },
             turnIds = listOf("turn-natural").iterator(),
         )
@@ -45,8 +49,34 @@ class PureSymbolicConversationControllerTest {
         assertEquals(0, result.providerCalls)
         assertEquals(0, result.modelCalls)
         assertEquals("symbolic-term/v1", result.renderer)
-        assertEquals("response_act(help)", result.turn.text)
+        assertEquals("complete, conversation:greet", result.turn.text)
         assertTrue(result.turn.success)
+        val block = result.turn.activity.single().kind as TurnActivityBlock.Kind.Command
+        assertEquals("zara-interpret", block.toolName)
+        assertEquals(TurnActivityBlock.CommandState.Succeeded, block.state)
+        assertEquals("complete, conversation:greet", block.detail)
+        assertTrue(block.toolRunId.isNotBlank())
+    }
+
+    @Test
+    fun `resolver summary joins frames with newlines and carries the full detail`() {
+        val frames = greetFrames() + ZaraInterpretFrame("app", "open", emptyList(), ZaraInterpretStatus.Missing(listOf("target")))
+        val controller = PureSymbolicConversationController(
+            catalog = { emptyCatalog },
+            query = { error("query path must not run") },
+            resolve = { CompletableFuture.completedFuture(frames) },
+            turnIds = listOf("turn-multi").iterator(),
+        )
+
+        val result = controller.submit("hello and open", "chat-a").get()
+
+        assertEquals(
+            "complete, conversation:greet\nmissing, app:open, missing=target",
+            result.turn.text,
+        )
+        val block = result.turn.activity.single().kind as TurnActivityBlock.Kind.Command
+        assertEquals("complete, conversation:greet\nmissing, app:open, missing=target", block.detail)
+        assertEquals(TurnActivityBlock.CommandState.Succeeded, block.state)
     }
 
     @Test
@@ -57,7 +87,7 @@ class PureSymbolicConversationControllerTest {
             query = { error("query path must not run") },
             resolve = { text ->
                 calls += 1
-                CompletableFuture.completedFuture(LocalQueryResult(text, emptyList(), 9))
+                CompletableFuture.completedFuture(emptyList<ZaraInterpretFrame>())
             },
             turnIds = listOf("turn-unknown").iterator(),
         )
@@ -70,6 +100,10 @@ class PureSymbolicConversationControllerTest {
             "I don't have a deterministic symbolic answer for that yet.",
             result.turn.text,
         )
+        val block = result.turn.activity.single().kind as TurnActivityBlock.Kind.Command
+        assertEquals("zara-interpret", block.toolName)
+        assertEquals(TurnActivityBlock.CommandState.Failed, block.state)
+        assertNull(block.detail)
         assertEquals(0, result.providerCalls)
         assertEquals(0, result.modelCalls)
     }
@@ -80,7 +114,9 @@ class PureSymbolicConversationControllerTest {
             catalog = { emptyCatalog },
             query = { error("query path must not run") },
             resolve = {
-                CompletableFuture.failedFuture(IllegalStateException("fixture resolver failure"))
+                CompletableFuture.failedFuture<List<ZaraInterpretFrame>>(
+                    IllegalStateException("fixture resolver failure"),
+                )
             },
             turnIds = listOf("turn-error").iterator(),
         )
@@ -93,13 +129,16 @@ class PureSymbolicConversationControllerTest {
             "The symbolic runtime could not complete this turn.",
             result.turn.text,
         )
+        val block = result.turn.activity.single().kind as TurnActivityBlock.Kind.Command
+        assertEquals("zara-interpret", block.toolName)
+        assertEquals(TurnActivityBlock.CommandState.Failed, block.state)
         assertEquals(0, result.providerCalls)
         assertEquals(0, result.modelCalls)
     }
 
     @Test
     fun `cancelling submitted symbolic turn cancels resolver and fences late output`() {
-        val resolver = CompletableFuture<LocalQueryResult>()
+        val resolver = CompletableFuture<List<ZaraInterpretFrame>>()
         val turnIds = listOf("turn-cancelled").iterator()
         val controller = PureSymbolicConversationController(
             catalog = { emptyCatalog },
@@ -114,18 +153,14 @@ class PureSymbolicConversationControllerTest {
         assertTrue(result.isCancelled)
         assertTrue(resolver.isCancelled)
         assertTrue(turnIds.hasNext())
-        assertFalse(
-            resolver.complete(
-                LocalQueryResult("resolve_frames", listOf("late(response)"), 11),
-            ),
-        )
+        assertFalse(resolver.complete(listOf(ZaraInterpretFrame("conversation", "greet", emptyList(), ZaraInterpretStatus.Complete))))
         assertTrue(result.isCancelled)
         assertTrue(turnIds.hasNext())
     }
 
     @Test
     fun `upstream symbolic cancellation stays cancelled instead of rendering runtime failure`() {
-        val resolver = CompletableFuture<LocalQueryResult>()
+        val resolver = CompletableFuture<List<ZaraInterpretFrame>>()
         val turnIds = listOf("turn-upstream-cancelled").iterator()
         val controller = PureSymbolicConversationController(
             catalog = { emptyCatalog },
@@ -142,7 +177,7 @@ class PureSymbolicConversationControllerTest {
     }
 
     @Test
-    fun `explicit prolog stays inside symbolic query boundary`() {
+    fun `explicit prolog stays inside symbolic query boundary without activity blocks`() {
         val queries = mutableListOf<String>()
         val controller = PureSymbolicConversationController(
             catalog = { emptyCatalog },
@@ -159,6 +194,7 @@ class PureSymbolicConversationControllerTest {
         assertEquals(listOf("?- true."), queries)
         assertEquals(PureSymbolicRoute.EXPLICIT_QUERY, result.route)
         assertEquals("Result = ok", result.turn.text)
+        assertTrue(result.turn.activity.isEmpty())
         assertEquals(0, result.modelCalls)
     }
 

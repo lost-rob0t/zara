@@ -297,6 +297,10 @@ class DesktopController(QObject):
     def apply_theme(self, theme_key: str) -> None:
         """Preview one registered theme across every open desktop surface."""
         apply_desktop_theme(self.app, theme_key)
+        for surface in (self.window, self.quick_window):
+            refresh = getattr(surface, "refresh_code_theme", None)
+            if callable(refresh):
+                refresh(theme_key)
 
     def restart_runtime(self) -> None:
         if self._quitting or self._finalized or self._restart_request_id is not None:
