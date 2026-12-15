@@ -165,7 +165,9 @@ server, 2026-12-14)
   (override semantics live in =_new_context_manager=, so the direct
   resolver call may still return the provider window).
 - No network in any test: transports are fakes or monkeypatched
-  =urllib.request.urlopen=.
+  =urllib.request.urlopen=. (This claim was later found false for one
+  agent-level test — corrected in the review round below, where the file
+  also gained an autouse socket guard that enforces it mechanically.)
 
 *** z.AI coding endpoint /models requires auth (verified live, 2026-12-14)
 
@@ -276,3 +278,53 @@ server, 2026-12-14)
     no per-turn retries against dead endpoints).
   - Anthropic 1M-window list follows platform.claude.com as of
     2026-12-14; future model ids fall to the documented 200K catch-all.
+
+** Review round 1 (Reviewer A on PR #603) — verdict SHIP-AFTER, two
+REQUIRED findings, both applied at commit =9bd96f574=
+
+*** Finding A (REQUIRED) — live network in a unit test. Confirmed.
+
+- =test_agent_budget_derives_from_zai_coding_endpoint= reached the real
+  =_fetch_json= against https://api.z.ai/api/coding/paas/v4/models; the
+  reviewer measured 3 live TCP connects. Red evidence: an autouse
+  socket-level guard (=socket.socket.connect= monkeypatched to raise)
+  failed the unchanged test with =test opened a real socket to
+  ('240b:4002:109:2b8:5400::202a', 443, 0, 0)= — the reviewer's finding
+  reproduced mechanically. Fix: the test now patches
+  =zara.agent.model_limits._fetch_json= (returning None = the
+  unauthenticated-fetch path) and asserts the GLM-table budget 1000000
+  still resolves; the socket guard stays in the file so any future
+  real-socket attempt fails the suite. The module docstring's "No test
+  here ever touches the network" was false and now states the enforced
+  guarantee; the matching false claim above in the TDD-evidence section
+  is corrected in place.
+
+*** Finding B (REQUIRED) — HTTPException escapes the any-failure
+contract. Confirmed.
+
+- =http.client.BadStatusLine= (raised raw from =getresponse()=) and
+  =IncompleteRead= (raised from =response.read()=) are =HTTPException=,
+  not =OSError=: they escaped =_fetch_json='s except tuple, escaped the
+  resolver, would escape =effective_max_tokens= into the turn try in
+  =process_async= (failed-turn bookkeeping, then re-raise — turn dies,
+  failure cache never engages). Red evidence:
+  =test_fetch_json_survives_transport_failures= extended with
+  BadStatusLine and IncompleteRead handlers → failed with
+  =http.client.BadStatusLine: ''= escaping. Fix: one line — =except
+  (http.client.HTTPException, OSError, ValueError)= so these resolve to
+  None like every other transport failure. Green: the extended test
+  passes; focused suites 85 passed.
+
+*** Re-gate at =9bd96f574=
+
+- Focused: =t/test_context_provider_metadata.py=
+  + =t/test_context_model_budget.py= + =t/test_context_management.py= →
+  85 passed (prolog-verify observed; =check= passed).
+- Full battery: **ALL PHASES PASSED, 13/13** —
+  =nix develop -c bash scripts/test-all.sh=, pytest 5938 passed /
+  25 skipped / 0 failed in 770 s (totals unchanged from the prior head:
+  the new handlers live inside the existing transport-failure test and
+  the socket guard is a fixture, not a test item).
+- Push: =9bd96f574= + this rage commit onto
+  =fix/context-provider-metadata-547= (PR #603 updates automatically).
+  Not merged — review wave continues.
