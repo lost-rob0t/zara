@@ -52,6 +52,80 @@ Also per R7: plaintext facts off =interim=True= are this slice's
 migration trigger; =keyring= flake addition deferred to slice 3 with an
 integration test (unchanged: lazy import guard stays).
 
+* Review round 1 — R10 (this slice, APPROVE-WITH-FINDINGS)
+
+Three actionable findings, TDD each (failing test first, minimal fix).
+
+** Harness honesty note (found while driving F1 RED)
+
+Reproducing the F1 leak surfaced a defect from my own slice-2b edit:
+=unknown_provider_secret_binding_shape_is_rejected= in
+t/prolog_providers.pl had a missing paren (=throws(= unclosed), so
+swipl silently dropped that single clause while the rest of the file
+loaded and the gate stayed green with the test MISSING (40 tests
+instead of 41). Repaired first (commit =2e5036cbe=, suite is now 41
+tests, test passes on its own validator rules). Lesson: a gate exit
+code is not a test-count invariant.
+
+** F1 [MEDIUM] — SWI stderr leak; redact at the THROW site
+
+- Reproduced exactly as reported: config with
+  =provider_secret(family(search), key(<4800-char quote-free atom>)).=
+  + =swipl -q -s modules/config_loader.pl -g
+  "config_loader:reload_user_config"= →
+  =ERROR: ... Domain error: 'zarathushtra_user_config_fact' expected,
+  found 'provider_secret(family(search),key(plainlowercanary...))'=
+  on stderr, =canary-hits: 1=, swipl exit 2. The consult-wrap
+  =redact_secret_text= regex cannot match this rendering (write/1
+  drops quotes on quote-free atoms); the earlier Python test passed
+  only because it mocked pre-quoted text.
+- RED: 4 new plunit tests (existence errors for
+  =redact_secret_fact/2=; thrown-term test asserting on the compound
+  directly — the failure output itself displayed the full canary) +
+  subprocess canary test (canary present pre-fix) + engine-boot test.
+- FIX: =config_loader:redact_secret_fact/2= (exported) replaces the
+  value inside =key(...)= with ='\<redacted\>'= in the domain_error
+  Term BEFORE the throw, at BOTH throw sites
+  (=read_user_terms/3= config_loader.pl:242-252 and
+  =read_server_user_terms/3= :211-220; provider_secret is kb_config =
+  server-scope too). Shape and family stay visible for diagnostics.
+- GREEN: =canary-hits: 0= post-fix with stderr showing
+  =found `provider_secret(family(search),key('<redacted>'))`=; 45
+  provider_registry tests pass; subprocess + engine canary tests pass.
+  Honest scope note per R10: the subprocess test asserts on
+  captured stderr/stdout, which IS the term rendering (the printed
+  text is the term), so the throw-site redaction provably covers the
+  print path.
+
+** F2 [LOW] — GPG secrets dir world-listable
+
+- RED: =test_gpg_store_creates_secrets_dir_private= (umask 0o022, deep
+  leaf via parents=True) failed: leaf mode 0755.
+- FIX: =GpgBackend.store= creates with =mkdir(mode=0o700)= (still
+  umask-masked for intermediates) + explicit =os.chmod(0o700)= on the
+  leaf (provider_secrets.py:213-219).
+- GREEN: leaf is 0700 under the permissive umask scenario.
+
+** F3 [LOW] — stale-entry reuse silently discards a fresh plaintext key
+
+- RED: reuse-path test gained a WARNING assertion; failed with empty
+  caplog (the path logged INFO only).
+- FIX: reuse branch now logs WARNING naming the family and entry ref,
+  stating the plaintext value is discarded in favor of the stored
+  entry, never the values; provenance surfacing in the key UI stays
+  slice 3-4 (config_censor.py =_place_in_store=).
+- GREEN: WARNING record pinned, no secret material in caplog.
+
+** R10 implementation commits
+
+- =2e5036cbe= test(prolog): restore paren-dropped unknown-binding-shape
+  rejection test (#621)
+- =7433d7074= fix(prolog): redact provider_secret value at the loader
+  throw site (#621)
+- =ed30c890e= fix(secrets): create GPG secrets dir 0700 (#621)
+- =87a3dd11b= fix(config): loud WARNING when censor discards a fresh
+  plaintext key (#621)
+
 * Iteration 1
 
 ** Research (state at 4e98b8397)
