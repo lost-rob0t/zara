@@ -27,6 +27,7 @@ from zara.runtime.commands import (
     CancelTurn,
     ChatListReceipt,
     ChatRecordReceipt,
+    ClearToolAlways,
     CompactContext,
     ContextAutoCompactReceipt,
     ContextCompactedReceipt,
@@ -382,6 +383,20 @@ def command_from_message(
             conversation_id=conversation_id,
             tool_name=tool_name,
             tool_run_id=tool_run_id,
+        )
+
+    if message.type == "approval.always.clear":
+        conversation_id = message.conversation_id
+        if not isinstance(conversation_id, str) or not conversation_id:
+            raise RuntimeCodecError("approval.always.clear conversation_id must be a non-empty string")
+        body = _closed_body(message, allowed=frozenset({"tool_name"}), required=frozenset({"tool_name"}))
+        tool_name = body["tool_name"]
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            raise RuntimeCodecError("approval.always.clear tool_name must be a non-empty string")
+        return ClearToolAlways(
+            request_id=message.id,
+            conversation_id=conversation_id,
+            tool_name=tool_name,
         )
 
     if message.type == "file.access":
