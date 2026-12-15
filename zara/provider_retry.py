@@ -3,16 +3,20 @@
 Provider rate limits (429), server errors (5xx), and connection failures
 are self-healing; a single sub-second SDK retry routinely lands inside the
 same rate window and used to kill the whole turn. This module classifies
-transient provider errors, honors Retry-After when the provider sends it,
-and provides a bounded exponential-backoff retry with an injected sleep so
-tests are deterministic.
+transient provider errors across provider SDKs (openai, anthropic, and the
+httpx transport layer under ollama and OpenAI-compatible clients), honors
+Retry-After when the provider sends it, and provides a bounded exponential
+backoff retry with an injected sleep so tests are deterministic.
 """
 
 from __future__ import annotations
 
 import asyncio
+import importlib
 import math
 from typing import Any, Awaitable, Callable, Optional
+
+import httpx
 
 RETRY_BASE_DELAY_SECONDS = 0.5
 RETRY_MAX_DELAY_SECONDS = 8.0
@@ -26,24 +30,33 @@ RetryObserver = Callable[[int, float, str], None]
 def is_transient_provider_error(error: BaseException) -> bool:
     """Report whether the provider failure is worth retrying.
 
-    Classification is structural so fakes and non-OpenAI providers work:
-    an integer ``status_code`` of 429 or 5xx is transient; connection-level
-    failures (which carry no HTTP status) are transient when they are
-    provider connection errors. Authentication, bad-request, and unknown
-    exceptions are hard failures.
+    Classification is structural so every provider stack works: an integer
+    HTTP status of 429 or 5xx — read from the exception or its response,
+    since SDKs differ on where it lives — is transient; connection-level
+    failures (provider connection errors or httpx transport errors, which
+    carry no HTTP status) are transient. Authentication, bad-request, and
+    unknown exceptions are hard failures.
     """
     status = getattr(error, "status_code", None)
+    if not isinstance(status, int):
+        status = getattr(getattr(error, "response", None), "status_code", None)
     if isinstance(status, int):
         return status == 429 or 500 <= status <= 599
     return _is_provider_connection_error(error)
 
 
 def _is_provider_connection_error(error: BaseException) -> bool:
-    try:
-        from openai import APIConnectionError
-    except ImportError:
-        return False
-    return isinstance(error, APIConnectionError)
+    if isinstance(error, httpx.TransportError):
+        return True
+    for module_name in ("openai", "anthropic"):
+        try:
+            module = importlib.import_module(module_name)
+        except ImportError:
+            continue
+        connection_error = getattr(module, "APIConnectionError", None)
+        if connection_error is not None and isinstance(error, connection_error):
+            return True
+    return False
 
 
 def retry_after_seconds(error: BaseException) -> Optional[float]:

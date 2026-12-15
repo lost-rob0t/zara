@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import httpx
 import openai
+import sys
 import pytest
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 
@@ -90,6 +91,43 @@ def test_hard_failures_are_not_transient():
         _status_error(openai.AuthenticationError, 401)
     )
     assert not is_transient_provider_error(_status_error(openai.BadRequestError, 400))
+    assert not is_transient_provider_error(RuntimeError("provider boom"))
+
+
+def test_httpx_status_error_is_classified_by_response_status():
+    error = httpx.HTTPStatusError(
+        "Server error '500 Internal Server Error'",
+        request=_request(),
+        response=httpx.Response(500, request=_request()),
+    )
+    assert not hasattr(error, "status_code")
+    assert is_transient_provider_error(error)
+
+
+def test_httpx_client_error_is_not_transient():
+    error = httpx.HTTPStatusError(
+        "Client error '401 Unauthorized'",
+        request=_request(),
+        response=httpx.Response(401, request=_request()),
+    )
+    assert not is_transient_provider_error(error)
+
+
+def test_httpx_transport_errors_are_transient():
+    assert is_transient_provider_error(httpx.ConnectError("connection refused"))
+    assert is_transient_provider_error(httpx.ReadTimeout("read timed out"))
+
+
+def test_anthropic_connection_error_is_transient():
+    import anthropic
+
+    assert is_transient_provider_error(anthropic.APIConnectionError(request=_request()))
+
+
+def test_classification_survives_missing_provider_sdks(monkeypatch):
+    monkeypatch.setitem(sys.modules, "openai", None)
+    monkeypatch.setitem(sys.modules, "anthropic", None)
+    assert is_transient_provider_error(httpx.ConnectError("connection refused"))
     assert not is_transient_provider_error(RuntimeError("provider boom"))
 
 
@@ -225,6 +263,25 @@ async def test_non_transient_error_fails_immediately():
     assert sleep_recorder.delays == []
 
 
+@pytest.mark.asyncio
+async def test_httpx_status_error_is_retried():
+    sleep_recorder = SleepRecorder()
+    attempt = RecordingAttempt(
+        [
+            httpx.HTTPStatusError(
+                "Server error '503 Service Unavailable'",
+                request=_request(),
+                response=httpx.Response(503, request=_request()),
+            ),
+            "ok",
+        ]
+    )
+    result = await retry_provider_call(attempt, max_retries=3, sleep=sleep_recorder)
+    assert result == "ok"
+    assert attempt.calls == 2
+    assert sleep_recorder.delays == [RETRY_BASE_DELAY_SECONDS]
+
+
 # ---------------------------------------------------------------------------
 # agent_node integration (buffered path)
 
@@ -273,7 +330,6 @@ def _turn_state(**extra):
 
 
 @pytest.mark.asyncio
-@pytest.mark.asyncio
 async def test_agent_node_retries_rate_limit_and_completes(monkeypatch):
     sleep_recorder = SleepRecorder()
     monkeypatch.setattr(provider_retry, "sleep", sleep_recorder)
@@ -306,7 +362,6 @@ async def test_agent_node_retries_rate_limit_and_completes(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.asyncio
 async def test_agent_node_per_turn_retry_budget_is_carried_in_state(monkeypatch):
     sleep_recorder = SleepRecorder()
     monkeypatch.setattr(provider_retry, "sleep", sleep_recorder)
@@ -334,7 +389,6 @@ async def test_agent_node_per_turn_retry_budget_is_carried_in_state(monkeypatch)
     assert sleep_recorder.delays == [0.5, 1.0, 0.5]
 
 
-@pytest.mark.asyncio
 @pytest.mark.asyncio
 async def test_agent_node_does_not_retry_hard_failures(monkeypatch):
     sleep_recorder = SleepRecorder()
@@ -384,7 +438,6 @@ class FlakyStreamingLLM:
 
 
 @pytest.mark.asyncio
-@pytest.mark.asyncio
 async def test_streaming_rate_limit_before_output_is_retried(monkeypatch):
     monkeypatch.setattr(provider_retry, "sleep", SleepRecorder())
     publisher = RecordingPublisher()
@@ -404,7 +457,6 @@ async def test_streaming_rate_limit_before_output_is_retried(monkeypatch):
     assert [delta.text for delta in deltas] == ["hello"]
 
 
-@pytest.mark.asyncio
 @pytest.mark.asyncio
 async def test_streaming_attempt_that_already_published_is_not_retried(monkeypatch):
     sleep_recorder = SleepRecorder()
