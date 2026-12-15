@@ -968,6 +968,58 @@ def test_clear_tool_always_command_validates_names():
     assert command.tool_name == "bash"
 
 
+def test_clear_tool_always_dispatch_revokes_and_reports_fresh_state(
+    monkeypatch, tmp_path
+):
+    host, _recorder, manager, _effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "clear-config",
+    )
+
+    try:
+        host.start().result(timeout=5)
+        host.submit(
+            AllowToolAlways(
+                conversation_id="conversation-1",
+                tool_name="approval_effect",
+            )
+        ).result(timeout=5)
+
+        receipt = host.submit(
+            ClearToolAlways(conversation_id="conversation-1", tool_name="approval_effect")
+        ).result(timeout=5)
+        assert isinstance(receipt, ApprovalPolicyReceipt)
+        assert receipt.revoked is True
+        assert receipt.conversation_id == "conversation-1"
+        assert receipt.policy == "ask"
+        assert receipt.allowed_tools == ()
+
+        again = host.submit(
+            ClearToolAlways(conversation_id="conversation-1", tool_name="approval_effect")
+        ).result(timeout=5)
+        assert isinstance(again, ApprovalPolicyReceipt)
+        assert again.revoked is False
+        assert again.allowed_tools == ()
+        assert manager.tool_registry.approval_policy.allows_tool(
+            "conversation-1", "approval_effect"
+        ) is False
+    finally:
+        stop_host(host)
+
+
+def test_clear_tool_always_dispatch_without_bare_runtime_backend_fails_closed():
+    host = RuntimeHost(lambda: RuntimeBackend(), publisher=lambda _event: None)
+
+    try:
+        host.start().result(timeout=5)
+        with pytest.raises(UnsupportedRuntimeCommand):
+            host.submit(
+                ClearToolAlways(conversation_id="conversation-1", tool_name="bash")
+            ).result(timeout=5)
+    finally:
+        stop_host(host)
+
+
 def build_approval_backend(monkeypatch, config_dir):
     """Build one unstarted backend whose approval store roots at ``config_dir``."""
     monkeypatch.setattr(

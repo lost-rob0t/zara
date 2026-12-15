@@ -279,6 +279,12 @@ def test_authenticated_gateway_dispatches_with_registry_principal_not_static_fal
         gateway.close(timeout=1.0)
 
 
+def test_clear_always_wire_type_requires_tool_approval_capability():
+    capability = SecureZaraZmqGateway._capability_for("approval.always.clear")
+
+    assert capability is Capability.TOOL_APPROVE
+
+
 def test_authenticated_gateway_denies_missing_capability_before_supervisor_dispatch(
     zmq_context,
     transport_config,
