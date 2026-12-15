@@ -28,6 +28,7 @@
         provider/2,                 % provider(family(Family), id(Id)); first clause wins
         provider_model/2,           % provider_model(family(Family), Model)
         provider_models_allowlist/2, % provider_models_allowlist(family(Family), [Model,...])
+        provider_secret/2,          % provider_secret(family(Family), key(Secret)|env(Var)); key wins
         reply_format/1,             % org (default) | markdown
         file_repository/2,          % named absolute Git worktree path
         remote_request_timeout_ms/1, % ZARA/1 handshake/acknowledgement wait
@@ -46,6 +47,7 @@
 :- discontiguous kb_config:provider_model/2.
 :- discontiguous kb_config:provider_endpoint/2.
 :- discontiguous kb_config:provider_models_allowlist/2.
+:- discontiguous kb_config:provider_secret/2.
 :- discontiguous kb_config:reply_format/1.
 :- dynamic todo_destination/1.
 :- dynamic todo_destination_md/1.
@@ -67,6 +69,7 @@
 % modules/provider_registry.pl.
 :- dynamic provider_endpoint/2.
 :- dynamic provider_models_allowlist/2.
+:- dynamic provider_secret/2.
 :- dynamic reply_format/1.
 :- dynamic file_repository/2.
 :- dynamic remote_request_timeout_ms/1.
@@ -208,8 +211,21 @@ llm_endpoint("http://localhost:11434/api/chat").
 % for llm-family queries. Explicit generic facts always beat the legacy
 % projection.
 %
-% Secrets are NOT expressed here; the resolution layer lands in a later
-% slice of issue #621.
+% Secrets bind a family to either a key literal or an environment
+% variable name (issue #621 slice 2); modules/provider_registry.pl
+% projects the winning binding and zara/provider_secrets.py resolves it
+% through keystore -> GPG -> env -> config plaintext. There is NO
+% packaged provider_secret default on purpose: secrets never live in
+% git or in the packaged config. Operators write them to
+% ~/.config/zarathushtra/config.pl or config.local.pl:
+%
+%   provider_secret(family(image), env('IMAGE_API_KEY')).
+%   provider_secret(family(image), key('sk-...')).   % interim plaintext
+%
+% When both shapes exist for a family the key fact wins and the env
+% fact is ignored entirely. Plaintext key literals are interim: the
+% boot censor-rewrite (slice 2b) moves them into the secret store and
+% replaces them with censored placeholders.
 provider(family(image), id(gpt)).
 provider(family(tts), id(llamacpp)).
 provider(family(stt), id('faster-whisper')).

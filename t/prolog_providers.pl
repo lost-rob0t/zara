@@ -27,6 +27,7 @@ reset_provider_registry :-
     retractall(kb_config:provider_model(_, _)),
     retractall(kb_config:provider_endpoint(_, _)),
     retractall(kb_config:provider_models_allowlist(_, _)),
+    retractall(kb_config:provider_secret(_, _)),
     retractall(kb_config:llm_provider(_)),
     retractall(kb_config:llm_model(_)),
     retractall(kb_config:llm_endpoint(_)),
@@ -196,6 +197,105 @@ test(non_list_allowlist_is_rejected,
      [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
     config_loader:user_config_path(Path),
     write_config(Path, 'provider_models_allowlist(family(image), gpt_image).\n'),
+    config_loader:reload_user_config.
+
+%% ---- Provider secret resolution (issue #621 slice 2) ----
+
+test(provider_secret_key_fact_beats_env_fact,
+     [setup(reset_provider_registry), cleanup(reset_provider_registry)]) :-
+    assertz(kb_config:provider_secret(family(image), key('sk-key-literal'))),
+    assertz(kb_config:provider_secret(family(image), env('IMAGE_API_KEY'))),
+    provider_registry:resolved_provider_secret(image, key, 'sk-key-literal'),
+    %% Strict shadowing: with a key fact present, an env-shape query
+    %% fails cleanly instead of surfacing the shadowed env fact.
+    \+ provider_registry:resolved_provider_secret(image, env, _).
+
+test(provider_secret_env_fact_used_when_no_key_fact,
+     [setup(reset_provider_registry), cleanup(reset_provider_registry)]) :-
+    assertz(kb_config:provider_secret(family(image), env('IMAGE_API_KEY'))),
+    provider_registry:resolved_provider_secret(image, env, 'IMAGE_API_KEY').
+
+test(provider_secret_first_key_clause_wins,
+     [setup(reset_provider_registry), cleanup(reset_provider_registry)]) :-
+    assertz(kb_config:provider_secret(family(image), key('sk-first'))),
+    assertz(kb_config:provider_secret(family(image), key('sk-second'))),
+    provider_registry:resolved_provider_secret(image, key, 'sk-first'),
+    \+ provider_registry:resolved_provider_secret(image, key, 'sk-second').
+
+test(provider_secret_unknown_family_fails_cleanly) :-
+    \+ catch(provider_registry:resolved_provider_secret(nosuchfamily, _, _), _, true).
+
+test(provider_secret_surface_is_loader_accepted) :-
+    config_loader:user_config_path(Path),
+    config_loader:user_local_config_path(LocalPath),
+    remove_config(LocalPath),
+    atomics_to_string([
+        'provider_secret(family(image), key(\'sk-image-literal\')).',
+        'provider_secret(family(search), env(\'BRAVE_API_KEY\')).'
+    ], '\n', Config),
+    write_config(Path, Config),
+    config_loader:reload_user_config,
+    provider_registry:resolved_provider_secret(image, key, 'sk-image-literal'),
+    provider_registry:resolved_provider_secret(search, env, 'BRAVE_API_KEY').
+
+test(provider_secret_string_key_value_is_accepted) :-
+    config_loader:user_config_path(Path),
+    config_loader:user_local_config_path(LocalPath),
+    remove_config(LocalPath),
+    write_config(Path, 'provider_secret(family(image), key("sk-string-literal")).\n'),
+    config_loader:reload_user_config,
+    provider_registry:resolved_provider_secret(image, key, "sk-string-literal").
+
+test(provider_secret_reload_is_idempotent) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, 'provider_secret(family(image), env(\'IMAGE_API_KEY\')).\n'),
+    config_loader:reload_user_config,
+    provider_registry:resolved_provider_secret(image, env, 'IMAGE_API_KEY'),
+    config_loader:reload_user_config,
+    provider_registry:resolved_provider_secret(image, env, 'IMAGE_API_KEY'),
+    findall(B, kb_config:provider_secret(family(image), B), Bindings),
+    Bindings = [env('IMAGE_API_KEY')].
+
+test(empty_provider_secret_key_is_rejected,
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, 'provider_secret(family(image), key("")).\n'),
+    config_loader:reload_user_config.
+
+test(non_text_provider_secret_key_is_rejected,
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, 'provider_secret(family(image), key(12345)).\n'),
+    config_loader:reload_user_config.
+
+test(string_family_for_provider_secret_is_rejected,
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, 'provider_secret(family("image"), key("k")).\n'),
+    config_loader:reload_user_config.
+
+test(digit_leading_env_var_name_is_rejected,
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, 'provider_secret(family(image), env(\'9VARS\')).\n'),
+    config_loader:reload_user_config.
+
+test(hyphenated_env_var_name_is_rejected,
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, 'provider_secret(family(image), env(\'IMAGE-API-KEY\')).\n'),
+    config_loader:reload_user_config.
+
+test(empty_env_var_name_is_rejected,
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, 'provider_secret(family(image), env("")).\n'),
+    config_loader:reload_user_config.
+
+test(unknown_provider_secret_binding_shape_is_rejected,
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
+    config_loader:user_config_path(Path),
+    write_config(Path, 'provider_secret(family(image), gpg(\'provider-image.asc\')).\n'),
     config_loader:reload_user_config.
 
 :- end_tests(provider_registry).

@@ -324,6 +324,9 @@ user_config_fact_kind(provider_endpoint, kb_config,
 user_config_fact_kind(provider_models_allowlist, kb_config,
                       provider_models_allowlist(family(image), ["gpt-image-1"]),
                       provider_models_allowlist, manual).
+user_config_fact_kind(provider_secret, kb_config,
+                      provider_secret(family(image), env('IMAGE_API_KEY')),
+                      provider_secret, manual).
 user_config_fact_kind(todo_destination, kb_config,
                       todo_destination("~/todo.org"), text, guided).
 user_config_fact_kind(todo_context_mode, kb_config,
@@ -386,6 +389,10 @@ registry_validates(provider_models_allowlist, Term) :-
     length(Models, Count),
     Count =< 64,
     maplist(bounded_text_limit(128), Models).
+registry_validates(provider_secret, Term) :-
+    provider_family_arg(Term),
+    arg(2, Term, Binding),
+    provider_secret_binding(Binding).
 registry_validates(todo_context_mode, Term) :-
     arg(1, Term, Value),
     memberchk(Value, [infer, infer_with_llm, llm_only]).
@@ -461,6 +468,24 @@ bounded_text(Value, Max) :-
 
 bounded_text_limit(Max, Value) :-
     bounded_text(Value, Max).
+
+%% Provider secret bindings (issue #621 slice 2): structural validation
+%% only. Families stay an open set; binding shapes are exactly key/Value
+%% (interim plaintext literal, censored by the boot rewrite in a later
+%% slice) and env/VarName. Validators only ever see shapes and lengths —
+%% a failing key value must not be echoed into diagnostics by callers.
+provider_secret_binding(env(Name)) :-
+    env_var_name(Name).
+provider_secret_binding(key(Value)) :-
+    bounded_text(Value, 4096).
+
+env_var_name(Name) :-
+    bounded_text(Name, 128),
+    text_string(Name, String),
+    string_codes(String, [First|Rest]),
+    ( code_type(First, alpha) ; First =:= 0'_ ),
+    forall(member(Code, Rest),
+           ( code_type(Code, alnum) ; Code =:= 0'_ )).
 
 http_endpoint_url(Endpoint) :-
     bounded_text(Endpoint, 2048),
