@@ -1,0 +1,78 @@
+#+TITLE: Council tally — hardening train vote (TEMPLATE — populated by voters)
+#+FILETAGS: :rage:council:hardening:
+
+Voters: 4 lenses (P1 repo-policy/AGENTS compliance, P2
+reliability/TDD evidence, P3 security/secrets surface, P4
+release/user impact). Read rage/council-brief-2026-12-15.org, the
+unit rage logs, and this file's rules. Fill your lens section with
+APPROVE / APPROVE-WITH-FINDINGS / REJECT per unit + rulings. The
+orchestrator records the final tally + disposition below.
+
+* Rules
+
+- REJECT on any unit requires a blocking finding with file:line.
+- APPROVE-WITH-FINDINGS requires the findings to be either fixed
+  (cite the round) or accepted-with-rationale (cite this tally).
+- Close votes need the evidence in rage/post-vote-execution-kit.org
+  to be judged sufficient.
+- #487 rulings: confirm or amend each of R8's 7 recommendations.
+- The operator reserves final confirmation on #487's rulings (release
+  maturity analogue) — vote records the recommendation.
+
+* P1 — repo-policy / AGENTS compliance
+(voter fills)
+
+* P2 — reliability / TDD evidence
+(voter fills)
+
+* P3 — security / secrets surface
+(voter fills)
+
+* P4 — release / user impact
+(voter fills)
+
+* Units
+
+| Unit | P1 | P2 | P3 | P4 | Outcome |
+|------+----+----+----+----+---------|
+| U1 #589 desktop+Android | | | | | |
+| U2 #590 transient retry | | | | | |
+| U3 #605 token counter | | | | | |
+| U4 #522 MagicMock residue | | | | | |
+| U5 #526 revocation s1-3 | | | | | |
+| U6 #621 registry+secrets+censor | | | | | |
+| U7 #516 debug trace s1+s2 | | | | | |
+| U8 #487 design | | | | | |
+
+* Close votes
+
+| Issue | Evidence sufficient? | Vote |
+|-------+----------------------+------|
+| #620 | 977-pass hermetic proof; fix landed c162a2d6f | |
+| #602 | handled-path proof + full sweep | |
+| #547 | PR #603 landed + real-client pins | |
+| #585 | prerelease flags + APK fleets verified via API | |
+
+* Rulings
+
+| Item | R8/R-council recommendation | Confirmed/Amended |
+|------+----------------------------+-------------------|
+| #487 Q1 Android parity | desktop-first + tracked follow-up | |
+| #487 Q2 latency budget | gate slice 1, p95 <=10% | |
+| #487 Q3 KEK scope | single global KEK | |
+| #487 Q4 GPG timing | slice 2 | |
+| #487 Q5 snapshots | shutdown-only for slice 2 | |
+| #487 Q6 perms drive-by | separate small PR | |
+| #487 Q7 latency contract | perms-only forever | |
+| #611 re-scope | replace body with audited findings | |
+| #516 finding 3 pairing | normalize vs document | |
+| keyring flake timing | slice 3 + integration test | |
+| Android hardening slice | result-field + AssistantFailed + revoke UI | |
+| MCP debug driver slice | own slice, consumes vocabulary | |
+| SDK max_retries tuning | follow-up | |
+| ClientEnrollmentStore hardening | follow-up issue | |
+| Stub harness policy | check in t/stubs/ vs repaired-env gate | |
+
+* Final tally + disposition (orchestrator)
+(voter sections complete -> orchestrator records outcome, merge
+authority, and close execution here)
