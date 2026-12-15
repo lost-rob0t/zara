@@ -127,6 +127,24 @@ interface TextSessionClient : AutoCloseable {
     ): CompletableFuture<ContextReceipt> =
         CompletableFuture.failedFuture(UnsupportedOperationException("context compaction is not supported"))
 
+    /**
+     * Provider gadget commands over the ZARA/1 provider.* channels (issue #619).
+     * Default: unsupported, so existing session fakes stay valid.
+     */
+    fun providerCatalog(
+        generation: Long,
+        sessionId: String,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("provider catalog is not supported"))
+
+    fun providerSelect(
+        generation: Long,
+        sessionId: String,
+        provider: String,
+        model: String? = null,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("provider selection is not supported"))
+
     fun disconnect(): CompletableFuture<Unit>
 
     override fun close()
@@ -342,6 +360,16 @@ class AndroidTextSessionController(
     fun setContextAutoCompact(autoCompact: Boolean): CompletableFuture<ContextReceipt> =
         contextCommand { generation, sessionId ->
             client.setContextAutoCompact(generation, sessionId, autoCompact)
+        }
+
+    fun providerCatalog(): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId ->
+            client.providerCatalog(generation, sessionId)
+        }
+
+    fun providerSelect(provider: String, model: String? = null): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId ->
+            client.providerSelect(generation, sessionId, provider, model)
         }
 
     private fun submitTextInternal(

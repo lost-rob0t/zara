@@ -1,0 +1,92 @@
+#+title: Provider gadget (multi-provider model/provider selection)
+
+Tracking: Forgejo nsaspy/zara issue #619. Delivered: desktop prompt-row
+gadget, Android composer chip, ZARA/1 =provider.*= wire surface, live
+runtime switch with persistence.
+
+* What exists
+
+The prompt area on both surfaces carries a provider gadget — desktop
+=ProviderMenuButton= in the composer rows (=zara/desktop/windows/quick.py=
+and =chat.py=), Android =ProviderGadgetChip= in the =CompactComposer= row
+(=android/.../ui/ZaraApp.kt=, tag =zara.composer.provider=). It lists the
+supported providers (anthropic, openai, openrouter, ollama) with curated
+models and marks the active provider/model. Selecting an entry switches the
+live runtime's LLM provider/model for the session; the next turn uses it,
+no app or daemon restart.
+
+* Wire surface (ZARA/1)
+
+- =provider.catalog= / =provider.catalog.completed= — read-only bounded
+  catalog: per provider =id=, =requires_key=, =models= (≤16 bounded model
+  strings, ≤8 entries), plus the =active= provider/model selection or
+  =null=. No configuration values, no credentials.
+- =provider.select= / =provider.selected= — body ={provider, model?}=
+  (provider allowlisted, model optional bounded 128 bytes, no control
+  characters). The reply carries ={provider, model, applied, error}=: a
+  failed switch stays inside the receipt (~applied=false~ plus a short
+  actionable error such as =ANTHROPIC_API_KEY is not set=) because the
+  exception→wire path is deliberately content-free. The loop never
+  crashes and the previous provider stays active.
+
+Schemas are closed in =zara/protocol.py=; the codec maps to
+=SelectProvider= / =RequestProviderCatalog= runtime commands
+(=zara/runtime/commands.py=); =RuntimeHost= dispatches to the backend,
+where =LangGraphRuntimeBackend= delegates to =AgentManager= and backends
+without LLM support fail with =UnsupportedRuntimeCommand= (surfaced as a
+failure receipt, not a crash).
+
+* Switch semantics
+
+=AgentManager.select_provider= validates the provider against the
+canonical vocabulary in =zara/llm.py=, pre-checks credentials through
+=LLMClient._provider_config= (short, consistent errors regardless of the
+LangChain integration's own construction behavior), builds the new
+LangChain client via the same =_create_llm_client= path as startup, and
+swaps =AgentManager.llm_client= atomically between turns. A turn already
+in flight keeps the client reference it was handed — there is no mid-turn
+swap by construction.
+
+The context budget follows the new model automatically: =ContextManager=
+holds =model_limit= as the =AgentManager._model_context_limit= bound
+method and re-reads =llm_client.profile.max_input_tokens= per turn
+(=effective_max_tokens=). Where an integration publishes no profile
+(currently anthropic/ollama langchain packages), the budget honestly falls
+back to the =​[context]= config instead of a stale value.
+
+* Persistence and precedence
+
+=ProviderSelectionStore= (=zara/agent/provider_selection.py=) keeps the
+last explicit selection in =<config_dir>/provider_selection.json= (atomic
+replace; corrupt or foreign-provider stores are ignored with a warning).
+Precedence on start and restore:
+
+1. =ZARA_LLM_PROVIDER= / =ZARA_LLM_MODEL= environment overrides (the
+   operator's explicit pin wins, restore is skipped when either is set);
+2. the persisted selection;
+3. the =​[llm]= config section.
+
+A runtime switch always applies immediately for the session and persists;
+after a restart, environment overrides win again — the gadget reflects
+whatever is actually active via the catalog.
+
+* Android behavior
+
+Remote mode (daemon connected) enables the chip against the daemon's
+provider set through =provider.catalog=/=provider.select= on the same
+authority-command path as approvals (=ZaraTextCodec= encode/decode,
+=TextSessionClient= + actor queue, =AndroidAppSession= guards). Local and
+symbolic modes keep the chip visible but honest: it names the on-device
+model and its content description says provider switching is a
+remote-runtime capability — local mode never claims daemon provider
+switching. Selection is optimistic with rollback: a failed switch restores
+the previous selection and surfaces the daemon's actionable error.
+
+* Desktop behavior
+
+Both conversation windows fetch the catalog when the runtime becomes
+ready (or when the gadget is first opened), submit =SelectProvider= on
+selection, and re-render from the receipts. A failed selection shows the
+daemon's error in the command error label and keeps the previous gadget
+state. The header provider line ("Provider: …") mirrors the active
+selection.
