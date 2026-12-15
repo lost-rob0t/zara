@@ -331,7 +331,7 @@ test(empty_env_var_name_is_rejected,
     config_loader:reload_user_config.
 
 test(unknown_provider_secret_binding_shape_is_rejected,
-     [throws(error(domain_error(zarathushtra_user_config_fact, _), _)]) :-
+     [throws(error(domain_error(zarathushtra_user_config_fact, _), _))]) :-
     config_loader:user_config_path(Path),
     write_config(Path, 'provider_secret(family(image), gpg(\'provider-image.asc\')).\n'),
     config_loader:reload_user_config.
