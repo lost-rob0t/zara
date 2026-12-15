@@ -10,6 +10,8 @@ All tests use injected fake store backends: no real keystore, no gpg.
 
 import logging
 import os
+import shutil
+import subprocess
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -284,17 +286,29 @@ def test_env_fact_is_untouched_and_key_fact_censored(tmp_path) -> None:
 # ---- store semantics ----
 
 
-def test_existing_keystore_entry_is_reused_not_overwritten(tmp_path) -> None:
+def test_existing_keystore_entry_is_reused_not_overwritten(tmp_path, caplog) -> None:
     write_config(tmp_path, "config.pl", PLAINTEXT_CONFIG)
     keystore = FakeStoreBackend("keystore", entries={"image": "sk-ui-set"})
 
-    report = censor(tmp_path, keystore=keystore)
+    with caplog.at_level(logging.WARNING, logger="zara.config_censor"):
+        report = censor(tmp_path, keystore=keystore)
 
     assert keystore.store_calls == []
     assert report.reused == (("image", "keystore:provider:image"),)
     rewritten = (tmp_path / "config.pl").read_text(encoding="utf-8")
     assert "censored('keystore:provider:image')" in rewritten
     assert "sk-image-secret" not in rewritten
+    # R10 F3: the reuse path silently discards the operator's fresh
+    # plaintext value in favor of the stored entry — a data-loss shape
+    # that must be surfaced at WARNING (family + entry ref, no values).
+    reuse_warnings = [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING and "image" in record.getMessage()
+    ]
+    assert reuse_warnings, "the discarded plaintext fact must be logged at WARNING"
+    assert "keystore:provider:image" in reuse_warnings[0].getMessage()
+    assert "sk-ui-set" not in caplog.text
 
 
 def test_gpg_fallback_when_keystore_unavailable(tmp_path) -> None:
@@ -491,3 +505,52 @@ def test_consult_failure_redacts_key_literals(
     with pytest.raises(PrologStartupError) as excinfo:
         isolated_engine.consult(REPO_ROOT / "main.pl")
     assert CANARY_KEY not in str(excinfo.value)
+
+
+# ---- R10 F1: the quote-free literal must be redacted at the loader's
+# ---- throw site, before SWI renders the term to stderr ----
+
+
+def test_swi_stderr_does_not_leak_malformed_secret_fact(tmp_path) -> None:
+    if shutil.which("swipl") is None:
+        pytest.skip("swipl not available")
+    config_dir = tmp_path / "zarathushtra"
+    config_dir.mkdir(parents=True)
+    giant = "plainlowercanary" * 300
+    (config_dir / "config.pl").write_text(
+        f"provider_secret(family(search), key({giant})).\n", encoding="utf-8"
+    )
+    result = subprocess.run(
+        [
+            "swipl",
+            "-q",
+            "-s",
+            "modules/config_loader.pl",
+            "-g",
+            "config_loader:reload_user_config",
+        ],
+        cwd=str(REPO_ROOT),
+        env={**os.environ, "XDG_CONFIG_HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    output = result.stdout + result.stderr
+    assert giant not in output
+    assert "<redacted>" in output
+
+
+def test_engine_boot_with_malformed_secret_fact_leaks_nothing(
+    tmp_path, monkeypatch
+) -> None:
+    xdg = tmp_path / "xdg"
+    config_dir = xdg / "zarathushtra"
+    config_dir.mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    giant = "plainlowercanary" * 300
+    (config_dir / "config.pl").write_text(
+        f"provider_secret(family(search), key({giant})).\n", encoding="utf-8"
+    )
+    with pytest.raises(PrologStartupError) as excinfo:
+        PrologEngine(REPO_ROOT / "main.pl")
+    assert giant not in str(excinfo.value)

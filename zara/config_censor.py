@@ -317,11 +317,19 @@ def _place_in_store(
             continue
         if existing:
             ref = backend.entry_ref(family)
-            logger.info(
-                "[ConfigCensor] family=%s already has a %s entry; censoring "
-                "without overwrite",
+            # The stored entry wins, which silently discards the
+            # operator's fresh plaintext value — a data-loss shape the
+            # operator must see (R10 finding F3). Name the family and
+            # the entry reference, never the values. Provenance
+            # surfacing in the key UI stays slice 3-4 work.
+            logger.warning(
+                "[ConfigCensor] family=%s already has a %s entry (%s); the "
+                "plaintext fact's value is discarded in favor of the stored "
+                "entry — if this key was changed recently, update the stored "
+                "entry (key UI) or the config fact will keep losing it",
                 family,
                 backend.name,
+                ref,
             )
             return ref, "reused"
     for backend in (keystore, gpg):
