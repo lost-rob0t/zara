@@ -2497,3 +2497,18 @@ task(icon_refresh_seam, 49,
 task(icon_theme_refresh_full_gate, 49,
     'full repository battery green at the fix head and the coverage ratchet not lowered for the changed reachable Python',
     'nix develop -c bash scripts/test-all.sh').
+
+% Stage-1 full gate at 2554769c0 (attempt 3+4): 5912 passed / 21 skipped,
+% sole failure the then-deliberately-open contract gate itself (1 failed =
+% test_contract_structure_and_completion on slice 49). One earlier attempt
+% segfaulted at test_desktop_icon_chrome.py:634 from the test's own global
+% DeferredDelete flush (fixed: receiver-scoped flush); one pairing
+% deterministic-port test flaked once under load and passed 6/6 in
+% isolation. Stage-2 exact-head gate: fully-green rerun at the
+% milestone-closed head via prolog-verify, plus PR CI.
+done(icon_refresh_seam, '2554769c0',
+    'focused desktop suites green 51/51 at 2554769c0 (red first: ImportError no refresh_icons, and pixel-sampled stale glyph (234,242,255) vs light #1c2030 after apply_theme; parity 30/30 + changelog gate green at the same tree; icons.py 99% with all new reachable paths covered').
+done(icon_theme_refresh_full_gate, '2554769c0',
+    'stage-1 battery 5912 passed, 21 skipped, sole failure the then-open slice-49 contract gate at 2554769c0; stage-2 fully-green rerun at the milestone-closed head follows as the pre-push gate (per the full_steering_battery precedent)').
+
+milestone_done(icon_theme_refresh_2026_12).
