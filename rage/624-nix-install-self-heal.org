@@ -120,7 +120,12 @@ ghcr.io/catthehacker/ubuntu:act-latest, /nix absent)
 - =env -u LD_LIBRARY_PATH TMPDIR=/var/tmp/opencode-build nix develop -c
   bash scripts/test-all.sh=: ALL PHASES PASSED (13/13, BATTERY_EXIT=0) at 0bde5aeef; full log: /tmp/opencode/ci-624/battery.log (session scratch, not committed).
 - =env -u LD_LIBRARY_PATH nix develop -c nix flake check=:
-  pending — run next at the docs head
+  "all checks passed!" (FLAKE_EXIT=0) at the docs head c4471fffb.
+- Follow-up observed evidence appended after c4471fffb: the focused
+  file-dependent set at the exact docs head (=t/test_kiban_board.py=
+  + =t/test_ci_action_ref_portability.py=
+  + =t/test_nightly_flake_gate_memory_contract.py=) — 41 passed; the
+  battery ran at 0bde5aeef content (13/13).
 - =git diff --check origin/master...HEAD=: clean.
 
 ** Outcome
