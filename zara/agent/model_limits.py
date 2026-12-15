@@ -19,6 +19,7 @@ caller.
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import re
@@ -186,7 +187,7 @@ def _fetch_json(url: str, *, method: str = "GET", body: dict | None = None) -> O
             if getattr(response, "status", 200) != 200:
                 return None
             return json.loads(response.read().decode("utf-8"))
-    except (OSError, ValueError) as error:
+    except (http.client.HTTPException, OSError, ValueError) as error:
         logger.warning(
             "[ContextLimit] model metadata unavailable host=%s error=%s",
             urlsplit(url).netloc, type(error).__name__,

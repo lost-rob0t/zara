@@ -14,12 +14,16 @@ Anthropic window table. Every network touch is lazy, bounded by a short
 timeout, cached for the agent's lifetime, and returns None on any
 failure so offline startup stays safe. Explicit ``[context].max_tokens``
 still wins as the operator override; unknown models keep 32000. No test
-here ever touches the network.
+here ever touches the network: every transport is a fake or a patched
+``urllib``, and an autouse guard fails any test that opens a real
+socket.
 """
 
 from __future__ import annotations
 
+import http.client
 import io
+import socket
 import urllib.error
 import urllib.request
 
@@ -43,6 +47,14 @@ from zara.agent.skills import SkillSelection
 
 def _forbidden_fetch(url, **_kwargs):
     raise AssertionError(f"unexpected network fetch: {url}")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_sockets(monkeypatch):
+    def _forbidden_connect(self, address):
+        raise AssertionError(f"test opened a real socket to {address!r}")
+
+    monkeypatch.setattr(socket.socket, "connect", _forbidden_connect)
 
 
 class _OllamaClient:
@@ -350,7 +362,13 @@ def test_fetch_json_survives_transport_failures(monkeypatch):
         response.status = 503
         return response
 
-    for handler in [http_error, timeout, garbage, server_error]:
+    def bad_status_line(_request):
+        raise http.client.BadStatusLine("")
+
+    def incomplete_read(_request):
+        raise http.client.IncompleteRead(b"partial", 10)
+
+    for handler in [http_error, timeout, garbage, server_error, bad_status_line, incomplete_read]:
         _patch_urlopen(monkeypatch, handler)
         assert _fetch_json("http://localhost:11434/api/show") is None
 
@@ -486,7 +504,10 @@ def test_agent_budget_derives_from_ollama_num_ctx():
     assert context.effective_max_tokens == 8192
 
 
-def test_agent_budget_derives_from_zai_coding_endpoint():
+def test_agent_budget_derives_from_zai_coding_endpoint(monkeypatch):
+    monkeypatch.setattr(
+        "zara.agent.model_limits._fetch_json", lambda url, **_kwargs: None
+    )
     llm = _OpenAICompatClient(model="glm-5.4", api_base="https://api.z.ai/api/coding/paas/v4")
     context = _agent(llm)._new_context_manager()
     assert context.effective_max_tokens == 1000000
