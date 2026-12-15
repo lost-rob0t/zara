@@ -115,6 +115,22 @@ class ChatApprovalPolicy:
                 entry, key=key, actor=actor, action="allow_always", target=tool_name
             )
 
+    def forget_tool_always(self, conversation_id, tool_name, *, actor) -> bool:
+        if not valid_tool_name(tool_name):
+            raise ValueError("tool name is invalid")
+        key = self._conversation_key(conversation_id)
+        with self._lock:
+            entry = self._chats.get(key)
+            if entry is None or tool_name not in entry["allowed"]:
+                return False
+            entry["allowed"] = tuple(
+                name for name in entry["allowed"] if name != tool_name
+            )
+            self._bump_and_persist(
+                entry, key=key, actor=actor, action="forget_always", target=tool_name
+            )
+            return True
+
     def allowed_tools(self, conversation_id) -> tuple[str, ...]:
         with self._lock:
             entry = self._chat_entry(conversation_id)

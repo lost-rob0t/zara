@@ -1,0 +1,136 @@
+#+title: RAGE log — Forgejo #526 approvals revocation surface
+#+date: [2026-12-15]
+
+* Iteration 1
+
+- Consumed issue: Forgejo =nsaspy/zara#526* — "approvals: allow-always memory
+  has no revocation surface + doc the file-access Ask override" (two
+  non-blocking follow-ups from the adversarial review of PR #519).
+- Start commit: =bb578df00= (branch =fix/526-approval-revocation=, worktree
+  =/home/unseen/git/worktrees/zarathushtra-fix-526-approval-revocation=).
+- Worker scope constraints (from dispatching session): do not touch
+  =.prolog/kb/=, =CHANGELOG.md=, =.zara/=, =planning/=,
+  =zara/runtime/host.py=, =zara/protocol_runtime.py=, =zara/zmq_transport.py=,
+  =zara/agent/context.py=, =zara/agent/model_limits.py=, =t/test_zara_box.py=.
+  No =scripts/test-all.sh=, no push/merge.
+
+** Research (evidence)
+
+- Store: =zara/agent/approval_policy.py= — =ChatApprovalPolicy=
+  (=<config_dir>/approval_policies.json=, =_STORE_VERSION = 1=, atomic
+  mkstemp+os.replace writes, fail-closed load, 512-entry LRU, 256 KB cap).
+  =allow_tool_always= (line 105) is the only grant writer; no forgetting
+  method exists. Issue symptom *reproduced*: the store is append-only from
+  every shipped surface.
+- Typed commands: =zara/runtime/commands.py:185= (=AllowToolAlways=),
+  =:196= (=SetChatApprovalPolicy=), =:209= (=FetchChatApprovalPolicy=) —
+  frozen dataclasses with =_require_bounded_name= validation.
+- Backend paths: =zara/runtime/backend.py= abstract =RuntimeBackend=
+  (:391 =allow_tool_always=, :401 =set_chat_approval_policy=), concrete
+  =AgentRuntimeBackend= (:565, :552; store built at :1338-1340 from
+  =config_dir=), delegate wrapper (:1539, :1549); second concrete backend
+  =zara/runtime/prolog_rlm.py:735=, :746.
+- Capability gate (wire): =zara/security_gateway.py:133-175=
+  =_capability_for= maps =tool.approve/tool.reject/approval.policy/
+  approval.always/approval.inputs/file.access= → =Capability.TOOL_APPROVE=
+  (enum =zara/security.py:51=, value ="tool.approve"=; note: the enum member
+  is =TOOL_APPROVE=, not TOOL_APPROVAL).
+- Dispatch: =zara/runtime/host.py:966-998= routes the existing approval
+  commands; unknown command types raise =TypeError= ("unsupported runtime
+  command type") — i.e. a =ClearToolAlways= shipped before dispatch wiring
+  fails loudly and safely (fail-closed staged delivery).
+- Precedence (wiki deliverable): =zara/agent/tools/registry.py:195-239=
+  =requires_approval= consults =policy.allows_tool= at :205 *before* the
+  file-access ASK check at :234 — an allow-always grant answers that chat's
+  file-access Ask prompts for that tool. Matches the reviewer matrix in the
+  issue.
+
+** Design decisions
+
+- Store method =forget_tool_always(conversation_id, tool_name, *, actor) ->
+  bool=: symmetric with =allow_tool_always= (valid_tool_name guard, audit
+  action ="forget_always"=, revision bump, atomic persist). Missing grant or
+  missing chat = clean no-op returning False *without* mutation/persist
+  (store convention is idempotent, non-raising mutation; =allow_tool_always=
+  never raises on re-allow). Invalid tool name raises =ValueError= like the
+  allow path.
+- Typed command =ClearToolAlways(conversation_id, tool_name)= in
+  =zara/runtime/commands.py=, validated like =AllowToolAlways=.
+- Backend =clear_tool_always(...) -> (revoked, policy, allowed_tools)= on
+  abstract (raising =UnsupportedRuntimeCommand=), =AgentRuntimeBackend=,
+  delegate wrapper, and =prolog_rlm= backend — shape lets the follow-up
+  dispatch slice emit =ApprovalPolicyReceipt= with fresh state.
+- No store version bump: revocation changes no schema (same entry shape).
+- This worker's writable set excludes =host.py= / =protocol_runtime.py= /
+  =zmq_transport.py= (owned by other concurrent workers), so RuntimeHost
+  dispatch, ZARA/1 codec ("approval.always.clear" request + reply),
+  client encode, and =_capability_for= mapping are *follow-up slices*; the
+  =TypeError= fallthrough makes the staged state fail-closed. Desktop
+  affordance + Android mirror likewise follow-up. No half-wired UI.
+
+** Planned tests (TDD)
+
+1. =t/test_tool_approval_policy.py=: forget removes grant + persists
+   atomically (reload shows state, file stays version 1); missing grant/chat
+   no-op returns False without store mutation; invalid tool name raises;
+   audit records =forget_always= with actor/target.
+2. Command validation: =ClearToolAlways= rejects empty/blank names
+   (=t/test_runtime_tool_approval.py= alongside the existing
+   =test_set_chat_approval_policy_command_validates_policy=).
+3. Backend: =AgentRuntimeBackend.clear_tool_always= and =prolog_rlm=
+   backend revoke through the store; abstract base raises
+   =UnsupportedRuntimeCommand=.
+4. Composed/model fail-closed: after =forget_tool_always=, a write tool in
+   an =ask= chat with file-access =ask= re-gates (allow-always no longer
+   answers the Ask prompt), pinning registry.py:205 precedence + revocation.
+
+** Evidence
+
+- Baseline (pre-change): =nix develop -c pytest -q t/test_tool_approval_policy.py=
+  → 44 passed.
+- RED (store): same command after adding revocation tests → 11 failed,
+  44 passed; expected reason
+  =AttributeError: 'ChatApprovalPolicy' object has no attribute
+  'forget_tool_always'. Did you mean: 'allow_tool_always'?= (observed via
+  prolog-verify).
+- GREEN (store): same command → 55 passed.
+- RED (command/backend): =nix develop -c pytest -q
+  t/test_runtime_tool_approval.py::test_clear_tool_always_command_validates_names
+  ... t/test_prolog_rlm_backend.py::test_clear_tool_always_revokes_through_policy_store=
+  → =ImportError: cannot import name 'ClearToolAlways'= and
+  =AttributeError ... no attribute 'clear_tool_always'= (observed via
+  prolog-verify).
+- GREEN (command/backend): all new tests pass;
+  =nix develop -c pytest -q t/test_tool_approval_policy.py
+  t/test_runtime_tool_approval.py
+  t/test_prolog_rlm_backend.py::test_clear_tool_always_revokes_through_policy_store=
+  → 96 passed.
+- Adjacent gate: =nix develop -c pytest -q t/test_tool_approval_policy.py
+  t/test_runtime_tool_approval.py
+  t/test_prolog_rlm_backend.py::test_clear_tool_always_revokes_through_policy_store
+  t/test_zara1_tool_approvals.py t/test_desktop_approval_prompt.py
+  t/test_desktop_permission_menu.py t/test_file_access_policy.py
+  t/test_protocol_runtime.py t/test_daemon_security_gateway.py= →
+  249 passed, 0 failed.
+- =prolog-verify check= run at final head (see below).
+
+** Outcome
+
+- Implementation commits (this branch, on top of start =bb578df00=):
+  - =7e0978c12= feat(approvals): add forget_tool_always revocation to the
+    per-chat policy store
+  - =c91d697a0= feat(runtime): expose ClearToolAlways typed revocation
+    through backends
+  - =1ffdc0b48= docs: document allow-always precedence over file-access Ask
+- Final HEAD at report time: =1ffdc0b48= (this log commit records the
+  preceding implementation commits).
+- Store, typed command, and backend revocation surface landed. RuntimeHost
+  dispatch (zara/runtime/host.py), ZARA/1 codec + client encode
+  (zara/protocol.py, zara/protocol_runtime.py, zara/zmq_transport.py),
+  gateway capability mapping (zara/security_gateway.py →
+  =Capability.TOOL_APPROVE=), desktop affordance and Android mirror are
+  *follow-up slices* — those files are excluded from this worker's writable
+  set. Until dispatch lands, submitting =ClearToolAlways= to a live host
+  fails loudly with =TypeError: unsupported runtime command type= — the
+  staged state is fail-closed, never a silent no-op.
+- Store version stays 1: revocation changes no schema.

@@ -79,13 +79,17 @@ Alongside file access, =zara/agent/approval_policy.py= owns a
 store first, so both execution paths honor the same scope: the LangChain
 approval gate above and the Prolog-RLM sidecar effect approvals (which
 keep their turn-scoped lease and effect-journal invariants; an
-allow-always or allow_all chat simply skips the sidecar prompt). The
-store persists in =approval_policies.json= under the config directory
-(versioned, bounded, atomic writes, fail-closed load) and audits
-actor/action/target — never tool arguments or prompt text. Mutations
-arrive only through typed commands from trusted surfaces
-(=SetChatApprovalPolicy=, =AllowToolAlways=); model output, tool
-results, plugin payloads and remote peers are data, never authority.
+allow-always or allow_all chat simply skips the sidecar prompt). Because
+that consult precedes the file-access =ask= check, an allow-always grant
+for a tool in a chat also answers that chat's file-access Ask prompts
+for that tool; revoking the grant re-gates both. The store persists in
+=approval_policies.json= under the config directory (versioned, bounded,
+atomic writes, fail-closed load) and audits actor/action/target — never
+tool arguments or prompt text. Mutations arrive only through typed
+commands from trusted surfaces (=SetChatApprovalPolicy=,
+=AllowToolAlways=, =ClearToolAlways= for revoking one allow-always
+grant); model output, tool results, plugin payloads and remote peers
+are data, never authority.
 
 A config master toggle seeds the default: =[tool_approval]
 approvals_enabled = true=. With it false, chats default to allow_all

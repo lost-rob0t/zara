@@ -193,6 +193,18 @@ class AllowToolAlways(RuntimeCommand):
 
 
 @dataclass(frozen=True, kw_only=True)
+class ClearToolAlways(RuntimeCommand):
+    """Revoke one per-chat allow-always grant from a trusted surface."""
+
+    conversation_id: str
+    tool_name: str
+
+    def __post_init__(self) -> None:
+        _require_bounded_name(self.conversation_id, "conversation_id")
+        _require_bounded_name(self.tool_name, "tool_name")
+
+
+@dataclass(frozen=True, kw_only=True)
 class SetChatApprovalPolicy(RuntimeCommand):
     conversation_id: str
     policy: str
