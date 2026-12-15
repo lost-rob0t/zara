@@ -1,0 +1,18 @@
+Package: zara
+Version: @VERSION@
+Section: utils
+Priority: optional
+Architecture: amd64
+Depends: swi-prolog
+Maintainer: nsaspy <nsaspy@starintel.actor>
+Homepage: https://github.com/lost-rob0t/zara
+Description: Hybrid Python/Prolog voice assistant
+ Zara is a local-first voice agent: a Python runtime with a SWI-Prolog
+ knowledge base, wake-word listening, dictation, desktop chat, and an
+ MCP-capable agent mode.
+ .
+ This package installs the self-contained runtime under /opt/zara with
+ console-script launchers in /usr/bin. SWI-Prolog comes from the Debian
+ archive; everything else (Python interpreter, dependency tree, Prolog
+ knowledge base) ships inside the package.
+Installed-Size: @INSTALLED_SIZE@

@@ -211,6 +211,25 @@ and apply on the next connect; the ZARA/1 v2 hello negotiation clamps the
 client's offer to the server ceiling. Slow LLM turns therefore stream
 assistant text live instead of tearing the session down and looping.
 
+=Settings → Connection= also owns a named *box inventory* alongside the direct
+=tcp://host:port= endpoint (kept for LAN use). Each box names a host, SSH user,
+SSH port (default 22) and the remote Zara TCP port (default 17865). Connecting
+a box opens an in-app SSH local port forward (JSch) and points the existing
+ZARA/1 client at =tcp://127.0.0.1:<assigned>=, so off-LAN boxes need nothing
+but SSH reachability; the tunnels carry reachability only — CURVE/ZAP device
+enrollment and the pinned server key stay the end-to-end trust anchor exactly
+as over a direct connection. Pairing and enrollment run unchanged over the
+forwarded endpoint. The inventory persists in the app's no-backup store, and a
+legacy single endpoint keeps working unchanged.
+
+Symbolic turns on both surfaces now present Prolog frame resolution as a
+=zara-interpret= tool-call activity entry instead of raw frame terms: Android's
+symbolic mode renders one activity block (succeeded/failed) with the canonical
+summary as the turn text, the desktop transcript shows the same summary through
+its tool-activity rows, and explicit =?-= console queries keep printing raw
+terms. The summary grammar is pinned by a shared contract fixture
+(=docs/intentframe-contract.md= §7), so the two renderers stay byte-identical.
+
 Issue #173 remains reopened because the full client acceptance is larger than the merged auth primitives. Remaining/continuing work includes complete authenticated connect/hello behavior, reconnect, durable session/conversation continuity, stale-session rejection, and ordinary typed turn/event integration across lifecycle changes.
 
 * Runtime state

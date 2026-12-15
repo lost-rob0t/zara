@@ -1,0 +1,101 @@
+#+title: RAGE — issue #570: plugin_catalog.pl unquoted capitalized identifiers
+#+status: done
+#+issue: https://git.starintel.actor/nsaspy/zara/issues/570
+#+start_commit: f7726bba1
+#+merge: 003f43cdb (PR #607, merge-on-green at validated head a9a629a30)
+#+consumed: 570 (Forgejo; bug-first kiban pick kiban_select_next/1, pool [570,547])
+#+ledger: kb_plugin_catalog_atoms_570 / slice(47) / task plugin_catalog_atoms_570
+
+* Iteration 1 — consume #570
+
+** Consumption
+
+- Start commit: f7726bba1 (origin/master tip; primary checkout carried the
+  local operator commit c29190d0e on top, not part of the PR base).
+- Picked via the mandated Prolog MCP-equivalent gate query: swipl on
+  .zara/kiban/board.pl + .zara/kiban/issues.pl → kiban_select_next/1 = 570,
+  bugs_first = [570,547], working column empty; slice contract query
+  (swipl -s .prolog/kb/slice_contract.pl) → pending 0, contract_satisfied,
+  no violations (symbolic_parity_2026_12 closed), so the pick was free.
+- #570 is the follow-up of #520 (desktop_copilot_ui.pl atoms, merged
+  9356ecfd1 with t/test_desktop_copilot_kb_atoms.py as the harness).
+
+** Research
+
+- The defect site is .prolog/kb/plugin_catalog.pl (tracked on master; the
+  primary checkout's operator-local untrack commit hides it from that
+  worktree — the fix branches from origin/master where it is tracked).
+- Consult-time syntax error at line 46: ='RuntimeHost.plugin_catalog(health=
+  None)' returns_catalog_object= — a quoted atom immediately followed by a
+  bare atom (missing comma) makes the whole file fail to consult.
+- Three unquoted capitalized identifiers load as singleton variables, so the
+  facts they appear in match any argument:
+  - line 31 plugin_catalog_wire_receipt(..., RequestPluginCatalog_PluginCatalogReceipt)
+  - line 32 plugin_catalog_wire_validator(..., _validate_plugin_catalog_envelope)
+  - line 35 plugin_catalog_wire_android_decoder(..., PluginCatalogWire)
+- Symbol verification against the codebase (research, not memory):
+  - zara/runtime/commands.py:257 =class PluginCatalogReceipt(CommandReceipt)=
+    paired with =RequestPluginCatalog(RuntimeCommand)= at :212 — the KB's
+    composite =RequestPluginCatalog_PluginCatalogReceipt= names no real
+    symbol; the true receipt atom is =PluginCatalogReceipt=.
+  - zara/protocol.py:1112 =_validate_plugin_catalog_envelope= exists as named.
+  - android/.../plugins/PluginCatalog.kt:61 =object PluginCatalogWire= exists
+    as named.
+- No Prolog or Python code queries these facts (repo-wide grep over *.pl/*.py
+  found no consumers) — pure documentation KB, so the repair cannot break
+  behavior; the harm today is (a) the file cannot consult at all, disabling
+  every fact in it, and (b) a loaded variant would silently match anything.
+
+** Architecture / Design
+
+- Repair, mirroring the #520 fix shape on desktop_copilot_ui.pl:
+  1. Quote the three symbol atoms: ='PluginCatalogReceipt'=,
+     ='_validate_plugin_catalog_envelope'=, ='PluginCatalogWire'=.
+  2. Line 46: add the missing comma, giving regression_rule/3:
+     =plugin_catalog_regression_rule(desktop_host_method,
+     'RuntimeHost.plugin_catalog(health=None)', returns_catalog_object)=.
+  3. New gate t/test_plugin_catalog_kb_atoms.py modeled on
+     t/test_desktop_copilot_kb_atoms.py: consult-clean, singleton scan,
+     readback-as-quoted-atom, mismatch probes. The scan scratch file goes in
+     a tempfile directory, not the KB dir (test-hygiene lesson #522).
+- Ledger: milestone kb_plugin_catalog_atoms_570, slice(47) (global numbering
+  per the slice(43)/slice(46) precedent), task plugin_catalog_atoms_570 with
+  the focused pytest gate.
+
+** TDD
+
+- [X] Write t/test_plugin_catalog_kb_atoms.py first (consult-clean,
+      singleton scan via tempfile, readback-as-quoted-atom, mismatch probes;
+      consult gate requires empty stderr after observing that SWI exits 0
+      even while the file fails to load — the naive returncode-only gate
+      passed on the broken file and would have guarded nothing).
+- [X] Red proof at base (prolog-verify observed, dirty tree = fix content
+      absent): 3 failed / 1 passed in 0.20s. SWI's own diagnostics named the
+      defects: Singleton variables [RequestPluginCatalog_PluginCatalogReceipt]
+      at :31, [_validate_plugin_catalog_envelope] at :32, [PluginCatalogWire]
+      at :35; ERROR :46:94 Syntax error: Operator expected. The readback and
+      mismatch tests failed exactly because the clauses matched anything.
+- [X] Repair e83edafb2: quoted the three symbol atoms, added the missing
+      comma (regression_rule/3).
+- [X] Green: focused gate 4 passed in 0.15s (prolog-verify observed at the
+      fix head); neighbors t/test_desktop_copilot_kb_atoms.py +
+      t/test_changelog.py 12 passed in 0.40s. Full battery at the branch
+      final head recorded under Outcome.
+
+** Outcome
+
+- Fixed: .prolog/kb/plugin_catalog.pl consults clean with zero singletons;
+  the wire receipt reads back 'PluginCatalogReceipt' (verified against
+  commands.py:257), the validator '_validate_plugin_catalog_envelope'
+  (protocol.py:1112), the decoder 'PluginCatalogWire' (PluginCatalog.kt:61),
+  and the desktop_host_method rule parses as regression_rule/3.
+- Ledger: milestone kb_plugin_catalog_atoms_570 closed (slice 47, task
+  plugin_catalog_atoms_570, gate green at e83edafb2); milestone_done.
+- CHANGELOG Unreleased → Fixed carries the user-facing entry (#570).
+- PR: merged as PR #607, merge commit 003f43cdb (merge-on-green validated
+  the exact head a9a629a30; Forgejo light-tier CI green at that SHA: prolog
+  plan, prolog phase gates, fast regression phases; pytest shards run on
+  master per the CI policy — the full battery ran locally at this head).
+- Issue #570 closed on Forgejo with the evidence comment.
+- Board: authored card retired, #547 renumbered to p1 rank 45, finished
+  move recorded (this commit).

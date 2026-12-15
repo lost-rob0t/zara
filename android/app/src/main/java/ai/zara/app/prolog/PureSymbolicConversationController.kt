@@ -1,5 +1,7 @@
 package ai.zara.app.prolog
 
+import ai.zara.app.conversations.TurnActivityBlock
+import ai.zara.app.conversations.TurnActivityTracker
 import ai.zara.app.runtime.LocalQueryResult
 import ai.zara.app.runtime.TextTurnResult
 import java.util.UUID
@@ -11,6 +13,12 @@ enum class PureSymbolicRoute {
     EXPLICIT_QUERY,
     EXPLICIT_COMMAND,
     FRAME_RESOLVER,
+}
+
+private sealed interface SymbolicResolution {
+    data class Explicit(val result: LocalQueryResult) : SymbolicResolution
+
+    data class Frames(val frames: List<ZaraInterpretFrame>) : SymbolicResolution
 }
 
 data class PureSymbolicTurnResult(
@@ -46,7 +54,7 @@ data class PureSymbolicTurnResult(
 class PureSymbolicConversationController(
     private val catalog: () -> PrologWorkspaceCatalog,
     private val query: (String) -> CompletableFuture<LocalQueryResult>,
-    private val resolve: (String) -> CompletableFuture<LocalQueryResult>,
+    private val resolve: (String) -> CompletableFuture<List<ZaraInterpretFrame>>,
     private val turnIds: Iterator<String> = generateSequence {
         UUID.randomUUID().toString()
     }.iterator(),
@@ -83,34 +91,35 @@ class PureSymbolicConversationController(
             )
         }
 
-        val output = LinkedTurnFuture<PureSymbolicTurnResult>(routed.future)
-        routed.future.whenComplete { result, error ->
+        val output = LinkedTurnFuture<PureSymbolicTurnResult>(routed.upstream)
+        routed.future.whenComplete { resolution, error ->
             if (output.isDone) {
                 return@whenComplete
             }
-            if (routed.future.isCancelled || isCancellation(error)) {
+            if (routed.upstream.isCancelled || isCancellation(error)) {
                 output.cancel(false)
                 return@whenComplete
             }
             try {
                 val completed = when {
-                    error != null || result == null -> failure(
+                    error != null || resolution == null -> failure(
                         conversationId = normalizedConversationId,
                         route = routed.route,
                         runtimeFailure = true,
                     )
-                    result.terms.isEmpty() -> failure(
+                    resolution is SymbolicResolution.Frames -> resolverTurn(
+                        conversationId = normalizedConversationId,
+                        frames = resolution.frames,
+                        route = routed.route,
+                    )
+                    resolution is SymbolicResolution.Explicit && resolution.result.terms.isEmpty() -> failure(
                         conversationId = normalizedConversationId,
                         route = routed.route,
                         runtimeFailure = false,
                     )
-                    else -> PureSymbolicTurnResult(
-                        turn = TextTurnResult(
-                            conversationId = normalizedConversationId,
-                            turnId = nextTurnId(),
-                            text = result.terms.joinToString("\n"),
-                            success = true,
-                        ),
+                    else -> explicitTurn(
+                        conversationId = normalizedConversationId,
+                        result = (resolution as SymbolicResolution.Explicit).result,
                         route = routed.route,
                     )
                 }
@@ -123,19 +132,25 @@ class PureSymbolicConversationController(
     }
 
     private fun route(input: String): RoutedQuery = when (routeKind(input)) {
-        PureSymbolicRoute.EXPLICIT_QUERY -> RoutedQuery(
-            PureSymbolicRoute.EXPLICIT_QUERY,
-            query(input),
-        )
+        PureSymbolicRoute.EXPLICIT_QUERY -> explicit(PureSymbolicRoute.EXPLICIT_QUERY, query(input))
         PureSymbolicRoute.EXPLICIT_COMMAND -> {
             val command = LocalPrologCommand.parse(input, catalog())
-            RoutedQuery(PureSymbolicRoute.EXPLICIT_COMMAND, query(command.query))
+            explicit(PureSymbolicRoute.EXPLICIT_COMMAND, query(command.query))
         }
-        PureSymbolicRoute.FRAME_RESOLVER -> RoutedQuery(
-            PureSymbolicRoute.FRAME_RESOLVER,
-            resolve(input),
-        )
+        PureSymbolicRoute.FRAME_RESOLVER -> resolver(PureSymbolicRoute.FRAME_RESOLVER, resolve(input))
     }
+
+    private fun explicit(
+        route: PureSymbolicRoute,
+        upstream: CompletableFuture<LocalQueryResult>,
+    ): RoutedQuery =
+        RoutedQuery(route, upstream, upstream.thenApply { SymbolicResolution.Explicit(it) })
+
+    private fun resolver(
+        route: PureSymbolicRoute,
+        upstream: CompletableFuture<List<ZaraInterpretFrame>>,
+    ): RoutedQuery =
+        RoutedQuery(route, upstream, upstream.thenApply { SymbolicResolution.Frames(it) })
 
     private fun routeKind(input: String): PureSymbolicRoute = when {
         input.startsWith("?-") -> PureSymbolicRoute.EXPLICIT_QUERY
@@ -143,6 +158,56 @@ class PureSymbolicConversationController(
             PureSymbolicRoute.EXPLICIT_COMMAND
         else -> PureSymbolicRoute.FRAME_RESOLVER
     }
+
+    private fun resolverTurn(
+        conversationId: String,
+        frames: List<ZaraInterpretFrame>,
+        route: PureSymbolicRoute,
+    ): PureSymbolicTurnResult {
+        val summary = formatZaraInterpretSummary(frames)
+        if (summary.isEmpty()) {
+            return failure(conversationId, route, runtimeFailure = false)
+        }
+        return PureSymbolicTurnResult(
+            turn = TextTurnResult(
+                conversationId = conversationId,
+                turnId = nextTurnId(),
+                text = summary,
+                success = true,
+                activity = listOf(
+                    interpretBlock(TurnActivityBlock.CommandState.Succeeded, summary),
+                ),
+            ),
+            route = route,
+        )
+    }
+
+    private fun interpretBlock(
+        state: TurnActivityBlock.CommandState,
+        detail: String?,
+    ): TurnActivityBlock = TurnActivityBlock(
+        ordinal = 0,
+        kind = TurnActivityBlock.Kind.Command(
+            toolRunId = UUID.randomUUID().toString(),
+            toolName = "zara-interpret",
+            state = state,
+            detail = detail?.take(TurnActivityTracker.MAX_COMMAND_DETAIL_CHARS)?.trim()?.ifEmpty { null },
+        ),
+    )
+
+    private fun explicitTurn(
+        conversationId: String,
+        result: LocalQueryResult,
+        route: PureSymbolicRoute,
+    ): PureSymbolicTurnResult = PureSymbolicTurnResult(
+        turn = TextTurnResult(
+            conversationId = conversationId,
+            turnId = nextTurnId(),
+            text = result.terms.joinToString("\n"),
+            success = true,
+        ),
+        route = route,
+    )
 
     private fun failure(
         conversationId: String,
@@ -158,6 +223,11 @@ class PureSymbolicConversationController(
                 "I don't have a deterministic symbolic answer for that yet."
             },
             success = false,
+            activity = if (route == PureSymbolicRoute.FRAME_RESOLVER) {
+                listOf(interpretBlock(TurnActivityBlock.CommandState.Failed, null))
+            } else {
+                emptyList()
+            },
         ),
         route = route,
     )
@@ -180,7 +250,8 @@ class PureSymbolicConversationController(
 
     private data class RoutedQuery(
         val route: PureSymbolicRoute,
-        val future: CompletableFuture<LocalQueryResult>,
+        val upstream: CompletableFuture<*>,
+        val future: CompletableFuture<SymbolicResolution>,
     )
 
     private class LinkedTurnFuture<T>(

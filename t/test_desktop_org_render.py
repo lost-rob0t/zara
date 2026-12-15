@@ -179,6 +179,53 @@ def test_highlight_code_highlighter_failure_falls_back(monkeypatch):
     assert html == "<pre>print(1)</pre>"
 
 
+def test_highlight_code_dark_theme_maps_tokens_to_theme_roles():
+    html = highlight_code(
+        'def f():\n    # trailing note\n    return "payload"', "python", "outrun"
+    )
+    assert "color: #E21CF2" in html  # keyword -> primary
+    assert "color: #FFD166" in html  # string -> active
+    assert "color: #EAF2FF" in html  # name -> text
+    assert "color: #8D9DBA" in html  # comment -> text_muted
+
+
+def test_highlight_code_numbers_use_primary_hover():
+    html = highlight_code("x = 42", "python", "outrun")
+    assert "color: #B56DFF" in html
+
+
+def test_highlight_code_paints_no_builtin_background():
+    html = highlight_code('x = "y"', "python", "outrun")
+    assert "background" not in html
+    assert "#f8f8f8" not in html
+
+
+def test_highlight_code_light_theme_uses_fixed_readable_palette():
+    html = highlight_code(
+        'def f():\n    # note\n    value = 1\n    return "hi"', "python", "light"
+    )
+    assert "color: #0969DA" in html  # keyword
+    assert "color: #8A5A00" in html  # string
+    assert "color: #8250DF" in html  # number
+    assert "color: #116329" in html  # function name
+    assert "color: #555C70" in html  # comment -> light text_muted
+    assert "background" not in html
+
+
+def test_highlight_code_white_ground_theme_stays_readable():
+    html = highlight_code('print("hi")  # note', "python", "chatgpt-neutral")
+    assert "color: #8A5A00" in html
+    assert "color: #5F6368" in html  # comment -> chatgpt-neutral text_muted
+    assert "background" not in html
+
+
+def test_highlight_code_unknown_theme_falls_back_to_outrun():
+    default = highlight_code('x = "hi"', "python")
+    themed = highlight_code('x = "hi"', "python", "not-a-theme")
+    assert themed == default
+    assert "color: #FFD166" in themed
+
+
 def test_org_to_html_ordered_lists_render():
     html = org_to_html("1. first\n2. second")
     assert "<ol>" in html
@@ -264,6 +311,58 @@ def test_message_widget_code_body_has_no_scrollbars_and_is_read_only():
         assert body.isReadOnly()
         assert body.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         assert body.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_message_widget_tracks_code_block_languages():
+    qt_app = QApplication.instance() or QApplication([])
+    org = "#+BEGIN_SRC python\nprint(1)\n#+END_SRC"
+    widget = MessageWidget(make_record(content=org))
+    try:
+        assert widget.code_languages == ["python"]
+        assert len(widget.code_blocks) == len(widget.code_languages)
+        assert len(widget.code_bodies) == len(widget.code_languages)
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_message_widget_code_body_uses_active_app_theme():
+    qt_app = QApplication.instance() or QApplication([])
+    previous_theme = qt_app.property("zaraTheme")
+    qt_app.setProperty("zaraTheme", "light")
+    markdown = 'Example:\n\n```python\nx = "hi"\n```\n'
+    widget = MessageWidget(make_record(content=markdown))
+    try:
+        assert len(widget.code_bodies) == 1
+        body_html = widget.code_bodies[0].toHtml().lower()
+        assert "#8a5a00" in body_html
+        assert "#ffd166" not in body_html
+    finally:
+        widget.deleteLater()
+        qt_app.setProperty("zaraTheme", previous_theme)
+        qt_app.processEvents()
+
+
+def test_refresh_code_theme_replaces_block_html_in_place():
+    qt_app = QApplication.instance() or QApplication([])
+    org = "#+BEGIN_SRC python\nx = 'hi'\n#+END_SRC"
+    widget = MessageWidget(make_record(content=org))
+    try:
+        dark_html = widget.code_bodies[0].toHtml().lower()
+        assert "#ffd166" in dark_html
+
+        widget.refresh_code_theme("light")
+        qt_app.processEvents()
+
+        assert len(widget.code_bodies) == 1
+        light_html = widget.code_bodies[0].toHtml().lower()
+        assert "#8a5a00" in light_html
+        assert "#ffd166" not in light_html
+        assert widget.code_blocks == ["x = 'hi'"]
+        assert widget.code_languages == ["python"]
     finally:
         widget.deleteLater()
         qt_app.processEvents()

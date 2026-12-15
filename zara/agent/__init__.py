@@ -32,6 +32,7 @@ from .context import (
     provider_context_scope, check_provider_context,
 )
 from .skills import SkillRegistry
+from .model_limits import resolve_model_context_limit
 from .graph import run_conversation_loop
 from .hooks import AgentLoopAdviceRegistry, HookDiagnostic
 from .loops import AgentLoopBackendOverrideDisabled, AgentLoopDiagnostic, AgentLoopRegistry
@@ -43,6 +44,9 @@ from .user_hooks import UserHookLoader
 from ..config import ZaraConfig, get_config
 from ..memory import build_memory_manager, format_memory_stamp, memory_entry_date_suffix, memory_provider_plugin, social_entry_attribution, MemoryManager
 from ..latency import LatencyTrace
+
+
+_UNRESOLVED_MODEL_LIMIT = object()
 
 
 @dataclass(frozen=True)
@@ -461,7 +465,7 @@ class AgentManager:
                 state["_zara_context_transients"].append(TransientContext("mcp", dynamic_text))
             if self.skill_registry is not None:
                 selection = self.skill_registry.select(
-                    user_input, max_tokens=context_owner.config.skill_max_tokens,
+                    user_input, max_tokens=context_owner.skill_max_tokens,
                     render_counter=lambda text: context_owner._count([SystemMessage(content=text)]),
                 )
                 state["_zara_skill_context"] = self.skill_registry.render(selection)
@@ -505,12 +509,11 @@ class AgentManager:
         }
 
     def _model_context_limit(self) -> Optional[int]:
-        profile = getattr(getattr(self, "llm_client", None), "profile", None)
-        if not isinstance(profile, dict):
-            return None
-        limit = profile.get("max_input_tokens")
-        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
-            return None
+        cache = self.__dict__.get("_model_context_limit_cache", _UNRESOLVED_MODEL_LIMIT)
+        if cache is not _UNRESOLVED_MODEL_LIMIT:
+            return cache
+        limit = resolve_model_context_limit(getattr(self, "llm_client", None))
+        self._model_context_limit_cache = limit
         return limit
 
     def _new_context_manager(self) -> ContextManager:
