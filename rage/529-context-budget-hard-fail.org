@@ -86,3 +86,13 @@
   - nix flake check: prolog-verify observed, "all checks passed!" — the previously inherited sandbox failure (slice_contract untrack) is RESOLVED by master's #606 skip guards + #610 ssh fix; no local restore needed for the sandboxed shards anymore.
   - git diff --check origin/master...HEAD: clean.
 - The earlier prolog-verify check failure (flaked flake observation at f4cbc1b89) is superseded: at the merge head there are no failed observations and the flake check is green; the check is re-run at the final push head before push.
+
+* Merge-order re-sync executed (2026-12-15, origin/master a578474f3)
+- The CI outage blocker resolved upstream: #627 merged (#624's self-healing Nix installer + installer race locks) with the first in-situ green CI run (18057) since the outage began. Merged origin/master into rage/529-context-budget-hard-fail as a regular merge commit (no rebase): merge = 70bcd7e55. NO conflicts — every expected surface (board.pl, CHANGELOG.md, rage/*.org) auto-merged cleanly; the trim ladder, the #529 changelog entry, and all board records verified present post-merge.
+- Gates at the merge head 70bcd7e55 (env -u LD_LIBRARY_PATH throughout; TMPDIR=/var/tmp/opencode-build for the battery):
+  - Kiban gate: 24 passed (BOARD.md needed no re-render — merged cleanly with no render drift).
+  - Focused: 34 passed.
+  - Battery: prolog-verify observed exit(0), ALL 13 PHASES PASSED (Phase 10: 6047 passed, 21 skipped).
+  - nix flake check: prolog-verify observed, "all checks passed!".
+  - git diff --check origin/master...HEAD: clean.
+- prolog-verify check re-run at the final push head before push (documented below).
