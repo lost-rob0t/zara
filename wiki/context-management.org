@@ -83,8 +83,9 @@ visible markers differ by surface: this trim and the turn-start/commit-time
 clippers append =[truncated]=, while the tools-node history clip appends a
 short =...= suffix.
 
-The default counter is a conservative, local serialized UTF-8 payload estimate
-including tool arguments and message overhead. It is not a measured provider
+The default counter approximates tokens locally: each message costs a fixed
+64-token overhead plus its serialized UTF-8 payload at ~4 bytes per token
+(ceiling-rounded), tool arguments included. It is not a measured provider
 tokenizer count. =ContextManager(token_counter=...)= accepts an explicit local
 provider counter; no tokenizer download, dependency, model or remote endpoint is
 selected implicitly. Audit =token_count= and configured =max_tokens= use that
