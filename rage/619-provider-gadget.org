@@ -1,0 +1,96 @@
+#+TITLE: RAGE 619 — Provider gadget in the prompt area (desktop + Android)
+#+STARTUP: overview
+
+* Iteration 1
+** Consumption
+- Consumed issue: Forgejo #619 "Provider gadget in the prompt area: multi-provider model/provider selection (desktop + Android)" (https://git.starintel.actor/nsaspy/zara/issues/619)
+- Branch: feat/provider-gadget
+- Exact immutable RAGE start commit: c29190d0ea1bdf453ff4d0ab202d6e5fa5149bd1 (master HEAD at branch creation)
+- Worktree: /home/unseen/git/worktrees/zarathushtra-feat-provider-gadget
+- Parallel sibling: #618 in zarathushtra-feat-context-meter-compaction (touches ZaraApp.kt CompactComposer, chat_widgets.py, CHANGELOG.md, slice_contract.pl, t/test_desktop_mobile_parity.py) — stay out of its way, merge cleanly later.
+
+** Research findings
+*** Runtime command stack (one full example traced end-to-end: approval.policy)
+- Wire allowlists: ~zara/protocol.py~ CLIENT_MESSAGE_TYPES / SERVER_MESSAGE_TYPES (strict ~_TYPE_RE~).
+- Codec: ~zara/protocol_runtime.py~ ~command_from_message~ — per-type closed-body validation (~_closed_body~), builds typed commands; receipt→wire bodies via ~*_body~ helpers; client-side ~*_from_wire~ decoders.
+- Commands: ~zara/runtime/commands.py~ frozen dataclasses validating in ~__post_init__~.
+- Host: ~zara/runtime/host.py~ ~_dispatch~ maps command → ~self._require_backend().method()~ → receipt (validates backend return, e.g. policy must be ask/allow_all).
+- Backend: ~zara/runtime/backend.py~ ~RuntimeBackend~ methods default-raise ~UnsupportedRuntimeCommand~; ~LangGraphRuntimeBackend~ delegates to ~AgentManager~.
+- Transport: ~zara/zmq_transport.py~ server ~_dispatch_runtime~ (~command_from_message~, idempotency, ~response_types~ map, ~receipt_types~ check, body builders); client ~submit~ encodes, ~_resolve_pending~ decodes into receipts; ~protocol.error~ loses exception messages (content-free "runtime command failed").
+- ***Decision***: actionable per-provider credential errors must travel INSIDE the receipt (like ~sha256_verified~ on import commits), not via exceptions — the generic exception path is deliberately content-free.
+*** LLM client construction
+- ~AgentManager._create_llm_client(llm_config)~ builds LangChain ChatAnthropic/ChatOpenAI/ChatOllama; missing-key behavior is inconsistent upstream (ChatOpenAI raises at construction, ChatAnthropic constructs fine and fails at call time) ⇒ switch path must pre-validate credentials itself.
+- ~zara/llm.py~ ~LLMClient._provider_config~ already raises short actionable ValueErrors ("ANTHROPIC_API_KEY is not set") and is the existing validated provider vocabulary ⇒ reuse it as the credential precheck.
+- Budget: ~ContextManager~ receives ~model_limit=self._model_context_limit~ (bound method) and calls it per turn in ~effective_max_tokens~ (context.py:373) reading ~llm_client.profile~ ⇒ a client swap re-derives the budget automatically. Verified live: langchain-openai 1.4.1 populates ~profile.max_input_tokens~ (gpt-4o-mini → 128000); langchain-anthropic 1.5.2 / langchain-ollama 1.1.0 return ~None~ (falls back to config max_tokens — honest). Tests will use fake clients with explicit ~profile~ dicts.
+- Env precedence lives in ~ZaraConfig.get_llm_config()~: ZARA_LLM_PROVIDER/ZARA_LLM_MODEL override config.toml.
+*** UI surfaces
+- Desktop composer row (chat.py:231-240, quick.py:288-297): attach | permission_chip | approval_bar | composer | action button. ~PermissionMenuButton~ (chat_widgets.py:725) is the exact pattern for a menu gadget (build_menu + signals + set_scopes + tooltip/accessibleName).
+- Android ~CompactComposer~ row (ZaraApp.kt:1777-1870): mic | tool-mode | voice | PermissionChip(DropdownMenu) | spacer | send; ~PermissionChip~ (ZaraApp.kt:1963) is the DropdownMenu pattern with testTags.
+- Android flow: MainActivity optimistic state + ~appSession.setX~ futures + rollback on error (~onApprovalPolicySelected~); codec ~ZaraTextCodec~ encode/decode; controller interface ~AndroidTextSessionController~; actor ~ZaraTextClientActor~.
+- Android RemoteModelSettings = on-device direct cloud backend (Keystore keys), distinct from daemon provider set; Local/Symbolic modes never do network inference ⇒ gadget must stay honest there.
+*** Ledger
+- master's ~slice_contract.pl~ is fully closed; slice numbers in use ≤ 46. Two parallel open milestones are structurally fine (~open_task/3~ unions active milestones; my branch carries only mine). Using slice(65,66,67) per orchestrator instruction.
+
+** Architecture / Design
+*** Scope (unchanged from issue)
+Provider gadget in the prompt area on both surfaces switching the LIVE runtime provider/model with no restart; validated runtime command; persisted selection restored on restart; budget re-derivation; Android local/remote honesty; parity gate.
+*** Decisions
+1. *Wire*: new read-only ~provider.catalog~ → ~provider.catalog.completed~ (bounded provider/model catalog + active selection, no secrets, no config values); new ~provider.select~ → ~provider.selected~ carrying ~applied~ + short ~error~ on failure. Failure inside the receipt because the exception→wire path is deliberately content-free (research).
+2. *Vocabulary*: ~SUPPORTED_LLM_PROVIDERS~ + ~PROVIDER_MODEL_CATALOG~ (curated models/provider, advisory for the picker) in ~zara/llm.py~; config.py validation imports the set (one canonical provider set). The select command accepts any bounded model string (catalog is advisory; ollama is dynamic).
+3. *Selection semantics*: ~AgentManager.select_provider(provider, model=None)~ validates provider + credential precheck via ~LLMClient._provider_config~ (reuse; consistent short errors regardless of LangChain's inconsistent construction behavior), builds the LangChain client via ~_create_llm_client~ with provider/model overridden on ~get_llm_config()~, swaps ~llm_client~ atomically between turns. A turn already in flight keeps the client reference it was passed (process_async:446) — no mid-turn swap is possible by construction.
+4. *Persistence*: ~ProviderSelectionStore~ JSON at ~config_dir/provider_selection.json~ (ChatApprovalPolicy store pattern: 0600-ish atomic replace, tolerate corrupt). Startup restore: applied only when ZARA_LLM_PROVIDER is unset (env is the operator's explicit pin). Precedence documented: env > persisted selection > [llm] config.
+5. *Errors*: host catches ~ProviderSelectionError~ (and ~UnsupportedRuntimeCommand~) for provider commands → failure receipt with bounded actionable ~error~; loop never crashes; current provider stays active.
+6. *Desktop*: ~ProviderMenuButton~ (chat_widgets.py, mirror of PermissionMenuButton) in both composer rows; catalog fetched via the existing ZaraClient seam (controller-level callable like ~prolog_query~); gadget updates from ProviderSelectionReceipt/ProviderCatalogReceipt in ~handle_command_completed~.
+7. *Android*: codec encode/decode + controller/actor pass-through + ~ProviderGadgetChip~ in CompactComposer row (testTag ~zara.composer.provider~); Remote mode enabled against daemon catalog; Local/Symbolic modes disabled with honest content description (on-device model); MainActivity optimistic select + rollback.
+8. *Budget*: no new mechanism; tests prove re-derivation through ~_model_context_limit~ with profiled fake clients.
+*** Rejected alternatives
+- Querying provider model lists from APIs at runtime: network + keys + latency; the catalog is curated and the command accepts free bounded model ids.
+- Env-var-configured provider table: env vars are single provider pins, not catalogs.
+- New desktop settings page instead of prompt-area gadget: the issue explicitly requires the prompt area.
+- Exceptions carrying messages over the wire: violates the content-free error transport invariant.
+- Separate selection per conversation: the runtime LLM backend is session-global (one manager); per-chat provider would need per-turn client routing — out of scope, and the issue says "for the session".
+*** Invariants
+- Provider set validated at command, codec, and manager layers (fail closed).
+- Bounded input: model/provider strings byte-bounded, control-char-free.
+- Credential failure ⇒ receipt ~applied=false~ + short message + current client untouched.
+- No secrets over the wire or in logs; catalog carries provider ids/models/flags only.
+- Android Symbolic/Local never claims daemon provider switching.
+*** Acceptance criteria → tests
+| Criterion | Test |
+|---|---|
+| command validation (unknown provider/bad model/oversized/malformed wire) | t/test_protocol_runtime.py additions + commands validation tests |
+| switch semantics (next turn uses selected provider) | new t/test_provider_selection.py: recording agent-loop backend asserts swapped client |
+| missing-credential error path leaves provider active | t/test_provider_selection.py identity check + receipt error |
+| budget re-derivation after switch | t/test_provider_selection.py effective_max_tokens across swap |
+| persistence/restore + env precedence | t/test_provider_selection.py store round-trip + restore tests |
+| catalog receipt bounded/redacted | codec body tests |
+| desktop gadget interactions | t/test_desktop_provider_gadget.py (widget menu/selection) |
+| Android contract | ProviderGadgetContractTest.kt + codec test |
+| parity both directions | t/test_desktop_mobile_parity.py additions |
+*** Gates
+- Focused: ~nix develop -c python -m pytest -q t/test_provider_selection.py t/test_protocol_runtime.py t/test_llm.py t/test_desktop_provider_gadget.py t/test_desktop_mobile_parity.py t/test_changelog.py~
+- Android: ~nix develop ./android -c bash scripts/test-android.sh~ (or gradle unit filter per script header)
+- Full: ~nix develop -c bash scripts/test-all.sh~ at final head
+
+** Iteration boundaries / incidents
+- 2026-12-15: rebased feat/provider-gadget onto origin/master 6544014ee. Reason 1: master merged #547 (fix(context): resolve model context windows from provider metadata) which re-wrote ~AgentManager._model_context_limit~ with a ~_model_context_limit_cache~ — the provider switch now invalidates that cache on swap (test_budget_rederives_after_switch proves re-derivation under the new master). Reason 2: reduces CHANGELOG conflicts. Conflicts resolved: agent/__init__.py (kept both _UNRESOLVED_MODEL_LIMIT and the module logger), CHANGELOG.md (took my side = master entries + provider entries). Ledger note: master 7827fcad5 untracked .prolog/ per the operator privacy directive — slice_contract.pl stays LOCAL/UNTRACKED in this worktree (git rm --cached; no git add -f anymore); the contract test skips when absent and consults the local file when present.
+- 2026-12-15: full-battery phase 1 failed with GLIBC_2.43-not-found importing zara.wake — documented incident (rage/604): the restarted desktop session inherits LD_LIBRARY_PATH (gcc-16-lib, wayland, NEW alsa-lib 3w63mji8-1.2.16.1, pulseaudio) shadowing libportaudio's RUNPATH pairing. Environment artifact, not a repo regression (reproduces on master with identical flake.lock). Sanctioned fix applied: env -u LD_LIBRARY_PATH for every gate; import verified OK.
+
+** Gate evidence (appended as gates run)
+- Red evidence: t/test_provider_selection.py collection ModuleNotFoundError (zara.agent.provider_selection, zara.llm vocabulary) before implementation; t/test_desktop_provider_gadget.py ImportError ProviderMenuButton before implementation; parity test red on the Android half (missing ProviderGadgetChip/codec entries) between commits 3e04b1df3 and c5ee450a9.
+- 85486f75a (pre-rebase): t/test_provider_selection.py 22→23 passed (incl. ZARA/1 gateway round trip); protocol suites t/test_protocol.py + t/test_protocol_runtime.py + t/test_protocol_failure_boundaries.py + t/test_protocol_rejection_edges.py + t/test_llm.py 260 passed; transport/approval/context suites 77 + 93 passed; prolog-verify observed 250-test subset green.
+- e4e0977c9 (desktop gadget, pre-rebase): t/test_desktop_provider_gadget.py 7 passed; adjacent desktop suites green (56 with parity red only on the pending Android half).
+- Post-rebase focused green at c5ee450a9: 396 passed across test_provider_selection + test_desktop_provider_gadget + parity + protocol + config + llm + changelog + agent suites; Kotlin ProviderWireCodecTest + ProviderGadgetContractTest + ComposerSlotsTest + ApprovalWireCodecTest BUILD SUCCESSFUL.
+- c407cf821: battery-1 (full scripts/test-all.sh, env-sanitized) ran 6061 passed / 4 failed; 3 owned failures fixed in c407cf821 itself (desktop approval-bar row order now expresses the gadget slot; RUNTIME_REQUEST_TYPES whitelist demanded capability mappings — provider.catalog→session.basic, provider.select→tool.approve with a semantic pin test), 1 = the deliberate open-milestone contract test. Security suites (daemon_security gateway/policy/abuse/daemon) 32 passed. Coverage: provider_selection.py 94%, desktop provider_actions.py 97% after adding the bridge-failure-path test; .coverage artifact untracked+ignored.
+- battery-2 at c407cf821 (env -u LD_LIBRARY_PATH): 6065 passed, 25 skipped, 1 failed = ONLY t/test_prolog_todo_contract.py (open provider_gadget_2026_12 milestone) — the enforcement working, not a defect.
+- Android gate: nix develop ./android -c bash scripts/test-android.sh exit 0 (semantic parity + JVM unit suites + all 17 APK installability gates; release fleet assembly skipped as the canonical CI-evidence build).
+- CLOSE (2026-12-15): all 10 ledger tasks machine-observed green via prolog-verify in a 441-test focused pass at 25d6f2e78 (every task gate file); done/3 ×10 + milestone_done(provider_gadget_2026_12) appended to the operator-local ledger (untracked per master 7827fcad5); swipl contract_satisfied. Final fully-green battery at the closed head 25d6f2e78: ALL PHASES PASSED — pytest 6067 passed / 25 skipped / 0 failed. git diff --check clean. Branch pushed as feat/provider-gadget at 25d6f2e78.
+- CI (PR #625): run 871 at a0dd683e9 — plan job failed in 9s on a whitespace guard (blank line at EOF in this rage log); fixed in 724a3c23f. Run 872 (run id 18052) at 724a3c23f: plan job ✓ (exact_source ok, whitespace ok, planner selected fast_gates + python_suite + prolog_gates + security_scripts), but "fast regression phases" and "prolog phase gates" jobs FAILED during runner bootstrap: the Forgejo runner's Nix install collides with a pre-existing determinate-nix profile ("conflict for nix-env: nix-2.35.6 vs determinate-nix-3.25.0") — zero phase markers, zero gate output, failure entirely pre-checkout-verify. The parallel #618 PR's run 18053 fails with the identical pattern on the same runner pool, so this is runner-wide infra breakage, not a gate verdict on either branch. The authoritative per-change verification stays the local full battery (ALL PHASES PASSED at the closed head, machine-observed). PR comment posted with the evidence; risk handed to the operator (PR #622 is already open for runner/flake repair).
+
+* Iteration 2 — integration with merged #626 (context meter + compaction)
+- Master moved to bb578df00 (PR #626 = #618's context meter merged, plus #627 CI runner self-heal 0bde5aeef). Rebased all 10 provider-gadget commits onto it. One stalled interactive rebase commit (editor opened headless) was killed and continued with GIT_EDITOR=true.
+- Conflicts resolved (both feature sets kept, nothing reverted): zara/protocol.py message allowlists (context.usage/compact/compaction + provider.* side by side); zara/runtime/host.py dispatch (FetchContextUsage/CompactContext/SetContextAutoCompact + SelectProvider/RequestProviderCatalog); zara/zmq_transport.py receipt_types/response_types/body builders (context_usage_body + provider bodies); zara/security_gateway.py TOOL_APPROVE set (context.compact/compaction + provider.select); quick.py constructor + set_status (both resyncs) + handle_command_completed routing (context receipts early-return per #618 semantics; provider receipts fall through to the provider handler then sync) + handle_command_failed (provider → approval → context failure blocks); all six Android seams (session facade, MainActivity prime/params, controller interface + passthroughs, actor methods + exhaustive whens, codec data classes + encoders, ZaraApp.kt params + call sites). #618's chat.py has no meter — my gadget alone was added there.
+- Merged composer rows: desktop quick.py = attach | permission_chip | provider_gadget | approval_bar | context_meter | compact_button | composer | buttons; chat.py = attach | permission_chip | provider_gadget | approval_bar | composer; Android = mic | tool-mode | voice | ProviderGadgetChip | PermissionChip | ContextMeterChip | compact | spacer | send.
+- Parity strengthened: test_provider_gadget_is_present_and_wired_on_both_surfaces now asserts gadget-before-meter on desktop and ProviderGadgetChip before ContextMeterChip on Android. #618's parity/context tests pass unmodified against the merged row.
+- Re-prove at the rebased head 0582a2af8: focused suites 434 + 86 passed (both features + interaction: provider, context usage, wire codecs incl. context usage wire, zmq transport context usage, desktop meter + gadget + approval + permission); Kotlin ProviderWireCodecTest + ProviderGadgetContractTest + ContextUsageWireCodecTest + ComposerSlotsTest + ApprovalWireCodecTest BUILD SUCCESSFUL; full battery ALL PHASES PASSED (6139 passed / 25 skipped / 0 failed — contract test green: provider_gadget_2026_12 stays closed, evidence appended here not rewritten); Android gate exit 0; git diff --check clean. Pushed force-with-lease; fresh CI follows on the repaired runner.
+- Final evidence: rage-log evidence commit 505d8991e pushed; PR CI run 883 (Forgejo run id 18067) at 505d8991e ALL CHECKS GREEN on the #627-repaired runner — prolog CI plan ✓ (44s, planner selected the light tier), prolog phase gates ✓ (28s), fast regression phases ✓ (2m56s), pytest shards skipped by the planner, discord publish ✓. PR #625 api mergeable=true, head=505d8991eda40bf27e6f0b26245e7096e81ec4db, base=master; PR body's merge note updated to record the completed #626 integration. Left unmerged for the orchestrator/operator per protocol.

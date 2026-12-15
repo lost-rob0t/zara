@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from zara.desktop.approval_actions import ApprovalDecisionSupport
+from zara.desktop.provider_actions import ProviderSelectionSupport
 from zara.desktop.chat_widgets import (
     ApprovalBar,
     AttachmentBar,
@@ -30,6 +31,7 @@ from zara.desktop.chat_widgets import (
     ComposerActionButton,
     MessageWidget,
     PermissionMenuButton,
+    ProviderMenuButton,
     SteeringQueueBar,
 )
 from zara.desktop.conversation import ConversationService, ConversationUpdate, MessageRole
@@ -51,7 +53,7 @@ from zara.desktop.windows.regenerate import replay_latest_user_turn
 from zara.runtime.commands import CancelTurn, CommandReceipt, SubmitTurn
 
 
-class FullChatWindow(QWidget, ApprovalDecisionSupport):
+class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport):
     """Native durable conversation surface shared with Quick Copilot."""
 
     restart_requested = Signal()
@@ -217,6 +219,11 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport):
         self.permission_chip.approval_policy_selected.connect(self.set_approval_policy)
         self.permission_chip.file_mode_selected.connect(self.set_file_mode)
         self.permission_chip.tool_revoke_requested.connect(self.revoke_tool_always)
+        self.provider_gadget = ProviderMenuButton()
+        self.provider_gadget.provider_selected.connect(self.select_provider)
+        self.provider_gadget.refresh_hook = self.refresh_provider_catalog
+        self._init_provider_selection()
+
 
         composer_buttons = QVBoxLayout()
         composer_buttons.addWidget(self.action_button)
@@ -235,6 +242,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport):
             self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignBottom
         )
         composer_row.addWidget(self.permission_chip, 0, Qt.AlignmentFlag.AlignBottom)
+        composer_row.addWidget(self.provider_gadget, 0, Qt.AlignmentFlag.AlignBottom)
         composer_row.addWidget(self.approval_bar, 3, Qt.AlignmentFlag.AlignBottom)
         composer_row.addWidget(self.composer, 1)
         composer_row.addLayout(composer_buttons)
@@ -324,6 +332,8 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport):
         refresh_dynamic_style(self.status_lamp)
         refresh_dynamic_style(self.runtime_status_label)
         self.resync_permissions_when_unprimed()
+        if state_value in {"idle", "ready"} and self._catalog_supported is None:
+            self.refresh_provider_catalog()
 
     def show_raised(self) -> None:
         self.show()
@@ -593,6 +603,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport):
         if request_id == self._cancel_request_id:
             self._clear_owned_cancellation()
         self._handle_approval_receipt(receipt)
+        self._handle_provider_receipt(receipt)
         self.apply_conversation_update(update)
 
     def handle_command_failed(
@@ -606,6 +617,8 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport):
             self.command_error_label.setText(message or "Cancellation failed")
             self.command_error_label.show()
             self._sync_controls()
+            return
+        if self._handle_provider_failure(request_id, message):
             return
         if self._handle_approval_failure(request_id, message):
             return

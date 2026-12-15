@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from zara.desktop.approval_actions import ApprovalDecisionSupport
+from zara.desktop.provider_actions import ProviderSelectionSupport
 from zara.desktop.chat_widgets import (
     ApprovalBar,
     AttachmentBar,
@@ -29,6 +30,7 @@ from zara.desktop.chat_widgets import (
     ContextMeter,
     MessageWidget,
     PermissionMenuButton,
+    ProviderMenuButton,
     SteeringQueueBar,
 )
 from zara.desktop.conversation import ConversationService, ConversationUpdate, MessageRole
@@ -125,7 +127,7 @@ class QuickComposer(ChatComposer):
         super().keyPressEvent(event)
 
 
-class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
+class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport):
     """Keyboard-first projection over the shared ConversationService."""
 
     expand_requested = Signal(str)
@@ -299,6 +301,10 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         self._context_toggle_request_id: Optional[str] = None
         self._context_usage_primed = False
         self._turn_was_active = False
+        self.provider_gadget = ProviderMenuButton()
+        self.provider_gadget.provider_selected.connect(self.select_provider)
+        self.provider_gadget.refresh_hook = self.refresh_provider_catalog
+        self._init_provider_selection()
 
         buttons = QVBoxLayout()
         buttons.addWidget(self.action_button)
@@ -317,6 +323,7 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
             self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
         composer_row.addWidget(self.permission_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        composer_row.addWidget(self.provider_gadget, 0, Qt.AlignmentFlag.AlignVCenter)
         composer_row.addWidget(self.approval_bar, 3, Qt.AlignmentFlag.AlignVCenter)
         composer_row.addWidget(self.context_meter, 0, Qt.AlignmentFlag.AlignVCenter)
         composer_row.addWidget(self.context_compact_button, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -577,6 +584,8 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         refresh_dynamic_style(self.runtime_status_label)
         self.resync_permissions_when_unprimed()
         self._resync_context_usage_when_unprimed(status)
+        if state_value in {"idle", "ready"} and self._catalog_supported is None:
+            self.refresh_provider_catalog()
 
     def _resync_context_usage_when_unprimed(self, status: DesktopStatus) -> None:
         """Prime the meter once the client can answer a snapshot request."""
@@ -688,6 +697,7 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         self._handle_approval_receipt(receipt)
         if self._apply_context_receipt(receipt):
             return
+        self._handle_provider_receipt(receipt)
         self.sync_from_shared_state()
 
     def handle_command_failed(self, request_id: str, message: str) -> None:
@@ -698,6 +708,9 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         if request_id == self._submit_request_id:
             self._submit_request_id = None
             relevant = True
+        if self._handle_provider_failure(request_id, message):
+            self.sync_from_shared_state()
+            return
         if self._handle_approval_failure(request_id, message):
             self.sync_from_shared_state()
             return

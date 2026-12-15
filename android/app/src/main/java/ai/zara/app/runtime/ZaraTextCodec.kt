@@ -247,6 +247,53 @@ sealed interface TextServerMessage {
         val beforeTokens: Long?,
         val afterTokens: Long?,
     ) : TextServerMessage
+
+    data class ProviderSelected(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val provider: String,
+        val model: String,
+        val applied: Boolean,
+        val error: String,
+    ) : TextServerMessage
+
+    data class ProviderCatalogCompleted(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val providers: List<ProviderCatalogEntryWire>,
+        val active: ActiveProviderSelection?,
+    ) : TextServerMessage
+}
+
+/** One supported LLM provider on the ZARA/1 provider catalog (issue #619). */
+data class ProviderCatalogEntryWire(
+    val id: String,
+    val requiresKey: Boolean,
+    val models: List<String>,
+)
+
+data class ActiveProviderSelection(
+    val provider: String,
+    val model: String,
+)
+
+/** Provider vocabulary mirrored from zara/llm.py; the codec validates against it. */
+object ZaraProviders {
+    val SUPPORTED: List<String> = listOf("anthropic", "openai", "openrouter", "ollama")
+    val LABELS: Map<String, String> = mapOf(
+        "anthropic" to "Anthropic",
+        "openai" to "OpenAI",
+        "openrouter" to "OpenRouter",
+        "ollama" to "Ollama",
+    )
+    val REQUIRES_KEY: Map<String, Boolean> = mapOf(
+        "anthropic" to true,
+        "openai" to true,
+        "openrouter" to true,
+        "ollama" to false,
+    )
 }
 
 object ZaraTextCodec {
@@ -257,6 +304,7 @@ object ZaraTextCodec {
     private const val maxApprovalTextBytes = 256
     private const val maxApprovalInputsBytes = 1024
     private const val maxConversationIdBytes = 128
+    private const val maxProviderModelBytes = 128
     private val TOOL_NAME_REGEX = Regex("[A-Za-z0-9_.:-]+")
     private val envelopeKeys = setOf(
         "type", "id", "reply_to", "session_id", "conversation_id", "turn_id",
@@ -610,6 +658,56 @@ object ZaraTextCodec {
         return frames(envelope)
     }
 
+    fun encodeProviderCatalog(
+        requestId: String,
+        sessionId: String,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        requireTimestamp(timestampNs)
+        return frames(
+            linkedMapOf(
+                "body" to linkedMapOf<String, Any?>(),
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to "provider.catalog",
+            )
+        )
+    }
+
+    /** `model == null` selects the provider default. */
+    fun encodeProviderSelect(
+        requestId: String,
+        sessionId: String,
+        provider: String,
+        model: String?,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        requireTimestamp(timestampNs)
+        if (provider !in ZaraProviders.SUPPORTED) {
+            throw ZaraWireException("provider.select provider is unsupported")
+        }
+        val body = linkedMapOf<String, Any?>("provider" to provider)
+        if (!model.isNullOrBlank()) {
+            body["model"] = requireBoundedSafeText("model", model, maxProviderModelBytes)
+        }
+        return frames(
+            linkedMapOf(
+                "body" to body,
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to "provider.select",
+            )
+        )
+    }
+
     fun decode(frames: List<ByteArray>): TextServerMessage {
         if (frames.size != 2 || !frames[0].contentEquals(marker)) {
             throw ZaraWireException("invalid ZARA/1 text frame")
@@ -920,6 +1018,42 @@ object ZaraTextCodec {
                     revision = requireLong(body, "revision", minimum = 0),
                 )
             }
+            "provider.selected" -> {
+                rejectUnknown(
+                    body,
+                    setOf("provider", "model", "applied", "error"),
+                    "provider.selected body",
+                )
+                if (conversationId != null || turnId != null || sequence != null) {
+                    throw ZaraWireException("provider.selected has invalid fields")
+                }
+                val provider = requireString(body, "provider", 64)
+                if (provider !in ZaraProviders.SUPPORTED) {
+                    throw ZaraWireException("provider.selected provider is unsupported")
+                }
+                TextServerMessage.ProviderSelected(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "provider.selected requires reply_to"),
+                    sessionId = wireRequired(sessionId, "provider.selected requires session_id"),
+                    provider = provider,
+                    model = requireBoundedSafeText(body, "model", maxProviderModelBytes),
+                    applied = requireBoolean(body, "applied"),
+                    error = requireBoundedSafeText(body, "error", maxApprovalTextBytes),
+                )
+            }
+            "provider.catalog.completed" -> {
+                rejectUnknown(body, setOf("providers", "active"), "provider.catalog.completed body")
+                if (conversationId != null || turnId != null || sequence != null) {
+                    throw ZaraWireException("provider.catalog.completed has invalid fields")
+                }
+                TextServerMessage.ProviderCatalogCompleted(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "provider.catalog.completed requires reply_to"),
+                    sessionId = wireRequired(sessionId, "provider.catalog.completed requires session_id"),
+                    providers = decodeProviderCatalogEntries(body),
+                    active = decodeActiveProviderSelection(body),
+                )
+            }
             else -> throw ZaraWireException(
                 "unsupported server text message type",
                 code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNSUPPORTED_MESSAGE,
@@ -1207,6 +1341,59 @@ object ZaraTextCodec {
 
     private fun requireTimestamp(value: Long) {
         require(value >= 0) { "timestamp must be non-negative" }
+    }
+
+    private fun decodeProviderCatalogEntries(body: Map<String, Any?>): List<ProviderCatalogEntryWire> {
+        val entries = body["providers"] as? List<*>
+            ?: throw ZaraWireException("provider.catalog.completed providers must be a list")
+        if (entries.size > 8) throw ZaraWireException("provider.catalog.completed exceeds the provider limit")
+        val seen = mutableSetOf<String>()
+        return entries.map { entry ->
+            val raw = entry as? Map<*, *> ?: throw ZaraWireException("provider catalog entry must be an object")
+            val unknown = raw.keys.map { it as? String ?: "" }.toSet() - setOf("id", "requires_key", "models")
+            if (unknown.isNotEmpty()) throw ZaraWireException("provider catalog entry has invalid fields")
+            val providerId = raw["id"] as? String ?: throw ZaraWireException("provider catalog id is invalid")
+            if (providerId !in ZaraProviders.SUPPORTED) {
+                throw ZaraWireException("provider catalog id is unsupported")
+            }
+            if (!seen.add(providerId)) throw ZaraWireException("provider catalog id is duplicated")
+            val requiresKey = raw["requires_key"] as? Boolean
+                ?: throw ZaraWireException("provider catalog requires_key must be boolean")
+            if (requiresKey != ZaraProviders.REQUIRES_KEY[providerId]) {
+                throw ZaraWireException("provider catalog requires_key does not match the provider vocabulary")
+            }
+            val models = raw["models"] as? List<*> ?: throw ZaraWireException("provider catalog models must be a list")
+            if (models.isEmpty() || models.size > 16) {
+                throw ZaraWireException("provider catalog models are invalid")
+            }
+            val boundedModels = models.map { model ->
+                val text = model as? String ?: throw ZaraWireException("provider catalog models entries must be strings")
+                if (text.isEmpty() || text.encodeToByteArray().size > maxProviderModelBytes) {
+                    throw ZaraWireException("provider catalog model entry is invalid")
+                }
+                if (text.any { it.code < 0x20 || it.code == 0x7F }) {
+                    throw ZaraWireException("provider catalog model entry contains control characters")
+                }
+                text
+            }
+            ProviderCatalogEntryWire(providerId, requiresKey, boundedModels)
+        }
+    }
+
+    private fun decodeActiveProviderSelection(body: Map<String, Any?>): ActiveProviderSelection? {
+        val raw = body["active"] ?: return null
+        if (raw !is Map<*, *>) throw ZaraWireException("provider catalog active must be an object")
+        val unknown = raw.keys.filterIsInstance<String>().toSet() - setOf("provider", "model")
+        if (unknown.isNotEmpty()) throw ZaraWireException("provider catalog active has invalid fields")
+        val provider = raw["provider"] as? String ?: throw ZaraWireException("provider catalog active provider is invalid")
+        if (provider !in ZaraProviders.SUPPORTED) {
+            throw ZaraWireException("provider catalog active provider is unsupported")
+        }
+        val model = raw["model"] as? String ?: throw ZaraWireException("provider catalog active model is invalid")
+        if (model.isEmpty() || model.encodeToByteArray().size > maxProviderModelBytes) {
+            throw ZaraWireException("provider catalog active model is invalid")
+        }
+        return ActiveProviderSelection(provider, model)
     }
 
     private fun rejectUnknown(objectValue: Map<String, Any?>, allowed: Set<String>, name: String) {

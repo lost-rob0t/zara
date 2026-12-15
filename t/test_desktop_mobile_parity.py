@@ -224,6 +224,65 @@ def test_android_steering_send_now_mirrors_desktop_row_and_flow() -> None:
     assert "fun prioritize(conversationId: String, entryId: String): Boolean" in queue
 
 
+def test_provider_gadget_is_present_and_wired_on_both_surfaces() -> None:
+    desktop_widgets = (REPO_ROOT / "zara/desktop/chat_widgets.py").read_text(
+        encoding="utf-8"
+    )
+    quick = (REPO_ROOT / "zara/desktop/windows/quick.py").read_text(encoding="utf-8")
+    chat = (REPO_ROOT / "zara/desktop/windows/chat.py").read_text(encoding="utf-8")
+    provider_actions = (REPO_ROOT / "zara/desktop/provider_actions.py").read_text(
+        encoding="utf-8"
+    )
+    assert "class ProviderMenuButton" in desktop_widgets
+    assert 'setObjectName("zaraProviderGadget")' in desktop_widgets
+    assert quick.count("composer_row.addWidget(self.provider_gadget") == 1
+    assert chat.count("composer_row.addWidget(self.provider_gadget") == 1
+    assert "SelectProvider(" in provider_actions
+    assert "RequestProviderCatalog(" in provider_actions
+    assert "ProviderSelectionReceipt" in provider_actions
+    assert "ProviderCatalogReceipt" in provider_actions
+
+    quick_source = (REPO_ROOT / "zara/desktop/windows/quick.py").read_text(encoding="utf-8")
+    desktop_row = quick_source.split("composer_row = QHBoxLayout()", 1)[1].split(
+        "shell_layout.addLayout(composer_row)", 1
+    )[0]
+    assert "self.context_meter" in desktop_row
+    assert desktop_row.index("self.provider_gadget") < desktop_row.index(
+        "self.context_meter"
+    )
+
+    main_activity = (
+        REPO_ROOT / "android/app/src/main/java/ai/zara/app/MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    zara_app = (REPO_ROOT / "android/app/src/main/java/ai/zara/app/ui/ZaraApp.kt").read_text(
+        encoding="utf-8"
+    )
+    codec = (
+        REPO_ROOT / "android/app/src/main/java/ai/zara/app/runtime/ZaraTextCodec.kt"
+    ).read_text(encoding="utf-8")
+    controller = (
+        REPO_ROOT
+        / "android/app/src/main/java/ai/zara/app/runtime/AndroidTextSessionController.kt"
+    ).read_text(encoding="utf-8")
+    assert 'testTag("zara.composer.provider")' in zara_app
+    composer = zara_app.split("private fun CompactComposer(", 1)[1].split(
+        "private fun ApprovalCard(", 1
+    )[0]
+    assert "ProviderGadgetChip(" in composer
+    assert "ContextMeterChip(" in composer
+    assert composer.index("ProviderGadgetChip(") < composer.index("ContextMeterChip(")
+    assert composer.index("ProviderGadgetChip(") < composer.index("Spacer(Modifier.weight(1f))")
+    assert '"provider.select"' in codec
+    assert '"provider.catalog"' in codec
+    assert '"provider.selected"' in codec
+    assert '"provider.catalog.completed"' in codec
+    assert "fun providerCatalog(" in controller
+    assert "fun providerSelect(" in controller
+    assert "onProviderSelected = ::onProviderSelected" in main_activity
+    assert "providerCatalog =" in main_activity or "providerCatalog()" in main_activity
+    assert "RuntimeMode.Remote" in zara_app.split("private fun ProviderGadgetChip(", 1)[1]
+
+
 def test_android_fork_turn_row_mirrors_the_desktop_user_row() -> None:
     desktop_widgets = (
         REPO_ROOT / "zara/desktop/chat_widgets.py"

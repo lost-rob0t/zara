@@ -940,6 +940,104 @@ class PermissionMenuButton(QPushButton):
         refresh_dynamic_style(self)
 
 
+PROVIDER_LABELS = {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "openrouter": "OpenRouter",
+    "ollama": "Ollama",
+}
+
+
+class ProviderMenuButton(QPushButton):
+    """Provider/model gadget opening the session provider picker.
+
+    The menu carries one section per supported provider; each model is a
+    checkable action and the active provider/model is marked. Selection
+    emits (provider, model) where an empty model string means the
+    provider's default.
+    """
+
+    provider_selected = Signal(str, str)
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("zaraProviderGadget")
+        self.setIconSize(QSize(17, 17))
+        self.setIcon(icon("provider"))
+        self.refresh_hook = None
+        self._providers: tuple = ()
+        self._active_provider: Optional[str] = None
+        self._active_model: Optional[str] = None
+        self._sync_chip()
+
+    def set_catalog(
+        self,
+        providers,
+        *,
+        active_provider: Optional[str],
+        active_model: Optional[str],
+    ) -> None:
+        self._providers = tuple(providers)
+        self._active_provider = active_provider
+        self._active_model = active_model
+        self._sync_chip()
+
+    def build_menu(self) -> QMenu:
+        menu = QMenu(self)
+        header = menu.addAction("Model for this session")
+        header.setEnabled(False)
+        if not self._providers:
+            unavailable = menu.addAction("Provider catalog unavailable")
+            unavailable.setEnabled(False)
+            return menu
+        for entry in self._providers:
+            provider_id = entry.id
+            section = menu.addAction(
+                f"{PROVIDER_LABELS.get(provider_id, provider_id)}"
+                + (" — needs API key" if entry.requires_key else "")
+            )
+            section.setEnabled(False)
+            default_action = menu.addAction(f"{PROVIDER_LABELS.get(provider_id, provider_id)} default")
+            default_action.setCheckable(True)
+            default_action.setChecked(
+                provider_id == self._active_provider
+                and (self._active_model in (None, ""))
+            )
+            default_action.triggered.connect(
+                lambda _checked=False, value=provider_id: self.provider_selected.emit(value, "")
+            )
+            for model in entry.models:
+                action = menu.addAction(model)
+                action.setCheckable(True)
+                action.setChecked(
+                    provider_id == self._active_provider and model == self._active_model
+                )
+                action.triggered.connect(
+                    lambda _checked=False, value=provider_id, choice=model: (
+                        self.provider_selected.emit(value, choice)
+                    )
+                )
+        return menu
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        hook = self.refresh_hook
+        if callable(hook):
+            hook()
+        menu = self.build_menu()
+        menu.exec(self.mapToGlobal(QPoint(0, self.height())))
+        super().mousePressEvent(event)
+
+    def _sync_chip(self) -> None:
+        if not self._providers:
+            summary = "Model: provider catalog unavailable"
+        else:
+            model = self._active_model or "default"
+            summary = f"Model: {self._active_provider or '?'}/{model}"
+        self.setToolTip(summary)
+        self.setAccessibleName(summary)
+        refresh_dynamic_style(self)
+
+
 class ComposerActionButton(QPushButton):
     """One familiar composer control that becomes Stop during generation."""
 
@@ -1438,5 +1536,6 @@ __all__ = [
     "ChipFlowLayout",
     "ComposerActionButton",
     "MessageWidget",
+    "ProviderMenuButton",
     "SteeringQueueBar",
 ]

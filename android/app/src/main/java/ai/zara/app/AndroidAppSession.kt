@@ -525,6 +525,30 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         return controller.setContextAutoCompact(autoCompact)
     }
 
+    /**
+     * Provider gadget against the daemon's provider set (issue #619). Remote
+     * mode talks to the daemon; local/symbolic modes run the on-device or
+     * symbolic runtime and report an explicit failure instead of pretending
+     * to switch daemon providers.
+     */
+    fun providerCatalog(): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Provider selection needs a connected remote runtime"),
+            )
+        }
+        return controller.providerCatalog()
+    }
+
+    fun providerSelect(provider: String, model: String? = null): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Provider selection needs a connected remote runtime"),
+            )
+        }
+        return controller.providerSelect(provider, model)
+    }
+
     fun runtimeMode(): RuntimeMode = runtimeMode
 
     fun setRuntimeMode(mode: RuntimeMode) {

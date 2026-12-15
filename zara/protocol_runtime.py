@@ -49,12 +49,16 @@ from zara.runtime.commands import (
     ImportUploadCommittedReceipt,
     ListPeerChats,
     PluginCatalogReceipt,
+    ProviderCatalogReceipt,
+    ProviderSelectionReceipt,
     ReadPeerChat,
     RejectTool,
     RevokeTextContext,
     RequestPluginCatalog,
+    RequestProviderCatalog,
     RunPrologQuery,
     RuntimeCommand,
+    SelectProvider,
     SetChatApprovalPolicy,
     SetContextAutoCompact,
     SetFileAccess,
@@ -63,6 +67,8 @@ from zara.runtime.commands import (
 
 MAX_WIRE_CATALOG_ENTRIES = 256
 MAX_WIRE_CAPABILITIES = 32
+MAX_WIRE_PROVIDER_MODELS = 16
+MAX_WIRE_PROVIDER_ENTRIES = 8
 IMPORT_WIRE_PREVIEW_ROWS = 100
 IMPORT_WIRE_RECORD_IDS = 128
 _IMPORT_UPLOAD_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
@@ -436,6 +442,25 @@ def command_from_message(
             )
         except (TypeError, ValueError) as error:
             raise RuntimeCodecError(str(error)) from error
+
+    if message.type == "provider.catalog":
+        _closed_body(message, allowed=frozenset())
+        return RequestProviderCatalog(request_id=message.id)
+
+    if message.type == "provider.select":
+        body = _closed_body(
+            message,
+            allowed=frozenset({"model", "provider"}),
+            required=frozenset({"provider"}),
+        )
+        try:
+            return SelectProvider(
+                request_id=message.id,
+                provider=body["provider"],
+                model=body.get("model"),
+            )
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(str(error)) from None
 
     if message.type == "plugin.catalog":
         from zara.plugins.catalog import PluginCatalogHealth
@@ -837,6 +862,93 @@ def plugin_catalog_entries_from_wire(body: dict[str, Any]) -> tuple:
     return tuple(decoded)
 
 
+def provider_selection_body(receipt) -> dict[str, Any]:
+    """Serialize a ProviderSelectionReceipt into a bounded wire body."""
+    from zara.runtime.commands import ProviderSelectionReceipt
+
+    if not isinstance(receipt, ProviderSelectionReceipt):
+        raise RuntimeCodecError("provider response requires a provider selection receipt")
+    error = receipt.error or ""
+    if len(error.encode("utf-8")) > 256:
+        error = error.encode("utf-8")[:256].decode("utf-8", errors="ignore")
+    return {
+        "provider": receipt.provider,
+        "model": receipt.model,
+        "applied": bool(receipt.applied),
+        "error": error,
+    }
+
+
+def provider_catalog_body(receipt) -> dict[str, Any]:
+    """Serialize a ProviderCatalogReceipt into a bounded, redacted wire body."""
+    from zara.llm import ProviderCatalogEntry
+    from zara.runtime.commands import ProviderCatalogReceipt
+
+    if not isinstance(receipt, ProviderCatalogReceipt):
+        raise RuntimeCodecError("provider catalog response requires a catalog receipt")
+
+    providers: list[dict[str, Any]] = []
+    for entry in receipt.providers[:MAX_WIRE_PROVIDER_ENTRIES]:
+        if not isinstance(entry, ProviderCatalogEntry):
+            raise RuntimeCodecError("provider catalog entries must be catalog entries")
+        providers.append(
+            {
+                "id": _wire_tool_token("provider id", entry.id, max_bytes=64),
+                "requires_key": bool(entry.requires_key),
+                "models": [
+                    _wire_provider_model(model)
+                    for model in entry.models[:MAX_WIRE_PROVIDER_MODELS]
+                ],
+            }
+        )
+    active = None
+    if receipt.active_provider is not None:
+        active = {
+            "provider": _wire_tool_token("active provider", receipt.active_provider, max_bytes=64),
+            "model": _wire_provider_model(receipt.active_model or ""),
+        }
+    return {"providers": providers, "active": active}
+
+
+def _wire_provider_model(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    if any(ord(character) < 0x20 or ord(character) == 0x7F for character in value):
+        return ""
+    return value[:128]
+
+
+def provider_catalog_entries_from_wire(body: dict[str, Any]) -> tuple:
+    """Decode a provider.catalog.completed body back into typed catalog entries."""
+    from zara.llm import ProviderCatalogEntry
+
+    raw_entries = body.get("providers")
+    if not isinstance(raw_entries, list):
+        raise RuntimeCodecError("provider catalog response requires a providers list")
+    decoded: list[ProviderCatalogEntry] = []
+    for raw in raw_entries[:MAX_WIRE_PROVIDER_ENTRIES]:
+        if not isinstance(raw, dict):
+            raise RuntimeCodecError("provider catalog entry must be an object")
+        try:
+            models = raw["models"]
+            if not isinstance(models, tuple):
+                models = tuple(models)
+            decoded.append(
+                ProviderCatalogEntry(
+                    id=_wire_tool_token("provider id", raw["id"], max_bytes=64),
+                    requires_key=bool(raw["requires_key"]),
+                    models=tuple(
+                        _wire_provider_model(model) for model in models[:MAX_WIRE_PROVIDER_MODELS]
+                    ),
+                )
+            )
+        except KeyError as error:
+            raise RuntimeCodecError(f"provider catalog entry is missing {error}") from error
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(f"provider catalog entry is invalid: {error}") from error
+    return tuple(decoded)
+
+
 def chat_list_body(receipt) -> dict[str, Any]:
     """Serialize a ChatListReceipt into a bounded wire body."""
 
@@ -980,6 +1092,9 @@ __all__ = [
     "import_receipt_body",
     "plugin_catalog_body",
     "plugin_catalog_entries_from_wire",
+    "provider_catalog_body",
+    "provider_catalog_entries_from_wire",
+    "provider_selection_body",
     "project_import_result",
     "protocol_error_from_exception",
     "runtime_event_to_message",

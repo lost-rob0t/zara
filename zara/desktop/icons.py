@@ -317,6 +317,25 @@ def _draw_shield_check(painter, rect, color):
         p.lineTo(rect.left() + 11.2, rect.top() + 6)))
 
 
+def _draw_provider(painter, rect, color):
+    mid_y = rect.top() + 8
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 3, mid_y),
+        p.cubicTo(rect.left() + 3, rect.top() + 4.5,
+                  rect.left() + 6.5, rect.top() + 2,
+                  rect.left() + 8.5, rect.top() + 4.5),
+        p.cubicTo(rect.left() + 10.5, rect.top() + 2,
+                  rect.left() + 14, rect.top() + 4.5,
+                  rect.left() + 14, mid_y)))
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 3, mid_y),
+        p.lineTo(rect.left() + 8.5, mid_y),
+        p.lineTo(rect.left() + 8.5, rect.bottom() - 1.5)))
+    _path(painter, color, lambda p: (
+        p.moveTo(rect.left() + 6.5, rect.bottom() - 1.5),
+        p.lineTo(rect.left() + 10.5, rect.bottom() - 1.5)))
+
+
 _GLYPHS = {
     "mic": _draw_mic,
     "send": _draw_send,
@@ -337,6 +356,7 @@ _GLYPHS = {
     "question": _draw_question,
     "plug": _draw_plug,
     "permissions": _draw_permissions,
+    "provider": _draw_provider,
     "shield-check": _draw_shield_check,
     "compact": _draw_compact,
 }

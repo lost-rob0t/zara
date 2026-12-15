@@ -50,6 +50,9 @@ from zara.protocol_runtime import (
     import_receipt_body,
     plugin_catalog_body,
     plugin_catalog_entries_from_wire,
+    provider_catalog_body,
+    provider_catalog_entries_from_wire,
+    provider_selection_body,
     chat_list_body,
     chat_list_from_wire,
     chat_record_body,
@@ -93,12 +96,16 @@ from zara.runtime.commands import (
     ListPeerChats,
     PluginCatalogReceipt,
     PrologQueryReceipt,
+    ProviderCatalogReceipt,
+    ProviderSelectionReceipt,
     ReadPeerChat,
     RejectTool,
     RequestPluginCatalog,
+    RequestProviderCatalog,
     RevokeTextContext,
     RuntimeCommand,
     RunPrologQuery,
+    SelectProvider,
     SetChatApprovalPolicy,
     SetContextAutoCompact,
     SetFileAccess,
@@ -123,6 +130,8 @@ RUNTIME_REQUEST_TYPES = frozenset(
         "file.access",
         "prolog.query",
         "plugin.catalog",
+        "provider.catalog",
+        "provider.select",
         "chats.list",
         "chats.read",
         "context.text.acquire",
@@ -1528,6 +1537,8 @@ class ZaraZmqGateway:
                     FetchContextUsage: ContextUsageReceipt,
                     CompactContext: ContextCompactedReceipt,
                     SetContextAutoCompact: ContextAutoCompactReceipt,
+                    SelectProvider: ProviderSelectionReceipt,
+                    RequestProviderCatalog: ProviderCatalogReceipt,
                 }
                 expected_receipt = receipt_types.get(type(command))
                 if expected_receipt is not None and not isinstance(receipt, expected_receipt):
@@ -1557,6 +1568,8 @@ class ZaraZmqGateway:
                     "import.upload.cancel": "import.upload.cancelled",
                     "import.run": "import.run.completed",
                     "import.forget": "import.forget.completed",
+                    "provider.select": "provider.selected",
+                    "provider.catalog": "provider.catalog.completed",
                 }
                 response_body = None
                 if isinstance(command, AcquireTextContext):
@@ -1610,6 +1623,10 @@ class ZaraZmqGateway:
                     (ContextUsageReceipt, ContextCompactedReceipt, ContextAutoCompactReceipt),
                 ):
                     response_body = context_usage_body(receipt)
+                if isinstance(receipt, ProviderSelectionReceipt):
+                    response_body = provider_selection_body(receipt)
+                if isinstance(receipt, ProviderCatalogReceipt):
+                    response_body = provider_catalog_body(receipt)
                 response = ProtocolMessage(
                     type=response_types[message.type],
                     id=_message_id(),
@@ -2536,6 +2553,8 @@ class ZmqZaraClient(ZaraClient):
                 "import.upload.cancelled",
                 "import.run.completed",
                 "import.forget.completed",
+                "provider.selected",
+                "provider.catalog.completed",
             }:
                 pending.future.set_exception(ProtocolValidationError("invalid command response"))
             else:
@@ -2765,6 +2784,60 @@ class ZmqZaraClient(ZaraClient):
                                 request_id=message.reply_to or "",
                                 entries=entries,
                                 truncated=bool((message.body or {}).get("truncated", False)),
+                            )
+                        )
+                elif message.type == "provider.selected":
+                    body = message.body or {}
+                    provider = body.get("provider")
+                    model = body.get("model")
+                    applied = body.get("applied")
+                    error = body.get("error")
+                    if (
+                        not isinstance(provider, str)
+                        or not provider
+                        or not isinstance(model, str)
+                        or not isinstance(error, str)
+                        or type(applied) is not bool
+                    ):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid provider selection response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ProviderSelectionReceipt(
+                                request_id=message.reply_to or "",
+                                provider=provider,
+                                model=model,
+                                applied=applied,
+                                error=error,
+                            )
+                        )
+                elif message.type == "provider.catalog.completed":
+                    body = message.body or {}
+                    try:
+                        providers = provider_catalog_entries_from_wire(body)
+                    except (RuntimeCodecError, KeyError, TypeError, ValueError) as error:
+                        pending.future.set_exception(
+                            ProtocolValidationError(f"invalid provider catalog response: {error}")
+                        )
+                    else:
+                        active = body.get("active")
+                        active_provider = None
+                        active_model = None
+                        if isinstance(active, dict):
+                            active_provider = active.get("provider")
+                            active_model = active.get("model")
+                            if not isinstance(active_provider, str) or not isinstance(active_model, str):
+                                pending.future.set_exception(
+                                    ProtocolValidationError("invalid provider catalog response")
+                                )
+                                return
+                        pending.future.set_result(
+                            ProviderCatalogReceipt(
+                                request_id=message.reply_to or "",
+                                providers=providers,
+                                active_provider=active_provider,
+                                active_model=active_model,
                             )
                         )
                 elif message.type == "chats.list.completed":
@@ -3288,6 +3361,26 @@ class ZmqZaraClient(ZaraClient):
                     "goal": command.goal,
                     "max_solutions": command.max_solutions,
                 },
+            )
+        elif isinstance(command, SelectProvider):
+            body: dict[str, object] = {"provider": command.provider}
+            if command.model is not None:
+                body["model"] = command.model
+            message = ProtocolMessage(
+                type="provider.select",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body=body,
+            )
+        elif isinstance(command, RequestProviderCatalog):
+            message = ProtocolMessage(
+                type="provider.catalog",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
             )
         elif isinstance(command, RequestPluginCatalog):
             body = {}
