@@ -269,6 +269,82 @@ prolog-verify available; journal in local untracked .prolog/:
 Research does not require external evidence (all findings
 repository-local).
 
+* Review round 1 — R11 (APPROVE-WITH-FINDINGS), fixes
+
+All four findings fixed with tests or measured evidence; baseline gate
+324 passed → 327 passed (three new tests).
+
+** R11 #1 (MEDIUM-LOW) — disabled-path hot-path cost in the wire codec
+
+Fix: =debug_trace.enabled()= (cheap sink-presence check) exposed;
+=_trace_wire_frame= early-returns before any work, and the encode/
+decode call sites now pass envelope+payloads so =body_bytes= is
+computed only inside the gate.
+
+Micro-bench (10k iterations, this host, debug sink unset):
+
+| measurement | before | after |
+|---+---+---|
+| =_trace_wire_frame= direct call | 1.631 us/call | 0.103 us/call |
+| =encode_message= end-to-end | 21.377 us/call | 15.990 us/call |
+
+** R11 #2 (LOW) — output_chars text materialization per LLM call
+
+Fix: the =llm_response= emission (and its
+=len(_content_text(response.content))= full-text materialization) is
+gated behind =debug_trace.enabled()= (zara/agent/graph.py). Enabled
+behavior unchanged (pinned by
+=test_agent_node_emits_llm_request_retry_response_facts=).
+
+** R11 #4 (LOW) — publish path exposed to trace observer failures
+
+Fix: the publisher wrapper wraps =_trace_runtime_event= in the same
+blanket isolation contract (except Exception → logger.debug, host.py).
+Test =test_publish_delivers_even_when_trace_observer_raises= pins that
+a raising observer cannot break delivery (RED proof: the observer's
+RuntimeError propagated out of =host._publisher=).
+
+** R11 #3 (LOW) — degraded turns emitted contradictory facts
+
+Confirmed by RED: the transient branch emitted =turn_failed= AND a
+=turn_completed= with =duration_ms=null= (meta popped twice). Chosen
+normalization: skip =turn_failed= on the transient-degradation branch
+and emit =turn_completed= once with the REAL duration — the turn meta
+is taken exactly once in the failure branch and passed into
+=_publish_degraded_turn=. Pinned by
+=test_host_degraded_turn_emits_completed_with_real_duration=
+(RED showed =['turn_started', 'turn_failed', 'turn_completed']=).
+This section supersedes the "no contradictory turn_failed" wording in
+the original design decisions: it is now true, and the pairing rule is
+"transient degradation = turn_completed only; the provider failure
+story lives in the llm_failed leg fact".
+
+** Commits (review round 1)
+
+- =37054ead3= fix(runtime): isolate the publish path from trace
+  observer failures (#516)
+- =b0fcca67c= fix(runtime): degraded turns trace turn_completed only,
+  with real duration (#516)
+- =e54749f52= perf(debug): cheap enabled() gate for hot-path trace
+  emitters (#516)
+
+** Gate (review round 1, exact command)
+
+: nix develop -c pytest -q t/test_trace.py t/test_trace_emitters.py \
+:   t/test_config.py t/test_runtime_events.py t/test_runtime_host.py \
+:   t/test_provider_retry.py t/test_protocol_runtime.py \
+:   t/test_zmq_transport_turn_completed.py t/test_zara1_tool_approvals.py \
+:   t/test_runtime_tool_approval.py t/test_zmq_turn_session_demux.py
+
+Passing tail: =327 passed, 27 warnings in 13.03s= (baseline 324 + 3 new
+tests). prolog-verify observation at the final review-round-1 HEAD is
+recorded below in the Verification gate section.
+
+Process note: the first RED run (two new tests) was launched in the
+background and died silently with no output and no surviving process;
+it was re-run in the foreground under an explicit =timeout 220= and
+produced the expected RED reasons recorded above.
+
 * Outcome
 
 Delivered: Forgejo #516 slice 2 — the debug-trace emitters wired at
