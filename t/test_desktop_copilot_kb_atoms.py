@@ -5,6 +5,10 @@ variables, so the clause loads but the fact it states is lost: it matches
 anything and reads back unground. The file must consult with zero singleton
 variables and every previously-variable position must read back as the
 intended quoted atom.
+
+The KB file is operator-private local state (untracked from git for the
+privacy directive in c29190d0e), so this gate runs only where that file
+exists and skips cleanly in fresh checkouts, worktrees, and CI.
 """
 
 from __future__ import annotations
@@ -12,8 +16,15 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 KB_FILE = REPO_ROOT / ".prolog" / "kb" / "desktop_copilot_ui.pl"
+
+requires_private_kb = pytest.mark.skipif(
+    not KB_FILE.exists(),
+    reason="operator-private .prolog/kb/desktop_copilot_ui.pl is not present in this checkout",
+)
 
 SINGLETON_SCAN = """
 main :-
@@ -86,11 +97,13 @@ def run_swipl(*arguments: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+@requires_private_kb
 def test_kb_file_loads_with_zero_syntax_errors():
     result = run_swipl("-s", str(KB_FILE), "-g", "halt", "-t", "halt")
     assert result.returncode == 0, result.stderr
 
 
+@requires_private_kb
 def test_kb_file_has_no_singleton_variables():
     scan = KB_FILE.parent / "desktop_copilot_ui_singletons_scan.pl"
     scan.write_text(SINGLETON_SCAN.replace("~a", str(KB_FILE)))
@@ -102,6 +115,7 @@ def test_kb_file_has_no_singleton_variables():
     assert "SINGLETON" not in result.stdout, result.stdout
 
 
+@requires_private_kb
 def test_previously_variable_positions_read_back_as_quoted_atoms():
     result = run_swipl("-s", str(KB_FILE), "-g", readback_goals(), "-t", "halt")
     assert result.returncode == 0, (
@@ -110,6 +124,7 @@ def test_previously_variable_positions_read_back_as_quoted_atoms():
     )
 
 
+@requires_private_kb
 def test_repaired_clauses_no_longer_match_arbitrary_atoms():
     result = run_swipl("-s", str(KB_FILE), "-g", mismatch_goal(), "-t", "halt")
     assert result.returncode == 0, (
