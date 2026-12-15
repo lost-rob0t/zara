@@ -988,7 +988,6 @@ def test_turn_failure_reason_is_carried_on_both_surfaces() -> None:
     assert "import ai.zara.app.diagnostics.ChatErrorDetails" in android_actor
     assert "if (bytes.size <= ChatErrorDetails.MAX_BYTES) return reason" in android_actor
     assert "(bytes[limit].toInt() and 0xC0) == 0x80" in android_actor
-||||||| 7edef5be1
 
 
 # --- tool revoke affordance parity (#526 slice 3): desktop chips right-click ---
