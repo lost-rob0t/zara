@@ -210,7 +210,12 @@ class GpgBackend(SecretSource):
 
     def store(self, family: str, secret: str) -> None:
         entry = self.entry_path(family)
-        self.secrets_dir.mkdir(parents=True, exist_ok=True)
+        # The directory holds encrypted entries: 0700 regardless of
+        # umask. The mkdir mode arg is umask-masked and does not apply
+        # to parents=True intermediates, so chmod the leaf explicitly
+        # (R10 finding F2).
+        self.secrets_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(self.secrets_dir, 0o700)
         argv = [
             self.gpg_bin,
             "--batch",

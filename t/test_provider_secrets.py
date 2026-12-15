@@ -899,6 +899,28 @@ def test_gpg_store_failure_raises_typed_error_without_secret(tmp_path) -> None:
     assert CANARY_KEY not in str(excinfo.value)
 
 
+def test_gpg_store_creates_secrets_dir_private(tmp_path) -> None:
+    # R10 F2: the secrets directory holds encrypted entries; the leaf
+    # must be 0700 even under a permissive umask (the mkdir mode arg is
+    # umask-masked and does not apply to parents=True intermediates).
+    import stat as stat_module
+
+    def encrypt_runner(argv, input_bytes):
+        Path(argv[argv.index("--output") + 1]).write_bytes(b"ciphertext")
+        return 0, b"", b""
+
+    backend = GpgBackend(
+        secrets_dir=tmp_path / "deep" / "secrets", encrypt_runner=encrypt_runner
+    )
+    old_umask = os.umask(0o022)
+    try:
+        backend.store("image", "sk-moved")
+    finally:
+        os.umask(old_umask)
+    leaf = tmp_path / "deep" / "secrets"
+    assert stat_module.S_IMODE(leaf.stat().st_mode) == 0o700
+
+
 def test_gpg_store_does_not_write_plaintext_entry_on_failure(tmp_path) -> None:
     def failing_encrypt_runner(argv, input_bytes):
         return 1, b"", b""
