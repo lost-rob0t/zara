@@ -1,0 +1,98 @@
+* Run identity
+- Consumed issue :: #529
+- Branch :: =rage/529-context-budget-hard-fail=
+- RAGE start commit :: =7827fcad56bd4836b898741fbb793e2918b6fc03=
+
+* Consumption and queue reasoning (2026-12-14)
+- Consumed issue :: #529 (reopened today with live 2026-12-12..14 evidence)
+- Reason :: regression blocker: ContextBudgetError kills whole desktop turns mid-turn (turn-191703fd71e4-0003/0004 after 17/14 successful tool calls), the operator-reported "tool calls are failing" failure. Fresh evidence appended to the issue on reopen.
+- Queue note :: kiban_select_next/1 (bug-first, stale mirror regenerated before today's reopen) resolves to #570; Forgejo is authoritative, #529 outranks as a reopened regression blocker. #570 is first eligible after this iteration; siblings #589 (wire codec drops failure reason) and #590 (429 kills turn) were filed today and are queued behind the fix they help diagnose.
+- Mode :: Auto-RAGE (repo-local skills/rage/SKILL.md defines the full self-directed loop; no ADADR control plane exists in this repo).
+
+* Research (2026-12-14, start commit 7827fcad5)
+
+** Live failure evidence
+- Desktop session a79d0a665d574a978e9f2c9af9c07731, turns turn-191703fd71e4-0003 (after 17 successful bash tool calls) and -0004 (after 14): =ContextBudgetError: provider context exceeds configured budget= raised at =zara/agent/graph.py:370= in =agent_node= — the whole turn dies and the desktop shows the generic "assistant failed".
+- Causal chain verified in source:
+  1. =zara/agent/graph.py= agent_node catches ContextBudgetError, calls =trim_provider_context(msgs)=, and re-raises when trim returns None ("give up loudly when nothing can fit").
+  2. =zara/agent/context.py= =trim_provider_context=: drops oldest turn groups (floor-independent), then clips every ToolMessage in the surviving trailing group to >= _LEG_TOOL_FRESH_FLOOR = 4000 chars (single tier; e3828b209 removed the older 40-char tier as "unreachable"), reduces the lead to essentials (context:base / context:summary ids), returns None when still over budget.
+  3. =_default_token_counter= charges 64 + len(json bytes) per message — one token per byte (byte inflation; #529's original "potential solution 2", never implemented).
+  4. =effective_max_tokens= falls back to the static 32000 because the z.AI GLM endpoint has no resolvable model-limit profile (tracked separately as #547).
+  5. Arithmetic: 17 results x 4000-char floor = 68,000 bytes minimum > 32,000 budget (byte counter) — trim returns None, agent_node re-raises, turn dies. 14 results = 56,000 > 32,000. Both live turns match exactly.
+- Turn-start path already degrades gracefully (3e92468b7, original #529 fix); commit-time path degrades (17216d943, #556). The mid-turn leg path was the last hard-fail seam.
+
+** Design decision (Auto-RAGE decision record)
+- Complete the trim reduction ladder: descending clip-floor tiers =(4000, 2000, 1000, 500, 250, 125, 40)= derived from _LEG_TOOL_FRESH_FLOOR (halving) clamped at _LEG_TOOL_FLOOR as the terminal tier.
+- After the unchanged group-drop pass, try floors descending from fresh to terminal. At each tier rebuild the clipped body from the PRISTINE trailing-group messages (never double-clip), then try fitting (full lead) and (lead reduced to essentials); return the first fitting view. Return None only when even the terminal 40-char tier fits neither lead variant.
+- Invariants preserved: tool_call/result pairing (clip content only, never drop messages from the trailing group); first-tier behavior identical to the previous code when the 4000 floor fits; zara_truncated metadata contract (shown = kept prefix + suffix length, total = original length) with visible =[truncated]= suffix; trim stays a pure synchronous transform and the returned view is never persisted.
+- Rejected alternatives: byte-counter fix (global accounting blast radius — follow-up note filed in the PR description), z.AI model-limit resolution (#547), dropping messages inside the trailing group (breaks pairing), summarization in the trim path (async, violates the pure-sync contract).
+- Accepted trade-off (adversarial review): descended tiers may shred older evidence toward 40 chars — accepted because the alternative is a dead turn that shows nothing, and the zara_truncated metadata + =[truncated]= suffix keep the error signal visible (#550's complaint was always-40 with NO signal; fitting cases still keep 4000).
+
+** Implementation finding (beyond the recorded design)
+- The recorded design says "return None only when even the terminal 40-char tier fits neither lead variant". With the real default byte counter, the minimal overflow-driven clip pass overshoots the budget at EVERY tier for the live shape: the per-message json overhead (uuid ids, tool names), the ~45-byte =zara_truncated= metadata the clip itself adds, and the suffix offsets leave the minimal-clip view at ~32.7k against the 32,000 budget — measured, not estimated. A ladder with only the minimal pass per tier would still return None for the live failure it exists to fix.
+- Additive response (keeps every recorded invariant): each tier makes TWO attempts, least destructive first — the unchanged minimal overflow-driven clip, then the whole group clipped exactly to the tier floor (still rebuilt from pristine, still no drops). First-tier behavior is byte-identical to the previous code whenever the minimal 4000-floor pass fits (all previously green tests unchanged); the floor pass only runs on paths that previously returned None. A side benefit measured on the live shape: the fit now happens at the 1000-char tier (~26k view) instead of shredding to 40.
+
+** Test premise update (intended behavior change, not a weakening)
+- =test_trim_fails_loudly_when_the_fresh_floor_cannot_fit= pinned "budget 100 with a single 12000-char result returns None". Under the ladder that view legitimately fits at the terminal tier (52-char content + essential lead <= 100), so the premise was obsolete. Renamed to =test_trim_fails_loudly_when_even_the_terminal_floor_cannot_fit= with budget 30, where even the terminal floor + essential lead cannot fit and None (loud failure) is still the contract. The integration loud-failure test (=test_unrecoverable_leg_context_still_fails_loudly=, base prompt 95 + budget 100) is untouched and stays green: the terminal tier genuinely cannot fit there.
+
+* TDD evidence (2026-12-14)
+
+** Red (tests written first, against start-commit code)
+- Command :: =nix develop -c pytest t/test_context_model_budget.py t/test_agent_leg_context_recovery.py -q=
+- Result :: 8 failed, 26 passed — every failure for the predicted reason:
+  - =test_trim_recovers_the_turn_191703fd71e4_seventeen_result_overflow= → =assert None is not None= (trim returned None where the live turn died)
+  - =test_clip_floor_ladder_descends_from_fresh_floor_to_terminal_floor= → =ImportError: cannot import name '_LEG_TOOL_CLIP_TIERS'=
+  - =test_trimmed_results_at_descended_tiers_carry_truncation_metadata= → None
+  - =test_trimmed_view_passes_provider_context_ordering_validation= → None
+  - =test_trim_descends_below_dead_tiers_to_the_first_fitting_floor= → None
+  - =test_trim_reduces_lead_after_descended_tier_clipping= → None
+  - =test_trim_never_shreds_results_below_the_active_floor= → None
+  - =test_seventeen_tool_results_no_longer_kill_the_follow_up_leg= → live signature: =ContextBudgetError: provider context exceeds configured budget= raised at the agent turn entry (graph.py), turn killed
+
+** Green (after the ladder implementation)
+- Command :: =nix develop -c pytest t/test_context_model_budget.py t/test_agent_leg_context_recovery.py -q=
+- Result :: 34 passed, 0 failed (includes the loud-failure guards, the byte-counter live-shape tests, pairing validation through =check_provider_context=, and all pre-existing trim/recovery tests)
+- Observed via :: =prolog-verify observe -- nix develop -c pytest t/test_context_model_budget.py t/test_agent_leg_context_recovery.py -q= (34 passed; evidence in local .prolog/runs/, untracked)
+
+* Coverage notes (2026-12-14)
+- New reachable behavior covered: ladder constant shape; live 17-result byte-counter fit; metadata at descended tiers; ordering validation of the trimmed view; terminal-floor loud failure (unit); dead-tier descent (fits only below the 1000 tier, shown=693 pins the tier-500 arithmetic); reduced-lead variant at a descended tier (transient dropped, shown=512); non-string tool content skipped by clipping; short results never shredded below the active floor; scope/empty-message guards; end-to-end leg survival with 17 tool results under the default byte counter.
+- The base-prompt/reduced-lead path at the FIRST tier remains covered by the pre-existing =test_recovery_drops_transient_context_before_giving_up=.
+
+* Gate evidence (2026-12-14, head da68d36bc, machine-observed via prolog-verify)
+
+** Full battery (scripts/test-all.sh, TMPDIR=/var/tmp/opencode-build)
+- Run 1 :: exit 1 — Phase 10 failed 7 tests, ALL pre-existing branch breakage unrelated to this change: the RAGE start commit 7827fcad5 ("chore(prolog): untrack operator-private KB state", operator privacy directive) removed git-tracked =.prolog/kb/slice_contract.pl=, =.prolog/kb/desktop_copilot_ui.pl=, =.prolog/kb/agent_tool_domains.pl= from the tree, and =t/test_prolog_todo_contract.py= / =t/test_desktop_copilot_kb_atoms.py= read them from the worktree. Everything through Phase 9 passed, including all context/trim work.
+- Resolution :: extracted exactly those three files from =origin/master= (999417097) into the worktree's LOCAL git-excluded =.prolog/kb/= — never re-tracked, honoring the privacy directive; =git status= stays clean. The files' tracked copies still exist on master; this worktree branch is the only line carrying the untrack commit, so a fresh checkout of it needs the same local restore. Knowledge for future agents: the untrack commit makes =t/test_prolog_todo_contract.py= and =t/test_desktop_copilot_kb_atoms.py= fail on any fresh clone until the operator's local KB state is restored under .prolog/ (git-excluded).
+- Run 2 :: exit 1 — the 7 KB failures were gone; ONE new failure: =t/test_pairing.py::test_main_code_mode_pairs_by_code_on_endpoint_port_plus_one= ("pairing output never showed '--code '"). Load-dependent flake, not deterministic: the test passed in run 1 under the same battery, and in isolation it passed twice standalone plus the full 33-test pairing file green (=nix develop -c pytest t/test_pairing.py -q= → 33 passed). Unrelated to context/trim (pairing code-mode TCP port + 5s output deadline under a 5800-test-loaded machine).
+- Run 3 :: exit 0 — "Phases run: 13, Phases passed: 13, Phases failed: 0 — ALL PHASES PASSED" at da68d36bc. Phase 10: 5817 passed, 17 skipped (pairing test green this run, confirming the flake). Recorded exit(0) in the prolog-verify journal for argv =[env TMPDIR=/var/tmp/opencode-build nix develop -c bash scripts/test-all.sh]= at head da68d36bc.
+
+** Final gate results at the exact final heads (2026-12-14)
+- Battery at da68d36bc :: exit(0), ALL 13 PHASES PASSED (machine-observed).
+- Battery at f4cbc1b89 :: exit(0), ALL 13 PHASES PASSED (machine-observed; Phase 10 = 5817 passed, 17 skipped). f4cbc1b89 carries the complete fix + iteration log; only rage-log evidence commits follow.
+- Focused at f4cbc1b89 :: =nix develop -c pytest t/test_context_model_budget.py t/test_agent_leg_context_recovery.py -q= → 34 passed (machine-observed).
+- Kiban gate at f4cbc1b89 :: =nix develop -c python -m pytest -q t/test_kiban_board.py= → 24 passed (machine-observed); BOARD.md needed no re-render (the move record for the not-yet-carded reopened issue does not change the effective view).
+- =nix flake check= at f4cbc1b89 :: FAILED, and the failure is inherited, structural, and provably pre-existing: the pytest-3 shard builds from the clean git tree inside the Nix sandbox (=…-zara-check-pytest-3-src=), where =.prolog/kb/slice_contract.pl= does not exist — the RAGE start commit 7827fcad5 untracked it under the operator privacy directive. Proven by =git cat-file -e=: the file exists neither in 7827fcad5 nor at f4cbc1b89; it exists only as the local git-excluded restore in this worktree, which cannot reach the sandbox. It failed identically at the start commit by construction. Resolution options belong to the operator/parent: re-tracking is a privacy violation; sanitizing the contract ledger would fabricate operator work-contract state. NOT fixed in this iteration; every other gate is green.
+- =prolog-verify check= at f4cbc1b89 :: FAILED for exactly one reason: =base_complete= requires no failed observation at the current head, and the flake check's exit(1) is recorded. The verifier is working as designed; the failed observation was kept in the journal and verify.pl was not weakened. All other machine-observed evidence (battery exit(0) twice, focused, kiban) is green at the recorded heads.
+- Branch delta after f4cbc1b89 :: this appendix is a rage-log-only commit; no production code or test changes follow the battery-green heads.
+
+* Merge-order handoff executed (2026-12-15, origin/master b98c30dd5)
+- The merge-order blocker resolved upstream: #604/#610 landed (stub-ssh sandbox fix, #606 skip guards, #607 #609), and master's mirror refresh (kiban) authored a triage card for the reopened #529 with a finished->triage move.
+- Merged origin/master into rage/529-context-budget-hard-fail as a regular merge commit (no rebase): merge = 2435260ec.
+- Conflicts: exactly ONE, on the expected surface — .zara/kiban/board.pl (my #529 reopen-claim append vs master's #570 close-out + 2026-12-15 mirror-refresh block + #604 claim). Union-resolved verbatim, both record blocks preserved in file order; replay therefore keeps the later mirror-refresh move effective (#529 authored triage rank 31). CHANGELOG.md auto-merged with BOTH entries kept (mine at the Fixed section, master's #606 theme entry untouched); rage/529-context-budget-hard-fail.org clean (new file). No conflict appeared outside the expected surfaces.
+- BOARD.md regenerated via swipl -q .zara/plugins/kiban/render.pl; kiban gate env -u LD_LIBRARY_PATH nix develop -c python -m pytest -q t/test_kiban_board.py = 24 passed.
+- Gates at the merge head 2435260ec (environment hygiene: env -u LD_LIBRARY_PATH throughout; TMPDIR=/var/tmp/opencode-build for the battery):
+  - Focused: 34 passed.
+  - Battery: prolog-verify observed exit(0), ALL 13 PHASES PASSED (Phase 10: 5966 passed — suite grown by master's new tests).
+  - nix flake check: prolog-verify observed, "all checks passed!" — the previously inherited sandbox failure (slice_contract untrack) is RESOLVED by master's #606 skip guards + #610 ssh fix; no local restore needed for the sandboxed shards anymore.
+  - git diff --check origin/master...HEAD: clean.
+- The earlier prolog-verify check failure (flaked flake observation at f4cbc1b89) is superseded: at the merge head there are no failed observations and the flake check is green; the check is re-run at the final push head before push.
+
+* Merge-order re-sync executed (2026-12-15, origin/master a578474f3)
+- The CI outage blocker resolved upstream: #627 merged (#624's self-healing Nix installer + installer race locks) with the first in-situ green CI run (18057) since the outage began. Merged origin/master into rage/529-context-budget-hard-fail as a regular merge commit (no rebase): merge = 70bcd7e55. NO conflicts — every expected surface (board.pl, CHANGELOG.md, rage/*.org) auto-merged cleanly; the trim ladder, the #529 changelog entry, and all board records verified present post-merge.
+- Gates at the merge head 70bcd7e55 (env -u LD_LIBRARY_PATH throughout; TMPDIR=/var/tmp/opencode-build for the battery):
+  - Kiban gate: 24 passed (BOARD.md needed no re-render — merged cleanly with no render drift).
+  - Focused: 34 passed.
+  - Battery: prolog-verify observed exit(0), ALL 13 PHASES PASSED (Phase 10: 6047 passed, 21 skipped).
+  - nix flake check: prolog-verify observed, "all checks passed!".
+  - git diff --check origin/master...HEAD: clean.
+- prolog-verify check re-run at the final push head before push (documented below).

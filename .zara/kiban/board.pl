@@ -878,6 +878,14 @@ kiban_move('2026-12-12T22:20:00Z', 569, p2, finished, 'fixed COMPLETE (operator 
 kiban_card(547, p1, 46, 'context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556').
 kiban_card_labels(547, [bug]).
 
+% ---- #529 reopen claim 2026-12-14 --------------------------------------------
+% Reopened upstream as a regression blocker: ContextBudgetError kills whole
+% desktop turns mid-turn (turn-191703fd71e4-0003/0004, 17/14 successful tool
+% calls each). The committed mirror snapshot predates the reopen and still
+% says closed, so no authored card exists yet; the claim is recorded as the
+% board convention's move record and the next mirror refresh re-cards it.
+kiban_move('2026-12-14T21:18:39Z', 529, triage, working, 'claimed: reopened regression blocker — mid-turn ContextBudgetError kills whole desktop turns (turn-191703fd71e4 evidence); rage/529-context-budget-hard-fail implements the leg trim floor descent').
+
 % ---- #570 close-out 2026-12-15 -------------------------------------------------
 % RAGE iteration consumed #570 (bug-first kiban pick): the wire
 % receipt/validator/decoder atoms quoted and the desktop_host_method

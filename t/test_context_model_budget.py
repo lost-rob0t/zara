@@ -12,7 +12,7 @@ ContextManager flows through one effective-budget accessor.
 from __future__ import annotations
 
 import pytest
-from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
 from zara.agent import AgentManager
 from zara.agent.context import (
@@ -20,6 +20,7 @@ from zara.agent.context import (
     ContextConfig,
     ContextManager,
     SummaryWork,
+    check_provider_context,
     provider_context_scope,
     trim_provider_context,
 )
@@ -189,9 +190,139 @@ async def test_trim_keeps_fresh_results_at_or_above_the_fresh_floor():
     }
 
 
+def _byte_budget_manager(max_tokens=32000):
+    return ContextManager(
+        system_prompt="base",
+        config=ContextConfig(
+            strategy="truncate",
+            max_tokens=max_tokens,
+            preserve_recent_turns=1,
+            summary_max_tokens=10,
+            skill_max_tokens=20,
+        ),
+    )
+
+
+def _byte_counter_view(results=17, result_size=4700):
+    messages = [
+        SystemMessage(content="base", id="context:base"),
+        HumanMessage(content="run the checks", id="user:leg"),
+    ]
+    for index in range(results):
+        messages.append(
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "bash", "args": {}, "id": f"call-{index}", "type": "tool_call"}],
+            )
+        )
+        messages.append(ToolMessage(content="x" * result_size, tool_call_id=f"call-{index}"))
+    return messages
+
+
+async def _multi_result_view(model_limit=9000, results=3, result_size=6000):
+    manager = _manager(model_limit=lambda: model_limit)
+    lease = manager.begin_turn("budget-turn")
+    build = await manager.build_messages(lease, "now")
+    messages = list(build.messages)
+    for index in range(results):
+        call_id = f"call-{index + 1}"
+        messages.append(
+            AIMessage(
+                content="",
+                tool_calls=[{"name": "t", "args": {}, "id": call_id, "type": "tool_call"}],
+            )
+        )
+        messages.append(ToolMessage(content="z" * result_size, tool_call_id=call_id))
+    return manager, lease, messages
+
+
+def test_clip_floor_ladder_descends_from_fresh_floor_to_terminal_floor():
+    from zara.agent.context import _LEG_TOOL_CLIP_TIERS, _LEG_TOOL_FLOOR, _LEG_TOOL_FRESH_FLOOR
+
+    assert _LEG_TOOL_CLIP_TIERS == (4000, 2000, 1000, 500, 250, 125, _LEG_TOOL_FLOOR)
+    assert _LEG_TOOL_CLIP_TIERS[0] == _LEG_TOOL_FRESH_FLOOR
+    assert [
+        higher
+        for higher, lower in zip(_LEG_TOOL_CLIP_TIERS, _LEG_TOOL_CLIP_TIERS[1:])
+        if higher <= lower
+    ] == []
+
+
+def test_trim_recovers_the_turn_191703fd71e4_seventeen_result_overflow():
+    from zara.agent.context import _default_token_counter
+
+    manager = _byte_budget_manager()
+    fat_view = _byte_counter_view()
+
+    with provider_context_scope(manager, manager.begin_turn("turn-191703fd71e4")):
+        trimmed = trim_provider_context(fat_view)
+
+    assert trimmed is not None
+    assert _default_token_counter(trimmed) <= 32000
+    assert len(trimmed) == len(fat_view)
+    assert [
+        message.tool_call_id
+        for message in trimmed
+        if isinstance(message, ToolMessage)
+    ] == [f"call-{index}" for index in range(17)]
+    assert any(
+        isinstance(message, ToolMessage) and "zara_truncated" in (message.additional_kwargs or {})
+        for message in trimmed
+    )
+    assert all(
+        not isinstance(message, ToolMessage)
+        or message.content.endswith("\n[truncated]")
+        or len(message.content) == 4700
+        for message in trimmed
+    )
+    assert str(trimmed[1].content) == "run the checks"
+
+
 @pytest.mark.asyncio
-async def test_trim_fails_loudly_when_the_fresh_floor_cannot_fit():
-    manager = _manager(model_limit=lambda: 100)
+async def test_trimmed_results_at_descended_tiers_carry_truncation_metadata():
+    from zara.agent.context import _LEG_TOOL_FRESH_FLOOR, _LEG_TOOL_TRUNCATION_SUFFIX
+
+    manager, lease, fat_view = await _multi_result_view()
+
+    with provider_context_scope(manager, lease):
+        trimmed = trim_provider_context(fat_view)
+
+    assert trimmed is not None
+    assert _char_counter(trimmed) <= 9000
+    clipped = [message for message in trimmed if isinstance(message, ToolMessage)]
+    assert [message.tool_call_id for message in clipped] == ["call-1", "call-2", "call-3"]
+    for message in clipped:
+        assert message.content.endswith(_LEG_TOOL_TRUNCATION_SUFFIX)
+        assert message.additional_kwargs["zara_truncated"] == {
+            "shown": len(message.content),
+            "total": 6000,
+        }
+    assert any(
+        len(message.content) - len(_LEG_TOOL_TRUNCATION_SUFFIX) < _LEG_TOOL_FRESH_FLOOR
+        for message in clipped
+    )
+    assert fat_view[-1].content == "z" * 6000
+    assert all(
+        "zara_truncated" not in (message.additional_kwargs or {})
+        for message in fat_view
+        if isinstance(message, ToolMessage)
+    )
+
+
+def test_trimmed_view_passes_provider_context_ordering_validation():
+    manager = _byte_budget_manager()
+    lease = manager.begin_turn("turn-191703fd71e4")
+    fat_view = _byte_counter_view()
+
+    with provider_context_scope(manager, lease):
+        trimmed = trim_provider_context(fat_view)
+        assert trimmed is not None
+        check_provider_context(trimmed)
+
+
+@pytest.mark.asyncio
+async def test_trim_fails_loudly_when_even_the_terminal_floor_cannot_fit():
+    manager = _manager(model_limit=lambda: 30)
     lease = manager.begin_turn("budget-turn")
     build = await manager.build_messages(lease, "now")
     fat_view = [
@@ -208,6 +339,150 @@ async def test_trim_fails_loudly_when_the_fresh_floor_cannot_fit():
 
     assert trimmed is None
     assert fat_view[-1].content == "z" * 12000
+
+
+@pytest.mark.asyncio
+async def test_trim_descends_below_dead_tiers_to_the_first_fitting_floor():
+    manager = _manager(model_limit=lambda: 700)
+    lease = manager.begin_turn("budget-turn")
+    build = await manager.build_messages(lease, "now")
+    fat_view = [
+        *build.messages,
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "t", "args": {}, "id": "call-a", "type": "tool_call"}],
+        ),
+        ToolMessage(content="x" * 800, tool_call_id="call-a"),
+    ]
+
+    with provider_context_scope(manager, lease):
+        trimmed = trim_provider_context(fat_view)
+
+    assert trimmed is not None
+    assert _char_counter(trimmed) <= 700
+    clipped = [message for message in trimmed if isinstance(message, ToolMessage)][0]
+    assert clipped.additional_kwargs["zara_truncated"] == {"shown": 693, "total": 800}
+
+
+@pytest.mark.asyncio
+async def test_trim_reduces_lead_after_descended_tier_clipping():
+    manager = _manager(model_limit=lambda: 700)
+    lease = manager.begin_turn("budget-turn")
+    build = await manager.build_messages(lease, "now")
+    transient = SystemMessage(content="T" * 300, id="context:transient:1")
+    fat_view = [
+        build.messages[0],
+        transient,
+        *build.messages[1:],
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "t", "args": {}, "id": "call-a", "type": "tool_call"}],
+        ),
+        ToolMessage(content="x" * 800, tool_call_id="call-a"),
+    ]
+
+    with provider_context_scope(manager, lease):
+        trimmed = trim_provider_context(fat_view)
+
+    assert trimmed is not None
+    assert _char_counter(trimmed) <= 700
+    assert not any(
+        isinstance(message, SystemMessage) and message.id == "context:transient:1"
+        for message in trimmed
+    )
+    assert trimmed[0].id == "context:base"
+    clipped = [message for message in trimmed if isinstance(message, ToolMessage)][0]
+    assert clipped.additional_kwargs["zara_truncated"] == {"shown": 512, "total": 800}
+
+
+@pytest.mark.asyncio
+async def test_trim_skips_non_string_tool_content_while_clipping():
+    manager = _manager(model_limit=lambda: 4100)
+    lease = manager.begin_turn("budget-turn")
+    build = await manager.build_messages(lease, "now")
+    fat_view = [
+        *build.messages,
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "t", "args": {}, "id": "call-1", "type": "tool_call"}],
+        ),
+        ToolMessage(content="z" * 12000, tool_call_id="call-1"),
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "t", "args": {}, "id": "call-2", "type": "tool_call"}],
+        ),
+        ToolMessage(content=["structured"], tool_call_id="call-2"),
+    ]
+
+    with provider_context_scope(manager, lease):
+        trimmed = trim_provider_context(fat_view)
+
+    assert trimmed is not None
+    assert _char_counter(trimmed) <= 4100
+    structured = [
+        message
+        for message in trimmed
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-2"
+    ][0]
+    assert structured.content == ["structured"]
+    assert "zara_truncated" not in (structured.additional_kwargs or {})
+    clipped = [
+        message
+        for message in trimmed
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-1"
+    ][0]
+    assert clipped.additional_kwargs["zara_truncated"]["total"] == 12000
+
+
+@pytest.mark.asyncio
+async def test_trim_never_shreds_results_below_the_active_floor():
+    manager = _manager(model_limit=lambda: 4100)
+    lease = manager.begin_turn("budget-turn")
+    build = await manager.build_messages(lease, "now")
+    fat_view = [
+        *build.messages,
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "t", "args": {}, "id": "call-1", "type": "tool_call"}],
+        ),
+        ToolMessage(content="z" * 4000, tool_call_id="call-1"),
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "t", "args": {}, "id": "call-2", "type": "tool_call"}],
+        ),
+        ToolMessage(content="q" * 200, tool_call_id="call-2"),
+    ]
+
+    with provider_context_scope(manager, lease):
+        trimmed = trim_provider_context(fat_view)
+
+    assert trimmed is not None
+    assert _char_counter(trimmed) <= 4100
+    short = [
+        message
+        for message in trimmed
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-2"
+    ][0]
+    assert short.content == "q" * 200
+    assert "zara_truncated" not in (short.additional_kwargs or {})
+    clipped = [
+        message
+        for message in trimmed
+        if isinstance(message, ToolMessage) and message.tool_call_id == "call-1"
+    ][0]
+    assert clipped.additional_kwargs["zara_truncated"] == {"shown": 3893, "total": 4000}
+
+
+@pytest.mark.asyncio
+async def test_trim_requires_scope_and_messages():
+    assert trim_provider_context([]) is None
+    manager = _manager()
+    lease = manager.begin_turn("budget-turn")
+    fat_view = _byte_counter_view()
+    with provider_context_scope(manager, lease):
+        assert trim_provider_context([]) is None
+    assert trim_provider_context(fat_view) is None
+    assert fat_view[-1].content == "x" * 4700
 
 
 class _ProfileLLM:
