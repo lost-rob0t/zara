@@ -1,9 +1,11 @@
 package ai.zara.app.runtime
 
 import ai.zara.app.conversations.TurnActivityBlock
+import ai.zara.app.diagnostics.ChatErrorDetails
 import java.util.ArrayDeque
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ZaraTextClientActorTest {
@@ -301,6 +303,54 @@ class ZaraTextClientActorTest {
 
         val result = client.submitText(4, "session-1", "conversation-1", "hello").get()
         assertEquals("Found the answer Found the answer", result.text)
+        client.close()
+    }
+
+    @Test fun `failure reason within the bound flows to error details unchanged`() {
+        val dealer = ScriptedTextDealer(
+            responses = listOf(
+                helloOk("hello-ok", "req-1", "session-1", 2),
+                capabilityAck("caps-ok", "req-caps", "session-1", 3),
+                turnAccepted("accepted-1", "req-2", "conversation-1", "turn-1"),
+                turnFrame(
+                    "turn.completed", "turn-done-1", "conversation-1", "turn-1", 1,
+                    "{\"success\":false,\"reason\":\"rate limit reached\"}",
+                ),
+            )
+        )
+        val client = clientOver(dealer, "req-1", "req-caps", "req-2")
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), generation = 4).get()
+
+        val result = client.submitText(4, "session-1", "conversation-1", "hello").get()
+
+        assertEquals(false, result.success)
+        assertEquals("rate limit reached", result.errorDetails)
+        client.close()
+    }
+
+    @Test fun `oversized failure reason truncates to the persisted error details bound`() {
+        val oversized = "a".repeat(ChatErrorDetails.MAX_BYTES - 1) + "é" + "tail"
+        val dealer = ScriptedTextDealer(
+            responses = listOf(
+                helloOk("hello-ok", "req-1", "session-1", 2),
+                capabilityAck("caps-ok", "req-caps", "session-1", 3),
+                turnAccepted("accepted-1", "req-2", "conversation-1", "turn-1"),
+                turnFrame(
+                    "turn.completed", "turn-done-1", "conversation-1", "turn-1", 1,
+                    "{\"success\":false,\"reason\":\"$oversized\"}",
+                ),
+            )
+        )
+        val client = clientOver(dealer, "req-1", "req-caps", "req-2")
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), generation = 4).get()
+
+        val result = client.submitText(4, "session-1", "conversation-1", "hello").get()
+
+        assertEquals(false, result.success)
+        val details = checkNotNull(result.errorDetails)
+        assertTrue(details.toByteArray(Charsets.UTF_8).size <= ChatErrorDetails.MAX_BYTES)
+        assertTrue(!details.contains('\uFFFD'))
+        assertEquals("a".repeat(ChatErrorDetails.MAX_BYTES - 1), details)
         client.close()
     }
 

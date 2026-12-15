@@ -248,7 +248,7 @@ def test_clip_floor_ladder_descends_from_fresh_floor_to_terminal_floor():
     ] == []
 
 
-def test_trim_recovers_the_turn_191703fd71e4_seventeen_result_overflow():
+def test_recorded_turn_191703fd71e4_fits_without_trimming_under_realistic_counter():
     from zara.agent.context import _default_token_counter
 
     manager = _byte_budget_manager()
@@ -257,25 +257,55 @@ def test_trim_recovers_the_turn_191703fd71e4_seventeen_result_overflow():
     with provider_context_scope(manager, manager.begin_turn("turn-191703fd71e4")):
         trimmed = trim_provider_context(fat_view)
 
-    assert trimmed is not None
-    assert _default_token_counter(trimmed) <= 32000
-    assert len(trimmed) == len(fat_view)
+    assert trimmed is None
+    assert _default_token_counter(fat_view) <= 32000
     assert [
         message.tool_call_id
-        for message in trimmed
+        for message in fat_view
         if isinstance(message, ToolMessage)
     ] == [f"call-{index}" for index in range(17)]
-    assert any(
-        isinstance(message, ToolMessage) and "zara_truncated" in (message.additional_kwargs or {})
-        for message in trimmed
+    assert all(
+        isinstance(message, ToolMessage) is False or len(message.content) == 4700
+        for message in fat_view
     )
     assert all(
-        not isinstance(message, ToolMessage)
-        or message.content.endswith("\n[truncated]")
-        or len(message.content) == 4700
-        for message in trimmed
+        "zara_truncated" not in (message.additional_kwargs or {})
+        for message in fat_view
+        if isinstance(message, ToolMessage)
     )
-    assert str(trimmed[1].content) == "run the checks"
+    assert str(fat_view[1].content) == "run the checks"
+
+
+def test_seventeen_wide_bash_results_fit_the_static_budget_under_realistic_counter():
+    from zara.agent.context import _default_token_counter
+
+    assert _default_token_counter(_byte_counter_view()) <= 32000
+
+
+def test_trim_recovers_a_realistic_counter_overflow_at_the_fresh_floor():
+    from zara.agent.context import (
+        _LEG_TOOL_FRESH_FLOOR,
+        _LEG_TOOL_TRUNCATION_SUFFIX,
+        _default_token_counter,
+    )
+
+    manager = _byte_budget_manager()
+    lease = manager.begin_turn("turn-realistic-overflow")
+    fat_view = _byte_counter_view(result_size=20000)
+
+    with provider_context_scope(manager, lease):
+        trimmed = trim_provider_context(fat_view)
+
+    assert trimmed is not None
+    assert _default_token_counter(trimmed) <= 32000
+    clipped = [message for message in trimmed if isinstance(message, ToolMessage)]
+    assert [message.tool_call_id for message in clipped] == [f"call-{index}" for index in range(17)]
+    for message in clipped:
+        assert message.content.endswith(_LEG_TOOL_TRUNCATION_SUFFIX)
+        assert message.additional_kwargs["zara_truncated"]["shown"] == (
+            _LEG_TOOL_FRESH_FLOOR + len(_LEG_TOOL_TRUNCATION_SUFFIX)
+        )
+        assert message.additional_kwargs["zara_truncated"]["total"] == 20000
 
 
 @pytest.mark.asyncio
@@ -312,7 +342,7 @@ async def test_trimmed_results_at_descended_tiers_carry_truncation_metadata():
 def test_trimmed_view_passes_provider_context_ordering_validation():
     manager = _byte_budget_manager()
     lease = manager.begin_turn("turn-191703fd71e4")
-    fat_view = _byte_counter_view()
+    fat_view = _byte_counter_view(result_size=20000)
 
     with provider_context_scope(manager, lease):
         trimmed = trim_provider_context(fat_view)

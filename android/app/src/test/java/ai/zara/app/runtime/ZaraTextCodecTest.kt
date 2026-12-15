@@ -211,6 +211,51 @@ class ZaraTextCodecTest {
         )
     }
 
+    @Test fun `turn completed failure carries the bounded reason and legacy shape stays valid`() {
+        val failed = ZaraTextCodec.decode(
+            frames(
+                "{\"body\":{\"success\":false,\"reason\":\"rate limit reached\"},\"conversation_id\":\"conversation-1\",\"id\":\"complete-2\",\"payload_count\":0,\"seq\":6,\"session_id\":\"session-1\",\"timestamp_ns\":6,\"turn_id\":\"turn-1\",\"type\":\"turn.completed\"}"
+            )
+        )
+        assertEquals(
+            TextServerMessage.TurnCompleted(
+                id = "complete-2",
+                sessionId = "session-1",
+                conversationId = "conversation-1",
+                turnId = "turn-1",
+                sequence = 6,
+                success = false,
+                reason = "rate limit reached",
+            ),
+            failed,
+        )
+
+        val legacy = ZaraTextCodec.decode(
+            frames(
+                "{\"body\":{\"success\":false},\"conversation_id\":\"conversation-1\",\"id\":\"complete-3\",\"payload_count\":0,\"seq\":7,\"session_id\":\"session-1\",\"timestamp_ns\":7,\"turn_id\":\"turn-1\",\"type\":\"turn.completed\"}"
+            )
+        )
+        assertEquals(
+            TextServerMessage.TurnCompleted(
+                id = "complete-3",
+                sessionId = "session-1",
+                conversationId = "conversation-1",
+                turnId = "turn-1",
+                sequence = 7,
+                success = false,
+            ),
+            legacy,
+        )
+
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames(
+                    "{\"body\":{\"success\":false,\"reason\":\"x\",\"extra\":1},\"id\":\"complete-4\",\"payload_count\":0,\"seq\":8,\"session_id\":\"session-1\",\"timestamp_ns\":8,\"turn_id\":\"turn-1\",\"type\":\"turn.completed\"}"
+                )
+            )
+        }
+    }
+
     @Test fun `protocol error is typed and content bounded`() {
         val message = ZaraTextCodec.decode(
             frames(

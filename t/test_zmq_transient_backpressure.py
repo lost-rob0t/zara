@@ -47,6 +47,7 @@ def _live_gateway(route: bytes) -> ZaraZmqGateway:
     gateway._early_turn_events = OrderedDict()
     gateway._turns_awaiting_accept = set()
     gateway._approval_owners = {}
+    gateway._outbound_drop_total = 0
     return gateway
 
 

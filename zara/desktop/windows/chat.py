@@ -218,10 +218,12 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self.permission_chip = PermissionMenuButton()
         self.permission_chip.approval_policy_selected.connect(self.set_approval_policy)
         self.permission_chip.file_mode_selected.connect(self.set_file_mode)
+        self.permission_chip.tool_revoke_requested.connect(self.revoke_tool_always)
         self.provider_gadget = ProviderMenuButton()
         self.provider_gadget.provider_selected.connect(self.select_provider)
         self.provider_gadget.refresh_hook = self.refresh_provider_catalog
         self._init_provider_selection()
+
 
         composer_buttons = QVBoxLayout()
         composer_buttons.addWidget(self.action_button)
@@ -288,8 +290,8 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
             self.bridge.command_completed.connect(self._on_command_completed)
             self.bridge.command_failed.connect(self._on_command_failed)
 
-        self.set_status(INITIAL_STATUS)
         self._open_initial_conversation()
+        self.set_status(INITIAL_STATUS)
 
     @property
     def status(self) -> DesktopStatus:

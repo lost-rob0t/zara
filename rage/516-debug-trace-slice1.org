@@ -1,0 +1,292 @@
+#+TITLE: RAGE Work Log — Forgejo #516, Slice 1: Structured Chat-Path Debug Trace
+#+AUTHOR: rage-worker (opencode subagent)
+#+STARTUP: showall
+
+* Consumption
+
+- Consumed slice: Forgejo issue #516 (nsaspy/zara), slice 1 — the
+  structured chat-path debug trace CORE. The local-MCP debug driver is
+  a LATER slice; explicitly NOT built here.
+- RAGE start commit (immutable): =bc4a311437836ef578700eae355c36bde7404fef=
+- Branch: =fix/516-debug-trace=
+- Worktree: =/home/unseen/git/worktrees/zarathushtra-fix-516-debug-trace=
+
+* Coexistence constraints (from dispatcher)
+
+Another in-flight worker owns these seams RIGHT NOW (branch
+fix/526-command-wiring, will be integrated); this slice must NOT touch:
+
+- =zara/runtime/host.py= (=_dispatch=)
+- =zara/protocol.py=
+- =zara/protocol_runtime.py=
+- =zara/zmq_transport.py=
+- =zara/security_gateway.py=
+
+Also forbidden by dispatcher: =.prolog/kb/=, =CHANGELOG.md=, =.zara/=,
+=planning/=, =zara/agent/context.py=, =zara/provider_retry.py=,
+=zara/desktop/=, =kb/intents.pl=.
+
+Therefore this slice delivers the trace CORE (new files this worker
+owns) + privacy-boundary tests; actual emitter wiring at seams owned by
+the other worker is deferred and listed below.
+
+* Iteration 1 — TDD record
+
+** RED (start commit bc4a311437836ef578700eae355c36bde7404fef)
+
+Command:
+
+: nix develop -c pytest -q t/test_trace.py
+
+Failing tail (expected reason — the module does not exist yet):
+
+: ImportError while importing test module 't/test_trace.py'.
+: t/test_trace.py:20: in <module>
+:     from zara.debug_trace import (
+: E   ModuleNotFoundError: No module named 'zara.debug_trace'
+: =========================== short test summary info ============================
+: ERROR t/test_trace.py
+: !!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+: 1 error in 0.23s
+
+** Implementation
+
+- =zara/debug_trace.py= — sink core: =TRACE_EVENTS= closed vocabulary,
+  =EVENT_FIELD_KEYS= per-event allowlist, =_SAFE_STRING= no-whitespace
+  fence (≤256 chars), =DebugTraceError= raised before any I/O,
+  =DebugTraceSink= dual append (Prolog facts + JSONL mirror),
+  pre-append rotation =name → name.1= at =max_bytes=, single
+  =os.write= on =O_APPEND= per line, 0600 file mode.
+- =zara/config.py= — =[debug]= section:
+  =_validated_debug_config= (fail-loud), wired into =_validate_config=,
+  =get_debug_config()= accessor, defaults in =DEFAULT_CONFIG_TOML=
+  (=enabled=false=, =trace_path=""=, =max_bytes=4194304=).
+- =zara/runtime/bridge.py= — bounded-subscription drop notes
+  (=_QueueDrop=, bounded pending list) flushed to the debug trace in
+  =RuntimeEventBus.publish= AFTER the bus lock is released (same
+  concurrency rationale as the legacy-sink path); emission failures are
+  isolated (logger.debug).
+- =t/test_trace.py= — 24 tests: vocabulary, dual-file writes, swipl
+  fact validation, disabled-by-default, config gate + XDG fallback +
+  fail-loud validator, rotation, privacy fence (parametrized transcript/
+  prompt/credential/prose payloads rejected pre-I/O), non-scalar/
+  oversized rejections, one-syscall atomicity, subprocess =os._exit=
+  crash test, bridge drop reader + disabled silence.
+
+** GREEN
+
+Command:
+
+: nix develop -c pytest -q t/test_trace.py
+
+Passing tail:
+
+: ........................                                                 [100%]
+: 24 passed in 3.39s
+
+Adjacent suites (config gate + runtime bridge + dropped_count readers):
+
+: nix develop -c pytest -q t/test_config.py t/test_runtime_events.py
+: 83 passed
+: nix develop -c pytest -q t/test_service_plugins.py t/test_actors.py t/test_desktop_pure_symbolic_e2e.py
+: 36 passed
+
+Pre-existing environment failure (NOT caused by this slice; reproduced
+identical on clean start commit via =git stash=):
+=t/test_latency_metrics.py= fails at COLLECTION with
+=OSError: cannot load library '/nix/store/gk…'= because it imports
+=zara.wake= (audio stack) which does not load in this shell. My slice
+adds no audio imports.
+
+** Commits
+
+- =c25734ddb= feat(debug): structured chat-path debug trace sink core (#516)
+- =698eeaa8f= feat(runtime): emit queue-drop trace facts from bounded subscriptions (#516)
+
+** Verification gate (machine-observed)
+
+prolog-verify is available; requirements bound and observed via
+=.prolog/verify.pl= journal (local, untracked):
+
+: prolog-verify init --task issue-516-slice1
+: prolog-verify require --id trace-gate  -- nix develop -c pytest -q t/test_trace.py
+: prolog-verify require --id bridge-gate -- nix develop -c pytest -q t/test_runtime_events.py t/test_service_plugins.py
+: prolog-verify require --id config-gate -- nix develop -c pytest -q t/test_config.py
+: prolog-verify observe -- <same three commands, exit 0 each>
+: prolog-verify check
+
+Research does not require external evidence for this slice (all findings
+are repository-local; set-research not-required).
+
+* Outcome
+
+Delivered: Forgejo #516 slice 1 — the structured chat-path debug trace
+CORE + privacy fence + config gate + bounded growth + atomic appends +
+the one emitter seam this slice owns (bridge-level queue-drop reader).
+The local-MCP debug driver (deliverable 2) and the hardening fixes
+(deliverable 3) remain future slices, as does the deferred emitter
+wiring listed above (files owned by fix/526-command-wiring).
+
+Risks / notes:
+
+- Rotation discards the previous generation (pinned drop-oldest-style
+  policy); post-mortems needing longer history should raise
+  =debug.max_bytes=.
+- =debug_trace= fact files are operator-local state under
+  =XDG_STATE_HOME=, mode 0600; they are runtime evidence, not KB
+  contract files, and stay untracked.
+- The bridge drop reader emits without a =principal_id= because
+  =RuntimeSupervisor.subscribe= drops the principal before
+  =bus.subscribe=; adding principal attribution there is a possible
+  small follow-up (bridge/server_core are not #526-owned).
+- Issue-finding verifications are recorded above with file:line; the
+  Android =result=-field desync and =AssistantFailed= wire mapping need
+  their own hardening slice with failing tests first.
+
+* Research findings (start commit bc4a311437836ef578700eae355c36bde7404fef)
+
+** Existing latency/trace infra
+
+- =zara/latency.py:19-39= — =VOICE_EVENTS= closed vocabulary;
+  =EVENT_METADATA_KEYS= (lines 62-82) is a per-event allowlist of
+  scalar-only metadata keys; =_sanitize_metadata= (344-355) raises
+  =ValueError= on unknown keys / non-scalars. This IS the repo's privacy
+  fence pattern; the debug trace adopts it.
+- =zara/latency.py:113-128= — =JSONLMetricsSink= appends one JSON object
+  per line, =sort_keys=, =schema_version=1=.
+- =zara/latency.py:334-341= — =metrics_path()= resolves empty config
+  paths to =$XDG_STATE_HOME/zarathushtra/latency.jsonl=. The debug trace
+  follows the same XDG_STATE_HOME convention.
+- =llm_retry= is NOT yet in this worktree's =VOICE_EVENTS= (that slice
+  is in flight elsewhere); my event vocabulary includes =llm_retry= so
+  the wiring slice can emit it without changing my core.
+
+** Gateway queue location (issue finding verified)
+
+- The 256-deep queues: =zara/server_core.py:646,730= and
+  =zara/server.py:217= call =supervisor.subscribe(principal,
+  maxsize=256)=; =zara/wake_daemon.py:424,443,474= and
+  =zara/plugins/builtin/agent_mode.py:236= likewise.
+- =RuntimeSupervisor.subscribe= (=zara/server_core.py:399-404=)
+  delegates to =bridge.RuntimeEventBus.subscribe=
+  (=zara/runtime/bridge.py:113-120=) → =RuntimeEventSubscription=
+  (=bridge.py:33-98=) whose =_put= drop-oldest path increments
+  =_dropped= (bridge.py:92-98).
+- =dropped_count= property exists (=bridge.py:44-47=) but has NO
+  production reader — only =t/test_runtime_events.py:77,90= reads it.
+  ISSUE FINDING CONFIRMED for the bridge-level subscription.
+- The gateway transport ALSO has its own drops-oldest outbound deque
+  (=zara/zmq_transport.py:590-630=, "Outbound queue full; dropping
+  oldest non-barrier") — no counter at all there. That file is owned by
+  the in-flight #526 worker → deferred wiring.
+
+** Client disconnect location
+
+- =ClientDisconnected= is defined in =zara/zmq_transport.py:151= and
+  raised in =_drop_route_locked= (=zmq_transport.py:529-547=). Both
+  owned by the other worker → client-connected/disconnected emitter
+  wiring deferred.
+
+** Config mechanism
+
+- TOML via =zara/config.py= =ZaraConfig=; recent boolean-gated feature
+  precedent: =[chats]= (issue #486) — module validator
+  =_validated_chats_config= (config.py:31-45), wired in
+  =_validate_config= (476), accessor =get_chats_config()= (1067-1068),
+  defaults in =DEFAULT_CONFIG_TOML= (the =[chats]= block).
+- =[latency]= precedent (config.py:196-200 DEFAULT block; 811-818
+  validation; 913-918 accessor) is the closest model: enabled bool +
+  path string + XDG fallback. The new =[debug]= section follows it.
+- Prolog-side config (kb/config.pl) is consulted by the Prolog loader;
+  the debug trace is a Python runtime sink, so the TOML gate is the
+  correct mechanism; kb/config.pl stays untouched.
+
+** Prolog fact conventions
+
+- Fact files are plain =.pl= term lines, one per line, appended
+  (event-sourced, "state changes are new events, never edits" —
+  kb/project_kb.pl header). =zara/project_kb.py:223-230= is the
+  established Python append-to-.pl boundary.
+- =zara/prolog_engine.py= =_prolog_atom= (quoting/escaping) and
+  =_prolog_term= (scalar/list term rendering) are the established
+  renderers; =project_kb.py= imports =_prolog_atom= directly.
+- kb/ declares facts with =:- dynamic pred/arity.= and module headers;
+  a runtime-produced trace fact file does not need a module header to be
+  consultable (bare facts consult into user space), and swipl validation
+  is the repo's gate style (t/test_prolog_todo_contract.py runs =swipl
+  -s ... -g ...=).
+
+** Android decodeToolEvent finding (verified, follow-up slice)
+
+- =android/app/src/main/java/ai/zara/app/runtime/ZaraTextCodec.kt:923-968=:
+  =decodeToolEvent= uses =rejectUnknown(body, setOf("tool_run_id",
+  "tool_name", "success"), "tool.completed body")= (≈line 946) and
+  =setOf("tool_run_id", "tool_name", "reason")= for tool.failed.
+- Server side =zara/protocol.py:200,205-206= allows an optional =result=
+  field on =tool.completed= and =tool.failed= bodies (validated at
+  protocol.py:763-764). Any =result= payload therefore throws
+  ZaraWireException("unknown fields") on Android → session-desync.
+  CONFIRMED. (Also =AssistantFailed= has no wire mapping — consistent
+  with bridge.py publishing =events.AssistantFailed= while protocol.py
+  has no assistant.failed frame type; verify in the hardening slice.)
+
+** Design decisions (pinned)
+
+- Event vocabulary (closed, lowercase Prolog atoms): turn lifecycle
+  =turn_started/turn_completed/turn_failed/turn_cancelled=; LLM legs
+  =llm_request/llm_retry/llm_response/llm_failed=; tools
+  =tool_queued/tool_started/tool_completed/tool_failed=; wire frames
+  =wire_frame_sent/wire_frame_received=; route drops =route_dropped=;
+  client lifecycle =client_connected/client_disconnected=; queue drops
+  =event_queue_dropped=. All events accept =trace_id/turn_id/at= plus
+  their allowlisted fields only.
+- Fact format: =debug_trace(<event_atom>, [<key>(<value>), ...]).= —
+  key-tagged list, mirroring kb =kb_fact/9= key-tagged style; one term
+  per line; =trace_id/1=, =turn_id/1=, =at/1= always present.
+- Growth policy (pinned): pre-append size check; when the active file
+  is at/over =max_bytes=, rotate =name= → =name.1= (os.replace,
+  single-generation), then append. Total bound = 2×max_bytes per file.
+  Default =max_bytes= 4 MiB.
+- Atomicity (pinned): each event line is ONE =os.write= on an
+  =O_APPEND= fd = one syscall per line, no buffered multi-segment
+  writes; a crash loses at most whole events, never tears a line.
+- Boundary rejection (pinned): unknown event, unknown field key,
+  non-scalar value, string value over 256 chars, non-str trace/turn ids
+  → =DebugTraceError= (ValueError subclass), raised BEFORE any file
+  I/O. 256-char cap + allowlist is the transcript/prompt/credential
+  fence; there is no field anywhere in the vocabulary that accepts
+  free text.
+- =emit()= is a no-op unless the =[debug]= gate is on; disabled means
+  zero filesystem writes, not even directory creation.
+- Emitter wiring in shared runtime code must never break the runtime:
+  call sites wrap =emit= in try/except (bridge precedent for legacy
+  sinks, bridge.py:158-167).
+
+* Future call-sites for deferred emitter wiring (slice 2+, files owned by fix/526-command-wiring)
+
+1. =zara/runtime/host.py= =_dispatch= — =turn_started/turn_completed/
+   turn_failed/turn_cancelled= with =trace_id= (latency trace id),
+   =turn_id=, =backend=, =step counts=. Host owns the turn lifecycle.
+2. =zara/runtime/host.py= agent-loop tool transitions —
+   =tool_queued/tool_started/tool_completed/tool_failed= with
+   =tool_run_id/tool_name/success/duration_ms=.
+3. =zara/runtime/host.py= (or the provider leg it drives) —
+   =llm_request/llm_response/llm_retry/llm_failed= with
+   =provider/request_index/attempt/duration_ms=; =llm_retry= arrives in
+   =zara/latency.py= via the in-flight retry slice.
+4. =zara/protocol.py= / =zara/protocol_runtime.py= frame encode/decode
+   boundary — =wire_frame_sent/wire_frame_received= with
+   =frame_type/seq/body_bytes= only (never body content).
+5. =zara/zmq_transport.py:529-547= =_drop_route_locked= —
+   =route_dropped= with =active_turns= count (the journal-evidence
+   site).
+6. =zara/zmq_transport.py:590-630= outbound deque overflow —
+   =event_queue_dropped= for the transport-owned queue (this slice only
+   wires the bridge-level subscription reader).
+7. =zara/zmq_transport.py= gateway hello/read loop —
+   =client_connected/client_disconnected= with =principal_id/session_id=
+   hashes only.
+8. Issue-finding follow-ups (report only here): Android
+   =ZaraTextCodec.kt= =decodeToolEvent= must accept the optional
+   =result= field (or server must stop sending it); =AssistantFailed=
+   wire mapping; desktop per-turn timeout.

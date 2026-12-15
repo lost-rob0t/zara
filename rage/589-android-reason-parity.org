@@ -1,0 +1,229 @@
+#+TITLE: RAGE log — issue #589 Android reason-field parity slice
+#+PROPERTY: header-args :results output
+
+* Iteration 1
+
+- Start commit: bc4a31143 (branch fix/589-android-reason-parity, worktree
+  /home/unseen/git/worktrees/zarathushtra-fix-589-android-reason-parity)
+- Consumed slice: #589 desktop/Android mirroring — Android side of the
+  wire-codec failure-reason change landed on the desktop side in
+  fix/589-wire-reason (sibling worktree, READ-ONLY): failure bodies
+  =("turn.completed", {"success": false, "reason": <str>})= now carry the
+  real failure reason; reason-less failures keep the legacy
+  ={"success": false}= shape. The sibling rage log (rage/589-wire-reason.org,
+  commit 60bc020cf) explicitly names this slice as the "REQUIRED follow-up":
+  allowed set + reason surfacing + parity contract.
+- Scope guard: Kotlin codec + failed-turn terminal mapping + Kotlin tests +
+  Python parity suite extension only. No pushes, no merges. Untouched:
+  .prolog/kb/, CHANGELOG.md, .zara/, planning/, zara/runtime/,
+  zara/protocol_runtime.py, zara/zmq_transport.py, zara/agent/context.py,
+  zara/provider_retry.py, t/test_zmq_*.py, t/test_provider_retry.py.
+- Validation deviation (host): Gradle is not installed and the nix dev shell
+  has no gradle (bounded attempt below). Kotlin unit tests are
+  DEFERRED-TO-CI (orchestrator pushes the branch; the android+wear gate
+  runs :app:testDebugUnitTest). Nothing about Kotlin behavior is claimed
+  locally; the local gate is the Python parity suite.
+
+** Research (file:line verified at bc4a31143 unless noted)
+
+- Codec reject site: android/app/src/main/java/ai/zara/app/runtime/ZaraTextCodec.kt:671
+  =rejectUnknown(body, setOf("success"), "turn.completed body")= — strict
+  closed set; a reason-bearing failure frame throws ZaraWireException.
+- Decoded shape: ZaraTextCodec.kt:116-123 — =TurnCompleted= data class had
+  success only, no reason.
+- Terminal mapping (landed post-#572): ZaraTextClientActor.kt:1128-1147
+  builds =TextTurnResult= from TurnCompleted;
+  =TextTurnResult.errorDetails= (ZaraTextClientActor.kt:41) is the
+  failure-details channel; MainActivity.kt:742-747 —
+  =result?.success == false -> result.errorDetails ?:
+  appSession.captureChatError(...)= is the existing generic fallback;
+  MainActivity.kt:760-767 persists errorDetails via
+  ConversationStore.completeTurn, which enforces errorDetails-only-on-failure
+  (ConversationStore.kt:261) and the byte bound (:262).
+- Message-row rendering: ZaraApp.kt:1534-1536 renders
+  =ChatErrorDetailsAction(turn.errorDetails, ...)= for =turn.success == false=
+  rows; ChatListProjection.kt:33-41 shows the failure card for the last
+  failed turn. Conclusion: the Android UI already mirrors desktop's
+  =message.error= through =errorDetails= — only the wire reason never
+  reached it (the actor never set errorDetails on the remote path).
+- Desktop counterpart: zara/desktop/conversation/service.py:438-440 —
+  =reason = event.reason or "assistant failed"; message.error = reason=
+  (fallback already in master; encode/decode lands with the sibling branch:
+  zara/protocol_runtime.py failure branch emits =body["reason"]= when
+  non-empty; zara/zmq_transport.py:2808 reconstructs
+  =AgentFailed(reason=str(body.get("reason", "")))=).
+- Source bound: reasons are already redacted/bounded at source
+  (zara/agent/graph.py:547,560 — _bounded_error_text, 400 chars, secret
+  redaction) per the #463 terminal-collapse design; the wire now carries
+  that bounded text (sibling evidence).
+- Wire contract: sibling t/test_zmq_transport_turn_completed.py pins
+  ={"success": False, "reason": "rate limit reached"}= encode/decode, the
+  legacy ={"success": False}= decode, and the full round trip.
+- Existing Android test patterns: behavior decode tests in
+  ZaraTextCodecTest.kt (frames + assertEquals, e.g. turn.cancelled :264);
+  source-assertion contract tests like
+  ui/AgentSteeringContractTest.kt (readText + marker assertTrue);
+  Python parity suite t/test_desktop_mobile_parity.py with the
+  wire-vocabulary pattern (test_context_usage_wire_vocabulary_matches_on_
+  both_surfaces, :932) and existing constants ANDROID_TEXT_CODEC /
+  ANDROID_TEXT_ACTOR (:838-839).
+
+** Design
+
+- Codec: widen the turn.completed allowed set to ={"success", "reason"}=
+  and parse reason as an OPTIONAL bounded string
+  (=body["reason"]?.let { requireBoundedText(body, "reason") }= —
+  requireBoundedText uses the 1 MiB text bound, comfortably above the
+  desktop's 400-char source bound; control chars are rejected upstream in
+  requireString's string cast path, and empty-string reasons cannot occur
+  from the new desktop encoder). Absence keeps the exact legacy decode, so
+  old daemons and reason-less failures are unchanged.
+- Data class: =TurnCompleted.reason: String? = null= (default keeps every
+  existing constructor/equals site valid).
+- Terminal: actor maps =errorDetails = event.reason?.takeIf
+  { !event.success && it.isNotBlank() }= — failures carry the reason into
+  the existing MainActivity fallback chain (reason wins when present,
+  captureChatError generic fallback otherwise, identical semantics to
+  desktop's =event.reason or "assistant failed"); the
+  errorDetails-only-on-failure store invariant holds even against a
+  malformed success body carrying a reason. No UI/store/MainActivity
+  production changes needed — the post-#572 mapping does the surfacing.
+- Tests: real decode tests in ZaraTextCodecTest.kt (reason body, legacy
+  body, unknown-field still fails closed) + source-assertion contract test
+  TurnFailureReasonContractTest.kt (mirrors AgentSteeringContractTest
+  style) + parity surface in t/test_desktop_mobile_parity.py asserting the
+  desktop fallback markers (already in master) and the Android codec/
+  terminal markers. The desktop encode/decode markers themselves are pinned
+  by the sibling branch's own tests and land at merge; asserting them here
+  would reference files outside this slice's write scope.
+
+** TDD / RED-GREEN
+
+- RED (production Kotlin untouched), machine-observed (prolog-verify
+  observe, exit 1):
+
+  nix develop -c pytest -q t/test_desktop_mobile_parity.py::test_turn_failure_reason_is_carried_on_both_surfaces
+
+  Failing tail: =assert 'rejectUnknown(body, setOf("success", "reason"),
+  "turn.completed body")' in android_codec= → AssertionError (codec still
+  had setOf("success")); 1 failed in 4.20s. The desktop-side assertions
+  passed pre-change, proving the parity surface splits correctly.
+
+- GREEN (codec data class + decode branch + actor terminal mapping):
+
+  nix develop -c pytest -q t/test_desktop_mobile_parity.py::test_turn_failure_reason_is_carried_on_both_surfaces
+  → 1 passed in 3.78s (machine-observed, exit 0)
+
+  nix develop -c pytest -q t/test_desktop_mobile_parity.py
+  → 32 passed, 1 warning in 4.00s (machine-observed, exit 0)
+
+- Kotlin unit tests (ZaraTextCodecTest additions + new
+  TurnFailureReasonContractTest): NOT RUN locally — DEFERRED-TO-CI.
+  Bounded attempt: =timeout 60 nix develop -c gradle
+  :app:testDebugUnitTest --tests "*Contract*"= → =exec: gradle: not found=
+  (gradle is absent from the host and the nix dev shell). No Kotlin result
+  is claimed; the contract test's assertions are exactly the GREEN markers
+  the parity suite verified in the same files.
+
+** Outcome
+
+- fix(android): carry the turn failure reason through the wire codec (#589)
+  — ZaraTextCodec.kt (allowed set + optional reason parse + data-class
+  field), ZaraTextClientActor.kt (terminal errorDetails), ZaraTextCodecTest.kt
+  (decode tests), TurnFailureReasonContractTest.kt (new contract test),
+  t/test_desktop_mobile_parity.py (parity surface).
+- Local gate: parity suite green, machine-observed via prolog-verify
+  (requirement 'parity-suite' bound to the exact command; check run at the
+  final clean HEAD). Not pushed, not merged (per brief). CHANGELOG.md not
+  touched (per brief); proposed entry in the worker report.
+
+** Risks / notes
+
+- CI validation plan: the orchestrator pushes this branch; the Forgejo
+  android+wear gate compiles the Kotlin and runs :app:testDebugUnitTest
+  (ZaraTextCodecTest + TurnFailureReasonContractTest). If the Kotlin tests
+  fail there, this slice is not done — do not merge on green Python alone.
+- Old-APK upgrade skew (fixed here for current/future builds): an OLD APK
+  (rejecting the extended body) throws ZaraWireException on reason-bearing
+  failure frames from a NEW daemon — that skew was introduced by the desktop
+  branch and is closed by this slice for every APK built from it. Reason-less
+  failures and all success frames always kept the legacy shape, so mixed
+  fleets degrade only on reason-bearing failures, never on successes.
+- Desktop encode/decode is NOT in this branch; merge order (wire-reason then
+  this branch, or both to master) does not affect the parity test because it
+  asserts only markers present in both worlds (desktop fallback = master;
+  Android = this slice).
+- Reason text is already redacted/bounded at source (400 chars, secret
+  redaction); the codec adds its own byte bound on top. No new secret surface.
+
+* Review round 1 (R1: APPROVE-WITH-FINDINGS)
+
+** Finding (android MAJOR): reason bound mismatch
+
+ZaraTextCodec.requireBoundedText bounds the wire reason at 1 MiB
+(maxTextBytes, ZaraTextCodec.kt:244) while
+ConversationStore.completeTurn requires errorDetails within
+1..ChatErrorDetails.MAX_BYTES = 8 KiB (ChatErrorDetails.kt:6,
+ConversationStore.kt:262) and THROWS otherwise. A daemon reason in
+(8 KiB, 1 MiB] passed the codec, reached completeTurn through
+MainActivity:742, threw, and lost the failed-turn record. Newly
+reachable once the desktop wire-reason slice lands (the pre-#589 codec
+rejected the whole body fail-closed instead).
+
+** Fix
+
+Actor-side truncation (R1's recommended shape): the terminal mapping now
+reads =errorDetails = event.reason?.takeIf
+{ !event.success && it.isNotBlank() }?.let(::truncateToErrorDetailsLimit)=
+(ZaraTextClientActor.kt) with a small private byte-safe helper that
+returns the reason unchanged within the bound and otherwise cuts at
+MAX_BYTES walking back over UTF-8 continuation bytes so no character is
+split (single canonical path; no second normalization layer anywhere
+else). The codec bound stays as-is: the wire may carry up to its text
+bound; the persistence boundary enforces its own contract at the last
+point that knows about it. Bound is referenced from ChatErrorDetails
+(not duplicated).
+
+** TDD / RED-GREEN
+
+- RED (production untouched), machine-observed: parity test extended with
+  the truncation markers (chained mapping marker, ChatErrorDetails import,
+  in-bound pass-through marker, UTF-8 continuation-byte walk marker):
+
+  nix develop -c pytest -q t/test_desktop_mobile_parity.py::test_turn_failure_reason_is_carried_on_both_surfaces
+
+  → FAILED t/test_desktop_mobile_parity.py:979 AssertionError on the
+  chained =?.let(::truncateToErrorDetailsLimit)= marker; 1 failed in 3.87s.
+
+- GREEN (import + mapping chain + helper):
+
+  nix develop -c pytest -q t/test_desktop_mobile_parity.py
+  → 32 passed, 1 warning in 4.03s (machine-observed via prolog-verify
+  observe; requirement 'parity-suite' re-observed at the final clean HEAD
+  followed by check).
+
+** Kotlin tests (authored, execution DEFERRED-TO-CI)
+
+- ZaraTextClientActorTest.kt gains two real end-to-end behavior tests over
+  ScriptedTextDealer (chosen over a codec test because truncation is actor
+  behavior; the harness exists in that file):
+  - =failure reason within the bound flows to error details unchanged=
+    (pass-through, errorDetails == "rate limit reached");
+  - =oversized failure reason truncates to the persisted error details
+    bound= — reason = 8191 'a' + "é" (2 bytes straddling the 8 KiB cut) +
+    "tail"; asserts success == false, errorDetails byte length <=
+    ChatErrorDetails.MAX_BYTES, no U+FFFD replacement char (UTF-8 boundary
+    respected), and exact prefix preservation (="a".repeat(8191)).
+- TurnFailureReasonContractTest.kt: terminal marker tightened to the
+  chained truncation form + new =reason is truncated to the persisted
+  error details byte bound= source pin (import, in-bound return,
+  continuation-byte walk).
+- Still NOT run locally: gradle absent from host and nix dev shell
+  (bounded attempt recorded in iteration 1). No Kotlin result claimed;
+  CI android+wear gate must pass before merge.
+
+** Outcome
+
+- Commit on fix/589-android-reason-parity on top of 36363e2f4: fix(android)
+  truncate wire failure reasons to the persisted error-details bound (#589).
+- Local gate green and machine-observed; worktree clean; not pushed.

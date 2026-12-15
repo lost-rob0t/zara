@@ -161,6 +161,7 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
             "tool.reject",
             "approval.policy",
             "approval.always",
+            "approval.always.clear",
             "approval.inputs",
             "file.access",
             "context.compact",

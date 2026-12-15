@@ -25,6 +25,7 @@ from typing import Optional, Sequence
 
 import zmq
 
+from zara import debug_trace
 from zara.client import ZaraClient, ZaraClientState
 from zara.protocol import (
     AUDIO_INPUT_CHANNELS,
@@ -72,6 +73,7 @@ from zara.runtime.commands import (
     ContextRevokedReceipt,
     ChatListReceipt,
     ChatRecordReceipt,
+    ClearToolAlways,
     ContextAutoCompactReceipt,
     ContextCompactedReceipt,
     ContextUsageReceipt,
@@ -123,6 +125,7 @@ RUNTIME_REQUEST_TYPES = frozenset(
         "tool.reject",
         "approval.policy",
         "approval.always",
+        "approval.always.clear",
         "approval.inputs",
         "file.access",
         "prolog.query",
@@ -416,6 +419,7 @@ class ZaraZmqGateway:
         self._event_subscription = None
         self._lock = threading.RLock()
         self._generation = 0
+        self._outbound_drop_total = 0
 
     @property
     def is_alive(self) -> bool:
@@ -566,6 +570,18 @@ class ZaraZmqGateway:
                 self._device_actions.pop(action_id, None)
                 if not pending.future.done():
                     pending.future.set_exception(ClientDisconnected("device route disconnected"))
+        if state is not None:
+            debug_trace.emit_isolated(
+                "route_dropped",
+                principal_id=state.principal_id,
+                active_turns=len(orphaned_turns),
+            )
+            debug_trace.emit_isolated(
+                "client_disconnected",
+                principal_id=state.principal_id,
+                session_id=state.session_id,
+                reason_kind="route_lost",
+            )
         return state
 
     def _drop_route(self, route: bytes) -> None:
@@ -614,6 +630,7 @@ class ZaraZmqGateway:
                     outbound.rotate(-drop_index)
                     dropped = outbound.popleft()
                     outbound.rotate(drop_index)
+                    self._outbound_drop_total += 1
                     if dropped.message.type == "tool.waiting":
                         tool_run_id = dict(dropped.message.body or {}).get("tool_run_id")
                         state = self._routes.get(route)
@@ -628,6 +645,17 @@ class ZaraZmqGateway:
                         dropped.message.type,
                         self._config.event_queue_size,
                     )
+                    drop_fields: dict[str, object] = {
+                        "queue_maxsize": self._config.event_queue_size,
+                        "dropped_total": self._outbound_drop_total,
+                        "evicted_event": dropped.message.type,
+                    }
+                    if dropped.message.seq is not None:
+                        drop_fields["evicted_sequence"] = dropped.message.seq
+                    state = self._routes.get(route)
+                    if state is not None:
+                        drop_fields["principal_id"] = state.principal_id
+                    debug_trace.emit_isolated("event_queue_dropped", **drop_fields)
             if overflow_state is None:
                 outbound.append(item)
         if overflow_state is not None:
@@ -1213,6 +1241,11 @@ class ZaraZmqGateway:
             for key in continuing_turn_keys:
                 self._retired_turns.pop(key, None)
                 self._turn_routes[key] = route
+        debug_trace.emit_isolated(
+            "client_connected",
+            principal_id=state.principal_id,
+            session_id=state.session_id,
+        )
         self._cancel_audio_inputs(previous_state)
         try:
             self._route_ready(route, state)
@@ -1491,6 +1524,7 @@ class ZaraZmqGateway:
                 receipt_types = {
                     SetChatApprovalPolicy: ApprovalPolicyReceipt,
                     FetchChatApprovalPolicy: ApprovalPolicyReceipt,
+                    ClearToolAlways: ApprovalPolicyReceipt,
                     FetchApprovalInputs: ApprovalInputsReceipt,
                     FetchFileAccess: FileAccessReceipt,
                     SetFileAccess: FileAccessReceipt,
@@ -1516,6 +1550,7 @@ class ZaraZmqGateway:
                     "tool.reject": "tool.reject.accepted",
                     "approval.policy": "approval.policy.accepted",
                     "approval.always": "approval.always.accepted",
+                    "approval.always.clear": "approval.always.clear.accepted",
                     "approval.inputs": "approval.inputs.accepted",
                     "file.access": "file.access.accepted",
                     "prolog.query": "prolog.query.completed",
@@ -1551,6 +1586,8 @@ class ZaraZmqGateway:
                         "policy": receipt.policy,
                         "allowed_tools": list(receipt.allowed_tools),
                     }
+                    if isinstance(command, ClearToolAlways):
+                        response_body["revoked"] = receipt.revoked
                 elif isinstance(receipt, ApprovalInputsReceipt):
                     response_body = {
                         "tool_name": receipt.tool_name,
@@ -2498,6 +2535,7 @@ class ZmqZaraClient(ZaraClient):
                 "tool.reject.accepted",
                 "approval.policy.accepted",
                 "approval.always.accepted",
+                "approval.always.clear.accepted",
                 "approval.inputs.accepted",
                 "file.access.accepted",
                 "prolog.query.completed",
@@ -2666,6 +2704,32 @@ class ZmqZaraClient(ZaraClient):
                                 allowed_tools=tuple(
                                     tool for tool in allowed_tools if isinstance(tool, str)
                                 ),
+                            )
+                        )
+                elif message.type == "approval.always.clear.accepted":
+                    body = message.body or {}
+                    policy = body.get("policy")
+                    allowed_tools = body.get("allowed_tools")
+                    revoked = body.get("revoked")
+                    if (
+                        not isinstance(policy, str)
+                        or not policy
+                        or not isinstance(allowed_tools, list)
+                        or type(revoked) is not bool
+                    ):
+                        pending.future.set_exception(
+                            ProtocolValidationError("invalid approval revocation response")
+                        )
+                    else:
+                        pending.future.set_result(
+                            ApprovalPolicyReceipt(
+                                request_id=message.reply_to or "",
+                                conversation_id=str(body.get("conversation_id", "")),
+                                policy=policy,
+                                allowed_tools=tuple(
+                                    tool for tool in allowed_tools if isinstance(tool, str)
+                                ),
+                                revoked=revoked,
                             )
                         )
                 elif message.type == "file.access.accepted":
@@ -2878,7 +2942,7 @@ class ZmqZaraClient(ZaraClient):
             if bool(body.get("success", False)):
                 event = events.AgentCompleted(success=True, **common)
             else:
-                event = events.AgentFailed(**common)
+                event = events.AgentFailed(reason=str(body.get("reason", "")), **common)
         elif message.type == "assistant.started":
             event = events.AssistantStarted(**common)
         elif message.type == "assistant.delta":
@@ -3225,6 +3289,16 @@ class ZmqZaraClient(ZaraClient):
                 timestamp_ns=_now_ns(),
                 payload_count=0,
                 body=body,
+            )
+        elif isinstance(command, ClearToolAlways):
+            message = ProtocolMessage(
+                type="approval.always.clear",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body={"tool_name": command.tool_name},
             )
         elif isinstance(command, SetChatApprovalPolicy):
             message = ProtocolMessage(

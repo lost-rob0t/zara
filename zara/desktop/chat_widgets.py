@@ -800,6 +800,30 @@ class ApprovalBar(QFrame):
             self.setVisible(False)
 
 
+class PermissionMenu(QMenu):
+    """The permission chip's menu; right-pressing an always-allowed tool row revokes it.
+
+    Left clicks keep the normal menu semantics; a right press over a revocable
+    row (rows carry their tool name in action data) closes the chip menu and
+    pops up the per-tool row menu offering the revoke action.
+    """
+
+    def __init__(self, chip: PermissionMenuButton) -> None:
+        super().__init__(chip)
+        self._chip = chip
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if event.button() == Qt.MouseButton.RightButton:
+            action = self.actionAt(event.position().toPoint())
+            tool_name = action.data() if action is not None else None
+            if tool_name:
+                self.close()
+                self._chip.open_row_menu(tool_name, event.globalPosition().toPoint())
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+
 class PermissionMenuButton(QPushButton):
     """Lock+person chip opening the per-chat permission scopes.
 
@@ -811,6 +835,7 @@ class PermissionMenuButton(QPushButton):
 
     approval_policy_selected = Signal(str)
     file_mode_selected = Signal(str)
+    tool_revoke_requested = Signal(str)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -820,10 +845,12 @@ class PermissionMenuButton(QPushButton):
         self._approval_policy = "ask"
         self._file_mode: Optional[str] = None
         self._allowed_count = 0
+        self._allowed_tools: tuple[str, ...] = ()
+        self._row_menu: Optional[QMenu] = None
         self._sync_chip()
 
     def build_menu(self) -> QMenu:
-        menu = QMenu(self)
+        menu = PermissionMenu(self)
         approvals_header = menu.addAction("Approvals for this chat")
         approvals_header.setEnabled(False)
         for policy, label in APPROVAL_POLICY_ITEMS:
@@ -844,7 +871,35 @@ class PermissionMenuButton(QPushButton):
                 action.triggered.connect(
                     lambda _checked=False, value=mode: self.file_mode_selected.emit(value)
                 )
+        if self._allowed_tools:
+            menu.addSeparator()
+            tools_header = menu.addAction(
+                "Always allowed in this chat — right-click a tool to revoke"
+            )
+            tools_header.setEnabled(False)
+            for tool_name in self._allowed_tools:
+                row = menu.addAction(tool_name)
+                row.setData(tool_name)
+                row.setToolTip("Right-click to revoke the always-allow")
         return menu
+
+    def build_row_menu(self, tool_name: str) -> QMenu:
+        row_menu = QMenu(self)
+        revoke = row_menu.addAction("Revoke always-allow")
+        revoke.setToolTip(f"Revoke the always-allow for {tool_name}")
+        revoke.triggered.connect(
+            lambda _checked=False, name=tool_name: self.tool_revoke_requested.emit(name)
+        )
+        return row_menu
+
+    def open_row_menu(self, tool_name: str, global_pos) -> None:
+        if self._row_menu is not None:
+            self._row_menu.deleteLater()
+        self._row_menu = self.build_row_menu(tool_name)
+        self._row_menu.popup(global_pos)
+
+    def row_menu(self) -> Optional[QMenu]:
+        return self._row_menu
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
         menu = self.build_menu()
@@ -857,10 +912,12 @@ class PermissionMenuButton(QPushButton):
         approval_policy: str,
         file_mode: Optional[str],
         allowed_count: int,
+        allowed_tools: tuple[str, ...] = (),
     ) -> None:
         self._approval_policy = approval_policy
         self._file_mode = file_mode
         self._allowed_count = allowed_count
+        self._allowed_tools = tuple(allowed_tools)
         self._sync_chip()
 
     def _sync_chip(self) -> None:

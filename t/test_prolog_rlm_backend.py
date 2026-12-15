@@ -12,6 +12,7 @@ from langchain_core.tools import StructuredTool
 from zara.runtime.prolog_rlm import PrologRLMRuntimeBackend
 from zara.runtime.turn_context import TurnCapabilityLease, bind_turn_capability_lease
 from zara.agent.tools.file_tools import FileTooling, FileToolingConfig
+from zara.agent.approval_policy import ChatApprovalPolicy
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -74,6 +75,26 @@ def sidecar():
         server.shutdown()
         thread.join()
         server.server_close()
+
+
+def test_clear_tool_always_revokes_through_policy_store(sidecar):
+    store = ChatApprovalPolicy(default_enabled=True)
+    store.allow_tool_always("c1", "bash", actor="desktop")
+    backend = PrologRLMRuntimeBackend(
+        sidecar, principal_id="user:alice", approval_policy=store
+    )
+
+    assert backend.clear_tool_always("c1", "bash", actor="desktop") == (
+        True,
+        "ask",
+        (),
+    )
+    assert store.allows_tool("c1", "bash") is False
+    assert backend.clear_tool_always("c1", "bash", actor="desktop") == (
+        False,
+        "ask",
+        (),
+    )
 
 
 def test_loopback_protocol_turn_and_cancel(sidecar):

@@ -1,0 +1,326 @@
+* RAGE iteration — #590 transient provider retry + graceful degradation
+:PROPERTIES:
+:CONSUMED_ISSUE: forgejo:590
+:ISSUE_TITLE: transient provider 429 rate limit kills the whole turn — one retry, then dead turn with no graceful degradation
+:START_COMMIT: bb578df00
+:BRANCH: fix/590-transient-retry
+:DATE: 2026-12-15
+:END:
+
+** Consumed issue
+
+Forgejo #590 (nsaspy/zara, open, bug). No migrated GitHub-era id. Claimed
+site: zara/runtime/host.py _run_turn (~1193-1207 on start commit) catches
+provider exceptions and emits AgentFailed; the OpenAI client's single
+sub-second retry lands inside the same rate window and the whole turn dies.
+
+Related context: #529 (ContextBudgetError kills turns the same way — same
+graceful-degradation family) and the reason-dropping wire codec issue are
+owned by other workers; not in scope here.
+
+** Research (start commit bb578df00)
+
+- zara/runtime/host.py:1155 _submit_turn → creates turn task → _run_turn
+  (:1195). Inner except at :1222-1239: any non-cancellation exception from
+  backend.submit_turn is logged + emitted as AgentFailed(reason=str(error))
+  and the turn ends. No transient/fatal distinction. Latency trace is built
+  at :1176 _build_turn_latency_trace and flushed in the inner finally.
+- Symptom confirmed by code reading: nothing between
+  backend.submit_turn's provider call and the AgentFailed emit retries a
+  429/5xx with backoff. The only retry is the OpenAI SDK's own single
+  in-client retry (max_retries=2 in zara/agent/__init__.py client factory),
+  which lands sub-second inside the same rate window.
+- The real provider call seam is zara/agent/graph.py create_agent_node
+  (:350): streaming path _streamed_response (:199, llm_with_tools.astream)
+  and buffered path llm_with_tools.ainvoke (:439). A transient error there
+  propagates: except Exception :448 → runtime_bridge.model_failed → raise
+  → graph.ainvoke → AgentManager → RuntimeHost._run_turn → AgentFailed.
+- Retrying around backend.submit_turn at host level would re-run the whole
+  turn (tools, memory) — rejected. The safe seam is the single provider
+  model call inside agent_node: retrying one model call cannot double-run
+  tools. Host keeps a degradation seam for errors that still escape.
+- Graceful stuck-loop degradation pattern to mirror: zara/agent/graph.py
+  :1006-1012 — turn completes normally with a short actionable response
+  ("I got stuck in a tool loop and had to stop.") instead of a failure.
+- Latency trace vocabulary: zara/latency.py VOICE_EVENTS (:19) +
+  EVENT_METADATA_KEYS (:62); _sanitize_metadata (:344) raises on unknown
+  keys, so surfacing retries needs a new event + key allowlist. Existing
+  llm_request metadata is {provider, request_index}.
+- Streaming duplicate-publish hazard: _streamed_response publishes deltas
+  as chunks arrive. If a stream fails mid-flight after user-visible text
+  was published, blindly retrying would duplicate that text on the
+  desktop. Retry is only safe while the failed attempt published nothing.
+
+** Design decisions
+
+1. New module zara/provider_retry.py (top-level; see iteration note on
+   import-cycle avoidance): structural transient-error
+   classification (status_code 429 / 5xx; openai.APIConnectionError which
+   covers APITimeoutError), Retry-After header parsing with a 30 s cap,
+   bounded exponential backoff (base 0.5 s, factor 2, cap 8 s), and a
+   generic retry_provider_call(attempt, ...) helper with injected sleep.
+2. agent_node integration: each provider attempt wrapped; a per-turn
+   provider_retries counter travels in AgentState (plain overwrite) so the
+   retry budget is genuinely per-turn, not per-leg. Retry attempts with
+   nothing published are safe to retry; a failed attempt that already
+   published user-visible stream output is not retried (guards against
+   duplicate deltas).
+3. Latency trace: new llm_retry event with scalar allowlisted metadata
+   {provider, request_index, retry_index, delay_ms, error_kind} — no
+   transcript text, prompts, credentials, or audio bytes.
+4. Host graceful degradation (zara/runtime/host.py _run_turn): when the
+   escaping error is transient-classified, complete the turn instead of
+   AgentFailed — ResponseText (short actionable message, distinct for
+   rate-limit vs unavailable), AgentCompleted(success=True), OutputReady —
+   mirroring the stuck-loop completion pattern. Non-transient errors keep
+   the exact today-path (immediate AgentFailed, no retry).
+5. Config knobs stay module constants (issue does not demand
+   configurability); noted as follow-up risk.
+
+** Acceptance criteria → tests
+
+| AC (issue) | Test |
+| 429 → backoff retry → success on 2nd attempt, retry in trace | t/test_provider_retry.py::test_rate_limit_error_retried_with_exponential_backoff, ::test_agent_node_retries_rate_limit_and_records_trace, host turn completes via test_runtime_host graceful test |
+| Retry-After honored over exponential schedule | ::test_retry_after_header_overrides_exponential_backoff, cap ::test_retry_after_header_is_capped |
+| Budget exhausted → graceful degradation outcome, not crash | host ::test_transient_rate_limit_exhausted_degrades_gracefully |
+| Non-transient (auth 401) not retried, fails as today | ::test_non_transient_error_fails_immediately + host AgentFailed test unchanged path |
+| 5xx/connection in transient set | ::test_server_error_is_transient, ::test_connection_error_is_transient |
+| Retries in latency trace, structured metrics only | llm_retry event assertions (scalar metadata, no text) |
+| Mid-stream published output never retried (no duplicate deltas) | ::test_streaming_attempt_that_already_published_is_not_retried |
+
+** Planned verification gate
+
+nix develop -c pytest -q t/test_provider_retry.py t/test_runtime_host.py t/test_latency_metrics.py t/test_llm_streaming.py
+
+** Iteration 1
+
+- TDD RED: t/test_provider_retry.py written first against the new module
+  seam; host degradation test added to t/test_runtime_host.py.
+
+*** RED evidence (before implementation)
+
+Command A (new seam):
+
+  nix develop -c pytest -q t/test_provider_retry.py
+
+  E   ImportError: cannot import name 'provider_retry' from 'zara'
+  =========================== short test summary info ============================
+  ERROR t/test_provider_retry.py
+  !!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+  1 error in 0.92s
+
+Command B (host dead-turn symptom, behavioral):
+
+  nix develop -c pytest -q t/test_runtime_host.py::test_transient_rate_limit_exhausted_degrades_gracefully t/test_runtime_host.py::test_non_transient_provider_error_still_fails_the_turn
+
+  ERROR    zara.runtime.host:host.py:1225 turn turn-f1f7fcc7a73d-0001 failed: Error code: 429
+  Traceback (most recent call last):
+    File "zara/runtime/host.py", line 1214, in _run_turn
+      result = await backend.submit_turn(
+  openai.RateLimitError: Error code: 429
+  >           assert publisher.output_ready.wait(timeout=5)
+  E           assert False
+  FAILED t/test_runtime_host.py::test_transient_rate_limit_exhausted_degrades_gracefully
+  1 failed, 1 passed in 9.03s
+
+This is the exact issue symptom reproduced: the 429 escapes
+backend.submit_turn at host.py:1214, no OutputReady is ever published, the
+turn dies via the AgentFailed path. The 401 test passed pre-fix, pinning
+the preserved hard-failure behavior.
+
+*** Implementation notes
+
+- Two course corrections during the loop:
+  1. zara/provider_retry.py first kept the retry bookkeeping after the
+     except block and hit the Python 3 `except ... as error` unbind
+     (UnboundLocalError); the retry bookkeeping moved inside the except
+     block.
+  2. The mid-stream guard test initially used a fake whose astream finished
+     cleanly after yielding (error queued for a second call that never
+     happened); rewritten so the fake supports chunks-then-raise within one
+     generator call — matching how real provider streams fail mid-flight.
+- Module placement: top-level zara/provider_retry.py instead of
+  zara/agent/provider_retry.py because RuntimeHost must classify transient
+  errors and zara/agent imports zara.runtime (graph.py → runtime.bridge),
+  so an agent-package import from host.py would create an import cycle.
+- Orchestration deviation notes: see the host GLIBC drift deviation section
+  above; corrected mid-iteration by the orchestrator — plain
+  `nix develop -c pytest` WORKS on this host for non-audio focused tests
+  and is used for every gate below.
+
+*** GREEN evidence
+
+Focused gates (plain nix develop, per orchestrator correction):
+
+  nix develop -c pytest -q t/test_provider_retry.py
+  ..................                                                       [100%]
+  18 passed in 3.83s
+
+  nix develop -c pytest -q t/test_runtime_host.py
+  ...............                                                          [100%]
+  15 passed in 6.05s
+
+  nix develop -c pytest -q t/test_provider_retry.py t/test_runtime_host.py
+  .................................                                        [100%]
+  33 passed in 6.28s
+
+Wider focused batch around the changed seams:
+
+  nix develop -c pytest -q t/test_provider_retry.py t/test_runtime_host.py t/test_llm_streaming.py t/test_agent_leg_context_recovery.py t/test_commit_turn_degrade.py t/test_agent_turn_failure_history.py t/test_backend_turn_services.py t/test_runtime_backend_publisher.py
+  91 passed, 11 warnings in 13.78s
+
+  nix develop -c pytest -q t/test_max_steps_turn_commit.py t/test_prolog_loop_return.py t/test_runtime_command_context_ids.py t/test_agent_turn_integrity.py
+  36 passed, 6 warnings in 13.08s
+
+*** t/test_latency_metrics.py — pre-existing environmental failure
+
+t/test_latency_metrics.py cannot be collected on this host under either
+environment: line 32 imports zara.wake, which pulls the audio stack, and
+the host's portaudio/alsa-lib chain is broken by the #611 GLIBC drift
+(OSError loading libportaudio.so / GLIBC_2.43 vs glibc-2.42-84). Verified
+pre-existing at the start commit:
+
+  git stash && nix develop -c pytest -q t/test_latency_metrics.py
+  ERROR t/test_latency_metrics.py - OSError: cannot load library '/nix/store/gk...
+  !!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+
+Same collection error with this iteration's changes stashed, so it is not
+caused by #590 work. The latency vocabulary change (new llm_retry event +
+metadata allowlist) is directly covered by the LatencyTrace.record
+assertions in t/test_provider_retry.py
+(test_agent_node_retries_rate_limit_and_completes), which pass under nix
+develop. The orchestrator re-runs test_latency_metrics.py under a repaired
+environment at integration.
+
+*** Coverage notes
+
+- Added behavior covered: transient classification (429/5xx/connection
+  yes; 401/400/plain no), Retry-After override/cap/invalid/zero, exponential
+  schedule + cap, budget exhaustion (per-call and carried per-turn across
+  legs), should-retry publish guard, agent_node buffered + streaming retry
+  integration with trace assertions, hard-failure no-retry, host graceful
+  degradation, host non-transient AgentFailed preservation.
+- Deliberate remaining gap: the degraded host path with latency metrics
+  enabled end-to-end is only exercisable through test_latency_metrics.py
+  (unavailable on this host, see above); the trace flush in the degraded
+  branch reuses the existing finally-flush path verified elsewhere.
+
+** Review round 1 (R1 + R2 consolidation)
+
+*** R2 MAJOR: provider-neutral transient classification
+
+Finding: is_transient_provider_error only understood the openai exception
+shape (.status_code, openai.APIConnectionError); anthropic connection
+failures and httpx transport errors (ollama/OpenAI-compatible stacks) were
+classified as hard failures, and httpx.HTTPStatusError carries no
+.status_code (its status lives on .response).
+
+Fix (zara/provider_retry.py): status lookup falls back to
+error.response.status_code; connection classification adds
+httpx.TransportError (covers ConnectError/Timeout) and lazy-guarded
+openai/anthropic APIConnectionError imports so a missing SDK cannot break
+classification. Verified anthropic 0.109.1 present in the dev env.
+
+RED:
+
+  nix develop -c pytest -q t/test_provider_retry.py
+  FAILED ...test_httpx_status_error_is_classified_by_response_status
+  FAILED ...test_httpx_transport_errors_are_transient
+  FAILED ...test_anthropic_connection_error_is_transient
+  FAILED ...test_classification_survives_missing_provider_sdks
+  FAILED ...test_httpx_status_error_is_retried
+  5 failed, 19 passed
+
+GREEN: same file, 24 passed (within the focused trio below).
+
+*** R1 MAJOR: bound + redact raw wire failure reasons
+
+Finding: AgentFailed reasons on the submit-failure path
+(zara/runtime/host.py reason=str(error)) and the commit-failure path
+(reason=f"turn result commit failed: {error}") forwarded raw provider
+error text to the wire: unbounded and capable of carrying secrets.
+
+Fix: relocated graph.py's _redact_secrets/_bounded_error_text pair into a
+new stdlib-only module zara/error_text.py (redact_secrets,
+bounded_error_text, ERROR_TEXT_LIMIT=400 — the same bound graph.py uses),
+with one addition: a bare-token pattern redacting sk-/pk-/rk- API tokens
+even without a key= prefix. graph.py now imports the shared helpers
+(aliased to its old local names; call sites unchanged); host.py routes both
+AgentFailed reason paths through bounded_error_text, composing the
+"turn result commit failed:" prefix BEFORE bounding so the whole reason
+respects the 400-char wire bound. Import cycle avoided: zara/error_text.py
+imports only re/typing, and zara.agent continues to import zara.runtime —
+host.py never imports zara.agent (proven by every host test importing
+zara.runtime.host cleanly).
+
+RED:
+
+  nix develop -c pytest -q t/test_error_text.py
+  ERROR t/test_error_text.py — collection ImportError (module missing)
+
+  nix develop -c pytest -q t/test_runtime_host.py::test_non_transient_failure_reason_is_bounded_and_redacted t/test_runtime_host.py::test_commit_failure_reason_is_bounded_and_redacted
+  FAILED ... 2 failed  (reasons raw: >400 chars, secrets present)
+
+Course corrections inside the loop: (1) the commit-failure reason is
+composed-then-bounded — bounding the error first and appending the 27-char
+prefix afterwards produced a 427-char reason, caught by the test; (2) the
+fixtures initially placed the fake secrets after 500 chars of filler, past
+the clamp — markers were correctly truncated, so the fixtures moved the
+secrets before the filler (the security property "no raw secret survives"
+held either way).
+
+GREEN: focused trio 48 passed (t/test_provider_retry.py t/test_error_text.py
+t/test_runtime_host.py), including: huge multi-line secret-bearing error →
+single-line ≤400-char reason with <redacted>; commit-failure path same;
+short reasons pass through unchanged (existing reason-equality tests
+unmodified and green).
+
+*** R2 minor: buffered-path Completed symmetry
+
+Finding: agent_node's buffered path published stream_events.Completed via
+the raw stream_publisher while the streaming path went through
+guarded_publish.
+
+Fix: one-line change to guarded_publish in the buffered attempt closure.
+Refactor-while-green per the TDD contract (behavior identical — Completed
+only fires on success); covered by the existing buffered-fallback
+publisher tests in t/test_llm_streaming.py (green).
+
+*** R2 minor: stacked duplicate pytest markers
+
+Removed 5 consecutive duplicate @pytest.mark.asyncio decorators in
+t/test_provider_retry.py (slip from the round-1 marker script); 13 markers
+for 13 async tests, verified by duplicate scan.
+
+*** Review-round gates
+
+  nix develop -c pytest -q t/test_provider_retry.py t/test_error_text.py t/test_runtime_host.py
+  ................................................                         [100%]
+  48 passed in 6.70s
+
+  nix develop -c pytest -q t/test_provider_retry.py t/test_runtime_host.py t/test_llm_streaming.py t/test_agent_leg_context_recovery.py t/test_commit_turn_degrade.py t/test_agent_turn_failure_history.py t/test_backend_turn_services.py t/test_runtime_backend_publisher.py
+  99 passed, 11 warnings in 14.18s
+
+  nix develop -c pytest -q t/test_max_steps_turn_commit.py t/test_prolog_loop_return.py t/test_runtime_command_context_ids.py t/test_agent_turn_integrity.py
+  36 passed, 6 warnings in 12.89s
+
+  nix develop -c pytest -q t/test_tool_error_isolation.py t/test_agent_history.py
+  27 passed, 6 warnings in 3.49s
+
+(test_tool_error_isolation.py + test_agent_history.py added to the round
+because they import graph.py's relocated/renamed helpers directly.)
+
+*** host GLIBC drift deviation (AGENTS.md harness-repair exception)
+
+The host devshell is broken by the #611 GLIBC drift (libportaudio/alsa-lib
+built against GLIBC_2.43 vs host glibc-2.42-84). This is a host problem,
+not this branch. Per orchestrator instruction this iteration does NOT
+attempt host nix repairs; focused pytest gates run directly under the
+store env python instead of `nix develop -c`:
+
+  /nix/store/x3szsmsmjyky3xcpj3khw89r4f1q1vnp-python3-3.13.15-env/bin/python3 -m pytest -q t/<files>
+
+Avoids importing the audio stack (zara.wake / sounddevice). The
+orchestrator re-runs the full gates under a repaired environment at
+integration; this deviation is recorded here as required evidence
+provenance for every command below.

@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-import re
 import uuid
 from typing import Annotated, Any, Dict, List, Literal, Optional, TypedDict
 
@@ -19,6 +18,14 @@ from langgraph.types import Command, interrupt
 
 from zara.runtime import bridge as runtime_bridge
 from zara.runtime import events
+from zara import debug_trace
+from zara import provider_retry
+from zara.error_text import bounded_error_text as _bounded_error_text
+from zara.error_text import redact_secrets as _redact_secrets
+from zara.provider_retry import (
+    PROVIDER_RETRY_BUDGET_PER_TURN,
+    retry_provider_call,
+)
 
 from .approval import (
     ApprovalRequest,
@@ -79,6 +86,8 @@ class AgentState(TypedDict, total=False):
     # Metadata / loop control
     step_count: int
     max_steps: int
+    # Cumulative transient-provider retries consumed by this turn (#590).
+    provider_retries: int
 
     # Optional extras (kept for compatibility with existing callers)
     user_input: str
@@ -415,32 +424,91 @@ def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_
             else configurable.get("latency_trace") or state.get("latency_trace")
         )
         request_index = int(state.get("step_count", 0))
+        provider_label = type(llm_client).__name__
+        trace_id = str(getattr(trace, "trace_id", "") or "")
         if trace is not None:
             trace.record(
                 "llm_request",
-                provider=type(llm_client).__name__,
+                provider=provider_label,
                 request_index=request_index,
             )
+        debug_trace.emit_isolated(
+            "llm_request",
+            trace_id=trace_id,
+            turn_id=str(turn_id or ""),
+            provider=provider_label,
+            request_index=request_index,
+        )
         start_time = time.monotonic()
         streaming = stream_publisher is not None and can_stream
-        try:
+        published = {"any": False}
+        retries_consumed = 0
+
+        def guarded_publish(event):
+            published["any"] = True
+            return stream_publisher(event)
+
+        def note_retry(retry_index: int, delay_ms: float, error_kind: str) -> None:
+            nonlocal retries_consumed
+            retries_consumed += 1
+            if trace is not None:
+                trace.record(
+                    "llm_retry",
+                    provider=provider_label,
+                    request_index=request_index,
+                    retry_index=retry_index,
+                    delay_ms=delay_ms,
+                    error_kind=error_kind,
+                )
+            debug_trace.emit_isolated(
+                "llm_retry",
+                trace_id=trace_id,
+                turn_id=str(turn_id or ""),
+                provider=provider_label,
+                request_index=request_index,
+                retry_index=retry_index,
+                delay_ms=delay_ms,
+                error_kind=error_kind,
+            )
+            logger.warning(
+                "[AgentNode] transient provider error; retry %d in %.0f ms (%s)",
+                retry_index,
+                delay_ms,
+                error_kind,
+            )
+
+        async def provider_attempt():
+            published["any"] = False
             if streaming:
-                response = await _streamed_response(
+                return await _streamed_response(
                     llm_with_tools,
                     msgs,
-                    stream_publisher,
+                    guarded_publish,
                     trace=trace,
                     request_index=request_index,
-                    provider_label=type(llm_client).__name__,
+                    provider_label=provider_label,
                     turn_id=turn_id,
                     conversation_id=conversation_id,
                 )
-            else:
-                response = await llm_with_tools.ainvoke(msgs)
-                if stream_publisher is not None:
-                    stream_publisher(
-                        stream_events.Completed(full_text=_content_text(response.content))
-                    )
+            response = await llm_with_tools.ainvoke(msgs)
+            if stream_publisher is not None:
+                guarded_publish(
+                    stream_events.Completed(full_text=_content_text(response.content))
+                )
+            return response
+
+        try:
+            response = await retry_provider_call(
+                provider_attempt,
+                max_retries=max(
+                    0,
+                    PROVIDER_RETRY_BUDGET_PER_TURN
+                    - int(state.get("provider_retries", 0)),
+                ),
+                sleep=provider_retry.sleep,
+                should_retry=lambda: not published["any"],
+                on_retry=note_retry,
+            )
         except asyncio.CancelledError:
             if stream_publisher is not None:
                 stream_publisher(stream_events.Cancelled())
@@ -456,8 +524,26 @@ def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_
                 turn_id=turn_id,
                 conversation_id=conversation_id,
             )
+            debug_trace.emit_isolated(
+                "llm_failed",
+                trace_id=trace_id,
+                turn_id=str(turn_id or ""),
+                provider=provider_label,
+                request_index=request_index,
+                error_kind=type(error).__name__,
+            )
             raise
         elapsed = time.monotonic() - start_time
+        if debug_trace.enabled():
+            debug_trace.emit_isolated(
+                "llm_response",
+                trace_id=trace_id,
+                turn_id=str(turn_id or ""),
+                provider=provider_label,
+                request_index=request_index,
+                duration_ms=elapsed * 1000.0,
+                output_chars=len(_content_text(response.content)),
+            )
 
         if trace is not None and not streaming:
             # ainvoke() buffers a complete AIMessage. Record the observable
@@ -490,7 +576,12 @@ def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_
             turn_id=turn_id,
             conversation_id=conversation_id,
         )
-        return {"messages": [response], "step_count": step_count}
+        return {
+            "messages": [response],
+            "step_count": step_count,
+            "provider_retries": int(state.get("provider_retries", 0))
+            + retries_consumed,
+        }
 
     return agent_node
 
@@ -544,25 +635,7 @@ def create_approval_node(tool_registry):
     return approval_node
 
 
-_TOOL_ERROR_TEXT_LIMIT = 400
 MODEL_HISTORY_TOOL_RESULT_CHARS = 16000
-_SECRET_PATTERN = re.compile(
-    r"(?i)\b(bearer|api[_-]?key|apikey|access[_-]?token|auth[_-]?token|token|secret|password|passwd|authorization)\b(\s*[=:]\s*|\s+)\S+"
-)
-
-
-def _redact_secrets(text: str) -> str:
-    return _SECRET_PATTERN.sub(
-        lambda match: f"{match.group(1)}{match.group(2)}<redacted>", text
-    )
-
-
-def _bounded_error_text(text: Any) -> str:
-    collapsed = " ".join(str(text).split())
-    redacted = _redact_secrets(collapsed)
-    if len(redacted) > _TOOL_ERROR_TEXT_LIMIT:
-        redacted = redacted[: _TOOL_ERROR_TEXT_LIMIT - 3] + "..."
-    return redacted
 
 
 def _bounded_tool_result_text(text: str) -> str:

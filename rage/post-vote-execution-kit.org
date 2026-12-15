@@ -1,0 +1,118 @@
+#+TITLE: Post-vote execution kit — tracker closes (drafted, pending council APPROVE)
+#+FILETAGS: :rage:council:hardening:
+
+Each block below is the exact evidence comment to post via `tea issue
+comment <N> --repo nsaspy/zara` after the council APPROVEs the close.
+Do not post before the vote tally is recorded.
+
+* #620 — close as stale/fixed
+
+Evidence comment:
+#+begin_src text
+Closed as stale — the fix this issue proposes is already on master.
+
+Verified 2026-12-15 (council hardening session): t/test_zara_box.py
+writes the stub ssh with `#!{sys.executable}` (the exact sandbox-safe
+shebang) since c162a2d6f (the #604/#599 follow-up, merged via PR
+#610). Independent hermetic reproduction attempt on bb578df00: the
+box-tunnel family passes inside the check derivation —
+`nix build .#checks.x86_64-linux.pytest-3` = 977 passed, 18 skipped,
+0 failed (machine-observed, prolog-verify check exit 0). Full
+evidence: rage/620-box-stub-sandbox.org on the
+fix/620-box-stub-sandbox branch (council session
+rage/2026-12-15-hardening-council.org).
+#+end_src
+
+* #602 — close as already-fixed
+
+Evidence comment:
+#+begin_src text
+Closed as already-fixed on master.
+
+The reported traceback is the HANDLED exception being logged inside
+the pre-existing degraded-state handler
+(zara/desktop/windows/settings.py:1044-1049, introduced 647caa8ca,
+refined efa2b552c — both predate this issue): the desktop shows
+"Plugin runtime state is unavailable: ..." and survives; the app did
+not die from this path. All sibling future.result(...) remote-call
+sites swept and guarded (controller.py:208/:334/:347, remote_chats.py,
+inspector.py:141/:374; async submits route via qt_bridge
+command_failed). Existing tests already pin the acceptance criteria
+(t/test_desktop_plugins_settings.py:138,269,390;
+t/test_remote_chat_visibility.py:761). Independent probe with a real
+ProtocolRemoteError: app alive, degraded label, retry succeeds —
+13 passed (machine-observed). Full evidence +
+sweep dispositions: rage/602-desktop-degraded.org (council session
+rage/2026-12-15-hardening-council.org). If the desktop truly died
+mid-session on 2026-12-14, a different uninstrumented path was
+responsible — please reopen with that traceback if it recurs.
+#+end_src
+
+* #547 — close as resolved (core stale + hardening landed)
+
+Evidence comment:
+#+begin_src text
+Closing: the core ask (provider/model metadata into the model-limit
+seam) landed via PR #603 (bb53583e0, 9bd96f574 — profile-first,
+OpenAI-compatible GET {base}/models + GLM prefix table, Ollama
+num_ctx + POST /api/show, Anthropic table, lazy 2s fetch, explicit
+[context].max_tokens precedence, 32000 fallback) and is now pinned
+against the REAL langchain client classes (six dispatch tests added
+2026-12-15, council session) so a provider-package bump that changes
+metadata shapes fails tests instead of silently reverting to 32000.
+Correction to this issue's table: newer anthropic ids DO carry
+profile.max_input_tokens on the pinned langchain-anthropic 1.5.2
+(claude-sonnet-4-5 -> 1M); profile-first wins there as designed.
+Window sources documented in the tests (docs.z.ai GLM table,
+platform.claude.com context table, ollama /api/show). Evidence:
+rage/547-model-limit-seam.org; gates at 2cf5146ca (92 passed,
+prolog-verify check green).
+#+end_src
+
+* #585 — close as resolved (labels + APK + packaging)
+
+Evidence comment:
+#+begin_src text
+Closing — all three complaints verified resolved on the tracker
+(checked 2026-12-15 via the releases API):
+
+1. Release labels: v0.5.0, v0.5.1, v0.5.3 and android-latest are all
+   prerelease=true (matches the operator's declared alpha); minting
+   sets prerelease going forward (CHANGELOG Fixed, #585).
+2. Direct APK downloads: every release carries the full APK fleet
+   with minisig + sha256 sidecars (zara-android, wear, wear-voice,
+   termux-bridge, llm-serve, code-editor, org-*); android-latest is
+   published by the pkgs.starintel.actor mirror publisher.
+3. Distro packaging: .deb / .rpm / Arch PKGBUILD / AppImage /
+   Flatpak landed via PR #598, each smoke-tested in its own fresh
+   container; Flatpak README documents sandbox config locations.
+#+end_src
+
+* #611 — re-scope body (post APPROVE; keep open)
+
+Replacement body (tea issue edit):
+#+begin_src text
+## Verified findings (2026-12-15 run-level audit — supersedes the
+original "Forgejo systemically red for months" claim, which the
+evidence contradicts: last 40 Forgejo runs were 29 success / 11
+failure incl. full batteries)
+
+1. [RESOLVED] Install-Nix collision (runs 867-874, 2026-12-15) —
+   fixed by 0bde5aeef (PR #627, self-healing installer + race lock).
+2. [OPEN, operator host] Dev-host GLIBC drift: devshell resolves
+   alsa-lib-1.2.16.1 built against GLIBC_2.43 while the active nix
+   glibc is 2.42-84 (mixed store generations after a partial
+   upgrade). `import zara.wake` fails on pristine master; the local
+   pre-push gate fails at phase_python_compile. Host rebuild /
+   flake lock reconciliation needed. Non-audio focused pytest runs
+   work under nix develop.
+3. [OPEN] GitHub mirror: master ci.yml last real run 2026-12-02
+   (failed at 19s); nightly heavy gate failing instantly (4-5s,
+   setup-level) since 2026-12-08. Diagnose and repair or retire the
+   mirror CI.
+
+## Why it matters
+Local push gating and the dev battery are the two surfaces this
+issue still governs; Forgejo Actions itself is healthy (full-tier
+batteries pass there).
+#+end_src

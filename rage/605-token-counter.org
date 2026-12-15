@@ -1,0 +1,73 @@
+* Run identity
+- Consumed issue :: #605 (Forgejo; "bug: _default_token_counter charges 1 token per byte — effective context budget 4-8x smaller than configured (#529 potential-solution 2)")
+- Branch :: =fix/605-token-counter=
+- RAGE start commit :: =bc4a31143= (=master= WITH PR #600's leg-trim floor descent merged)
+
+* Consumption and queue reasoning (2026-12-15)
+- Consumed issue :: #605, the explicitly deferred slice from the #529 iteration: #600 landed trim-ladder floor descent (potential solution 1's survival path) while deliberately leaving "potential solution 2" — the counter itself — open because "every budget-calibrated test and the trim/summary/audit paths need re-derivation".
+- Scope guard :: this slice OWNS =zara/agent/context.py= (the counter) + honest re-derivation of budget-calibrated tests. It does NOT touch =zara/agent/model_limits.py= (#547 model-derived budget), the trim ladder tiers/floors, or #600's tier-test assertions.
+
+* Research (2026-12-15, start commit bc4a31143)
+
+** Defect confirmed at fresh master
+- =_default_token_counter= now lives at =zara/agent/context.py:1112-1118= (the issue cites 905-911 pre-#600; #600's additions shifted it): charges =64 + len(json.dumps(model_dump).encode("utf-8"))= per message — one token per byte of rendered JSON.
+- Real tokenization is ~4 bytes/token for English/code (worse for dense JSON/logs), so durable-history counts run ~4x (up to ~8x) above reality: the effective budget is 4-8x smaller than configured. The issue's live consequence: 17 bash tool results x 4000-char fresh floor ≈ 68k counted "tokens" against the static 32000 budget — impossible at any tier before #600's descent; comfortably inside budget under realistic counting.
+
+** Coupling surface (grepped, then read)
+- Single canonical counter: =ContextManager._count= wraps the injected =token_counter= (default =_default_token_counter=, =context.py:543=). ALL budget semantics flow through it: =check_provider_context= (context.py:49), =trim_provider_context= ladder fitting (166-194), =build_messages= final gate (752-754) + skill sub-budget (725, charges =_count([SystemMessage(skill_context)])= against =skill_max_tokens=), =commit_result=/_bound_committed_history= degrade bounds (774-809), =context_usage()= meter (569-575), summary validation (1034), compaction.
+- Production wiring: =AgentManager._new_context_manager= (zara/agent/__init__.py:525) injects NO counter → production accounting changes globally with this fix, exactly as the issue intends.
+- Repo convention check: =zara/agent/skills.py:443= already uses the ~4-byte heuristic =(len(text)+3)//4= for skill budgets — context.py was the odd one out.
+- graph.py: trim engages only when =manager._count(messages) > budget= (context.py:153); "trimmed ... for this leg" warning at graph.py:379-385 fires only on a real trim.
+
+** Design decision
+- Formula (pinned exactly): per message = =_MESSAGE_OVERHEAD_TOKENS + ceil(rendered_utf8_bytes / _BYTES_PER_TOKEN)= with constants =_BYTES_PER_TOKEN = 4=, =_MESSAGE_OVERHEAD_TOKENS = 64= (the issue says "keeping the fixed per-message overhead"). Ceiling rounding matches skills.py's round-up convention; no provider-tokenizer branch in this slice (the seam stays =token_counter= injection at context.py:543).
+- Kept unchanged: the 64 per-message overhead value, the =model_dump(exclude={"response_metadata","usage_metadata"})= rendering, and every tier/floor constant of #600's ladder. #600's tier tests are char-counter based and must stay green UNCHANGED — verified below.
+- Accepted consequence (the point of the slice): the recorded 17x4700-char turn shape (turn 191703fd71e4) no longer overflows a 32000 budget at all — tests pinning "trim recovers the recorded shape" flip to "the recorded shape fits without trimming", while trim recovery stays exercised at honest scaling.
+- Rejected alternatives: provider tokenizer integration (out of slice scope, needs per-provider deps); charging content-only bytes (drops structural JSON overhead from the estimate and diverges from the rendered-prompt reality); fractional bytes/token (< 4) or dropping the overhead constant (not what the issue specifies).
+
+* TDD evidence (2026-12-15)
+
+** Red (tests written first, against start-commit code bc4a31143)
+- Command :: =nix develop -c pytest -q t/test_context_transactions.py::test_fallback_counter_includes_large_tool_arguments t/test_context_transactions.py::test_default_counter_charges_four_bytes_per_rendered_byte_plus_message_overhead t/test_context_transactions.py::test_default_counter_charges_the_message_overhead_per_message t/test_context_model_budget.py::test_seventeen_wide_bash_results_fit_the_static_budget_under_realistic_counter t/test_context_model_budget.py::test_trim_recovers_a_realistic_counter_overflow_at_the_fresh_floor=
+- Result :: 4 failed, 1 passed — every failure for the predicted reason:
+  - =test_default_counter_charges_four_bytes_per_rendered_byte_plus_message_overhead= → formula mismatch (counter still charged bytes, not ceil(bytes/4)+64)
+  - =test_fallback_counter_includes_large_tool_arguments= → the 10000-char tool argument still counted ~10008 (band 2500..2520 expected)
+  - =test_seventeen_wide_bash_results_fit_the_static_budget_under_realistic_counter= → =assert 88131 <= 32000= (MEASURED: the recorded 17 x 4700 shape counts 88,131 "tokens" under byte inflation — the issue's ~68k estimate used 4000-char results, the recorded turn used 4700)
+  - =test_trim_recovers_a_realistic_counter_overflow_at_the_fresh_floor= → =assert 1012 == (4000 + 12)= (byte counter must descend to the 1000 tier; realistic counter fits at the fresh floor)
+  - =test_default_counter_charges_the_message_overhead_per_message= passed under both counters (linear per-message invariant; kept as a guard against batching the overhead once)
+
+** Green (counter change at 5fa7429cc)
+- Formula :: per message = =_MESSAGE_OVERHEAD_TOKENS + ceil(rendered_utf8_bytes / _BYTES_PER_TOKEN)= with =_BYTES_PER_TOKEN = 4=, =_MESSAGE_OVERHEAD_TOKENS = 64= (zara/agent/context.py, constants next to =_default_token_counter=; =math= was already imported).
+- Command :: same five tests → 5 passed.
+- Measured after the change :: recorded shape 17 x 4700 = 23,775 <= 32,000 (74% of budget — the issue's "fits comfortably" claim, now pinned); scaled shape 17 x 20000 = 88,800 pre-trim, post-trim fits at the fresh floor with =shown == 4012=.
+
+** Coupling fix found by the re-derived test (same slice, same TDD cycle)
+- Renamed =test_turn_start_clipping_fits_the_default_byte_counter= → =test_turn_start_clipping_fits_the_default_token_counter= (fixtures re-scaled 2 x 800-char → 2 x 4000-char results) went RED with =ContextBudgetError: context uses 2401 tokens above max 2400=: =_clip_tool_overflow= subtracts =overflow= (now denominated in ~4-byte tokens) from content length as if it were chars, so a 1-token overflow removed only 13 chars — under ceiling rounding that reduces 0 tokens and the clip stalled.
+- Fix (counter-agnostic, zara/agent/context.py =_clip_tool_overflow=): on a pass with zero reduction, escalate the demand (=_BYTES_PER_TOKEN= multiplier, =_CLIP_DEMAND_CEILING = 1 << 20= bound) instead of breaking. Char-counting managers keep byte-identical first-pass behavior (no demand escalation ever triggers), so all =_char_counter=/=_message_counter= tests stay untouched and green.
+- Considered and rejected: the same correction in the leg ladder's minimal pass (=_clip_leg_tool_results=) — the ladder's counter is injectable (=manager._count=), the tier tests pin exact minimal-clip =shown= values against char counters, and the ladder already has the =to_floor= second pass as its escalation, so correctness is preserved without coupling the ladder to the default counter's byte factor.
+
+* Re-derived test expectations (2026-12-15)
+
+Every adjustment states why the new number is right; no assertion weakened. #600's tier tests and their assertions are UNTOUCHED (verified via =git diff bc4a31143= hunk inspection + explicit node-id run, 9 passed).
+
+- t/test_context_transactions.py::test_fallback_counter_includes_large_tool_arguments :: old =>= short + 10000= → new =2500 <= diff <= 2520=. Why: a 10000-char argument adds 10008 rendered bytes ≈ 2502 tokens at 4 bytes/token; the band pins both the ~4-byte factor (lower) and no under-counting (upper).
+- t/test_context_transactions.py::test_oversized_final_output_does_not_expand_active_history_without_bound :: fixture 3000 → 10000 chars. Why: the commit bound is 2 x budget = 2000 and the raise requires even the protected final response above it; measured: 3000-char answer = view 1021 / tail 826 (now legitimately degrades instead of raising — the #556 degrade contract working as designed), 10000 chars = view 2771 / tail 2595 > 2000 → loud raise preserved.
+- t/test_context_transactions.py::test_skill_sub_budget_is_enforced_before_model_context_is_built :: fixture 1000 → 2500 chars. Why: the 500-token skill sub-budget rejects payloads above ~500 x 4 bytes; measured 1000 chars = 335 tokens (legitimately fits now), 2500 chars = 710 > 500 → enforcement preserved.
+- t/test_context_agent_limits.py::test_failed_task_context_cannot_change_interactive_transcript :: fixture 100000 → 150000 chars. Why: exceeding the 32000 budget needs > ~128k chars of content; measured 100000 = 25,085 (fits now), 150000 = 37,585 > 32000 → isolation-on-failure contract preserved.
+- t/test_context_management.py::test_turn_start_clipping_fits_the_default_byte_counter → renamed =..._default_token_counter=; fixtures 2 x 800 → 2 x 4000. Why: 2 x 800 chars ≈ 400 tokens no longer overflow a 2400 budget (clipping never engages); 2 x 4000 = 2401 pre-clip > 2400 pins that turn-start clipping engages and fits under the production counter — and exposed the clip-stall coupling fixed above.
+- t/test_context_model_budget.py::test_trim_recovers_the_turn_191703fd71e4_seventeen_result_overflow → renamed =test_recorded_turn_191703fd71e4_fits_without_trimming_under_realistic_counter=. Old: trim recovers the recorded shape from an 88,131-token byte count. New: =trim_provider_context= returns None (no trim needed), counter 23,775 <= 32,000, all 17 pairs intact, no =zara_truncated=. Why: this IS the issue's live-consequence acceptance — with realistic accounting the recorded outage shape fits outright.
+- t/test_context_model_budget.py::test_trimmed_view_passes_provider_context_ordering_validation :: fixture 4700 → 20000 chars/result. Why: the purpose (a trimmed view passes =check_provider_context= ordering) requires a view that still needs trimming; 4700 no longer overflows.
+- t/test_agent_leg_context_recovery.py::test_seventeen_tool_results_no_longer_kill_the_follow_up_leg :: flipped =any(zara_truncated)= → =not any(...)=, dropped the "trimmed"-warning caplog assertion (no trim occurs for the recorded shape now), kept: turn completes, 2 legs, counter <= 32000, all 17 ids, full-size evidence in persisted history. Why: the recorded shape now arrives complete and unclipped — asserting trim metadata would pin the defect the issue removes. Trim-with-realistic-counter coverage lives in the new scaled tests.
+
+New tests added: =test_default_counter_charges_four_bytes_per_rendered_byte_plus_message_overhead= (exact formula pin: 64 + ceil(bytes/4)), =test_default_counter_charges_the_message_overhead_per_message= (per-message overhead invariant), =test_seventeen_wide_bash_results_fit_the_static_budget_under_realistic_counter= (budget calibration), =test_trim_recovers_a_realistic_counter_overflow_at_the_fresh_floor= (trim engages at honest scale and fits exactly at the fresh floor tier: shown == 4012 == 4000 + suffix).
+
+* Coverage notes (2026-12-15)
+- New reachable behavior covered: exact counter formula (two message shapes incl. empty), per-message overhead invariant, recorded-shape budget calibration (RED 88,131 → GREEN 23,775), fresh-floor trim recovery under the production counter, clip-demand escalation (the 2401 stall reproduced red, then green), recorded-shape end-to-end leg survival without trimming.
+- Deliberately out of slice: provider-tokenizer integration (the =token_counter= injection seam already covers it); ladder arithmetic coupling (rejected above with reasons).
+
+* Gate evidence (2026-12-15)
+- Focused battery :: =nix develop -c pytest -q t/test_context_transactions.py t/test_context_model_budget.py t/test_agent_leg_context_recovery.py t/test_context_usage.py t/test_agent_history.py t/test_context_agent_limits.py t/test_context_management.py= → 115 passed (observed via =prolog-verify observe= at 5fa7429cc).
+- Counter consumers :: =nix develop -c pytest -q t/test_context_management.py t/test_context_recovery.py t/test_commit_turn_degrade.py t/test_context_summary_work.py t/test_context_provider_metadata.py t/test_agent_turn_integrity.py t/test_task_turn_context.py t/test_org_reply_format.py t/test_agent_context_integration.py t/test_runtime_intent_routing.py= → 164 passed (observed via =prolog-verify observe=).
+- #600 tier tests, by node id, unchanged :: 9 passed (ladder shape, descended-tier metadata, fresh-floor keep, terminal-floor loud failure, dead-tier descent shown=693, reduced-lead shown=512, non-string skip, no-shred guard, leg-level metadata).
+- prolog-verify :: =prolog-verify init --task issue-605=; gate commands observed via =prolog-verify observe=; final =prolog-verify check= re-run at the final HEAD (evidence in local .prolog/runs/, untracked).
+- Constraints honored :: focused tests only (no scripts/test-all.sh), no push/merge, plain =nix develop -c pytest= worked on this host (no fallback env needed), no audio/wake imports.

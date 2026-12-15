@@ -13,6 +13,11 @@ swipl -q \
   -g "(run_tests(prolog_config) -> halt(0) ; halt(1))" \
   -t "halt(1)"
 
+swipl -q \
+  -s "$repo_root/t/prolog_providers.pl" \
+  -g "(run_tests(provider_registry) -> halt(0) ; halt(1))" \
+  -t "halt(1)"
+
 rm -rf "$XDG_CONFIG_HOME/zarathushtra"
 mkdir -p "$XDG_CONFIG_HOME/zarathushtra"
 

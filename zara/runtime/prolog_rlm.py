@@ -743,6 +743,15 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         if tool_run_id:
             await self.approve_tool(tool_run_id)
 
+    def clear_tool_always(
+        self, conversation_id: str, tool_name: str, actor: str = "desktop"
+    ) -> tuple[bool, str, tuple[str, ...]]:
+        policy_store = self._require_approval_policy()
+        revoked = policy_store.forget_tool_always(conversation_id, tool_name, actor=actor)
+        return revoked, policy_store.policy_for(conversation_id), policy_store.allowed_tools(
+            conversation_id
+        )
+
     def set_chat_approval_policy(
         self, conversation_id: str, policy: str, actor: str = "desktop"
     ) -> tuple[str, tuple[str, ...]]:

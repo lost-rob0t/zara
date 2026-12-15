@@ -10,15 +10,22 @@ from langchain_core.tools import tool
 
 from zara.agent import AgentManager
 from zara.agent.approval import ApprovalRequest, ToolApprovalController, ToolApprovalError
+from zara.agent.approval_policy import ChatApprovalPolicy
 from zara.agent.tools.registry import ToolRegistry
 from zara.runtime import bridge as runtime_bridge
 from zara.runtime import events
-from zara.runtime.backend import LangGraphRuntimeBackend
+from zara.runtime.backend import (
+    AgentRuntimeBackend,
+    LangGraphRuntimeBackend,
+    RuntimeBackend,
+    UnsupportedRuntimeCommand,
+)
 from zara.runtime.commands import (
     ApprovalInputsReceipt,
     ApprovalPolicyReceipt,
     ApproveTool,
     CancelTurn,
+    ClearToolAlways,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
     AllowToolAlways,
@@ -949,6 +956,171 @@ def test_set_chat_approval_policy_command_validates_policy():
         AllowToolAlways(conversation_id="c1", tool_name="")
     with pytest.raises(ValueError, match="conversation_id"):
         FetchChatApprovalPolicy(conversation_id="")
+
+
+def test_clear_tool_always_command_validates_names():
+    with pytest.raises(ValueError, match="conversation_id"):
+        ClearToolAlways(conversation_id="", tool_name="bash")
+    with pytest.raises(ValueError, match="tool_name"):
+        ClearToolAlways(conversation_id="c1", tool_name="  ")
+    command = ClearToolAlways(conversation_id="c1", tool_name="bash")
+    assert command.conversation_id == "c1"
+    assert command.tool_name == "bash"
+
+
+def test_clear_tool_always_dispatch_revokes_and_reports_fresh_state(
+    monkeypatch, tmp_path
+):
+    host, _recorder, manager, _effects = build_runtime(
+        monkeypatch,
+        config_dir=tmp_path / "clear-config",
+    )
+
+    try:
+        host.start().result(timeout=5)
+        host.submit(
+            AllowToolAlways(
+                conversation_id="conversation-1",
+                tool_name="approval_effect",
+            )
+        ).result(timeout=5)
+
+        receipt = host.submit(
+            ClearToolAlways(conversation_id="conversation-1", tool_name="approval_effect")
+        ).result(timeout=5)
+        assert isinstance(receipt, ApprovalPolicyReceipt)
+        assert receipt.revoked is True
+        assert receipt.conversation_id == "conversation-1"
+        assert receipt.policy == "ask"
+        assert receipt.allowed_tools == ()
+
+        again = host.submit(
+            ClearToolAlways(conversation_id="conversation-1", tool_name="approval_effect")
+        ).result(timeout=5)
+        assert isinstance(again, ApprovalPolicyReceipt)
+        assert again.revoked is False
+        assert again.allowed_tools == ()
+        assert manager.tool_registry.approval_policy.allows_tool(
+            "conversation-1", "approval_effect"
+        ) is False
+    finally:
+        stop_host(host)
+
+
+def test_clear_tool_always_dispatch_without_bare_runtime_backend_fails_closed():
+    host = RuntimeHost(lambda: RuntimeBackend(), publisher=lambda _event: None)
+
+    try:
+        host.start().result(timeout=5)
+        with pytest.raises(UnsupportedRuntimeCommand):
+            host.submit(
+                ClearToolAlways(conversation_id="conversation-1", tool_name="bash")
+            ).result(timeout=5)
+    finally:
+        stop_host(host)
+
+
+def build_approval_backend(monkeypatch, config_dir):
+    """Build one unstarted backend whose approval store roots at ``config_dir``."""
+    monkeypatch.setattr(
+        "zara.agent.tools.builtin_tools.get_builtin_tools",
+        lambda *_args, **_kwargs: [],
+    )
+    monkeypatch.setattr(
+        AgentManager,
+        "_create_llm_client",
+        lambda _self, _config: ApprovalLLM("PRIVATE-TOOL-ARGUMENT"),
+    )
+    manager = AgentManager(
+        config=ApprovalConfig(config_dir),
+        memory_manager=EmptyMemory(),
+        principal=PrincipalContext("test:approval-owner", kind="test"),
+    )
+    backend = LangGraphRuntimeBackend(lambda: manager)
+    return backend, manager
+
+
+@pytest.mark.asyncio
+async def test_backend_clear_tool_always_revokes_grant_and_returns_state(
+    monkeypatch, tmp_path
+):
+    backend, manager = build_approval_backend(
+        monkeypatch, tmp_path / "approval-config"
+    )
+    store = manager.tool_registry.approval_policy
+    store.allow_tool_always("conversation-1", "bash", actor="desktop")
+
+    await backend.start()
+    await backend.allow_tool_always("conversation-1", "code_environment")
+    assert store.allowed_tools("conversation-1") == ("bash", "code_environment")
+
+    revoked, policy, allowed = backend.clear_tool_always(
+        "conversation-1", "code_environment", actor="desktop"
+    )
+
+    assert revoked is True
+    assert policy == "ask"
+    assert allowed == ("bash",)
+    assert store.allows_tool("conversation-1", "code_environment") is False
+
+    store_path = tmp_path / "approval-config" / "approval_policies.json"
+    reloaded = ChatApprovalPolicy(default_enabled=True, store_path=store_path)
+    assert reloaded.allows_tool("conversation-1", "code_environment") is False
+    assert reloaded.allowed_tools("conversation-1") == ("bash",)
+
+
+@pytest.mark.asyncio
+async def test_backend_clear_tool_always_missing_grant_is_clean_no_op(
+    monkeypatch, tmp_path
+):
+    backend, manager = build_approval_backend(
+        monkeypatch, tmp_path / "approval-config"
+    )
+    store = manager.tool_registry.approval_policy
+    store.allow_tool_always("conversation-1", "bash", actor="desktop")
+
+    await backend.start()
+    revoked, policy, allowed = backend.clear_tool_always(
+        "conversation-1", "web:fetch", actor="desktop"
+    )
+
+    assert revoked is False
+    assert policy == "ask"
+    assert allowed == ("bash",)
+    assert store.allows_tool("conversation-1", "bash") is True
+
+
+def test_bare_backend_clear_tool_always_is_unsupported():
+    with pytest.raises(UnsupportedRuntimeCommand):
+        RuntimeBackend().clear_tool_always("c1", "bash", actor="desktop")
+
+
+@pytest.mark.asyncio
+async def test_facade_clear_tool_always_forwards_to_delegate(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        "zara.agent.tools.builtin_tools.get_builtin_tools",
+        lambda *_args, **_kwargs: [],
+    )
+    monkeypatch.setattr(
+        AgentManager,
+        "_create_llm_client",
+        lambda _self, _config: ApprovalLLM("PRIVATE-TOOL-ARGUMENT"),
+    )
+    manager = AgentManager(
+        config=ApprovalConfig(tmp_path / "approval-config"),
+        memory_manager=EmptyMemory(),
+        principal=PrincipalContext("test:approval-owner", kind="test"),
+    )
+    facade = AgentRuntimeBackend(lambda: manager)
+
+    await facade.start()
+    await facade.allow_tool_always("conversation-1", "bash")
+    revoked, _policy, allowed = facade.clear_tool_always(
+        "conversation-1", "bash", actor="desktop"
+    )
+
+    assert revoked is True
+    assert allowed == ()
 
 
 def test_fetch_chat_approval_policy_returns_state(monkeypatch, tmp_path):

@@ -1,3 +1,4 @@
+import os
 import pathlib
 import sys
 import types
@@ -27,6 +28,7 @@ def _fake_config(*, model="small", device="cpu", threads=4):
     }.get(name, {})
     config.get_llm_config.return_value = {"provider": "ollama"}
     config.get_latency_config.return_value = {"enabled": False}
+    config.config_dir = None
     return config
 
 
@@ -59,6 +61,37 @@ def test_wake_constructs_whisper_with_cpu_threads_and_one_worker():
     assert any("Whisper model ready: small on cpu" in message for message in messages)
     assert any("Silero VAD configured" in message for message in messages)
     assert any("Wake spotting configured" in message for message in messages)
+
+
+def test_wake_listener_construction_leaves_no_cwd_residue(monkeypatch, tmp_path):
+    """Regression for #522: the shared fake config must never escape into CWD.
+
+    A bare MagicMock config makes ``Path(config.config_dir)`` resolve to a
+    CWD-relative ``MagicMock/...`` tree (and, with a live daemon control
+    socket present, enroll a throwaway client). Listener construction from
+    ``_fake_config()`` must therefore leave the working directory untouched
+    and keep ``config_dir`` None or a real path.
+    """
+    monkeypatch.chdir(tmp_path)
+    config = _fake_config(threads=3)
+
+    with (
+        patch("zara.wake.get_config", return_value=config),
+        patch("zara.wake.resolve_input_sample_rate", return_value=(16000.0, None)),
+        patch("zara.wake.faster_whisper.WhisperModel"),
+        patch.object(zara.wake.WakeWordListener, "log"),
+        patch.object(zara.wake.WakeWordListener, "_init_ack_player"),
+        patch("zara.wake.AcknowledgementPlayer"),
+    ):
+        zara.wake.WakeWordListener(
+            model="small",
+            device="cpu",
+            enable_tts=False,
+        )
+
+    assert not (tmp_path / "MagicMock").exists()
+    assert os.listdir(tmp_path) == []
+    assert config.config_dir is None or isinstance(config.config_dir, (str, pathlib.Path))
 
 
 def test_wake_accepts_common_zara_transcription_variant():

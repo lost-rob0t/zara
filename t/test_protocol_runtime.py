@@ -26,6 +26,7 @@ from zara.runtime.commands import (
     ApprovalInputsReceipt,
     ApprovalPolicyReceipt,
     CancelTurn,
+    ClearToolAlways,
     FetchApprovalInputs,
     FetchChatApprovalPolicy,
     FetchFileAccess,
@@ -184,17 +185,22 @@ def test_runtime_command_codec_fails_closed_on_unsupported_or_invalid_messages(m
             events.AgentFailed(
                 turn_id="t1",
                 conversation_id="c1",
-                reason="backend secret must stay server-side",
+                reason="rate limit reached",
             ),
             "turn.completed",
-            {"success": False},
+            {"success": False, "reason": "rate limit reached"},
         ),
         (
             events.TurnFailed(
                 turn_id="t1",
                 conversation_id="c1",
-                reason="backend secret must stay server-side",
+                reason="provider context exceeds configured budget",
             ),
+            "turn.completed",
+            {"success": False, "reason": "provider context exceeds configured budget"},
+        ),
+        (
+            events.AgentFailed(turn_id="t1", conversation_id="c1"),
             "turn.completed",
             {"success": False},
         ),
@@ -821,6 +827,50 @@ def test_approval_allow_always_requires_conversation_and_tool_names():
     with pytest.raises(RuntimeCodecError):
         command_from_message(
             protocol_message("approval.always", conversation_id="conv-12", body={})
+        )
+
+
+def test_approval_always_clear_maps_to_revocation_command():
+    message = protocol_message(
+        "approval.always.clear",
+        conversation_id="conv-12",
+        body={"tool_name": "bash"},
+    )
+
+    command = command_from_message(message)
+
+    assert command == ClearToolAlways(
+        request_id="req-123",
+        conversation_id="conv-12",
+        tool_name="bash",
+    )
+
+
+def test_approval_always_clear_requires_conversation_and_tool_names():
+    with pytest.raises(RuntimeCodecError, match="conversation_id"):
+        command_from_message(
+            protocol_message("approval.always.clear", body={"tool_name": "bash"})
+        )
+    with pytest.raises(RuntimeCodecError, match="missing required fields"):
+        command_from_message(
+            protocol_message("approval.always.clear", conversation_id="conv-12", body={})
+        )
+    with pytest.raises(RuntimeCodecError, match="tool_name"):
+        command_from_message(
+            protocol_message(
+                "approval.always.clear", conversation_id="conv-12", body={"tool_name": "  "}
+            )
+        )
+
+
+def test_approval_always_clear_rejects_unknown_body_fields():
+    with pytest.raises(RuntimeCodecError, match="contains unknown fields"):
+        command_from_message(
+            protocol_message(
+                "approval.always.clear",
+                conversation_id="conv-12",
+                body={"tool_name": "bash", "tool_run_id": "call-7"},
+            )
         )
 
 

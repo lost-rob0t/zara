@@ -357,7 +357,7 @@ async def test_trimmed_leg_tool_results_carry_truncation_metadata(caplog):
 
 
 @pytest.mark.asyncio
-async def test_seventeen_tool_results_no_longer_kill_the_follow_up_leg(caplog):
+async def test_seventeen_tool_results_no_longer_kill_the_follow_up_leg():
     from zara.agent.context import _default_token_counter
 
     manager = ContextManager(system_prompt="base", config=_config(32000))
@@ -365,19 +365,21 @@ async def test_seventeen_tool_results_no_longer_kill_the_follow_up_leg(caplog):
     build = await manager.build_messages(lease, "run all the checks")
     llm = SeventeenCallLLM()
 
-    with caplog.at_level("WARNING", logger="zara.agent.graph"):
-        result = await _run_turn(manager, lease, build.messages, llm, registry=WideBatchRegistry())
+    result = await _run_turn(manager, lease, build.messages, llm, registry=WideBatchRegistry())
 
     assert result["response"] == "Done."
     assert len(llm.leg_inputs) == 2
     overflow_leg = llm.leg_inputs[1]
+    # Under the realistic ~4-bytes-per-token counter the recorded 17 x 4700-char
+    # shape fits the 32000 budget outright: the follow-up leg arrives complete
+    # and unclipped instead of being trimmed through the ladder tiers.
     assert _default_token_counter(overflow_leg) <= 32000
     assert [
         message.tool_call_id
         for message in overflow_leg
         if isinstance(message, ToolMessage)
     ] == [f"call-{index}" for index in range(17)]
-    assert any(
+    assert not any(
         isinstance(message, ToolMessage) and "zara_truncated" in (message.additional_kwargs or {})
         for message in overflow_leg
     )
@@ -385,4 +387,3 @@ async def test_seventeen_tool_results_no_longer_kill_the_follow_up_leg(caplog):
         isinstance(message, ToolMessage) and message.content == "x" * 4700
         for message in result["messages"]
     )
-    assert any("trimmed" in record.getMessage() for record in caplog.records)

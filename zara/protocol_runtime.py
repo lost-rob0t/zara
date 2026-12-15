@@ -27,6 +27,7 @@ from zara.runtime.commands import (
     CancelTurn,
     ChatListReceipt,
     ChatRecordReceipt,
+    ClearToolAlways,
     CompactContext,
     ContextAutoCompactReceipt,
     ContextCompactedReceipt,
@@ -390,6 +391,20 @@ def command_from_message(
             tool_run_id=tool_run_id,
         )
 
+    if message.type == "approval.always.clear":
+        conversation_id = message.conversation_id
+        if not isinstance(conversation_id, str) or not conversation_id:
+            raise RuntimeCodecError("approval.always.clear conversation_id must be a non-empty string")
+        body = _closed_body(message, allowed=frozenset({"tool_name"}), required=frozenset({"tool_name"}))
+        tool_name = body["tool_name"]
+        if not isinstance(tool_name, str) or not tool_name.strip():
+            raise RuntimeCodecError("approval.always.clear tool_name must be a non-empty string")
+        return ClearToolAlways(
+            request_id=message.id,
+            conversation_id=conversation_id,
+            tool_name=tool_name,
+        )
+
     if message.type == "file.access":
         conversation_id = message.conversation_id
         if not isinstance(conversation_id, str) or not conversation_id:
@@ -510,7 +525,10 @@ def runtime_event_to_message(
     elif type(event) is events.AgentCompleted:
         message_type, body = "turn.completed", {"success": event.success}
     elif type(event) in {events.AgentFailed, events.TurnFailed}:
-        message_type, body = "turn.completed", {"success": False}
+        body = {"success": False}
+        if event.reason:
+            body["reason"] = event.reason
+        message_type = "turn.completed"
     elif type(event) is events.AssistantStarted:
         message_type, body = "assistant.started", {}
     elif type(event) is events.AssistantDelta:

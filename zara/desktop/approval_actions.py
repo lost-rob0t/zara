@@ -13,6 +13,7 @@ from zara.runtime.commands import (
     ApprovalInputsReceipt,
     ApprovalPolicyReceipt,
     ApproveTool,
+    ClearToolAlways,
     FetchApprovalInputs,
     FileAccessReceipt,
 )
@@ -29,11 +30,28 @@ class ApprovalDecisionSupport:
     _approval_requests: dict[str, str]
     _inputs_requests: dict[str, str]
     _fetched_inputs: set[str]
+    _revocation_requests: dict[str, str]
 
     def _init_approval_decisions(self) -> None:
         self._approval_requests = {}
         self._inputs_requests = {}
         self._fetched_inputs = set()
+        self._revocation_requests = {}
+
+    def revoke_tool_always(self, tool_name: str) -> None:
+        control = getattr(self, "_approvals", None)
+        if control is None or not control.available() or not tool_name:
+            return
+        command = ClearToolAlways(
+            conversation_id=self.current_conversation_id, tool_name=tool_name
+        )
+        self._revocation_requests[command.request_id] = tool_name
+        try:
+            self.bridge.submit(command)
+        except Exception as error:
+            self._revocation_requests.pop(command.request_id, None)
+            self.command_error_label.setText(str(error) or "Tool revocation failed")
+            self.command_error_label.show()
 
     def _decide_approval(self, tool_run_id: str, decision: str) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
@@ -71,12 +89,23 @@ class ApprovalDecisionSupport:
 
     def _handle_approval_receipt(self, receipt: object) -> bool:
         request_id = getattr(receipt, "request_id", None)
+        revoked_tool = None
         if request_id is not None:
             self._approval_requests.pop(request_id, None)
+            revoked_tool = self._revocation_requests.pop(request_id, None)
         if isinstance(receipt, ApprovalPolicyReceipt):
             control = getattr(self, "_approvals", None)
             if control is not None and control.ingest_receipt(receipt):
                 self.sync_permission_scopes()
+            if revoked_tool is not None:
+                if receipt.revoked:
+                    self.command_error_label.hide()
+                else:
+                    self.command_error_label.setText(
+                        receipt.detail
+                        or f"no matching allow-always grant for {revoked_tool}"
+                    )
+                    self.command_error_label.show()
             return True
         if isinstance(receipt, FileAccessReceipt):
             control = getattr(self, "_file_access", None)
@@ -92,6 +121,12 @@ class ApprovalDecisionSupport:
         return True
 
     def _handle_approval_failure(self, request_id: str, message: str) -> bool:
+        if request_id in self._revocation_requests:
+            self._revocation_requests.pop(request_id)
+            self.command_error_label.setText(message or "Tool revocation failed")
+            self.command_error_label.show()
+            self.sync_permission_scopes()
+            return True
         control = getattr(self, "_approvals", None)
         if control is not None and control.handle_failure(request_id):
             self.command_error_label.setText(message or "Approval policy change failed")
@@ -134,12 +169,14 @@ class ApprovalDecisionSupport:
     def sync_permission_scopes(self) -> None:
         approval_policy = None
         allowed_count = 0
+        allowed_tools: tuple[str, ...] = ()
         approvals = getattr(self, "_approvals", None)
         if approvals is not None and approvals.available():
             if hasattr(approvals, "needs_prime") and approvals.needs_prime(self.current_conversation_id):
                 approvals.prime(self.current_conversation_id)
             approval_policy = approvals.policy_for(self.current_conversation_id)
-            allowed_count = len(approvals.allowed_tools(self.current_conversation_id))
+            allowed_tools = tuple(approvals.allowed_tools(self.current_conversation_id))
+            allowed_count = len(allowed_tools)
         file_mode = None
         file_access = getattr(self, "_file_access", None)
         if file_access is not None and file_access.available():
@@ -154,6 +191,7 @@ class ApprovalDecisionSupport:
             approval_policy=approval_policy or "ask",
             file_mode=file_mode,
             allowed_count=allowed_count,
+            allowed_tools=allowed_tools,
         )
         chip.show()
 

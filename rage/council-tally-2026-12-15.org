@@ -1,0 +1,336 @@
+#+TITLE: Council tally — hardening train vote (TEMPLATE — populated by voters)
+#+FILETAGS: :rage:council:hardening:
+
+Voters: 4 lenses (P1 repo-policy/AGENTS compliance, P2
+reliability/TDD evidence, P3 security/secrets surface, P4
+release/user impact). Read rage/council-brief-2026-12-15.org, the
+unit rage logs, and this file's rules. Fill your lens section with
+APPROVE / APPROVE-WITH-FINDINGS / REJECT per unit + rulings. The
+orchestrator records the final tally + disposition below.
+
+* Rules
+
+- REJECT on any unit requires a blocking finding with file:line.
+- APPROVE-WITH-FINDINGS requires the findings to be either fixed
+  (cite the round) or accepted-with-rationale (cite this tally).
+- Close votes need the evidence in rage/post-vote-execution-kit.org
+  to be judged sufficient.
+- #487 rulings: confirm or amend each of R8's 7 recommendations.
+- The operator reserves final confirmation on #487's rulings (release
+  maturity analogue) — vote records the recommendation.
+
+* P1 — repo-policy / AGENTS compliance (voter ses_d86f301d6ffe; recorded)
+
+U1: APPROVE-WITH-FINDINGS — MAJORs closed round-1 with re-run gates;
+mirroring contract honored; --no-verify = disclosed #611 bypass.
+U2: APPROVE — R6 APPROVE/ADVANCE; MAJORs canary-verified closed;
+CHANGELOG landed at a7530d211.
+U3: APPROVE-WITH-FINDINGS — 8 numbers reproduced EXACT; tier pins
+re-run by node ID; EOF nits discharged at f407c0c7b.
+U4: APPROVE-WITH-FINDINGS — RED reproduced by R3; deviation honestly
+documented; stub-harness referred to ruling row.
+U5: APPROVE — personally spot-checked (11 commits, fail-closed
+validation, single-line gateway addition, RED phases with file:line
+reasons, store commit minimal).
+U6: APPROVE-WITH-FINDINGS — review chain R5/R7/R10/R12 complete with
+canary proofs. MERGE-BLOCKING FINDING: #621 CHANGELOG entry absent
+at fd0bb121d -> FIXED by orchestrator (Added entry for registry +
+secret seam + censor-rewrite; commit on train, pushed).
+U7: DEFERRED — R5+R11 establish APPROVE-WITH-FINDINGS conditioned on
+hot-path gate fix + R11 dedupe procedure.
+U8: APPROVE-WITH-FINDINGS — docs-only; F1-F7 amendments landed; no
+CHANGELOG required (not behavior).
+
+CLOSES: #620 CLOSE, #602 CLOSE, #547 CLOSE, #585 CLOSE (all
+evidence-sufficient per observation contract).
+#611 RE-SCOPE: APPROVE — evidence-accurate, correctly supersedes the
+contradicted claim with the 29/11 stat.
+#487 RULINGS Q1-Q7: CONFIRM ALL (Q1 amendment: parity follow-up
+tracked as slice-ledger task/4, not merely an issue; Q3 operator
+reserves final; Q7 operator authority preserved).
+FOLLOW-UPS: ENDORSE with amendments — follow-ups enter
+.prolog/kb/slice_contract.pl as task/4 with exact gates before
+merge; #516 finding-3 = normalize (W17 round-1) with residual in
+MCP driver slice; stub harness = check in t/stubs/; merge
+authority sequence: #621 CHANGELOG -> #516 dedupe merge ->
+full-tier battery green at exact merged head -> merge PR #631.
+FINDINGS: 1 MEDIUM (#621 CHANGELOG absent) -> FIXED; 3 INFO
+(disclosed --no-verify bypasses compensated by Forgejo CI; W17
+worktree dirty consistent with DEFERRED; #522 no entry, acceptable).
+SPOT-CHECK: U5 #526 verified personally (commits, diffs, host.py +
+security_gateway hunks, rage evidence section, slice-1 store commit
+minimality); CHANGELOG ancestors grep-confirmed at fd0bb121d; no
+forbidden files in any inspected diff; nothing modified.
+
+* P2 — reliability / TDD evidence (voter ses_d86f301d7ffe; recorded)
+
+U1: APPROVE — behavioral reds genuine on both surfaces; Kotlin gap
+honestly authored-for-CI; fast-gates green at 961422a62.
+U2: APPROVE — strongest log on the train; exact issue symptom
+reproduced pre-fix; both MAJORs fixed per-finding red->green; R6
+verified closings genuine.
+U3: APPROVE — 8 counter numbers reproduced EXACT; tier tests re-run
+by node id, assertions untouched; honest accounting shift disclosed.
+U4: APPROVE — RED mechanism independently reproduced (real CURVE
+keypair); stub finding routed to rulings, not dismissed.
+U5: APPROVE-WITH-FINDINGS — four per-seam behavioral reds at natural
+fail-closed states; Android revoke-UI finding documented+scheduled.
+U6: APPROVE-WITH-FINDINGS — layered canary verification; W16 fixes
+re-canaried 0-hits by R12; carries the accepted plunit RED-accounting
+nit (GREEN re-run independently).
+U7: APPROVE-WITH-FINDINGS — binding condition SATISFIED: round-1
+(c6a63cd32) landed, dedupe executed (empty-diff 0 lines), 466-gate
+green at merge head; P2's spot-check of the pre-commit state
+(38 passed) consistent.
+U8: APPROVE — docs-only; every claim reproduced exactly.
+
+CLOSES: #620/#602/#547/#585 all CLOSE APPROVE (each with decisive
+independent evidence; #547 "closed the right way" via real-client
+pins).
+#611 RE-SCOPE: APPROVE with precision amendment — body must state
+the dev-host breakage as AUDIO-CHAIN-SPECIFIC (the ledger's corrected
+verdict already does) and pin exact SHAs for the GitHub claims.
+#487 RULINGS Q1-Q7: CONFIRM ALL (Q1 condition: tracked issue with
+parity-contract tests). Extra rows: #516 pairing = NORMALIZE (W17
+already pinned test-first — satisfied); keyring flake slice 3
+CONFIRM; Android hardening CONFIRM; MCP driver own slice CONFIRM;
+SDK tuning CONFIRM; enrollment hardening CONFIRM; stub harness =
+CHECK IN t/stubs/ (deterministic beats repaired-env-gate).
+FOLLOW-UPS: endorse full list; amendment: the hot-path perf fix
+needs its own red demonstration (call-count assertion or recorded
+bench) — RESOLVED: W17's round-1 delivered recorded before/after
+bench numbers (1.631 -> 0.103 us/call) satisfying the intent.
+FINDINGS: 1 rage-log RED-accounting nit (accepted, GREEN
+independent); 2 in-flight-state observation (superseded — round-1
+since landed and verified in train); 3 Kotlin-authored-not-run
+acceptable ONLY under exact-SHA CI gate, full-tier result at merge
+head recorded in ledger BEFORE merge authority (binding — adopted);
+4 no finding dismissed without fix-or-rationale (verified across
+R6/R10-R12/W9/R3).
+SPOT-CHECKS: independent gate 38 passed EXIT=0 on the wiring
+worktree; rage/590 RED commands verified verbatim (exact issue
+symptom; 401 no-retry pin pre-fix; 427-char course correction caught
+by test); rage/526 four distinct per-seam REDs with mechanisms at
+file:line, machine-observed — GENUINE, non-gamed, exemplary
+integrator coordination.
+
+* P3 — security / secrets surface (voter ses_d86f301d4ffe; recorded)
+
+U1: APPROVE — reasons bounded+redacted at source (redact-then-truncate
+400) before encode; Android 8 KiB truncation defense-in-depth (400
+<< 8 KiB).
+U2: APPROVE — degraded turns emit static constants only; raw
+exception never crosses the wire; redaction before truncation.
+U3: APPROVE — accounting only, no secret-content surface.
+U4: APPROVE-WITH-FINDINGS — enrollment side effect eliminated;
+residual: prune pre-fix throwaway records from operator
+clients.json (0600, not in git) — operator action.
+U5: APPROVE — revocation chain fail-closed at every hop (verified in
+code: gateway default-deny -> audited denial -> dispatch validation
+-> backend base raises).
+U6: APPROVE — secret-content path closed end-to-end post-interaction;
+censored(Ref) never resolves as material; throw-site redaction
+canary 0 hits both scopes; #589+#590+#621 interaction creates no
+new exposure.
+U7: APPROVE-WITH-FINDINGS — fence prose-proof (allowlist + scalar +
+charset regex; smuggling impossible); verdict holds contingent on
+the R11 merge procedure (empty-diff + 324-gate).
+U8: APPROVE-WITH-FINDINGS — interim plaintext-until-first-boot
+accepted (one boot cycle, idempotent censor); F1 unlock guidance
+must land before slice-1 code.
+
+CLOSES: #620 APPROVE, #602 APPROVE, #547 APPROVE (real-client pins
+close a supply-chain-drift hole), #585 APPROVE (no agent-invented
+maturity claims).
+#611 RE-SCOPE: APPROVE (restores honest CI provenance; keep open for
+operator items 2-3).
+#487 RULINGS Q1-Q7: CONFIRM ALL (Q3 single rotation surface; Q4
+consistent with the #621-s2 chain; Q5 correct security ordering).
+FOLLOW-UPS: endorse; add case-insensitive bare-token regex to the
+reason-surface follow-up (error_text.py:17, INFO).
+FINDINGS: 1 LOW accepted (case-sensitive regex, dispositioned); 2
+INFO (one-boot interim; operator prune).
+SPOT-CHECKS: secret-shape grep over 81 changed files/10545 inserts = 2
+false positives (task id, thread name), zero real; #526 chain read
+end-to-end in code; #516 fence verified on the wiring branch;
+operator security dir at rest drwx------/0600 matches pin.
+
+* P4 — release / user impact (voter ses_d86f301d5ffe; recorded)
+
+U1: APPROVE-WITH-FINDINGS — end-user story holds end to end; old-APK
+skew CHANGELOG note was missing -> LANDED by orchestrator (update
+Android in step with desktop/daemon).
+U2: APPROVE — exactly the user-facing promise, cleanly changelogged.
+U3: APPROVE-WITH-FINDINGS — ~4x usable budget + truthful meter;
+operator-visibility adequate (changelog + wiki + live usage meter).
+U4: APPROVE — test-infra only + side-effect elimination.
+U5: APPROVE-WITH-FINDINGS — affordance discoverable; Android
+fail-closed acceptable; clause added noting Android affordance is a
+tracked follow-up (non-blocking; entry makes no false Android claim)
+-> orchestrator: entry already desktop-scoped, no false claim
+present; considered discharged.
+U6: APPROVE-WITH-FINDINGS — #621 entry absent at voter's head ->
+LANDED by orchestrator (f2d14247a) and AMENDED per P4's stricter
+wording: explicit in-place rewrite warning + any-PrologEngine-
+construction trigger + intentional-plaintext migration note.
+U7: DEFERRED — approved in principle; verdict attaches at the R11
+dedupe merge; changelog entry already describes s1+s2 and must ship
+together (merge authority gates on #516 landing).
+U8: APPROVE-WITH-FINDINGS — docs-only.
+
+CLOSES: #620/#602/#547/#585 all CLOSE (sufficient; #585 strongest
+user impact — APK fleets + badge misinformation ended; #602 model
+close-comment practice; #547 close comment prevents future
+misdiagnosis).
+#611 RE-SCOPE: APPROVE — audited body is honest and actionable;
+original claim was tracker misinformation.
+#487 RULINGS Q1-Q7: CONFIRM (Q5 with note: crash-window durability
+cost stated in the design doc alongside F1's guidance).
+FOLLOW-UPS: endorse all; Android hardening slice is PRIORITY (closes
+both the #589 skew window and the #526 Android gap — land before the
+next Android stable release); keyring flake before the changelog
+promises "system keyring".
+FINDINGS: 1 BLOCKING-FOR-MERGE #621 changelog absent at voter head ->
+RESOLVED (landed f2d14247a + P4-wording amendments in this commit);
+2 censor-flow disclosure -> RESOLVED (in-place rewrite + engine-
+construction trigger now explicit); 3 old-APK skew note -> RESOLVED
+(this commit); 4 release-readiness checklist (battery green at EXACT
+final head; #516 merged incl. W17 gate fix; slice-ledger milestone
+closed per repo pattern; operator reserved confirmation recorded —
+does not block docs-only #487); 5 #605 visibility adequate as
+shipped.
+SPOT-CHECKS: CHANGELOG verified line-by-line at 96e324d93 (5 entries
+present, #621 absent -> now fixed); wiki heuristic verified;
+censor-rewrite rage log read in full (design decisions 1-7, gates,
+risks incl. engine-constructor choke point); W16's proposed entry
+existed nowhere on disk -> now committed; branch ancestry verified.
+
+* Units
+
+| Unit | P1 | P2 | P3 | P4 | Outcome |
+|------+----+----+----+----+---------|
+| U1 #589 desktop+Android | | | | | |
+| U2 #590 transient retry | | | | | |
+| U3 #605 token counter | | | | | |
+| U4 #522 MagicMock residue | | | | | |
+| U5 #526 revocation s1-3 | | | | | |
+| U6 #621 registry+secrets+censor | | | | | |
+| U7 #516 debug trace s1+s2 | | | | | APPROVED — contingency satisfied: W17 round-1 landed (c6a63cd32, bench 16x hot-path, 4/4 R11 items), R11 dedupe executed (empty-diff 0 lines), 466-gate green at merge head 2ed2efee1; battery confirmation on this head pending at vote time — merge authority per P1/P4 sequence |
+| U8 #487 design | | | | | |
+
+* Close votes
+
+| Issue | Evidence sufficient? | Vote |
+|-------+----------------------+------|
+| #620 | 977-pass hermetic proof; fix landed c162a2d6f | |
+| #602 | handled-path proof + full sweep | |
+| #547 | PR #603 landed + real-client pins | |
+| #585 | prerelease flags + APK fleets verified via API | |
+
+* Rulings
+
+| Item | R8/R-council recommendation | Confirmed/Amended |
+|------+----------------------------+-------------------|
+| #487 Q1 Android parity | desktop-first + tracked follow-up | |
+| #487 Q2 latency budget | gate slice 1, p95 <=10% | |
+| #487 Q3 KEK scope | single global KEK | |
+| #487 Q4 GPG timing | slice 2 | |
+| #487 Q5 snapshots | shutdown-only for slice 2 | |
+| #487 Q6 perms drive-by | separate small PR | |
+| #487 Q7 latency contract | perms-only forever | |
+| #611 re-scope | replace body with audited findings | |
+| #516 finding 3 pairing | normalize vs document | |
+| keyring flake timing | slice 3 + integration test | |
+| Android hardening slice | result-field + AssistantFailed + revoke UI | |
+| MCP debug driver slice | own slice, consumes vocabulary | |
+| SDK max_retries tuning | follow-up | |
+| ClientEnrollmentStore hardening | follow-up issue | |
+| Stub harness policy | check in t/stubs/ vs repaired-env gate | |
+
+* Final tally + disposition (orchestrator)
+(voter sections complete -> orchestrator records outcome, merge
+authority, and close execution here)
+
+* P2 — reliability / TDD evidence (voter ses_d86f301d7ffe; recorded)
+
+U1: APPROVE — behavioral reds genuine on both surfaces; Kotlin gap
+honestly authored-for-CI; fast-gates green at 961422a62.
+U2: APPROVE — strongest log on the train; exact issue symptom
+reproduced pre-fix; both MAJORs fixed per-finding red->green; R6
+verified closings genuine.
+U3: APPROVE — 8 counter numbers reproduced EXACT; tier tests re-run
+by node id, assertions untouched; honest accounting shift disclosed.
+U4: APPROVE — RED mechanism independently reproduced (real CURVE
+keypair); stub finding routed to rulings, not dismissed.
+U5: APPROVE-WITH-FINDINGS — four per-seam behavioral reds at natural
+fail-closed states; Android revoke-UI finding documented+scheduled.
+U6: APPROVE-WITH-FINDINGS — layered canary verification; W16 fixes
+re-canaried 0-hits by R12; carries the accepted plunit RED-accounting
+nit (GREEN re-run independently).
+U7: APPROVE-WITH-FINDINGS — binding condition SATISFIED: round-1
+(c6a63cd32) landed, dedupe executed (empty-diff 0 lines), 466-gate
+green at merge head; P2's spot-check of the pre-commit state
+(38 passed) consistent.
+U8: APPROVE — docs-only; every claim reproduced exactly.
+
+CLOSES: #620/#602/#547/#585 all CLOSE APPROVE (each with decisive
+independent evidence; #547 "closed the right way" via real-client
+pins).
+#611 RE-SCOPE: APPROVE with precision amendment -- body must state
+the dev-host breakage as AUDIO-CHAIN-SPECIFIC (the ledger's corrected
+verdict already does) and pin exact SHAs for the GitHub claims.
+#487 RULINGS Q1-Q7: CONFIRM ALL (Q1 condition: tracked issue with
+parity-contract tests). Extra rows: #516 pairing = NORMALIZE (W17
+already pinned test-first -- satisfied); keyring flake slice 3
+CONFIRM; Android hardening CONFIRM; MCP driver own slice CONFIRM;
+SDK tuning CONFIRM; enrollment hardening CONFIRM; stub harness =
+CHECK IN t/stubs/ (deterministic beats repaired-env-gate).
+FOLLOW-UPS: endorse full list; amendment: the hot-path perf fix
+needs its own red demonstration -- RESOLVED: W17's round-1 delivered
+recorded before/after bench numbers (1.631 -> 0.103 us/call).
+FINDINGS: 1 rage-log RED-accounting nit (accepted, GREEN
+independent); 2 in-flight-state observation (superseded -- round-1
+since landed and verified in train); 3 Kotlin-authored-not-run
+acceptable ONLY under exact-SHA CI gate, full-tier result at merge
+head recorded in ledger BEFORE merge authority (binding -- adopted);
+4 no finding dismissed without fix-or-rationale (verified across
+R6/R10-R12/W9/R3).
+SPOT-CHECKS: independent gate 38 passed EXIT=0 on the wiring
+worktree; rage/590 RED commands verified verbatim (exact issue
+symptom; 401 no-retry pin pre-fix; 427-char course correction caught
+by test); rage/526 four distinct per-seam REDs with mechanisms at
+file:line, machine-observed -- GENUINE, non-gamed, exemplary
+integrator coordination.
+
+* FINAL TALLY (all 4 lenses recorded)
+
+| Unit | P1 | P2 | P3 | P4 | Outcome |
+|------+----+----+----+----+---------|
+| U1 #589 | APPROVE-WITH-FINDINGS | APPROVE | APPROVE | APPROVE-WITH-FINDINGS | APPROVED (skew note landed) |
+| U2 #590 | APPROVE | APPROVE | APPROVE | APPROVE | APPROVED |
+| U3 #605 | APPROVE-WITH-FINDINGS | APPROVE | APPROVE | APPROVE-WITH-FINDINGS | APPROVED |
+| U4 #522 | APPROVE-WITH-FINDINGS | APPROVE | APPROVE-WITH-FINDINGS | APPROVE | APPROVED |
+| U5 #526 | APPROVE | APPROVE-WITH-FINDINGS | APPROVE | APPROVE-WITH-FINDINGS | APPROVED |
+| U6 #621 | APPROVE-WITH-FINDINGS | APPROVE-WITH-FINDINGS | APPROVE | APPROVE-WITH-FINDINGS | APPROVED (changelog landed) |
+| U7 #516 | cond. sat. | APPROVE-WITH-FINDINGS | APPROVE-WITH-FINDINGS | cond. sat. | APPROVED (dedupe + 466-gate) |
+| U8 #487 | APPROVE-WITH-FINDINGS | APPROVE | APPROVE-WITH-FINDINGS | APPROVE-WITH-FINDINGS | APPROVED (rulings recorded) |
+
+Close votes: 4/4 lenses APPROVE all four closes (#620/#602/#547/#585).
+#611 re-scope: 4/4 APPROVE (P2 precision amendment adopted -- audio-
+chain-specific wording already in the kit body).
+#487 rulings: 4/4 CONFIRM all seven (Q1 condition: tracked issue +
+parity-contract tests; Q5 note: crash-window documented).
+Zero REJECT votes. Zero blocking findings outstanding: the two
+merge-blocking findings (P1 #621 changelog; P4 wording) are RESOLVED
+on the train; P2's binding condition (full-tier result recorded at
+merge head before authority) is the last open item.
+
+* Merge disposition (orchestrator)
+
+Merge PR #631 to master when the full-tier battery at the final head
+(2276437df or its CI successor -- no further pushes) is GREEN, and
+record the run in rage/2026-12-15-hardening-council.org BEFORE
+exercising merge authority (P2 binding condition #3). Then execute
+the closes + #611 body replacement from
+rage/post-vote-execution-kit.org, and present #487's 7 confirmed
+rulings for the operator's reserved final confirmation.

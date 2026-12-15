@@ -4,6 +4,7 @@ import ai.zara.app.conversations.TurnActivityBlock
 import ai.zara.app.conversations.TurnActivityEvent
 import ai.zara.app.device.DeviceActionErrorCode
 import ai.zara.app.device.DeviceActionResult
+import ai.zara.app.diagnostics.ChatErrorDetails
 import ai.zara.app.voice.VoiceCaptureContext
 import ai.zara.app.voice.VoiceCommandClient
 import ai.zara.app.voice.VoiceInboundMessage
@@ -1186,6 +1187,7 @@ class ZaraTextClientActor(
                             turnId = accepted.turnId,
                             text = completion?.text ?: "",
                             success = event.success,
+                            errorDetails = event.reason?.takeIf { !event.success && it.isNotBlank() }?.let(::truncateToErrorDetailsLimit),
                             activity = activityTracker.blocks(),
                         )
                     }
@@ -1257,6 +1259,7 @@ class ZaraTextClientActor(
                     )
                     is TextServerMessage.CommandAcknowledged,
                     is TextServerMessage.ApprovalPolicyAccepted,
+                    is TextServerMessage.ApprovalAlwaysCleared,
                     is TextServerMessage.ApprovalInputsAccepted,
                     is TextServerMessage.FileAccessAccepted,
                     is TextServerMessage.ContextUsage,
@@ -1278,6 +1281,15 @@ class ZaraTextClientActor(
         } finally {
             correlations.complete(requestId, generation, sessionId)
         }
+    }
+
+    /** Keeps daemon reasons inside the persisted error-details byte bound (ConversationStore contract). */
+    private fun truncateToErrorDetailsLimit(reason: String): String {
+        val bytes = reason.toByteArray(Charsets.UTF_8)
+        if (bytes.size <= ChatErrorDetails.MAX_BYTES) return reason
+        var limit = ChatErrorDetails.MAX_BYTES
+        while (limit > 0 && (bytes[limit].toInt() and 0xC0) == 0x80) limit -= 1
+        return String(bytes, 0, limit, Charsets.UTF_8)
     }
 
     private fun notifyTurnStream(tracker: ai.zara.app.conversations.TurnActivityTracker) {
