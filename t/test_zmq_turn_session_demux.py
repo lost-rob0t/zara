@@ -810,7 +810,7 @@ def test_gateway_generation_restart_fences_late_old_completion_and_frames(
             if not future.done():
                 future.cancel()
 
-def test_runtime_failure_before_acceptance_closes_turn_without_reason_leak(
+def test_runtime_failure_before_acceptance_closes_turn_with_the_bounded_reason(
     zmq_context,
     transport_config,
 ):
@@ -833,8 +833,7 @@ def test_runtime_failure_before_acceptance_closes_turn_without_reason_leak(
             "turn.started",
             "turn.completed",
         ]
-        assert delivered[-1].body == {"success": False}
-        assert "backend failed" not in repr(delivered[-1])
+        assert delivered[-1].body == {"success": False, "reason": "backend failed"}
 
         key = ("local-owner", "turn-failed")
         deadline = time.monotonic() + 1.0

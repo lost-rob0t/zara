@@ -1,0 +1,135 @@
+#+TITLE: RAGE — Forgejo #589: turn failure reason dropped in runtime wire codec
+#+DATE: <2026-12-15 Tue>
+
+* Iteration 1
+** Consumed issue
+- Forgejo issue: git.starintel.actor/nsaspy/zara#589 (open) — "turn failure
+  reason is dropped in the runtime wire codec — desktop can only ever show
+  generic 'assistant failed'".
+- Related: #529 (reopened), 429-turn-kill issue. Do NOT touch zara/runtime/host.py
+  (#590 owned by another worker).
+** Start commit
+- Worktree: /home/unseen/git/worktrees/zarathushtra-fix-589-wire-reason
+- Branch: fix/589-wire-reason
+- Start commit: bb578df00
+** Host GLIBC drift deviation (harness-repair exception)
+
+First verdict from the orchestrator was that `nix develop -c ...` was broken
+on this host (#611 GLIBC drift); the RED/GREEN cycle and the first observed
+gate ran under the store env python instead:
+
+  /nix/store/x3szsmsmjyky3xcpj3khw89r4f1q1vnp-python3-3.13.15-env/bin/python3 -m pytest -q t/<file>.py ...
+
+Orchestrator correction: plain `nix develop -c pytest -q ...` works for
+focused tests that avoid the audio stack (zara.wake / sounddevice). The
+final authoritative gate was therefore re-run under plain nix develop and
+passed identically (125 passed):
+
+  nix develop -c pytest -q t/test_zmq_transport_turn_completed.py t/test_protocol_runtime.py "t/test_zmq_turn_session_demux.py::test_runtime_failure_before_acceptance_closes_turn_with_the_bounded_reason" t/test_desktop_turn_stream.py t/test_desktop_state.py t/test_commit_turn_degrade.py t/test_desktop_approval_prompt.py t/test_max_steps_turn_commit.py t/test_quick_handoff_edges.py
+
+No host nix repairs attempted.
+
+Environment-fact (not branch-caused; proven identical on clean bb578df00
+under the fallback python): t/test_conversation_flow.py,
+t/test_desktop_pure_symbolic_restart_e2e.py, t/test_desktop_shell.py
+(collection: sounddevice / desktop app import chain) and
+t/test_remote_recovery_fixture.py (subprocess fixture never prints READY)
+are host-env broken and were excluded from the focused set. The
+orchestrator re-runs gates under a repaired environment at integration.
+
+** Research
+
+- Encode site (verified current): zara/protocol_runtime.py:487-488 —
+  `elif type(event) in {events.AgentFailed, events.TurnFailed}:`
+  `message_type, body = "turn.completed", {"success": False}` — reason dropped.
+- Decode site (verified current): zara/zmq_transport.py:2804-2808 —
+  `turn.completed` failure branch reconstructs `events.AgentFailed(**common)`
+  with no reason.
+- Desktop fallback (verified, unchanged by this slice):
+  zara/desktop/conversation/service.py:438 — `reason = event.reason or "assistant failed"`.
+- Event shapes: zara/runtime/events.py:59,74 — TurnFailed/AgentFailed both
+  carry `reason: str = ""`.
+- History: reason collapse introduced in 979470af8 (#463 era) to give remote
+  surfaces a failure terminal. rage/463-turn-failure-signal.org shows reasons
+  are ALREADY bounded/redacted at source (_bounded_error_text: collapse,
+  redact secrets, 400-char ellipsis) before reaching runtime events — the
+  wire drop was a side effect of the terminal-collapse design, not a
+  documented secrecy requirement. Issue #589 (operator, 2026-12-14, newer)
+  explicitly supersedes: encode the reason.
+- t/test_protocol_runtime.py pins AgentFailed/TurnFailed → {"success": False}
+  in the allowlist table (must be updated); t/test_zmq_turn_session_demux.py
+  test_runtime_failure_before_acceptance_closes_turn_without_reason_leak pins
+  body == {"success": False} AND "backend failed" not in repr (superseded by
+  #589 — updated to pin the new deliberate carry).
+- Android wire consumers: android/.../runtime/ZaraTextCodec.kt:671 validates
+  turn.completed bodies with rejectUnknown(body, setOf("success"), ...) —
+  STRICT closed-set. Old APKs will throw ZaraWireException on failure frames
+  that carry a non-empty reason (mitigated: reason is emitted only when
+  non-empty, so reason-less failures keep the exact legacy shape). Android
+  codec mirror (allowed set + reason surfacing) is a REQUIRED follow-up
+  slice; flagged to orchestrator, not implemented here (host cannot run
+  Gradle; untested Kotlin would violate the TDD contract).
+- Desktop fallback behavior needs NO production change: populated
+  event.reason wins; empty reason keeps "assistant failed".
+
+** Design
+
+- Encode: emit `"reason"` on the failure body ONLY when non-empty. Failure
+  turns with no reason keep the exact legacy shape {"success": false} (old
+  Android builds decode them unchanged); real failures (rate limit, context
+  budget, tool failure) carry the already-bounded/redacted reason text.
+- Decode: reconstruct `AgentFailed(reason=str(body.get("reason", "")), ...)`;
+  the desktop `event.reason or "assistant failed"` fallback stays untouched
+  as the back-compat default for older daemons.
+- Superseded pin: t/test_zmq_turn_session_demux.py's
+  ..._without_reason_leak test (979470af8) asserted reason suppression; #589
+  supersedes it — renamed to
+  test_runtime_failure_before_acceptance_closes_turn_with_the_bounded_reason
+  and now pins the reason-carrying terminal.
+- Android: the ZaraTextCodec mirror is NOT in this slice (host cannot run
+  Gradle; untested Kotlin would violate the TDD contract). Required
+  follow-up: allowed set setOf("success", "reason") + optional reason
+  surfacing + parity contract. See Risks.
+
+** TDD / RED-GREEN
+
+- RED (fallback python, production untouched): 5 failed, 12 passed —
+
+  /nix/store/x3szsmsmjyky3xcpj3khw89r4f1q1vnp-python3-3.13.15-env/bin/python3 -m pytest -q t/test_zmq_transport_turn_completed.py t/test_protocol_runtime.py::test_runtime_events_have_explicit_allowlisted_wire_mapping "t/test_zmq_turn_session_demux.py::test_runtime_failure_before_acceptance_closes_turn_with_the_bounded_reason"
+
+  Failures: decode reason test, full round-trip test, both allowlist
+  AgentFailed/TurnFailed entries, demux reason-carry pin — all
+  "Right contains 1 more item: {'reason': ...}" (encode omits reason).
+  The legacy-shape decode test passed pre-change (back-compat already held).
+
+- GREEN (production: zara/protocol_runtime.py failure branch emits reason
+  when non-empty; zara/zmq_transport.py reconstructs AgentFailed reason):
+
+  nix develop -c pytest -q t/test_zmq_transport_turn_completed.py t/test_protocol_runtime.py "t/test_zmq_turn_session_demux.py::test_runtime_failure_before_acceptance_closes_turn_with_the_bounded_reason" t/test_desktop_turn_stream.py t/test_desktop_state.py t/test_commit_turn_degrade.py t/test_desktop_approval_prompt.py t/test_max_steps_turn_commit.py t/test_quick_handoff_edges.py
+
+  → 125 passed, 16 warnings in 5.05s (same 125 passed under the fallback
+  python; machine-observed via prolog-verify observe + check →
+  verification passed).
+
+** Outcome
+
+- Commit: 60bc020cf fix(wire): carry the turn failure reason through the
+  runtime codec (#589) on fix/589-wire-reason (start bb578df00).
+- Gate: the exact focused command above, machine-observed green at HEAD.
+- Not pushed, not merged (per brief). CHANGELOG not touched (per brief);
+  proposed entry in the worker report.
+
+** Risks / notes
+
+- Android upgrade skew: android/.../runtime/ZaraTextCodec.kt:671 rejects
+  unknown turn.completed body fields. Old APKs will throw ZaraWireException
+  on failure frames carrying a non-empty reason (decode path:
+  ZaraTextClientActor.pollTurnEvent). Reason-less failures and all success
+  frames keep the legacy shape. Follow-up slice: Android codec mirror.
+- Desktop parity is complete: populated reasons now flow
+  encode → wire → AgentFailed.reason → service.py:438 error row.
+- Secrets: reasons are already redacted/bounded at source per #463
+  (_bounded_error_text: collapse, redact secrets, 400-char ellipsis); the
+  wire now carries that bounded text, not raw provider errors.
+
+

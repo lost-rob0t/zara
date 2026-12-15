@@ -485,7 +485,10 @@ def runtime_event_to_message(
     elif type(event) is events.AgentCompleted:
         message_type, body = "turn.completed", {"success": event.success}
     elif type(event) in {events.AgentFailed, events.TurnFailed}:
-        message_type, body = "turn.completed", {"success": False}
+        body = {"success": False}
+        if event.reason:
+            body["reason"] = event.reason
+        message_type = "turn.completed"
     elif type(event) is events.AssistantStarted:
         message_type, body = "assistant.started", {}
     elif type(event) is events.AssistantDelta:

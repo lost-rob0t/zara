@@ -184,17 +184,22 @@ def test_runtime_command_codec_fails_closed_on_unsupported_or_invalid_messages(m
             events.AgentFailed(
                 turn_id="t1",
                 conversation_id="c1",
-                reason="backend secret must stay server-side",
+                reason="rate limit reached",
             ),
             "turn.completed",
-            {"success": False},
+            {"success": False, "reason": "rate limit reached"},
         ),
         (
             events.TurnFailed(
                 turn_id="t1",
                 conversation_id="c1",
-                reason="backend secret must stay server-side",
+                reason="provider context exceeds configured budget",
             ),
+            "turn.completed",
+            {"success": False, "reason": "provider context exceeds configured budget"},
+        ),
+        (
+            events.AgentFailed(turn_id="t1", conversation_id="c1"),
             "turn.completed",
             {"success": False},
         ),
