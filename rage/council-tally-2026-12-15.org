@@ -25,8 +25,46 @@ orchestrator records the final tally + disposition below.
 * P2 — reliability / TDD evidence
 (voter fills)
 
-* P3 — security / secrets surface
-(voter fills)
+* P3 — security / secrets surface (voter ses_d86f301d4ffe; recorded)
+
+U1: APPROVE — reasons bounded+redacted at source (redact-then-truncate
+400) before encode; Android 8 KiB truncation defense-in-depth (400
+<< 8 KiB).
+U2: APPROVE — degraded turns emit static constants only; raw
+exception never crosses the wire; redaction before truncation.
+U3: APPROVE — accounting only, no secret-content surface.
+U4: APPROVE-WITH-FINDINGS — enrollment side effect eliminated;
+residual: prune pre-fix throwaway records from operator
+clients.json (0600, not in git) — operator action.
+U5: APPROVE — revocation chain fail-closed at every hop (verified in
+code: gateway default-deny -> audited denial -> dispatch validation
+-> backend base raises).
+U6: APPROVE — secret-content path closed end-to-end post-interaction;
+censored(Ref) never resolves as material; throw-site redaction
+canary 0 hits both scopes; #589+#590+#621 interaction creates no
+new exposure.
+U7: APPROVE-WITH-FINDINGS — fence prose-proof (allowlist + scalar +
+charset regex; smuggling impossible); verdict holds contingent on
+the R11 merge procedure (empty-diff + 324-gate).
+U8: APPROVE-WITH-FINDINGS — interim plaintext-until-first-boot
+accepted (one boot cycle, idempotent censor); F1 unlock guidance
+must land before slice-1 code.
+
+CLOSES: #620 APPROVE, #602 APPROVE, #547 APPROVE (real-client pins
+close a supply-chain-drift hole), #585 APPROVE (no agent-invented
+maturity claims).
+#611 RE-SCOPE: APPROVE (restores honest CI provenance; keep open for
+operator items 2-3).
+#487 RULINGS Q1-Q7: CONFIRM ALL (Q3 single rotation surface; Q4
+consistent with the #621-s2 chain; Q5 correct security ordering).
+FOLLOW-UPS: endorse; add case-insensitive bare-token regex to the
+reason-surface follow-up (error_text.py:17, INFO).
+FINDINGS: 1 LOW accepted (case-sensitive regex, dispositioned); 2
+INFO (one-boot interim; operator prune).
+SPOT-CHECKS: secret-shape grep over 81 changed files/10545 inserts = 2
+false positives (task id, thread name), zero real; #526 chain read
+end-to-end in code; #516 fence verified on the wiring branch;
+operator security dir at rest drwx------/0600 matches pin.
 
 * P4 — release / user impact
 (voter fills)
