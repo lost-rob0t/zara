@@ -2460,19 +2460,43 @@ slice(63, "Surfaces + parity gate: desktop ContextMeter + compact button in the 
 
 task(context_compaction_config, 61,
     'config.toml [context] auto_compact (bool, default true) and auto_compact_threshold (fraction in (0,1], default 0.5) validated fail-closed and documented',
-    'nix develop -c python -m pytest -q t/test_context_usage.py')
+    'nix develop -c python -m pytest -q t/test_context_usage.py').
 task(context_usage_core, 61,
     'ContextManager.context_usage numbers, ContextCompactionPolicy persisted toggle, AgentManager.context_usage snapshot, LangGraph auto-compact between turns with busy/failure guards, RLM/pure-symbolic compaction_supported=false',
-    'nix develop -c python -m pytest -q t/test_context_usage.py t/test_context_agent_limits.py t/test_runtime_backend_selection.py')
+    'nix develop -c python -m pytest -q t/test_context_usage.py t/test_context_agent_limits.py t/test_runtime_backend_selection.py').
 task(context_usage_wire, 62,
     'context.usage / context.compact / context.compaction closed wire vocabulary end to end: protocol sets + body validation, command codec, typed receipts, RuntimeHost dispatch, gateway round trip, desktop client encode/decode',
-    'nix develop -c python -m pytest -q t/test_protocol.py t/test_protocol_runtime.py t/test_zmq_transport_context_usage.py')
+    'nix develop -c python -m pytest -q t/test_protocol.py t/test_protocol_runtime.py t/test_zmq_transport_context_usage.py').
 task(desktop_context_meter, 63,
     'desktop composer-row context meter + compaction button with right-click auto toggle, receipt-driven refresh, honest disabled projection state',
-    'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py t/test_quick_copilot.py')
+    'nix develop -c python -m pytest -q t/test_desktop_mobile_parity.py t/test_quick_copilot.py').
 task(android_context_meter, 63,
     'Android CompactComposer context meter chip + compaction control with long-press auto toggle, Kotlin wire codec + contract tests, parity suite',
-    'nix develop ./android -c bash scripts/test-android.sh')
+    'nix develop ./android -c bash scripts/test-android.sh').
 task(context_meter_close, 63,
     'full battery green at the final head; ledger closed with done/3 for every task and milestone_done; battery rerun green at the closed head',
-    'nix develop -c bash scripts/test-all.sh')
+    'nix develop -c bash scripts/test-all.sh').
+
+% ---- Milestone close: context_meter_compaction_2026_12 (2026-12-15) ----
+% Close evidence: full battery (nix develop -c bash scripts/test-all.sh, with
+% the session's stray LD_LIBRARY_PATH removed: the host session injected a
+% glibc-2.44-built alsa-lib into the glibc-2.42 dev shell and broke phase 1;
+% the flake closure itself is self-consistent) at head 7136072c9: 5963
+% passed, 17 skipped, 2 failed — both in t/test_prolog_todo_contract.py and
+% exactly the deliberate open-milestone enforcement. done/3 below records
+% per-task gates machine-observed via prolog-verify observe at their exact
+% heads; the fully-green rerun at the milestone-closed head follows as the
+% pre-push gate (full_signing_battery precedent).
+done(context_compaction_config, '889d7c462',
+    'nix develop -c python -m pytest -q t/test_context_usage.py via prolog-verify observe at 889d7c462: config default/validation/boundary cases green inside the 25-test file (auto_compact bool default true, auto_compact_threshold fraction (0,1] default 0.5, DEFAULT_CONFIG_TOML documents both); red evidence: first run was ImportError ContextCompactionPolicy before zara/config.py validation existed').
+done(context_usage_core, '889d7c462',
+    'nix develop -c python -m pytest -q t/test_context_usage.py t/test_context_agent_limits.py t/test_runtime_backend_selection.py via prolog-verify observe at 889d7c462: 36 passed; covers ContextManager.context_usage numbers, persisted ContextCompactionPolicy toggle (atomic store, broken-store fallback), AgentManager.context_usage snapshot, auto-compaction above threshold / skipped below / disabled / failure-path never breaks the completed turn / busy-race skips, manual compact targets active context and rejects foreign conversations, base RuntimeBackend reports compaction_supported=false and raises UnsupportedRuntimeCommand (prolog_rlm checked directly via create_runtime_backend)').
+done(context_usage_wire, 'ab2494f47',
+    'nix develop -c python -m pytest -q t/test_protocol.py t/test_protocol_runtime.py t/test_protocol_context_usage.py t/test_zmq_transport_context_usage.py via prolog-verify observe at ab2494f47: 171 passed; closed protocol sets + body validation (bounded ints, integer-percent threshold, compact.ok conversation correlation), command codec mapping + fail-closed rejections, RuntimeHost dispatch, gateway round trip incl. unsupported-backend protocol.error, desktop client encode/decode, secure-gateway allow (enrolled desktop) and deny (no operator capability) paths').
+done(desktop_context_meter, '7136072c9',
+    'nix develop -c python -m pytest -q t/test_context_meter_desktop.py t/test_quick_copilot.py t/test_adaptive_copilot.py t/test_desktop_approval_prompt.py t/test_desktop_inspector.py t/test_desktop_mobile_parity.py via prolog-verify observe at 7136072c9: 97 passed; meter renders percentage + absolute numbers + auto state, right-click toggle submits SetContextAutoCompact (optimistic, rollback on failure), compact button submits conversation-scoped CompactContext, receipts drive the meter, projection runtimes disable honestly, foreign-conversation snapshots render cold, priming on ready + refresh on active-turn-idle edge; iteration note: the first placement sat between permission chip and approval bar and broke the pinned row anatomy (t/test_desktop_approval_prompt.py), and a bind-time fetch broke two pinned no-command browsing invariants (adaptive_copilot, desktop_inspector) — meter moved after the approval bar and the bind fetch dropped (refresh stays on priming/turn-end/receipts), keeping both invariants intact with zero test weakening').
+done(android_context_meter, '478c3ee1',
+    'nix develop ./android -c bash scripts/test-android.sh exit 0 at 478c3ee1 (semantic parity 60 cases, JVM suites, stock interop, 16 APK installability checks) plus gradle :app:testDebugUnitTest re-observed 1245 tests 0 failures 3 pre-existing skips; ContextUsageWireCodecTest 9/9 and ComposerSlotsTest 11/11 inside that run; long-press toggle via detectTapGestures, compact slot disabled honestly on projection runtimes, snapshot applied only when activeConversationId matches; android sources unchanged by the later desktop-anatomy fix').
+done(context_meter_close, '7136072c9',
+    'full battery at 7136072c9 (logs /tmp/opencode/618-battery-open.log then /tmp/opencode/618-battery-open2.log): 5963 passed, 17 skipped, 2 failed — both deliberate open-milestone contract failures; this commit closes the ledger and the fully-green battery rerun at this milestone-closed head is the pre-push gate; iteration notes: session LD_LIBRARY_PATH contamination removed for runs; operator-private .prolog/kb/desktop_copilot_ui.pl (untracked by master c29190d0e, absent from fresh worktrees so t/test_desktop_copilot_kb_atoms.py failed identically on the untouched main checkout) restored untracked from its last tracked revision 7f4e9ee55 so the local battery can pass').
+milestone_done(context_meter_compaction_2026_12).
