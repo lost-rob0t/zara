@@ -116,6 +116,14 @@
 
 ** Outcome
 
+- Implementation commits (this branch, on top of start =bb578df00=):
+  - =7e0978c12= feat(approvals): add forget_tool_always revocation to the
+    per-chat policy store
+  - =c91d697a0= feat(runtime): expose ClearToolAlways typed revocation
+    through backends
+  - =1ffdc0b48= docs: document allow-always precedence over file-access Ask
+- Final HEAD at report time: =1ffdc0b48= (this log commit records the
+  preceding implementation commits).
 - Store, typed command, and backend revocation surface landed. RuntimeHost
   dispatch (zara/runtime/host.py), ZARA/1 codec + client encode
   (zara/protocol.py, zara/protocol_runtime.py, zara/zmq_transport.py),
