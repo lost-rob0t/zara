@@ -181,8 +181,16 @@ duplicating it.
 
 * Implementation commits
 
-- (this commit) docs(487): encryption-at-rest design + RAGE log.
+- =46bb29eed= docs(487): encryption-at-rest design — inventory
+  re-verified, SQLCipher recommended, envelope key management
+  (both deliverables, 628 insertions, pre-commit style gate green:
+  "no style-bearing changes").
 
 * Outcome
 
-TO BE FILLED (gate run + commit sha + merge).
+- Gate: docs-only slice — completeness vs outline ✓ (all 9 required
+  areas), every file:line claim verified at =bc4a31143= (see research
+  section), docs-only constraint honored, worktree clean after commit.
+- HEAD after this log: see =git log docs/487-encryption-design=; design
+  commit =46bb29eed=.
+- Merge/push: owned by the coordinating session.
