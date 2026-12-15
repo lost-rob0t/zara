@@ -316,9 +316,9 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
             self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
         composer_row.addWidget(self.permission_chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        composer_row.addWidget(self.approval_bar, 3, Qt.AlignmentFlag.AlignVCenter)
         composer_row.addWidget(self.context_meter, 0, Qt.AlignmentFlag.AlignVCenter)
         composer_row.addWidget(self.context_compact_button, 0, Qt.AlignmentFlag.AlignVCenter)
-        composer_row.addWidget(self.approval_bar, 3, Qt.AlignmentFlag.AlignVCenter)
         composer_row.addWidget(self.composer, 2)
         composer_row.addLayout(buttons)
         shell_layout.addLayout(composer_row)
@@ -368,7 +368,6 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
         self.sync_from_shared_state()
         self._scroll_to_bottom()
         self.sync_permission_scopes()
-        self.sync_context_usage()
 
     def new_chat(self) -> None:
         state = self.conversations.create_conversation()
