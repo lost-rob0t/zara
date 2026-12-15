@@ -954,3 +954,6 @@ kiban_move('2026-12-15T00:16:49Z', 544, triage, finished, 'closed upstream on Fo
 kiban_move('2026-12-15T00:16:49Z', 545, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
 kiban_move('2026-12-15T00:16:49Z', 546, triage, finished, 'closed upstream on Forgejo — chat-import epic #532 children landed; confirmed by the 2026-12-15T00:16:49Z mirror refresh').
 kiban_move('2026-12-15T00:16:49Z', 566, triage, finished, 'closed upstream on Forgejo — fleet signing split landed; stale duplicate p2 card retired with the refresh').
+
+% ---- #604 claim 2026-12-14 ----------------------------------------------------
+kiban_move('2026-12-14T23:44:00Z', 604, untriaged, working, 'claimed: clean-checkout skip guards since the operator-private KB untrack (7827fcad5) — t/test_desktop_copilot_kb_atoms.py lacks the absence skipif the contract test carries, breaking the prolog-gates tier and the flake pytest shard on clean checkouts; fix branch rage/604-clean-checkout-skip-guards; ledger clean_checkout_skip_guards').

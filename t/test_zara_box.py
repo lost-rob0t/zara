@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import socket
+import sys
 import time
 from pathlib import Path
 
@@ -23,7 +24,6 @@ from zara.remote.boxes import (
 
 
 STUB_SSH_SOURCE = """\
-#!/usr/bin/env python3
 import json
 import os
 import socket
@@ -69,7 +69,7 @@ def install_stub_ssh(tmp_path: Path, monkeypatch, mode: str = "listen") -> Path:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     script = bin_dir / "ssh"
-    script.write_text(STUB_SSH_SOURCE, encoding="utf-8")
+    script.write_text(f"#!{sys.executable}\n" + STUB_SSH_SOURCE, encoding="utf-8")
     script.chmod(0o755)
     log_path = tmp_path / "ssh-argv.log"
     monkeypatch.setenv("ZARA_TEST_SSH_LOG", str(log_path))

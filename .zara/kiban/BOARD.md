@@ -4,8 +4,8 @@ canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
 synced: forgejo nsaspy/zara 2026-12-15T00:16:49Z — 302 issues (146 open, 156 closed)
 
-Next (bug-first): #547 — context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) [p1, rank 45, bug]
-> context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556
+Next (bug-first): #604 — bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard [working, rank 1, bug]
+> bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard
 
 ## Triage (`triage`)
 
@@ -52,7 +52,6 @@ Next (bug-first): #547 — context: wire provider/model metadata into the model-
 | 39 | #596 | rlm: project RLM tool packs into LangChain — zara/agent/tools/rlm_tools.py | - | rlm: project RLM tool packs into LangChain — zara/agent/tools/rlm_tools.py |
 | 40 | #597 | memory: flip agent memory backend to the pack-backed resolver (C3) | - | memory: flip agent memory backend to the pack-backed resolver (C3) |
 | 41 | #602 | Desktop client aborts on ProtocolRemoteError when the runtime restarts mid-session | bug | bug: Desktop client aborts on ProtocolRemoteError when the runtime restarts mid-session |
-| 42 | #604 | bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard | bug | bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard |
 | 43 | #605 | bug: _default_token_counter charges 1 token per byte — effective context budget 4-8x smaller than configured (#529 potential-solution 2) | bug | bug: _default_token_counter charges 1 token per byte — effective context budget 4-8x smaller than configured (#529 potential-solution 2) |
 
 ## update issues (`update`)
@@ -181,6 +180,7 @@ Next (bug-first): #547 — context: wire provider/model metadata into the model-
 
 | # | issue | title | bug | reason |
 |---|-------|-------|-----|--------|
+| 1 | #604 | bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard | bug | bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard |
 
 ## validate (`validate`)
 
@@ -197,12 +197,12 @@ Next (bug-first): #547 — context: wire provider/model metadata into the model-
 
 | column | cards |
 |--------|-------|
-| triage | 43 |
+| triage | 42 |
 | update | 5 |
 | p0 | 8 |
 | p1 | 45 |
 | p2 | 44 |
-| working | 0 |
+| working | 1 |
 | validate | 1 |
 | finished | 0 |
 
