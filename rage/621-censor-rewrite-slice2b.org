@@ -306,4 +306,3 @@ Risks / notes for the parent:
   =KeystoreBackend.store= (added here); a UI-written key wins because
   the censor's consult-before-overwrite keeps it; =keyring= flake
   addition remains slice-3 work with an integration test (R7).
-
