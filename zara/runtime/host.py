@@ -1192,7 +1192,14 @@ class RuntimeHost:
     def _tracing_publisher(self, publisher: Callable[[events.RuntimeEvent], None]):
         def traced(event: events.RuntimeEvent) -> None:
             publisher(event)
-            self._trace_runtime_event(event)
+            try:
+                self._trace_runtime_event(event)
+            except Exception:
+                logger.debug(
+                    "runtime event trace observation failed for %s",
+                    type(event).__name__,
+                    exc_info=True,
+                )
 
         return traced
 

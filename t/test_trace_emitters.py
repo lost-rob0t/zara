@@ -260,6 +260,59 @@ def test_host_cancel_emits_cancelled_fact_with_turn_trace_id(tmp_path):
     assert_no_prose(cancelled)
 
 
+class TransientBackend(ImmediateBackend):
+    async def submit_turn(self, text, *, turn_id, conversation_id=None,
+                          context_ids=(), latency_trace=None,
+                          regenerate_of_turn=None) -> RuntimeTurnResult:
+        raise _status_error(openai.RateLimitError, 429)
+
+
+def test_host_degraded_turn_emits_completed_with_real_duration(tmp_path):
+    mirror = use_trace(tmp_path)
+    publisher = RecordingPublisher()
+    host = RuntimeHost(lambda: TransientBackend(), publisher=publisher)
+
+    try:
+        host.start().result(timeout=5)
+        receipt = host.submit(SubmitTurn(text="hello")).result(timeout=5)
+        assert publisher.output_ready.wait(timeout=5)
+    finally:
+        stop_host(host)
+
+    turn_records = [r for r in records(mirror) if r["turn_id"] == receipt.turn_id]
+    assert [r["event"] for r in turn_records] == ["turn_started", "turn_completed"]
+    completed = turn_records[1]
+    assert completed["duration_ms"] is not None
+    assert completed["duration_ms"] >= 0
+    assert completed["steps"] == 0
+
+
+def test_publish_delivers_even_when_trace_observer_raises(tmp_path):
+    publisher = RecordingPublisher()
+    host = RuntimeHost(lambda: ImmediateBackend(), publisher=publisher)
+
+    def exploding(event):
+        raise RuntimeError("trace observer boom")
+
+    try:
+        host.start().result(timeout=5)
+        monkey_check = host
+        monkey_check._trace_runtime_event = exploding
+        host._publisher(events.ToolCompleted(
+            turn_id="turn-1", tool_run_id="run-1", tool_name="echo", success=True,
+        ))
+        host._publisher(events.ToolStarted(
+            turn_id="turn-1", tool_run_id="run-1", tool_name="echo",
+        ))
+    finally:
+        stop_host(host)
+
+    delivered = [
+        event for event in publisher.events if isinstance(event, events.ToolCompleted)
+    ]
+    assert len(delivered) == 1
+
+
 def test_host_disabled_trace_emits_nothing(tmp_path):
     mirror = tmp_path / "trace.jsonl"
     publisher = RecordingPublisher()
