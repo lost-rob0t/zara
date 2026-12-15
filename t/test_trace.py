@@ -26,6 +26,7 @@ from zara.debug_trace import (
     configure_sink,
     emit,
     emit_isolated,
+    enabled,
     reset_debug_trace,
     sink_from_config,
     trace_paths,
@@ -426,3 +427,11 @@ def test_emit_isolated_writes_valid_events(tmp_path):
 
     assert facts.exists()
     assert "debug_trace(route_dropped, [" in facts.read_text(encoding="utf-8")
+
+
+def test_enabled_reflects_sink_presence(tmp_path):
+    assert enabled() is False
+    configure_sink(DebugTraceSink(tmp_path / "trace.pl", tmp_path / "trace.jsonl"))
+    assert enabled() is True
+    reset_debug_trace()
+    assert enabled() is False

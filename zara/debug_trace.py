@@ -269,6 +269,11 @@ def reset_debug_trace() -> None:
     configure_sink(None)
 
 
+def enabled() -> bool:
+    """Whether a trace sink is configured; cheap gate for hot-path emitters."""
+    return _SINK is not None
+
+
 def emit(
     event: str,
     trace_id: Optional[str] = None,

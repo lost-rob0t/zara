@@ -534,15 +534,16 @@ def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_
             )
             raise
         elapsed = time.monotonic() - start_time
-        debug_trace.emit_isolated(
-            "llm_response",
-            trace_id=trace_id,
-            turn_id=str(turn_id or ""),
-            provider=provider_label,
-            request_index=request_index,
-            duration_ms=elapsed * 1000.0,
-            output_chars=len(_content_text(response.content)),
-        )
+        if debug_trace.enabled():
+            debug_trace.emit_isolated(
+                "llm_response",
+                trace_id=trace_id,
+                turn_id=str(turn_id or ""),
+                provider=provider_label,
+                request_index=request_index,
+                duration_ms=elapsed * 1000.0,
+                output_chars=len(_content_text(response.content)),
+            )
 
         if trace is not None and not streaming:
             # ainvoke() buffers a complete AIMessage. Record the observable
