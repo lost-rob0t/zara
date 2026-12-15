@@ -27,6 +27,11 @@ seam aligns with #621's secret-resolution work.)
 - Plaintext while a DB connection is open (decrypt-on-read is transparent
   inside the process).
 - Journald capture of stderr logging (log hygiene is a separate concern).
+- *Plaintext metadata index in encrypted-memory snapshot headers*: only
+  bounded, non-identifying token forms survive (digests and validated
+  bounded tokens, see [[*Encrypted memory][Encrypted memory]]); it can
+  reveal record structure (counts, timestamps, kind distribution), never
+  content.
 
 The keystore unlocks the daemon's working session. Enabling encryption is
 an operator decision made with the explicit understanding that losing the
@@ -174,7 +179,11 @@ Rationale, in order of weight:
    SQLite write already flows through =DatabaseManager.connect=
    (zara/database.py:45-52) — the only other =sqlite3.connect= in the
    tree imports external data (zara/chat_import/providers/opencode.py:117,
-   out of scope). PRAGMA key at open is the entire mechanism.
+   out of scope). PRAGMA key at open is the entire mechanism. Explicitly:
+   the sqlite3→sqlcipher3 binding swap happens *inside =zara/database.py=*
+   (=import sqlite3= replaced there and nowhere else); stock =sqlite3=
+   cannot open SQLCipher files, so no other module may import sqlite3 for
+   Zara-owned stores — add a lint/test guard for that.
 3. *Packaging feasibility improved since the issue was written.* Against
    the *pinned* nixpkgs (=9fbb54b33e91…=, flake.lock): =sqlcipher= 4.18.0
    is packaged; =pysqlcipher3= has been *removed* ("abandoned upstream and
@@ -247,7 +256,14 @@ connect(): sqlite3.connect(path) → PRAGMA key = "x'<DEK hex>'" (first statemen
   strays (=zara.db.bak-agent-tasks=,
   =~/.config/zarathushtra/workspace.db.bak-agent-tasks=,
   =config.toml.bak-*=, =secrets.env.bak-*=) and offers explicit,
-  per-file consent-gated deletion.
+  per-file consent-gated deletion. Ownership precedence (either-or,
+  never both claiming): DB-era strays (=zara.db.bak-*=,
+  =workspace.db.bak-*=) belong to this migration tool; config-dir
+  secret litter (=config.toml.bak-*=, =secrets.env.bak-*=) belongs to
+  #621 slice 4's hygiene sweep. The migration tool may *offer* the
+  config purge, but if #621 slice 4 lands first the migration defers
+  to it. Both implementations must be consent-gated and idempotent
+  (re-running either after the other is a no-op, never an error).
 
 ** Migration path (plaintext → encrypted, opt-in)
 
@@ -255,13 +271,22 @@ One-way, never silent, modeled on the health-store toggle's explicitness:
 
 #+begin_example
 zara-storage encrypt --scope global
+  0. quiesce: daemon stopped (or single-owner lock held); no live
+     writers on the source DB — the plaintext backup must not be taken
+     from a database mid-write
   1. preflight: unlock KEK, resolve DEK, check free space
   2. backup: copy zara.db → zara.db.plaintext-migration (0600)
   3. rebuild: open plaintext source → VACUUM INTO encrypted target
-     (or PRAGMA rekey in place; rebuild preferred for zero plaintext residue)
+     (or PRAGMA rekey in place; rebuild preferred for zero plaintext
+     residue AND because an interrupted in-place rekey — e.g. power
+     loss mid-rewrite — corrupts the database irrecoverably; rekey is
+     not crash-safe, VACUUM INTO is)
   4. verify: keyed reopen of target; table-by-table row counts equal;
      PRAGMA cipher_integrity_check clean; LIKE probe query matches source
-  5. swap: atomic rename target → zara.db; write enc-header
+  5. swap: atomic rename target → zara.db; write enc-header; delete
+     stale plaintext-era -wal/-shm sidecar files of the old DB (they
+     belong to the pre-encryption generation and must never be
+     replayed onto the ciphertext)
   6. purge: delete the plaintext backup only after explicit consent
      (prompt defaults to keep; --purge-plaintext to delete)
 #+end_example
@@ -293,6 +318,29 @@ same flow per repository.
 | Backup/restore across machines | Restore works with the same keystore entry; without it, ciphertext is unreadable | Documented consequence of the recovery story; gpg-backend KEK export is the operator's explicit option |
 | Lock while connections open | Close connections, drop DEK/KEK; next access fails closed until unlock | Lock must actually lock |
 
+** Unattended restart / unlock UX
+
+- *Desktop assumption*: the secret-service backend relies on the
+  gnome-keyring PAM login-unlock (verified live on this host:
+  =gnome-keyring-daemon= with =org.freedesktop.secrets=). An unattended
+  daemon restart works *after* login because the login session unlocks
+  the default keyring; a restart into a locked session (or headless
+  boot before login) finds the keyring sealed and fails closed with the
+  actionable locked-keystore message. SSH/headless sessions on a desktop
+  box hit the same wall — that is the documented behavior, not a bug.
+- *Headless deployments*: recommend the *keyfile backend* (0600 keyfile,
+  same trust pattern as the discord-token/=secrets.env= files). A sealed
+  keyring with no human at the console is a boot-loop of fail-closed
+  restarts; the keyfile backend has no unlock interaction and is the
+  supported unattended configuration.
+- *Unlock UX is a slice-1 deliverable decision, not an afterthought*:
+  the prompt/retry policy — when an interactive unlock may be attempted,
+  how many retries before fail-closed exit, and what non-interactive
+  contexts (systemd units, CLI one-shots, desktop autostart) do instead —
+  must be specified and tested in slice 1 alongside the backend seam.
+  Retry loops that block daemon startup indefinitely are out: bounded
+  attempts, then exit non-zero.
+
 * Encrypted memory
 
 The issue's analysis stands (re-verified): ChromaDB has no at-rest
@@ -315,7 +363,13 @@ plaintext in RAM*:
 - Metadata filters (=kind=, tags, =principal_id=, =session_id=) stay
   plaintext *in the snapshot header index* so filtering does not require
   decrypting excluded records; facts/summaries/transcript text never hit
-  disk unencrypted in this mode.
+  disk unencrypted in this mode. Identifier fields are stored only in
+  non-identifying bounded forms, following the chat-records precedent
+  (=zara/chat_records.py:134-137= =blake2s= principal digest,
+  =:27= bounded-token =conversation_id=): =principal_id= as a
+  =blake2s= digest, =session_id=/=conversation_id= as validated bounded
+  tokens (=^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$=), never raw user-facing
+  names or free-form strings in the plaintext index.
 - Chroma stays available unencrypted when =[memory].encrypted = false=
   (default); the two modes do not mix in one store — mode selection is
   part of the enable flow, and switching modes is a migration.
@@ -361,6 +415,13 @@ encrypted = false        # independent of DB scope; snapshot mode above
   fallback becomes the implementation with a recorded decision.
 - =[storage]= config + validation; fresh-DB enable flow; =zara-storage
   encrypt= / =decrypt= / =lock= / =backup= commands.
+- Unlock UX policy (prompt/retry/fail-closed for interactive and
+  non-interactive contexts) decided and tested here, per
+  [[*Unattended restart / unlock UX][Unattended restart / unlock UX]].
+- Packaging test must enumerate all =console_scripts= entry points
+  programmatically (=importlib.metadata.entry_points= over the built
+  package) and assert the new =zara-storage= command wires with the
+  sqlcipher3-capable closure — no hand-maintained command list.
 
 Gate sketch:
 
@@ -438,3 +499,37 @@ behavior to land on both surfaces in the same branch once it ships.
    text by contract (zara/latency.py:344-355) — confirm the council agrees
    this stays perms-only forever, even as the debug trace sink (#516)
    grows its event vocabulary.
+
+* Council rulings (R8 recommendations, pending operator confirmation)
+
+R8 review (APPROVE-WITH-FINDINGS) recommended the following rulings on
+the open questions above. They are *recommendations recorded for the
+operator* — nothing here is final until the operator confirms.
+
+1. *Android parity (Q1)*: desktop-first delivery, with the Android
+   conversations.bin KEK-wrap follow-up issue opened *before* the desktop
+   slice merges (tracked, not implicit — the parity contract is satisfied
+   by the tracked issue, not by silently deferring).
+2. *Performance budget (Q2)*: slice 1 is gated on the measured latency
+   budget run with encryption enabled; p95 overhead ceiling *≤10%*
+   against the =[[latency.budgets]]= baselines. Over-budget = gate
+   failure, not a note.
+3. *KEK scope (Q3)*: single global KEK.
+4. *GPG backend (Q4)*: slice 2, unless #621's =GpgBackend= drops in with
+   zero rework at slice-1 time (then it may ride slice 1).
+5. *Memory snapshot cadence (Q5)*: shutdown-only for slice 2, crash
+   window documented.
+6. *Drive-by hardening (Q6)*: approved as a *separate small PR* — 0755
+   chroma segment dir fix + latency-writer 0600 enforcement — not folded
+   into the encryption slices.
+7. *Latency/trace content contract (Q7)*: perms-only *forever*,
+   code-enforced by =_sanitize_metadata= (zara/latency.py:344-355); any
+   transcript-adjacent growth of the event vocabulary is a *new council
+   question*, never a silent schema addition.
+
+R8 findings landed in this revision: F1 unlock UX subsection ([[*Unattended
+restart / unlock UX]]), F2 quiesce + sidecar cleanup (migration steps
+0/5), F3 metadata token forms + threat-model exception, F4 purge
+ownership precedence, F5 rekey power-loss caveat, F6 entry-point
+enumeration test, F7 binding-swap-in-database.py statement.
+

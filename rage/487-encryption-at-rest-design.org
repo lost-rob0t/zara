@@ -194,3 +194,52 @@ duplicating it.
 - HEAD after this log: see =git log docs/487-encryption-design=; design
   commit =46bb29eed=.
 - Merge/push: owned by the coordinating session.
+
+* Review round 1 — R8 (APPROVE-WITH-FINDINGS)
+
+R8 reviewed =wiki/encryption-at-rest.org= at =15ead67e6=: zero
+fabricated claims, all spot-checks reproduced. Verdict
+APPROVE-WITH-FINDINGS. TDD n/a again (docs-only amendment).
+
+Findings landed (one commit, docs-only):
+
+- *F1 [Medium]* — new subsection =Unattended restart / unlock UX= under
+  Failure modes: gnome-keyring PAM login-unlock assumption for desktop
+  (locked-session/headless restart fails closed by design), keyfile
+  backend recommended for headless deployments, unlock UX
+  (prompt/retry/fail-closed policy, bounded attempts) ruled a slice-1
+  deliverable decision; slice-1 bullet added referencing it.
+- *F2 [Med-Low]* — migration steps gained step 0 (daemon-stopped /
+  single-owner-lock quiesce precondition before the plaintext backup)
+  and a step-5 requirement to delete stale plaintext-era =-wal=/=-shm=
+  sidecars so they can never replay onto the ciphertext.
+- *F3 [Low-Med]* — encrypted-memory metadata index specified to
+  digest/bounded-token forms only (=blake2s= principal digest per
+  zara/chat_records.py:134-137; validated bounded tokens per :27); the
+  plaintext-metadata exception added to the threat model's "Not
+  protected" list.
+- *F4 [Low]* — stray-purge ownership precedence stated: DB-era strays
+  → migration tool; config secret litter → #621 slice 4; either-or,
+  consent-gated, idempotent both ways.
+- *F5 [Low]* — in-place =PRAGMA rekey= alternative now carries the
+  power-loss caveat (interrupted rekey corrupts irrecoverably; not
+  crash-safe; =VACUUM INTO= rebuild preferred for that reason too).
+- *F6 [Info]* — slice-1 packaging test must enumerate all
+  =console_scripts= entry points programmatically
+  (=importlib.metadata.entry_points=) and assert =zara-storage= wiring.
+- *F7 [Info]* — explicit statement that the sqlite3→sqlcipher3 binding
+  swap happens inside =zara/database.py= (stock sqlite3 cannot open
+  SQLCipher files), with a lint/test guard against other sqlite3 imports
+  for Zara-owned stores.
+- F8: ignored per orchestrator instruction.
+
+New section =Council rulings (R8 recommendations, pending operator
+confirmation)= records R8's recommended rulings on open questions 1-7:
+(1) desktop-first Android parity with tracked follow-up issue opened
+BEFORE the desktop slice merges; (2) slice-1 gated on measured latency
+budget, p95 overhead ceiling ≤10%; (3) single global KEK; (4) GPG
+backend in slice 2 unless #621's GpgBackend drops in with zero rework;
+(5) shutdown-only memory snapshots; (6) drive-by perms hardening as a
+separate small PR; (7) latency/trace perms-only forever, code-enforced
+by =_sanitize_metadata=, transcript-adjacent growth = new council
+question. All rulings are explicitly pending operator confirmation.
