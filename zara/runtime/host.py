@@ -23,6 +23,8 @@ from zara.latency import JSONLMetricsSink, LatencyTrace, metrics_path
 from zara.context import validate_context_reference
 from zara.plugins.api import RuntimeStatus
 from zara.plugins.manager import PluginDiagnostic, PluginManager, PluginState
+from zara.provider_retry import is_transient_provider_error
+from zara.error_text import bounded_error_text
 
 from . import bridge, events
 from .backend import AgentRuntimeBackend, RuntimeBackend, RuntimeTurnResult, UnsupportedRuntimeCommand
@@ -83,6 +85,13 @@ from .symbols import ProgrammableSymbolRegistry, SymbolLookupError
 from .turn_context import TurnCapabilityLease, bind_turn_capability_lease
 
 logger = logging.getLogger(__name__)
+
+PROVIDER_RATE_LIMIT_MESSAGE = (
+    "Provider rate limit hit — give it a moment and try again shortly."
+)
+PROVIDER_UNAVAILABLE_MESSAGE = (
+    "The provider is temporarily unavailable — please try again shortly."
+)
 
 
 class RuntimeHostError(RuntimeError):
@@ -1247,14 +1256,17 @@ class RuntimeHost:
                     error,
                 )
                 if await self._turn_is_active(turn_id):
-                    self._publisher(
-                        events.AgentFailed(
-                            turn_id=turn_id,
-                            conversation_id=command.conversation_id,
-                            label="agent",
-                            reason=str(error),
+                    if is_transient_provider_error(error):
+                        self._publish_degraded_turn(turn_id, command.conversation_id, error)
+                    else:
+                        self._publisher(
+                            events.AgentFailed(
+                                turn_id=turn_id,
+                                conversation_id=command.conversation_id,
+                                label="agent",
+                                reason=bounded_error_text(str(error)),
+                            )
                         )
-                    )
                 return
             finally:
                 if latency_trace is not None:
@@ -1293,7 +1305,9 @@ class RuntimeHost:
                             turn_id=turn_id,
                             conversation_id=command.conversation_id,
                             label="agent",
-                            reason=f"turn result commit failed: {error}",
+                            reason=bounded_error_text(
+                                f"turn result commit failed: {error}"
+                            ),
                         )
                     )
                 return
@@ -1325,6 +1339,47 @@ class RuntimeHost:
             )
         finally:
             self._release_turn_capability_lease(turn_id, lease)
+
+    def _publish_degraded_turn(
+        self,
+        turn_id: str,
+        conversation_id: Optional[str],
+        error: Exception,
+    ) -> None:
+        if getattr(error, "status_code", None) == 429:
+            message = PROVIDER_RATE_LIMIT_MESSAGE
+        else:
+            message = PROVIDER_UNAVAILABLE_MESSAGE
+        logger.warning(
+            "[RuntimeHost] degrading turn %s after exhausted transient "
+            "provider retries (%s)",
+            turn_id,
+            type(error).__name__,
+        )
+        self._publisher(
+            events.ResponseText(
+                turn_id=turn_id,
+                conversation_id=conversation_id,
+                label="Zara",
+                text=message,
+                truncated=False,
+            )
+        )
+        self._publisher(
+            events.AgentCompleted(
+                turn_id=turn_id,
+                conversation_id=conversation_id,
+                label="agent",
+                success=True,
+            )
+        )
+        self._publisher(
+            events.OutputReady(
+                turn_id=turn_id,
+                conversation_id=conversation_id,
+                label="Zara",
+            )
+        )
 
     async def _cancel_turn(self, command: CancelTurn) -> CommandReceipt:
         reply = await self._coordinator_ask(ActorCancelTurn(turn_id=command.turn_id))
