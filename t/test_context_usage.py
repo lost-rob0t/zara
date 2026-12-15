@@ -216,12 +216,12 @@ def test_manual_compact_rejects_a_foreign_conversation(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_commit_turn_result_auto_compacts_above_threshold(monkeypatch):
+async def test_commit_turn_result_auto_compacts_above_threshold(monkeypatch, tmp_path):
     llm = CapturingLLM()
     manager = _manager_with_history(monkeypatch, llm, groups=12)
     policy = manager.context_compaction_policy
     manager.context_compaction_policy = ContextCompactionPolicy(
-        enabled=True, threshold=0.01, store_path=policy._store_path
+        enabled=True, threshold=0.01, store_path=tmp_path / "compaction-store.json"
     )
     backend = _backend_for(manager)
     backend.commit_turn_result(
@@ -251,12 +251,12 @@ async def test_commit_turn_result_skips_auto_compaction_below_threshold(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_commit_turn_result_skips_auto_compaction_when_disabled(monkeypatch):
+async def test_commit_turn_result_skips_auto_compaction_when_disabled(monkeypatch, tmp_path):
     llm = CapturingLLM()
     manager = _manager_with_history(monkeypatch, llm, groups=12)
     policy = manager.context_compaction_policy
     manager.context_compaction_policy = ContextCompactionPolicy(
-        enabled=False, threshold=0.01, store_path=policy._store_path
+        enabled=False, threshold=0.01, store_path=tmp_path / "compaction-store.json"
     )
     backend = _backend_for(manager)
     backend.commit_turn_result(
@@ -267,13 +267,13 @@ async def test_commit_turn_result_skips_auto_compaction_when_disabled(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_auto_compaction_failure_never_breaks_the_completed_turn(monkeypatch):
+async def test_auto_compaction_failure_never_breaks_the_completed_turn(monkeypatch, tmp_path):
     llm = CapturingLLM()
 
     manager = _manager_with_history(monkeypatch, llm, groups=12)
     policy = manager.context_compaction_policy
     manager.context_compaction_policy = ContextCompactionPolicy(
-        enabled=True, threshold=0.01, store_path=policy._store_path
+        enabled=True, threshold=0.01, store_path=tmp_path / "compaction-store.json"
     )
 
     async def broken_summarize(messages, max_tokens):
@@ -290,12 +290,12 @@ async def test_auto_compaction_failure_never_breaks_the_completed_turn(monkeypat
 
 
 @pytest.mark.asyncio
-async def test_auto_compaction_loses_the_busy_race_and_skips(monkeypatch):
+async def test_auto_compaction_loses_the_busy_race_and_skips(monkeypatch, tmp_path):
     llm = CapturingLLM()
     manager = _manager_with_history(monkeypatch, llm, groups=12)
     policy = manager.context_compaction_policy
     manager.context_compaction_policy = ContextCompactionPolicy(
-        enabled=True, threshold=0.01, store_path=policy._store_path
+        enabled=True, threshold=0.01, store_path=tmp_path / "compaction-store.json"
     )
     backend = _backend_for(manager)
     lease = manager.context_manager.begin_turn("active-turn")
@@ -308,12 +308,12 @@ async def test_auto_compaction_loses_the_busy_race_and_skips(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_auto_compaction_skips_a_foreign_conversation(monkeypatch):
+async def test_auto_compaction_skips_a_foreign_conversation(monkeypatch, tmp_path):
     llm = CapturingLLM()
     manager = _manager_with_history(monkeypatch, llm, groups=12)
     policy = manager.context_compaction_policy
     manager.context_compaction_policy = ContextCompactionPolicy(
-        enabled=True, threshold=0.01, store_path=policy._store_path
+        enabled=True, threshold=0.01, store_path=tmp_path / "compaction-store.json"
     )
     backend = _backend_for(manager)
     backend.commit_turn_result(
@@ -323,9 +323,14 @@ async def test_auto_compaction_skips_a_foreign_conversation(monkeypatch):
     assert llm.calls == []
 
 
-def test_langgraph_backend_exposes_usage_toggle_and_compaction(monkeypatch):
+def test_langgraph_backend_exposes_usage_toggle_and_compaction(monkeypatch, tmp_path):
     llm = CapturingLLM()
     manager = _manager_with_history(monkeypatch, llm, groups=2)
+    manager.context_compaction_policy = ContextCompactionPolicy(
+        enabled=True,
+        threshold=0.5,
+        store_path=tmp_path / "compaction-store.json",
+    )
     backend = _backend_for(manager)
     snapshot = backend.context_usage()
     assert snapshot.compaction_supported is True
