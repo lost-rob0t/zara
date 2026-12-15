@@ -23,7 +23,9 @@ import pytest
 from zara.prolog_engine import PrologEngine, PrologStartupError, redact_secret_text
 from zara.provider_secrets import (
     KeystoreUnavailable,
+    ResolvedSecret,
     resolve_provider_secret,
+    resolve_secret_binding,
 )
 from zara.config_censor import censor_user_provider_secrets
 
@@ -179,7 +181,66 @@ def test_second_boot_is_fully_idempotent(tmp_path) -> None:
 # ---- (c) read-only config dir ----
 
 
-def test_read_only_config_dir_keeps_working(tmp_path, caplog) -> None:
+def _assert_read_only_contract(tmp_path, path, report, keystore, caplog) -> None:
+    """The full read-only contract, independent of how the failure was
+    induced: the store still receives the secret, the rewrite does not
+    land, the log is loud and redacted, no partial files exist, and
+    resolution keeps working in-memory through the interim path."""
+    assert keystore.store_calls == [("image", "sk-image-secret")]
+    assert report.rewritten_files == ()
+    assert report.moved == (("image", "keystore:provider:image"),)
+    assert path.read_text(encoding="utf-8") == PLAINTEXT_CONFIG
+    assert caplog.text  # loud
+    assert CANARY_KEY not in caplog.text
+    assert not list(tmp_path.glob("*.censor-tmp"))
+    assert not list(tmp_path.glob("config.pl.*"))
+    # In-memory continuation: the plaintext interim path still resolves
+    # on this boot (keystore down or not).
+    result = resolve_secret_binding(
+        "image",
+        ("key", "sk-image-secret"),
+        keystore=FakeStoreBackend("keystore"),
+        gpg=FakeStoreBackend("gpg"),
+    )
+    assert isinstance(result, ResolvedSecret)
+    assert result.source == "config_plaintext"
+    assert result.interim is True
+
+
+def test_read_only_dir_denied_at_the_atomic_write_keeps_working(
+    tmp_path, caplog, monkeypatch
+) -> None:
+    """Read-only contract, simulated at the atomic-write primitive.
+
+    The chmod-based variant below is user-dependent: the CI container
+    runs as root and root bypasses directory permission bits, so the
+    rename succeeded there and the old test failed on master's battery.
+    Denying os.replace exercises the same failure boundary without
+    depending on the effective uid.
+    """
+    path = write_config(tmp_path, "config.pl", PLAINTEXT_CONFIG)
+    keystore = FakeStoreBackend("keystore")
+
+    def deny_replace(src, dst, **kwargs):
+        raise PermissionError(f"read-only configuration directory: {dst}")
+
+    monkeypatch.setattr(os, "replace", deny_replace)
+    with caplog.at_level(logging.WARNING, logger="zara.config_censor"):
+        report = censor(tmp_path, keystore=keystore)
+    _assert_read_only_contract(tmp_path, path, report, keystore, caplog)
+
+
+@pytest.mark.skipif(
+    os.geteuid() == 0,
+    reason=(
+        "root bypasses directory permission bits (CAP_DAC_OVERRIDE); "
+        "test_read_only_dir_denied_at_the_atomic_write_keeps_working "
+        "covers this contract on CI"
+    ),
+)
+def test_read_only_config_dir_chmod_keeps_working(tmp_path, caplog) -> None:
+    """Same contract via a real read-only directory; only meaningful
+    for non-root processes."""
     path = write_config(tmp_path, "config.pl", PLAINTEXT_CONFIG)
     keystore = FakeStoreBackend("keystore")
     os.chmod(tmp_path, 0o500)
@@ -188,15 +249,7 @@ def test_read_only_config_dir_keeps_working(tmp_path, caplog) -> None:
             report = censor(tmp_path, keystore=keystore)
     finally:
         os.chmod(tmp_path, 0o700)
-
-    # The secret landed in the store; only the rewrite failed.
-    assert keystore.store_calls == [("image", "sk-image-secret")]
-    assert report.rewritten_files == ()
-    assert path.read_text(encoding="utf-8") == PLAINTEXT_CONFIG
-    assert caplog.text  # loud
-    assert CANARY_KEY not in caplog.text
-    assert not list(tmp_path.glob("*.censor-tmp"))
-    assert not list(tmp_path.glob("config.pl.*"))
+    _assert_read_only_contract(tmp_path, path, report, keystore, caplog)
 
 
 # ---- (d) malformed facts: redacted diagnostic, runtime continues ----

@@ -126,6 +126,58 @@ code is not a test-count invariant.
 - =87a3dd11b= fix(config): loud WARNING when censor discards a fresh
   plaintext key (#621)
 
+* Review round 2 — master battery (CI-only root failure, this slice's test)
+
+The post-merge battery on forgejo/master caught
+=t/test_config_censor.py::test_read_only_config_dir_keeps_working=
+failing on CI while passing locally: the test chmod'd the config DIR to
+0o500 and asserted =rewritten_files == ()=, but the CI container runs
+as ROOT and root bypasses directory permission bits
+(CAP_DAC_OVERRIDE), so the censor's rename succeeded and
+=rewritten_files= contained config.pl. The behavior under test (read-only
+dir → loud log + in-memory continuation + retry next boot) was correct;
+the TEST's mechanism (chmod) was user-dependent.
+
+** RED evidence
+
+- CI reproduction: the master battery failure itself — as root, the
+  rewrite landed and the =rewritten_files == ()= assertion failed.
+- Local mechanism proof (no passwordless sudo on this host, so the
+  root condition was simulated faithfully): running the censor with
+  =os.chmod= rendered ineffective (exactly what CAP_DAC_OVERRIDE does
+  for the process) reproduces the CI failure shape byte-for-byte:
+  =rewritten_files: ('…/config.pl',)=, old assertion fails.
+- New-variant bite proof: with a mutation breaking the error boundary
+  (=except OSError= → =except ()= in =config_censor._atomic_write='s
+  caller), the new test FAILS (PermissionError escapes); reverted →
+  green. The test detects a broken read-only error path, not just a
+  green spot.
+
+** FIX
+
+- =t/test_config_censor.py= — the contract is now asserted through
+  =_assert_read_only_contract= (store still receives the secret,
+  =rewritten_files == ()=, loud redacted WARNING, no partial files, and
+  an explicit in-memory-continuation assertion: the plaintext interim
+  path still resolves with =interim=True=):
+  - =test_read_only_dir_denied_at_the_atomic_write_keeps_working= —
+    user-independent: monkeypatches =os.replace= (the primitive
+    =config_censor._atomic_write= uses for the rename) to raise
+    PermissionError;
+  - =test_read_only_config_dir_chmod_keeps_working= — the original
+    chmod variant kept as belt-and-braces, skipped for uid 0
+    (=pytest.mark.skipif(os.geteuid() == 0)=).
+- Happy-path-rewrite coverage is unchanged and pinned by
+  =test_plaintext_fact_is_moved_and_file_censored=
+  (=rewritten_files == (str(path),)=) and the minimal-diff test.
+- Production code needed NO change: the read-only contract was already
+  correct (temp + fsync + =os.replace=, OSError → loud warning, temp
+  cleanup, retry next boot).
+
+** Review-round-2 commits
+
+- (recorded below as they land; test-only change, no production diff)
+
 * Iteration 1
 
 ** Research (state at 4e98b8397)
