@@ -69,10 +69,12 @@
 ** Gates at head
 
 - =nix develop -c bash scripts/test-prolog-gates.sh= — green (exit 0,
-  machine-observed via prolog-verify at 8eaa4b036).
+  machine-observed via prolog-verify at 38c795496).
 - =TMPDIR=/var/tmp/opencode-build nix develop -c bash scripts/test-all.sh=
-  — authoritative battery; result appended below.
-- =nix flake check= — result appended below.
+  — ALL 13 PHASES PASSED (exit 0, machine-observed at 38c795496); the
+  pre-push hook re-runs the battery at the pushed head.
+- =nix flake check= — all checks passed (exit 0) at 66bb07cbd, after the
+  shard-sandbox repair documented below.
 - Kiban: one append-only =kiban_move/5= claim record for #604
   (untriaged -> working) appended to =.zara/kiban/board.pl=;
   =t/test_kiban_board.py= 24 passed.
@@ -81,8 +83,37 @@
   trio; =test_ci_planner_contract.py= only references the path as a
   string.
 
+** Discovery during the flake gate: #599 pytest-shard sandbox regression
+
+- First =nix flake check= at 38c795496 FAILED — but NOT on the KB shard.
+  Shard =pytest-0= failed 8 tests in =t/test_zara_box.py= (SSH boxes from
+  PR #599 / symbolic_parity_2026_12): =cannot start ssh for box 'core':
+  [Errno 2...=. The guarded desktop-copilot test lives in shard =pytest-5=
+  and PASSED in the sandbox.
+- Pre-existence proven: built master's (c29190d0e) =pytest-0= check from a
+  throwaway clone (/tmp/opencode/master-604): identical failure, =8
+  failed, 913 passed, 17 skipped=. Master's =nix flake check= has been red
+  since #599, independent of this branch.
+- Root cause: =install_stub_ssh= wrote =STUB_SSH_SOURCE= with a static
+  =#!/usr/bin/env python3= shebang. The Nix sandbox has no =/usr/bin/env=,
+  so the stub cannot execute (dev hosts have it, which is why the local
+  battery was green). The tests never use real ssh (they stub it), so an
+  openssh input in the shard env was tried first, reverted — unnecessary.
+- Fix (66bb07cbd, +2/-2 in =t/test_zara_box.py=): the stub is written with
+  =f"#!{sys.executable}\n"= + the stub body; =sys= added to the test
+  module's stdlib imports. Widening flagged for the coordinator: this
+  repairs the flake-shard regression left by #599 so #604's flake gate
+  can actually go green; split into its own issue if preferred.
+- Evidence: shard-0 RED at master and at 38c795496 (sandbox), GREEN at
+  66bb07cbd; local =t/test_zara_box.py= 39 passed; full =nix flake check=
+  all checks passed at 66bb07cbd.
+
 ** Log
 - 2026-12-14T23:39:14Z: worktree claimed at c29190d0e; RED proof recorded
   in the clean export.
 - 2026-12-14T23:47:00Z: fix committed at 8eaa4b036; GREEN proof in the
   re-exported clean tree; local restored-files proof 34 passed.
+- 2026-12-15T00:14:00Z: battery ALL 13 PHASES PASSED at 38c795496.
+- 2026-12-15T00:20:00Z: flake gate red on shard-0 (zara_box stub shebang);
+  pre-existence proven against master; fixture repaired at 66bb07cbd;
+  flake check all checks passed.
