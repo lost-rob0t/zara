@@ -11,14 +11,20 @@ from __future__ import annotations
 
 import html
 import re
+from collections.abc import Mapping
+from functools import lru_cache
 from typing import Optional
 
 try:
     from pygments import highlight as _pygments_highlight
     from pygments.formatters import HtmlFormatter
     from pygments.lexers import get_lexer_by_name
+    from pygments.style import Style
+    from pygments.token import Token
 except ImportError:
     _pygments_highlight = None
+
+from zara.desktop.theme import resolve_theme
 
 _ORG_HEADING_RE = re.compile(r"^\*{1,6}\s+\S")
 _MD_HEADING_RE = re.compile(r"^#{1,6}\s+\S")
@@ -119,21 +125,102 @@ def org_to_html(text: str) -> str:
     return "\n".join(parts)
 
 
-def highlight_code(code: str, language: str) -> str:
-    """Render code as Pygments HTML with a plain escaped ``<pre>`` fallback."""
+def highlight_code(code: str, language: str, theme_key: str = "outrun") -> str:
+    """Render code as Pygments HTML tinted for one desktop theme.
+
+    Token colors derive from ``resolve_theme(theme_key)`` following the
+    ``PrologHighlighter`` role mapping; the formatter paints no background
+    so the themed ``zaraCodeEditor`` stylesheet shows through. Falls back
+    to a plain escaped ``<pre>`` without pygments, on unknown languages,
+    and on highlighting errors.
+    """
 
     plain = f"<pre>{html.escape(code or '', quote=True)}</pre>"
     if _pygments_highlight is None or not code:
         return plain
-    formatter = HtmlFormatter(noclasses=True, style="default")
     try:
         lexer = get_lexer_by_name(language or "")
     except Exception:
         return plain
     try:
+        formatter = HtmlFormatter(noclasses=True, style=_theme_style(theme_key))
         return _pygments_highlight(code, lexer, formatter)
     except Exception:
         return plain
+
+
+# Pygments token roots mapped to semantic role names, mirroring the
+# PrologHighlighter convention on dark themes.
+_TOKEN_ROLES = (
+    (Token.Keyword, "keyword"),
+    (Token.Operator, "operator"),
+    (Token.String, "string"),
+    (Token.Number, "number"),
+    (Token.Comment, "comment"),
+    (Token.Name.Function, "callable"),
+    (Token.Name.Class, "callable"),
+    (Token.Error, "error"),
+    (Token.Name, "name"),
+    (Token.Text, "name"),
+)
+
+# Fixed readable palette for light grounds; strings/numbers/names keep
+# PrologHighlighter's light-branch colors, comments stay theme-muted.
+_LIGHT_TOKEN_COLORS = {
+    "keyword": "#0969DA",
+    "operator": "#0969DA",
+    "string": "#8A5A00",
+    "number": "#8250DF",
+    "callable": "#116329",
+    "error": "#C2410C",
+}
+
+
+def _is_light_ground(color: str) -> bool:
+    value = color.lstrip("#")
+    if len(value) != 6:
+        return False
+    try:
+        red, green, blue = (int(value[i : i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return False
+    return (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255 > 0.5
+
+
+def _token_colors(colors: Mapping[str, str]) -> dict[str, str]:
+    if _is_light_ground(colors["ground"]):
+        palette = dict(_LIGHT_TOKEN_COLORS)
+        palette["comment"] = colors["text_muted"]
+        palette["name"] = colors["text"]
+        return palette
+    return {
+        "keyword": colors["primary"],
+        "operator": colors["primary"],
+        "string": colors["active"],
+        "number": colors["primary_hover"],
+        "comment": colors["text_muted"],
+        "callable": colors["primary"],
+        "error": colors["danger"],
+        "name": colors["text"],
+    }
+
+
+@lru_cache(maxsize=None)
+def _theme_style(theme_key: str):
+    """Build one transparent-background Pygments style per resolved theme."""
+
+    theme = resolve_theme(theme_key)
+    token_styles = _token_colors(theme.colors)
+    return type(
+        "ZaraThemeCodeStyle",
+        (Style,),
+        {
+            "styles": {token: token_styles[role] for token, role in _TOKEN_ROLES},
+            "background_color": None,
+            "highlight_color": None,
+            "name": f"zara-theme-{theme.key}",
+        },
+    )
 
 
 def _render_text_segment(text: str) -> str:

@@ -2,10 +2,10 @@
 
 canonical: `.zara/kiban/board.pl` · mirror: `.zara/kiban/issues.pl` · view: `.zara/kiban/BOARD.md`
 remote: https://git.starintel.actor/nsaspy/zara/projects/1 is a stale mirror (Forgejo 17 has no project API) — this board is authoritative.
-synced: forgejo nsaspy/zara 2026-12-12T23:49:00Z — 290 issues (149 open, 141 closed)
+synced: forgejo nsaspy/zara 2026-12-15T00:16:49Z — 302 issues (146 open, 156 closed)
 
-Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in kb/plugin_catalog.pl load as variables — wire receipt/validator/decoder facts match anything (follow-up of #520) [p1, rank 45, bug]
-> bug: three unquoted capitalized identifiers in kb/plugin_catalog.pl match anything + consult-time syntax error at line 46 (follow-up of #520)
+Next (bug-first): #547 — context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) [p1, rank 45, bug]
+> context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556
 
 ## Triage (`triage`)
 
@@ -40,22 +40,20 @@ Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in k
 | 27 | #516 | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening | - | Debug driver: local MCP for isolated debug instances + Prolog/JSON debug trace for chat-path hardening |
 | 28 | #522 | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees (digest churn) | - | test hygiene: full battery leaves CWD-relative MagicMock/ dirs in worktrees — digest churn breaks evidence certification (found by squad reviewers, ticket filed by parent) |
 | 29 | #526 | approvals: allow-always memory has no revocation surface + doc the file-access Ask override | - | approvals: allow-always memory has no revocation surface + doc the file-access Ask override |
-| 30 | #532 | [EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture | - | [EPIC] Chat history import & memory backfill — ChatGPT first, multi-provider architecture |
-| 31 | #533 | memory: dated memory records — created/updated/effective timestamps + time-aware retrieval | - | memory: dated memory records — created/updated/effective timestamps + time-aware retrieval |
-| 32 | #534 | memory: multi-source collections — backfilled/imported memories with weighted retrieval merge | - | memory: multi-source collections — backfilled/imported memories with weighted retrieval merge |
-| 33 | #535 | chat-import: ChatProvider interface + ChatRecord schema + golden fixtures | - | chat-import: ChatProvider interface + ChatRecord schema + golden fixtures |
-| 34 | #536 | memory: forget/purge API — forget-by-source + per-record exclusion (consent analog) | - | memory: forget/purge API — forget-by-source + per-record exclusion (consent analog) |
-| 35 | #537 | chat-import: service plugin in default install set (import/search/fetch/status/forget tools) | - | chat-import: service plugin in default install set (import/search/fetch/status/forget tools) |
-| 36 | #538 | chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs | - | chat-import: ChatGPT provider — parse 2024 monolithic + 2026 sharded exports, stream big ZIPs |
-| 37 | #539 | android UI: chat history import flow — SAF content-resolver streaming | - | android UI: chat history import flow — SAF content-resolver streaming |
-| 38 | #540 | desktop UI: chat history import flow — detect/preview/consent/progress/report | - | desktop UI: chat history import flow — detect/preview/consent/progress/report |
-| 39 | #541 | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories | - | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories |
-| 40 | #542 | chat-import: desktop/android import parity contract test | - | chat-import: desktop/android import parity contract test |
-| 41 | #543 | chat-import: Discord provider (DiscordChatExporter exports) | - | chat-import: Discord provider (DiscordChatExporter exports) |
-| 42 | #544 | chat-import: Claude provider (claude.ai data export) | - | chat-import: Claude provider (claude.ai data export) |
-| 43 | #545 | chat-import: opencode provider (local session DB, read-only) | - | chat-import: opencode provider (local session DB, read-only) |
-| 44 | #546 | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only | - | memory: social corpus dataset — Discord/messages in own Chroma collection, extra-context retrieval only |
-| 45 | #566 | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention | - | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention |
+| 30 | #541 | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories | - | chat-import: backfill writer — imported chats land as file-backed chat records (#486) + dated memories |
+| 31 | #529 | context: turn-start budget hard-fails while budget is static and byte-inflated (4 dead desktop turns) | bug | context: turn-start budget hard-fails while budget is static and byte-inflated (4 dead desktop turns) |
+| 32 | #585 | GLM incorrectly labled all releases as stable | - | GLM incorrectly labled all releases as stable |
+| 33 | #589 | bug: turn failure reason is dropped in the runtime wire codec — desktop can only ever show generic 'assistant failed' | bug | bug: turn failure reason is dropped in the runtime wire codec — desktop can only ever show generic 'assistant failed' |
+| 34 | #590 | bug: transient provider 429 rate limit kills the whole turn — one retry, then dead turn with no graceful degradation | bug | bug: transient provider 429 rate limit kills the whole turn — one retry, then dead turn with no graceful degradation |
+| 35 | #592 | Desktop icons keep stale theme colors after live theme preview | bug | bug: Desktop icons keep stale theme colors after live theme preview |
+| 36 | #593 | PrologHighlighter light-theme detection misses the light theme (dark token colors on light ground) | bug | bug: PrologHighlighter light-theme detection misses the light theme (dark token colors on light ground) |
+| 37 | #594 | prolog: memory ledger extension — kb_fact gains Rev, superseded/4 event, supersede_fact verb, allowlist (both kb_fact arities + superseded/4 + chroma_doc/3), replay projection, memory_validation.pl drift gate | - | prolog: memory ledger extension — kb_fact gains Rev, superseded/4 event, supersede_fact verb, allowlist (both kb_fact arities + superseded/4 + chroma_doc/3), replay projection, memory_validation.pl drift gate |
+| 38 | #595 | memory: MemoryResolver + unified memory tool + Chroma mirror + mirror journal recorder (C1) | - | memory: MemoryResolver + unified memory tool + Chroma mirror + mirror journal recorder (C1) |
+| 39 | #596 | rlm: project RLM tool packs into LangChain — zara/agent/tools/rlm_tools.py | - | rlm: project RLM tool packs into LangChain — zara/agent/tools/rlm_tools.py |
+| 40 | #597 | memory: flip agent memory backend to the pack-backed resolver (C3) | - | memory: flip agent memory backend to the pack-backed resolver (C3) |
+| 41 | #602 | Desktop client aborts on ProtocolRemoteError when the runtime restarts mid-session | bug | bug: Desktop client aborts on ProtocolRemoteError when the runtime restarts mid-session |
+| 42 | #604 | bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard | bug | bug: privacy untrack 7827fcad5 broke clean-checkout gates — test_desktop_copilot_kb_atoms.py gates operator-private KB with no skip guard |
+| 43 | #605 | bug: _default_token_counter charges 1 token per byte — effective context budget 4-8x smaller than configured (#529 potential-solution 2) | bug | bug: _default_token_counter charges 1 token per byte — effective context budget 4-8x smaller than configured (#529 potential-solution 2) |
 
 ## update issues (`update`)
 
@@ -128,8 +126,7 @@ Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in k
 | 42 | #194 | EPIC — Samsung Galaxy system-assistant, native application integrations, and SmartThings | - | EPIC container: Samsung system-assistant + SmartThings |
 | 43 | #321 | [EPIC] Android UI/UX overhaul — symbolic workspace, drawer navigation, Prolog inspector, and built-in themes | - | EPIC container: Android UI/UX overhaul (children #316-#320 carded above) |
 | 44 | #399 | [EPIC] Long-lived Zara daemon, ZeroMQ client protocol, multi-user isolation, and Voice replacement | - | EPIC container: daemon/ZMQ/multi-user/voice (older twin #127) |
-| 45 | #570 | bug: three more unquoted capitalized identifiers in kb/plugin_catalog.pl load as variables — wire receipt/validator/decoder facts match anything (follow-up of #520) | bug | bug: three unquoted capitalized identifiers in kb/plugin_catalog.pl match anything + consult-time syntax error at line 46 (follow-up of #520) |
-| 46 | #547 | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) | bug | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556 |
+| 45 | #547 | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) | bug | context: wire provider/model metadata into the model-limit seam (profile is None for glm/z.AI, ollama, anthropic) — the defect class behind the closed budget bugs #529/#550/#556 |
 
 ## P2 backlog (`p2`)
 
@@ -179,7 +176,6 @@ Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in k
 | 42 | #452 | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) | - | enhancement: @-invocation for plugins and skills in the composer (e.g. @gpt-plugin) |
 | 43 | #458 | Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist | - | enhancement: Android parity for the desktop chat/UI batch (#440-#454) — mirroring contract checklist |
 | 44 | #499 | Redesign the zara.starintel.actor hub site | - | Redesign the zara.starintel.actor hub site (infra/web work; no release gate) |
-| 45 | #566 | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention | - | release signing split: real release key for stable/F-Droid, debug side-by-side fleet for android-latest, fdroid version retention — owned by fleet_signing_split_2026_12 (#567), closes with that PR |
 
 ## Working on now (`working`)
 
@@ -201,11 +197,11 @@ Next (bug-first): #570 — bug: three more unquoted capitalized identifiers in k
 
 | column | cards |
 |--------|-------|
-| triage | 45 |
+| triage | 43 |
 | update | 5 |
 | p0 | 8 |
-| p1 | 46 |
-| p2 | 45 |
+| p1 | 45 |
+| p2 | 44 |
 | working | 0 |
 | validate | 1 |
 | finished | 0 |

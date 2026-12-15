@@ -382,6 +382,11 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport):
                 widget.set_expanded(self._tool_activity_expanded)
         self._sync_thoughts_button()
 
+    def refresh_code_theme(self, theme_key: str) -> None:
+        """Re-render every visible chat code block with one theme's colors."""
+        for widget in self._message_widgets.values():
+            widget.refresh_code_theme(theme_key)
+
     def _sync_thoughts_button(self) -> None:
         expanded = self._tool_activity_expanded
         full = "Collapse thoughts" if expanded else "Expand thoughts"
