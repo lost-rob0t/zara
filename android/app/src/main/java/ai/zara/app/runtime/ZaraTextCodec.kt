@@ -208,6 +208,17 @@ sealed interface TextServerMessage {
         val allowedTools: List<String>,
     ) : TextServerMessage
 
+    /** Receipt for `approval.always.clear`; `revoked=false` means there was no grant. */
+    data class ApprovalAlwaysCleared(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val conversationId: String,
+        val policy: String,
+        val allowedTools: List<String>,
+        val revoked: Boolean,
+    ) : TextServerMessage
+
     data class ApprovalInputsAccepted(
         override val id: String,
         val replyTo: String,
@@ -442,6 +453,33 @@ object ZaraTextCodec {
                 "session_id" to session,
                 "timestamp_ns" to timestampNs,
                 "type" to "approval.always",
+            )
+        )
+    }
+
+    /** `approval.always.clear` — body is closed to `tool_name` (revocation is memory-scoped). */
+    fun encodeApprovalAlwaysClear(
+        requestId: String,
+        sessionId: String,
+        conversationId: String,
+        toolName: String,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        val conversation = token("conversation_id", conversationId)
+        requireTimestamp(timestampNs)
+        require(toolName.isNotBlank()) { "tool_name is required" }
+        requireBoundedSafeText("tool_name", toolName, maxApprovalTextBytes)
+        return frames(
+            linkedMapOf(
+                "body" to linkedMapOf<String, Any?>("tool_name" to toolName),
+                "conversation_id" to conversation,
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to "approval.always.clear",
             )
         )
     }
@@ -804,6 +842,27 @@ object ZaraTextCodec {
                     id = id,
                     replyTo = wireRequired(replyTo, "approval.always.accepted requires reply_to"),
                     sessionId = wireRequired(sessionId, "approval.always.accepted requires session_id"),
+                )
+            }
+            "approval.always.clear.accepted" -> {
+                rejectUnknown(
+                    body,
+                    setOf("conversation_id", "policy", "allowed_tools", "revoked"),
+                    "approval.always.clear.accepted body",
+                )
+                if (turnId != null || sequence != null) {
+                    throw ZaraWireException("approval.always.clear.accepted has invalid fields")
+                }
+                val policy = requireString(body, "policy", 16)
+                requireApprovalPolicy(policy)
+                TextServerMessage.ApprovalAlwaysCleared(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "approval.always.clear.accepted requires reply_to"),
+                    sessionId = wireRequired(sessionId, "approval.always.clear.accepted requires session_id"),
+                    conversationId = wireApprovalConversation(body, "approval.always.clear.accepted", conversationId),
+                    policy = policy,
+                    allowedTools = requireBoundedStringList(body, "allowed_tools", 64, maxApprovalTextBytes),
+                    revoked = requireBoolean(body, "revoked"),
                 )
             }
             "approval.policy.accepted" -> {

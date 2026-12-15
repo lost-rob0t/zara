@@ -1213,6 +1213,7 @@ class ZaraTextClientActor(
                     )
                     is TextServerMessage.CommandAcknowledged,
                     is TextServerMessage.ApprovalPolicyAccepted,
+                    is TextServerMessage.ApprovalAlwaysCleared,
                     is TextServerMessage.ApprovalInputsAccepted,
                     is TextServerMessage.FileAccessAccepted,
                     is TextServerMessage.ContextUsage,
