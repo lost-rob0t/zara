@@ -108,6 +108,29 @@
   66bb07cbd; local =t/test_zara_box.py= 39 passed; full =nix flake check=
   all checks passed at 66bb07cbd.
 
+** Rebase onto origin/master (merge-order handoff accepted)
+
+- The coordinator accepted the merge-order handoff: the untrack ancestry
+  (=c29190d0e=, local-only) is dropped from this branch; untrack
+  propagation to origin master is delegated to the #600 merge. The branch
+  now carries ONLY the skip guard, the stub-ssh shebang fix, and the two
+  docs(rage) commits.
+- Rebase form: =git rebase --onto origin/master c29190d0e= after a plain
+  =git rebase origin/master= stopped on the untrack commit itself
+  (modify/delete on =.prolog/kb/plugin_catalog.pl= vs #607).
+- Conflicts: NONE on the four replayed commits — origin never touched
+  =.zara/kiban/board.pl= (the anticipated union resolution was not
+  needed), =t/test_zara_box.py=, or =t/test_desktop_copilot_kb_atoms.py=.
+  rage/604-*.org is a new file.
+- With origin's KB files tracked again in the tree, the absence guard is
+  inert: trio pytest =34 passed= (atom tests RUN against origin's
+  tracked =desktop_copilot_ui.pl=, contract test green against origin's
+  #607 =slice_contract.pl=). Local operator-private copies were backed up
+  to /tmp/opencode/kb-backup-604/ and removed so tracked content owns the
+  worktree.
+- Gates at the rebased head e78b1fd0f..64edacf0a: battery ALL 13 PHASES
+  PASSED (exit 0, machine-observed); =nix flake check= all checks passed.
+
 ** Log
 - 2026-12-14T23:39:14Z: worktree claimed at c29190d0e; RED proof recorded
   in the clean export.
@@ -117,3 +140,7 @@
 - 2026-12-15T00:20:00Z: flake gate red on shard-0 (zara_box stub shebang);
   pre-existence proven against master; fixture repaired at 66bb07cbd;
   flake check all checks passed.
+- 2026-12-15T02:20:00Z: rebased --onto origin/master (003f43cdb) dropping
+  the untrack ancestry per the accepted merge-order handoff; zero
+  conflicts; battery ALL 13 PHASES PASSED and flake check green at the
+  rebased head; force-push follows.
