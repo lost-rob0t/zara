@@ -1,0 +1,112 @@
+#+TITLE: Council brief — hardening train vote (2026-12-15)
+#+FILETAGS: :rage:council:hardening:
+
+Read this brief, then the unit rage logs in the referenced worktrees/branches
+before voting. Vote per lens on each unit: APPROVE / APPROVE-WITH-FINDINGS /
+REJECT, plus rulings on the decision items. The orchestrator tallies into
+rage/2026-12-15-hardening-council.org.
+
+* Train state (evidence)
+
+- Branch orchestrator/hardening-council-2026-12, PR #631 (draft/WIP).
+- Train head fd0bb121d: contains #589 (desktop+Android), #590, #605,
+  #522, #526 (s1+s2+s3), #487 design, #621 (s1+s2+s2b).
+- CI at fd0bb121d: FULL TIER running (pytest shards 0-5,
+  daemon-lifecycle security scripts, prolog gates) — see PR #631
+  checks for final status; earlier heads: a7530d211 fast-gates
+  success, 0589499dc fast-gates+prolog-gates success.
+- Pending merge: #516 s1+s2 (fix/516-emitter-wiring) after W17's
+  round-1 fix lands; dedupe procedure per R11 (slice-1 merge first,
+  wiring blob wins add/add files, empty-diff assertion vs
+  fix/516-emitter-wiring, 324-test gate at merge head).
+
+* Units (verdict history + evidence)
+
+** U1 — #589 turn-failure reason (desktop + Android)
+R1: APPROVE-WITH-FINDINGS both branches; gates re-run green (74 + 32).
+Desktop MAJOR (host.py unbounded reasons) -> fixed in #590's round-1
+(zara/error_text.py, canary-tested). Android MAJOR (8 KiB clamp) ->
+fixed (961422a62, parity suite 32 passed, Kotlin tests authored for
+CI). Findings resolved or dispositioned. CI on PR #628 head
+961422a62: fast-gates success (Kotlin gate = master-merge android
+job per repo policy).
+** U2 — #590 transient retry
+R2: APPROVE-WITH-FINDINGS; R6 re-review of round-1 fixes: APPROVE,
+ADVANCE TO MERGE TRAIN (both MAJORs closed, canary-verified).
+Fixes: provider-neutral classification (all four stacks), bounded +
+redacted wire reasons (error_text.py). 24+17+48 gates green.
+** U3 — #605 realistic token counter
+R3: APPROVE-WITH-FINDINGS; all 8 re-derived numbers independently
+reproduced EXACT; escalation bounded; #600 tier pins untouched.
+75 + 43 gates green.
+** U4 — #522 MagicMock residue
+R3: APPROVE-WITH-FINDINGS; RED mechanism independently reproduced
+(real CURVE keypair in CWD); fixture short-circuit verified in code.
+18 passed stable x3. Live-daemon enrollment side effect eliminated.
+** U5 — #526 approval revocation (s1+s2+s3)
+R4 (security, s1+s2): APPROVE-WITH-FINDINGS — capability gate e2e
+(no-ungated-path proof), fail-closed clean, audit clean. R9 (s3):
+APPROVE-WITH-FINDINGS — trusted path verified, codec regions
+disjoint, Python-codec cross-validation reproduced. 96+249+256+81
+gates green. Follow-ups: actor attribution (allow+clear symmetric),
+Android UI affordance slice (receipt unrouted fail-closed today).
+** U6 — #621 provider registry + secret resolution + censor-rewrite
+R5 (s1): APPROVE-WITH-FINDINGS (precedence cannot flip, injection
+safe). R7 (s2, security): APPROVE-WITH-FINDINGS (no secret-material
+leak in any traced path; canary-tested reprs; GPG stderr discarded).
+R10 (s2b, security): APPROVE-WITH-FINDINGS — core design held under
+independent attack; round-1 fixes landed (throw-site redaction with
+stderr canary 1->0, 0700 secrets dir, stale-entry WARNING). 45/45
+plunit + 96 pytest + prolog gate exit 0 at merged train head.
+** U7 — #516 debug trace (s1+s2)
+R5 (s1): APPROVE-WITH-FINDINGS (privacy fence no-bypass, injection
+impossible, 0600, default OFF). R11 (s2): APPROVE-WITH-FINDINGS
+(privacy PASS field-by-field, cherry-picks content-identical,
+hot-path finding -> W17 round-1 in flight; 324-test gate baseline).
+** U8 — #487 encryption-at-rest design
+R8: APPROVE-WITH-FINDINGS (all claims spot-verified incl. nix eval;
+9/9 sections; F1-F7 amendments landed at 3dc272f99). Rulings queue
+below.
+
+* Close-with-evidence votes
+
+- #620 (box stub sandbox): FALSIFIED — fix already landed (c162a2d6f);
+  hermetic proof pytest-3 shard 977 passed 0 failed (W2).
+- #602 (desktop abort): FALSIFIED — issue traceback was the handled
+  degraded path; all sibling sites guarded; 13 tests green (W5).
+- #547 (model-limit seam): core STALE (PR #603 landed); real gap
+  closed by six real-client dispatch pins (W7, 92 passed).
+- #585 (releases + APK + packaging): VERIFIED SOLVED on tracker —
+  v0.5.0/v0.5.1/v0.5.3/android-latest all prerelease=true with full
+  APK fleets + minisig/sha256; distro packaging via PR #598. Close
+  with evidence comment.
+
+* Decision items for the council
+
+1. Confirm #487's 7 rulings (R8 recommendations): desktop-first
+   Android parity w/ tracked follow-up; p95 <=10% latency gate;
+   global KEK; GPG in slice 2; shutdown-only snapshots; drive-by
+   perms as separate PR; latency contract perms-only-forever.
+2. #611: re-scope the issue body to the audited findings (Forgejo
+   healthy; GitHub master ci.yml stale-failed since Dec 2; nightly
+   heavy gate failing instantly since Dec 8; dev-host GLIBC audio
+   drift blocks local pre-push — operator action). Close the
+   "months red" claim as contradicted.
+3. Tracker closes: #620, #602, #547, #585 with evidence comments;
+   #529 already closed (PR #600 merged); #624 already closed.
+4. Follow-up scheduling (new issues or slices, council picks):
+   - #516 deliverable 2: MCP debug driver (+ sink batching, finding
+     5; degraded-turn pairing decision, finding 3).
+   - Android hardening slice: decodeToolEvent result-field
+     acceptance + AssistantFailed wire mapping (#516 finding) +
+     revoke-UI affordance (#526-s3 follow-up) + reason surface.
+   - keyring flake addition + integration test (#621 slice 3).
+   - loader hygiene first slot: done in round-1 (throw-site); F2
+     provenance marker in slice 3.
+   - SDK max_retries tuning (R2 finding 6); entry-provenance marker
+     (R10); ClientEnrollmentStore.for_config hardening (R3); stub
+     harness policy (R3: check in t/stubs/ or gate on repaired env).
+5. Merge authority: after council APPROVE, orchestrator merges PR
+   #631 to master (merge-on-green: full-tier battery at fd0bb121d +
+   #516-addended head), then per-branch PRs may be closed as
+   superseded-by-train.
