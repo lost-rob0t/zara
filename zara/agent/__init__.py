@@ -28,7 +28,8 @@ from .approval import ToolApprovalController
 from .approval_policy import ChatApprovalPolicy
 from .conversation import ConversationManager
 from .context import (
-    ContextConfig, ContextError, ContextManager, SummaryWork, TransientContext,
+    ContextCompactionPolicy, ContextConfig, ContextError, ContextManager,
+    ContextUsageSnapshot, SummaryWork, TransientContext,
     provider_context_scope, check_provider_context,
 )
 from .skills import SkillRegistry
@@ -498,6 +499,17 @@ class AgentManager:
             summary_work=self._context_summary_work,
         )
 
+    def _build_compaction_policy(self) -> ContextCompactionPolicy:
+        values = self.config.get_section("context")
+        config_dir = getattr(self.config, "config_dir", None)
+        return ContextCompactionPolicy(
+            enabled=values.get("auto_compact", True),
+            threshold=values.get("auto_compact_threshold", 0.5),
+            store_path=(
+                Path(config_dir) / "context_compaction.json" if config_dir else None
+            ),
+        )
+
     def bind_context_summary_work(self, work=None):
         if not hasattr(self, "_context_summary_work"):
             self._context_summary_work = SummaryWork()
@@ -516,7 +528,9 @@ class AgentManager:
         if not hasattr(self, "context_manager"):
             self.context_manager = self._new_context_manager()
             self.context_manager.replace_history(self.conversation_manager.conversation_history)
-        elif not hasattr(self, "_context_summary_work"):
+        if not hasattr(self, "context_compaction_policy"):
+            self.context_compaction_policy = self._build_compaction_policy()
+        if not hasattr(self, "_context_summary_work"):
             self._context_summary_work = self.context_manager._summary_work
         self.context_manager.bind_summary_work(self._context_summary_work)
         self.conversation_manager.bind_history(
@@ -581,16 +595,33 @@ class AgentManager:
         state["messages"] = list(build.messages)
         state["_zara_context_prepared"] = True
 
-    async def compact_context(self, conversation_id=None):
+    def context_usage(self) -> ContextUsageSnapshot:
+        """Project the bounded usage snapshot the meter surfaces render."""
         self._ensure_context_runtime()
+        usage = self.context_manager.context_usage()
+        return ContextUsageSnapshot(
+            used_tokens=usage.used_tokens,
+            budget_tokens=usage.budget_tokens,
+            auto_compact=self.context_compaction_policy.enabled,
+            auto_compact_threshold=self.context_compaction_policy.threshold,
+            compaction_supported=True,
+            active_conversation_id=str(
+                getattr(self, "_context_conversation_id", "") or ""
+            ),
+        )
+
+    async def compact_context(self, conversation_id=None, *, reason: str = "manual"):
+        self._ensure_context_runtime()
+        if conversation_id is not None and conversation_id != getattr(
+            self, "_context_conversation_id", None
+        ):
+            raise ContextError("conversation is not the active context")
         if self.context_manager.busy:
             raise ContextError("context is busy")
-        if conversation_id != getattr(self, "_context_conversation_id", None):
-            raise ContextError("conversation is not the active context")
         lease = self.context_manager.begin_turn("compact-" + uuid.uuid4().hex)
         try:
             with provider_context_scope(self.context_manager, lease):
-                return await self.context_manager.compact(lease, reason="manual")
+                return await self.context_manager.compact(lease, reason=reason)
         finally:
             self.context_manager.cancel_turn(lease.turn_id)
 

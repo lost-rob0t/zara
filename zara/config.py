@@ -286,6 +286,12 @@ strategy = "truncate"
 preserve_recent_turns = 8
 summary_max_tokens = 2000
 skill_max_tokens = 6000
+# Auto-compaction runs between turns (never mid-turn) once usage crosses the
+# threshold fraction of the effective budget. The prompt-area meter toggles
+# this at runtime; the toggle persists in the daemon state directory.
+auto_compact = true
+# Fraction of the effective budget that arms auto-compaction. Keep in (0, 1].
+auto_compact_threshold = 0.5
 
 [skills]
 enabled = true
@@ -457,6 +463,22 @@ class ZaraConfig:
         desktop_theme = desktop_config.get("theme", "outrun")
         if not isinstance(desktop_theme, str):
             raise ConfigError("desktop.theme must be a string")
+
+        context_config = config.get("context", {})
+        if not isinstance(context_config, dict):
+            raise ConfigError("Invalid [context] configuration: expected a TOML table")
+        if not isinstance(context_config.get("auto_compact", True), bool):
+            raise ConfigError("context.auto_compact must be true or false")
+        threshold = context_config.get("auto_compact_threshold", 0.5)
+        if (
+            isinstance(threshold, bool)
+            or not isinstance(threshold, (int, float))
+            or not math.isfinite(float(threshold))
+            or not 0 < float(threshold) <= 1
+        ):
+            raise ConfigError(
+                "context.auto_compact_threshold must be a fraction greater than 0 and at most 1"
+            )
 
         health_config = config.get("health", {})
         if not isinstance(health_config, dict):
