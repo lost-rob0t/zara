@@ -242,12 +242,21 @@ def test_provider_gadget_is_present_and_wired_on_both_surfaces() -> None:
     assert "ProviderSelectionReceipt" in provider_actions
     assert "ProviderCatalogReceipt" in provider_actions
 
-    zara_app = (REPO_ROOT / "android/app/src/main/java/ai/zara/app/ui/ZaraApp.kt").read_text(
-        encoding="utf-8"
+    quick_source = (REPO_ROOT / "zara/desktop/windows/quick.py").read_text(encoding="utf-8")
+    desktop_row = quick_source.split("composer_row = QHBoxLayout()", 1)[1].split(
+        "shell_layout.addLayout(composer_row)", 1
+    )[0]
+    assert "self.context_meter" in desktop_row
+    assert desktop_row.index("self.provider_gadget") < desktop_row.index(
+        "self.context_meter"
     )
+
     main_activity = (
         REPO_ROOT / "android/app/src/main/java/ai/zara/app/MainActivity.kt"
     ).read_text(encoding="utf-8")
+    zara_app = (REPO_ROOT / "android/app/src/main/java/ai/zara/app/ui/ZaraApp.kt").read_text(
+        encoding="utf-8"
+    )
     codec = (
         REPO_ROOT / "android/app/src/main/java/ai/zara/app/runtime/ZaraTextCodec.kt"
     ).read_text(encoding="utf-8")
@@ -260,6 +269,8 @@ def test_provider_gadget_is_present_and_wired_on_both_surfaces() -> None:
         "private fun ApprovalCard(", 1
     )[0]
     assert "ProviderGadgetChip(" in composer
+    assert "ContextMeterChip(" in composer
+    assert composer.index("ProviderGadgetChip(") < composer.index("ContextMeterChip(")
     assert composer.index("ProviderGadgetChip(") < composer.index("Spacer(Modifier.weight(1f))")
     assert '"provider.select"' in codec
     assert '"provider.catalog"' in codec
