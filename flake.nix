@@ -6,7 +6,8 @@
     # Vendored prolog-rlm: the skill bridge (modules/skill_rlm_bridge.pl)
     # loads its tool loader inside Zara's SWI engine so prolog-rlm agents
     # discover and invoke zara skills through rlm's own tool ABI.
-    prolog-rlm.url = "github:lost-rob0t/prolog-rlm/eea5e15";
+    # Forgejo is the canonical host; GitHub (lost-rob0t/prolog-rlm) mirrors it.
+    prolog-rlm.url = "git+https://git.starintel.actor/nsaspy/prolog-rlm?rev=eea5e155123ba5a4b7291cef175de765896a1ce0";
   };
 
   outputs = { self, nixpkgs, prolog-rlm, ... }:

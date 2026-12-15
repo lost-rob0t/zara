@@ -58,16 +58,16 @@
       "locked": {
         "lastModified": 1795918678,
         "narHash": "sha256-29NdyQGP8X8t8FB4JCWfL7EoX4tKeZgUAScv1N88FIk=",
-        "owner": "lost-rob0t",
-        "repo": "prolog-rlm",
+        "ref": "refs/heads/main",
         "rev": "eea5e155123ba5a4b7291cef175de765896a1ce0",
-        "type": "github"
+        "revCount": 825,
+        "type": "git",
+        "url": "https://git.starintel.actor/nsaspy/prolog-rlm"
       },
       "original": {
-        "owner": "lost-rob0t",
-        "ref": "eea5e15",
-        "repo": "prolog-rlm",
-        "type": "github"
+        "rev": "eea5e155123ba5a4b7291cef175de765896a1ce0",
+        "type": "git",
+        "url": "https://git.starintel.actor/nsaspy/prolog-rlm"
       }
     },
     "root": {
