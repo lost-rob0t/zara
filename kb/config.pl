@@ -25,6 +25,10 @@
         llm_provider/1,             % anthropic | openai | openrouter | ollama
         llm_model/1,                % model name/ID
         llm_endpoint/1,             % API endpoint URL
+        provider/2,                 % provider(family(Family), id(Id)); first clause wins
+        provider_model/2,           % provider_model(family(Family), Model)
+        provider_models_allowlist/2, % provider_models_allowlist(family(Family), [Model,...])
+        provider_secret/2,          % provider_secret(family(Family), key(Secret)|censored(Ref)|env(Var)); key wins
         reply_format/1,             % org (default) | markdown
         file_repository/2,          % named absolute Git worktree path
         remote_request_timeout_ms/1, % ZARA/1 handshake/acknowledgement wait
@@ -39,6 +43,11 @@
 :- discontiguous kb_config:llm_provider/1.
 :- discontiguous kb_config:llm_model/1.
 :- discontiguous kb_config:llm_endpoint/1.
+:- discontiguous kb_config:provider/2.
+:- discontiguous kb_config:provider_model/2.
+:- discontiguous kb_config:provider_endpoint/2.
+:- discontiguous kb_config:provider_models_allowlist/2.
+:- discontiguous kb_config:provider_secret/2.
 :- discontiguous kb_config:reply_format/1.
 :- dynamic todo_destination/1.
 :- dynamic todo_destination_md/1.
@@ -50,6 +59,17 @@
 :- dynamic llm_provider/1.
 :- dynamic llm_model/1.
 :- dynamic llm_endpoint/1.
+:- dynamic provider/2.
+:- dynamic provider_model/2.
+% provider_endpoint/2 is deliberately not exported from this module while
+% modules/llm_client.pl still defines its own local provider_endpoint/2
+% (issue #621 slice 1): exporting it would shadow-import into llm_client
+% with a load warning on every boot. Qualified kb_config:provider_endpoint/2
+% access works; revisit the export when llm_client migrates behind
+% modules/provider_registry.pl.
+:- dynamic provider_endpoint/2.
+:- dynamic provider_models_allowlist/2.
+:- dynamic provider_secret/2.
 :- dynamic reply_format/1.
 :- dynamic file_repository/2.
 :- dynamic remote_request_timeout_ms/1.
@@ -169,3 +189,46 @@ llm_model("llama3.2:latest").
 reply_format(org).
 % Anthropic: handled by SDK (don't override)
 llm_endpoint("http://localhost:11434/api/chat").
+
+% ---- Generic Provider Registry (issue #621 slice 1) ----
+%
+% One fact surface for every provider family; modules/provider_registry.pl
+% resolves it (first clause wins). Families are an open set: llm, image,
+% tts, stt, search, embeddings today, whatever comes next tomorrow. A family
+% with no clause fails cleanly; there is no closed enumeration.
+%
+% Operator overrides belong in ~/.config/zarathushtra/config.pl or
+% config.local.pl:
+%
+%   provider(family(image), id(nanogpt)).
+%   provider_model(family(image), "nanogpt-image").
+%   provider_endpoint(family(image), "https://nanogpt.example.test/v1").
+%   provider_models_allowlist(family(image), ["nanogpt-image"]).
+%
+% The llm family has no packaged generic default on purpose: the legacy
+% llm_provider/1 fact above stays authoritative until the migration
+% sunset, and modules/provider_registry.pl projects it onto this surface
+% for llm-family queries. Explicit generic facts always beat the legacy
+% projection.
+%
+% Secrets bind a family to either a key literal or an environment
+% variable name (issue #621 slice 2); modules/provider_registry.pl
+% projects the winning binding and zara/provider_secrets.py resolves it
+% through keystore -> GPG -> env -> config plaintext. There is NO
+% packaged provider_secret default on purpose: secrets never live in
+% git or in the packaged config. Operators write them to
+% ~/.config/zarathushtra/config.pl or config.local.pl:
+%
+%   provider_secret(family(image), env('IMAGE_API_KEY')).
+%   provider_secret(family(image), key('sk-...')).   % interim plaintext
+%   provider_secret(family(image),
+%                   censored('keystore:provider:image')).  % boot censor-rewrite placeholder
+%
+% When both shapes exist for a family the key fact wins and the env
+% fact is ignored entirely. Plaintext key literals are interim: the
+% boot censor-rewrite (slice 2b) moves them into the secret store and
+% replaces them with censored placeholders.
+provider(family(image), id(gpt)).
+provider(family(tts), id(llamacpp)).
+provider(family(stt), id('faster-whisper')).
+provider(family(search), id(brave)).

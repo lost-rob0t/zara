@@ -1,0 +1,382 @@
+#+TITLE: RAGE — Forgejo #621 provider registry + secret store — SLICE 2b (boot censor-rewrite)
+#+DATE: [2026-12-15 Tue]
+
+* Consumption
+
+- Consumed issue: Forgejo #621 (git.starintel.actor/nsaspy/zara) —
+  "platform: generic provider registry + secret store". This worker owns
+  SLICE 2b ONLY: the boot censor-rewrite (deliverable 2, censor bullet):
+  plaintext =provider_secret(family(F), key(...))= literals are moved
+  into the secret store and the config file is atomically rewritten
+  with censored placeholders; idempotent; survives a read-only config
+  dir; loader-exception hygiene at the rewrite boundary.
+- RAGE start commit: =3aad5c75b= as briefed by the parent session.
+  *Base repair (first action of this slice):* verification showed
+  =3aad5c75b= is forgejo/master's #629 docs close-out and does NOT
+  contain slice 2 — the parent's ff of =fix/621-secret-resolution=
+  aborted (bases diverged) and no merge commit was ever created
+  (=git ls-tree 3aad5c75b -- zara/provider_secrets.py= is empty). The
+  slice-2 dependency was completed locally: merge commit =4e98b8397=
+  (=git merge --no-ff fix/621-secret-resolution=, clean ort merge,
+  merge-base =bc4a31143=) brings =zara/provider_secrets.py=,
+  =modules/provider_registry.pl=, the =provider_secret= fact surface,
+  and both slice-2 test files into this branch. Nothing pushed, nothing
+  merged to master.
+- Branch: =fix/621-censor-rewrite=
+- Worktree: =/home/unseen/git/worktrees/zarathushtra-fix-621-censor-rewrite=
+
+* Review round (R7 findings absorbed into this slice)
+
+Reviewer R7 approved slice 2 (APPROVE-WITH-FINDINGS) and routed three
+findings in =zara/provider_secrets.py= into slice 2b:
+
+1. [LOW] =SourceAttempt= detail for =KeystoreUnavailable= used
+   =str(exc)= while every other failure reduces to the exception class
+   name — a future raiser embedding backend context must not flow into
+   diagnostics. Fix: class-name-only detail, symmetric with the generic
+   error path. Slice-2 test
+   =test_unavailable_keystore_is_reported_and_skipped= updated to the
+   new contract (detail = =KeystoreUnavailable=).
+2. [LOW] =GpgBackend.entry_path= did no charset re-validation;
+   traversal safety depended on the upstream Prolog loader. Fix:
+   defense-in-depth family guard at the Python seam, same shape as the
+   Prolog =provider_family/1= rule (=^[a-z][a-z0-9_]{0,31}$=), applied
+   at both entry-naming seams (=GpgBackend.entry_path=,
+   =KeystoreBackend.entry_account=); traversal-shaped families raise
+   =ValueError= with a static message and fail closed through the
+   existing error fall-through.
+3. [INFO] =resolve_secret_binding='s unknown-shape =ValueError=
+   interpolated the caller-supplied shape — now a static message.
+
+Also per R7: plaintext facts off =interim=True= are this slice's
+migration trigger; =keyring= flake addition deferred to slice 3 with an
+integration test (unchanged: lazy import guard stays).
+
+* Review round 1 — R10 (this slice, APPROVE-WITH-FINDINGS)
+
+Three actionable findings, TDD each (failing test first, minimal fix).
+
+** Harness honesty note (found while driving F1 RED)
+
+Reproducing the F1 leak surfaced a defect from my own slice-2b edit:
+=unknown_provider_secret_binding_shape_is_rejected= in
+t/prolog_providers.pl had a missing paren (=throws(= unclosed), so
+swipl silently dropped that single clause while the rest of the file
+loaded and the gate stayed green with the test MISSING (40 tests
+instead of 41). Repaired first (commit =2e5036cbe=, suite is now 41
+tests, test passes on its own validator rules). Lesson: a gate exit
+code is not a test-count invariant.
+
+** F1 [MEDIUM] — SWI stderr leak; redact at the THROW site
+
+- Reproduced exactly as reported: config with
+  =provider_secret(family(search), key(<4800-char quote-free atom>)).=
+  + =swipl -q -s modules/config_loader.pl -g
+  "config_loader:reload_user_config"= →
+  =ERROR: ... Domain error: 'zarathushtra_user_config_fact' expected,
+  found 'provider_secret(family(search),key(plainlowercanary...))'=
+  on stderr, =canary-hits: 1=, swipl exit 2. The consult-wrap
+  =redact_secret_text= regex cannot match this rendering (write/1
+  drops quotes on quote-free atoms); the earlier Python test passed
+  only because it mocked pre-quoted text.
+- RED: 4 new plunit tests (existence errors for
+  =redact_secret_fact/2=; thrown-term test asserting on the compound
+  directly — the failure output itself displayed the full canary) +
+  subprocess canary test (canary present pre-fix) + engine-boot test.
+- FIX: =config_loader:redact_secret_fact/2= (exported) replaces the
+  value inside =key(...)= with ='\<redacted\>'= in the domain_error
+  Term BEFORE the throw, at BOTH throw sites
+  (=read_user_terms/3= config_loader.pl:242-252 and
+  =read_server_user_terms/3= :211-220; provider_secret is kb_config =
+  server-scope too). Shape and family stay visible for diagnostics.
+- GREEN: =canary-hits: 0= post-fix with stderr showing
+  =found `provider_secret(family(search),key('<redacted>'))`=; 45
+  provider_registry tests pass; subprocess + engine canary tests pass.
+  Honest scope note per R10: the subprocess test asserts on
+  captured stderr/stdout, which IS the term rendering (the printed
+  text is the term), so the throw-site redaction provably covers the
+  print path.
+
+** F2 [LOW] — GPG secrets dir world-listable
+
+- RED: =test_gpg_store_creates_secrets_dir_private= (umask 0o022, deep
+  leaf via parents=True) failed: leaf mode 0755.
+- FIX: =GpgBackend.store= creates with =mkdir(mode=0o700)= (still
+  umask-masked for intermediates) + explicit =os.chmod(0o700)= on the
+  leaf (provider_secrets.py:213-219).
+- GREEN: leaf is 0700 under the permissive umask scenario.
+
+** F3 [LOW] — stale-entry reuse silently discards a fresh plaintext key
+
+- RED: reuse-path test gained a WARNING assertion; failed with empty
+  caplog (the path logged INFO only).
+- FIX: reuse branch now logs WARNING naming the family and entry ref,
+  stating the plaintext value is discarded in favor of the stored
+  entry, never the values; provenance surfacing in the key UI stays
+  slice 3-4 (config_censor.py =_place_in_store=).
+- GREEN: WARNING record pinned, no secret material in caplog.
+
+** R10 implementation commits
+
+- =2e5036cbe= test(prolog): restore paren-dropped unknown-binding-shape
+  rejection test (#621)
+- =7433d7074= fix(prolog): redact provider_secret value at the loader
+  throw site (#621)
+- =ed30c890e= fix(secrets): create GPG secrets dir 0700 (#621)
+- =87a3dd11b= fix(config): loud WARNING when censor discards a fresh
+  plaintext key (#621)
+
+* Iteration 1
+
+** Research (state at 4e98b8397)
+
+Boot seam:
+
+- =main.pl:24= — =:- initialization(config_loader:load_user_config)=
+  runs inside =PrologEngine.consult= during =PrologEngine.__init__
+  (zara/prolog_engine.py:340-351). Every runtime entry (CLI, console,
+  dictate, agent, desktop, server) constructs =PrologEngine=, so the
+  engine constructor is the single choke point for "on the next boot".
+- User config files: =config_loader.pl:21-42 —
+  =$XDG_CONFIG_HOME/zarathushtra/config.pl= (base, may be managed
+  declaratively) + =config.local.pl= (mutable operator overlay), read
+  base-then-local, facts asserted with =asserta= so the LAST fact in
+  (base→local, top→bottom) reading order wins
+  (=replace_user_config=, config_loader.pl:272-277).
+- =load_user_config= is re-runnable (=reload_user_config=,
+  =PrologEngine.reload_config= at prolog_engine.py:698) — after a
+  successful rewrite the in-memory facts are reloaded so memory matches
+  disk and resolution goes through the store on the same boot.
+- Loader rejection: =read_user_terms= throws
+  =error(domain_error(zarathushtra_user_config_fact, Term), ...)=
+  (config_loader.pl:250) with the offending Term inside; pyswip surfaces
+  the term in the exception text and =PrologEngine.consult= renders it
+  into a log line at prolog_engine.py:426-429 — a malformed
+  =key('sk-...')= literal would leak into logs on every boot. This is
+  the hygiene surface assigned to 2b (R7 confirmed the path is live).
+
+Slice-2 conventions this slice builds on:
+
+- =zara/provider_secrets.py= — sources expose =lookup(family)=;
+  =KeystoreBackend= (lazy keyring import, service =zarathushtra=,
+  account =provider:<family>=), =GpgBackend= (=provider-<family>.asc=,
+  gpg CLI with injectable runner), =EnvVarSource=, =PlaintextSource=
+  (=interim=True=); =resolve_secret_binding= dispatches on the binding
+  shape =key|env= from =PrologEngine.get_provider_secret=
+  (prolog_engine.py:518-535); diagnostics are class-name/static-string
+  only.
+- No store WRITE capability exists yet; the censor adds it
+  (=store(family, secret)=) next to the backends that own entry naming.
+- =keyring= is absent from the pinned =pythonLibs= (flake.nix) — tests
+  use injected fakes / =sys.modules= stubs exclusively.
+
+** Design decisions
+
+1. *Placeholder format* (owned by this slice): a third binding shape
+   =censored(Ref)= — =provider_secret(family(image),
+   censored('keystore:provider:image'))=. Distinct shape beats
+   prefix-sniffing a =key= literal: it is self-describing, the loader
+   can validate it structurally, and the resolution chain can skip the
+   plaintext slot for it by construction (a censored reference must
+   never be usable as secret material). Ref formats mirror the backends'
+   entry naming: =keystore:provider:<family>= and =gpg:provider-<family>=
+   (family charset is loader-validated =^[a-z][a-z0-9_]{0,31}$=, so refs
+   contain no quotes/spaces and are safe both as Prolog atoms and inside
+   the line-rewrite regex).
+2. *Precedence*: =key > censored > env=, strict shadowing via the
+   slice-2 fresh-candidate cut pattern. A hand-edited new plaintext key
+   fact beats the censored ghost of an older key; censored still beats
+   env (the operator chose key precedence when writing the original key
+   fact). The Python chain for a =censored= binding consults the
+   family-scoped stores only — no env slot, no plaintext slot; if both
+   stores miss it is a =MissingSecret(binding="censored")= (fail-closed,
+   never the ref as a value).
+3. *Store move semantics* (preserves resolution behavior exactly):
+   per family — consult keystore, then GPG. Existing entry found → the
+   plaintext fact is stale/shadowed: censor its line with that backend's
+   ref, DO NOT overwrite the store (a slice 3-4 UI-written key must
+   survive a late censor-rewrite). Both stores miss → the plaintext
+   literal is the live secret: store it (keystore first, GPG fallback
+   via =gpg --batch --quiet --yes --default-recipient-self --encrypt=,
+   entry file =provider-<family>.asc=) and censor with that backend's
+   ref. Both stores fail → skip the family: keep the plaintext fact,
+   log loudly, retry next boot — no data loss, interim path keeps
+   working. Shadowed duplicate plaintext literals (same family, earlier
+   clauses/files) are dropped, never stored: the winner (last in
+   reading order) is exactly what interim plaintext resolution returned
+   before the rewrite.
+4. *Rewrite mechanics*: line-oriented, per-file. A strict regex
+   recognizes single-line =provider_secret(family(<lower-atom>),
+   key(<quoted>))= facts (both quoting forms, optional =kb_config:=
+   qualifier, optional trailing =%= comment); only those lines are
+   replaced, everything else is preserved byte-for-byte (minimal diff),
+   comments/formatting/line endings intact. Multi-line or unmatchable
+   facts are NOT rewritten (loud redacted log, plaintext interim keeps
+   working) — documented limitation. Atomic write: temp file in the same
+   directory, fsync, =os.replace=, original mode preserved; on OSError
+   (read-only dir) the temp is cleaned up, a loud warning is logged, and
+   the in-memory interim path continues (retry next boot). Idempotency:
+   zero plaintext facts → zero store calls, zero writes.
+5. *Malformed facts*: the scanner is per-line and per-fact resilient —
+   a fact that fails the strict shape (bad family charset, odd arity,
+   multi-line) is skipped with a redacted warning (path + line number
+   only, never line content); other facts in the same file still get
+   censored; the runtime continues.
+6. *Loader-exception hygiene*: =PrologEngine.consult= renders Prolog
+   errors into logs; the domain_error Term can carry =key('sk-...')=
+   literals. Fix at the boundary: =redact_secret_text()= masks quoted
+   literals inside =key(...)= before the message is logged or wrapped
+   into =PrologStartupError=. The censor module never logs exception
+   bodies, rendered terms, or fact lines.
+7. *Wiring*: =PrologEngine.__init__= calls
+   =censor_user_provider_secrets()= right after =consult(main_file)=,
+   wrapped in =except Exception: log error; boot continues= — censoring
+   must never break a boot. The function scans files directly (no
+   engine dependency for the scan) and reloads the user config through
+   the engine only after a successful rewrite.
+
+** RED evidence
+
+(Python resolution + R7 findings — new section in t/test_provider_secrets.py)
+
+- Command: =nix develop -c pytest -q t/test_provider_secrets.py=
+- Result (summarized): 6 new tests fail —
+  =test_censored_binding_consults_only_family_scoped_stores=,
+  =test_censored_binding_missing_yields_structured_diagnostic=,
+  =test_unavailable_detail_is_class_name_only= (canary in the
+  KeystoreUnavailable message surfaces verbatim in attempts),
+  =test_gpg_traversal_family_rejected_at_python_seam= /
+  =test_keystore_traversal_family_rejected_at_python_seam=
+  (ValueError expected, none raised),
+  =test_unknown_shape_error_message_is_static= (shape interpolated).
+  Existing 35 pass unchanged except
+  =test_unavailable_keystore_is_reported_and_skipped=, which pins the
+  old =str(exc)= contract and is updated in the same commit per R7.
+- Censored-shape engine tests
+  (=test_get_provider_secret_decodes_censored_binding= etc.) fail on
+  the missing Prolog clause (RED for the Prolog surface before its
+  commit).
+
+(Prolog surface — new plunit tests in t/prolog_providers.pl)
+
+- Command: =rm -rf <tmp> && mkdir -p <tmp>/zarathushtra &&
+  XDG_CONFIG_HOME=<tmp> swipl -q -s t/prolog_providers.pl -g
+  "(run_tests(provider_registry) -> halt(0) ; halt(1))" -t "halt(1)"=
+- Result: 3 new tests fail on existence errors for the =censored/1=
+  binding clause (censored_fact_resolves_with_ref,
+  censored_fact_shadows_env_fact, loader accepts the censored shape in
+  =provider_secret_surface_is_loader_accepted='s sibling); all slice-2
+  tests still green.
+
+(Boot censor-rewrite — new t/test_config_censor.py)
+
+- Command: =nix develop -c pytest -q t/test_config_censor.py=
+- Result: collection =ModuleNotFoundError: No module named
+  'zara.config_censor'= — the right failure reason for the module's six
+  behavior groups (move+rewrite+resolve, idempotency, read-only dir,
+  malformed-fact hygiene, minimal diff, key/env mix).
+- Wiring/redaction tests (in the censor file): boot fires the censor
+  hook and consult error paths redact =key(...)= literals — fail on the
+  missing symbol/behavior.
+
+** GREEN evidence
+
+- =bash scripts/test-prolog-config.sh= → exit 0 (observed via
+  =prolog-verify observe=): 40 =provider_registry= plunit tests (35
+  slice-2 + 5 new: censored resolution, censored-shadows-env, key-beats-
+  censored, loader accepts the censored shape, empty/oversized ref
+  rejections), the =prolog_config= block, the kb/config.pl standalone
+  precondition, and the =prolog_config_recovery= block. The one
+  pre-existing choicepoint warning in
+  =generated_base_config_teaches_private_local_overlay_without_rlm=
+  is unchanged from slice 2.
+- =nix develop -c pytest -q t/test_provider_secrets.py=
+  t/test_provider_registry.py= → =62 passed= (54 secrets incl. the 12
+  new censored-shape/store/R7 tests + 8 registry; observed).
+- =nix develop -c pytest -q t/test_config_censor.py= → =21 passed=
+  (observed): move+rewrite+end-to-end resolution through a real engine,
+  idempotency (mtime+content pinned), read-only dir (loud warning, no
+  crash, no partial file, no temp leftovers), malformed-fact redaction
+  with runtime continuation, minimal-diff pin (only fact lines change,
+  positions asserted), key/env mix, store reuse-without-overwrite, GPG
+  fallback, both-stores-fail keeps plaintext loudly, duplicate-family
+  winner semantics, =kb_config:= qualified facts, multi-line skip,
+  report no-leak, boot wiring fires once per boot, boot censor failure
+  never breaks boot, engine gate skips clean configs,
+  =redact_secret_text= unit + consult-path integration.
+- Engine-touch regression (slice-2 precedent):
+  =nix develop -c pytest -q t/test_prolog_engine.py t/test_models_kb.py
+  t/test_prolog_studio.py= → =59 passed= (boot flow with the censor
+  wired is unaffected).
+- Harness/test bugs found while driving RED→GREEN: (1) the censored
+  Prolog clause was first written with the shape atom in the head,
+  which broke strict shadowing (an env query would skip the clause and
+  hit the env clause) — fixed by adopting slice 2's fresh-candidate cut
+  pattern; (2) the GPG store test's fake runner had to simulate gpg
+  writing the =--output= target because production chmods the entry
+  after success; (3) skipped facts were collected in the report but
+  initially not logged — the redacted warning is now emitted for every
+  skipped fact.
+
+** Implementation commits
+
+- =4e98b8397= base repair: merge =fix/621-secret-resolution= into
+  =fix/621-censor-rewrite= (parent's ff aborted; slice 2 is a hard
+  dependency of 2b).
+- =e2e05e2d7= feat(secrets): censored binding shape, store writes, R7
+  hygiene findings (#621) — zara/provider_secrets.py,
+  modules/provider_registry.pl, modules/config_loader.pl, kb/config.pl,
+  t/test_provider_secrets.py, t/prolog_providers.pl.
+- =5173ebe64= feat(config): boot censor-rewrite of plaintext provider
+  secrets (#621) — zara/config_censor.py, zara/prolog_engine.py,
+  t/test_config_censor.py.
+
+** Outcome
+
+- GATE PASSED at the observed head (branch =fix/621-censor-rewrite=);
+  the exact sha is recorded by =prolog-verify check= below and in the
+  final report to the parent session.
+- Machine evidence: =prolog-verify check= with five bound requirements
+  observed at the final head (Prolog gate, secrets+registry pytest,
+  censor pytest, engine-touch regression, and a no-secret-literals
+  hygiene grep over the production modules).
+- Nothing pushed, nothing merged (per slice constraints).
+- CHANGELOG.md deliberately untouched (out of scope per worker
+  constraints); proposed one-line entry returned to the parent session.
+
+Boot seam wiring (for the integrator):
+
+- The hook lives in =PrologEngine.__init__
+  (zara/prolog_engine.py:354-355 → =_censor_plaintext_provider_secrets=
+  at :357-377): it runs immediately after =consult(main_file)=, i.e.
+  right after =config_loader:load_user_config= fires via main.pl:24.
+  Every runtime entry (CLI, console, dictate, agent, desktop, server)
+  constructs =PrologEngine=, so all surfaces inherit the rewrite with
+  zero per-app wiring. The pass is gated on a plaintext =key= fact
+  being present in memory (zero work on clean boots), reloads the
+  config after a successful rewrite, and is best-effort: a censor
+  failure logs =error= with the exception class name only and boot
+  continues.
+
+Risks / notes for the parent:
+
+- Facts spanning multiple lines, or literals containing escape
+  sequences, are NOT mechanically rewritten (loud redacted log; interim
+  plaintext path keeps working; the canonical operator config is one
+  fact per line). Same for a fact whose family fails the loader charset
+  at the Python seam.
+- The GPG store encrypts to the operator's default key
+  (=--default-recipient-self=), matching slice 2's decrypt convention;
+  entries are chmod 0600. A secret ending in a literal newline is
+  stripped by slice 2's lookup rstrip — a pre-existing GPG-entry text
+  convention, unchanged.
+- The engine-level gate means operator boots with a real plaintext key
+  fact will censor the real config during test runs that construct
+  =PrologEngine= with the real XDG — that is the feature operating as
+  designed (no data loss; stores unavailable in the pinned env degrade
+  to the interim path), but integrators should know it fires on any
+  engine construction, not just dedicated boot entry points.
+- Slices 3-4 boundaries: key UI writes straight to the keystore via
+  =KeystoreBackend.store= (added here); a UI-written key wins because
+  the censor's consult-before-overwrite keeps it; =keyring= flake
+  addition remains slice-3 work with an integration test (R7).

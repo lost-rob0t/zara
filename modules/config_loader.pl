@@ -10,7 +10,8 @@
         command_argv/3,
         user_config_fact_kind/5,
         validate_user_fact/3,
-        validate_server_user_fact/3
+        validate_server_user_fact/3,
+        redact_secret_fact/2
     ]).
 
 :- use_module(library(filesex)).
@@ -215,7 +216,8 @@ read_server_user_terms(Stream, Path, Facts) :-
     ; validate_server_user_fact(Term, Module, Fact)
     -> Facts = [Module-Fact | Rest],
        read_server_user_terms(Stream, Path, Rest)
-    ; throw(error(domain_error(zarathushtra_server_config_fact, Term),
+    ; redact_secret_fact(Term, SafeTerm),
+      throw(error(domain_error(zarathushtra_server_config_fact, SafeTerm),
                   context(Path, 'server-inappropriate or invalid user configuration fact')))
     ).
 
@@ -247,9 +249,31 @@ read_user_terms(Stream, Path, Facts) :-
     -> Facts = [Module-Fact | Rest],
        read_user_terms(Stream, Path, Rest)
     ; user_fact_error_message(Term, Message),
-      throw(error(domain_error(zarathushtra_user_config_fact, Term),
+      redact_secret_fact(Term, SafeTerm),
+      throw(error(domain_error(zarathushtra_user_config_fact, SafeTerm),
                   context(Path, Message)))
     ).
+
+%% redact_secret_fact(+Term, -SafeTerm) is det.
+%
+%  Replace the VALUE inside a provider_secret key binding with
+%  '<redacted>' before the term is carried in a domain_error exception
+%  (issue #621 slice 2b, R10 finding F1). SWI renders the thrown term
+%  to stderr on load failures and write/1 drops quotes on quote-free
+%  atoms, so redaction downstream of the throw (a regex over rendered
+%  text) structurally cannot keep up: the literal must be gone from the
+%  term itself. Every downstream surface — SWI stderr, plunit reports,
+%  pyswip exceptions, Python logs — then renders a safe term regardless
+%  of quoting. Shape and family stay visible for diagnostics.
+redact_secret_fact(Term, SafeTerm) :-
+    Term = Module:provider_secret(family(Family), key(_)),
+    !,
+    SafeTerm = Module:provider_secret(family(Family), key('<redacted>')).
+redact_secret_fact(Term, SafeTerm) :-
+    Term = provider_secret(family(Family), key(_)),
+    !,
+    SafeTerm = provider_secret(family(Family), key('<redacted>')).
+redact_secret_fact(Term, Term).
 
 user_fact_error_message(Term, Message) :-
     ( hyphenated_subterm(Term)
@@ -314,6 +338,19 @@ user_config_fact_kind(llm_model, kb_config,
                       llm_model("llama3.2"), text, guided).
 user_config_fact_kind(llm_endpoint, kb_config,
                       llm_endpoint("http://localhost:11434/api/chat"), text, guided).
+user_config_fact_kind(provider, kb_config,
+                      provider(family(image), id(gpt)), provider, manual).
+user_config_fact_kind(provider_model, kb_config,
+                      provider_model(family(image), "gpt-image-1"), provider_model, manual).
+user_config_fact_kind(provider_endpoint, kb_config,
+                      provider_endpoint(family(image), "https://image.example.test/v1"),
+                      provider_endpoint, manual).
+user_config_fact_kind(provider_models_allowlist, kb_config,
+                      provider_models_allowlist(family(image), ["gpt-image-1"]),
+                      provider_models_allowlist, manual).
+user_config_fact_kind(provider_secret, kb_config,
+                      provider_secret(family(image), env('IMAGE_API_KEY')),
+                      provider_secret, manual).
 user_config_fact_kind(todo_destination, kb_config,
                       todo_destination("~/todo.org"), text, guided).
 user_config_fact_kind(todo_context_mode, kb_config,
@@ -357,6 +394,29 @@ registry_validates(atom, Term) :-
 registry_validates(llm_provider, Term) :-
     arg(1, Term, Value),
     memberchk(Value, [ollama, openai, openrouter, anthropic]).
+registry_validates(provider, Term) :-
+    provider_family_arg(Term),
+    arg(2, Term, id(Id)),
+    bounded_text(Id, 64).
+registry_validates(provider_model, Term) :-
+    provider_family_arg(Term),
+    arg(2, Term, Model),
+    bounded_text(Model, 128).
+registry_validates(provider_endpoint, Term) :-
+    provider_family_arg(Term),
+    arg(2, Term, Endpoint),
+    http_endpoint_url(Endpoint).
+registry_validates(provider_models_allowlist, Term) :-
+    provider_family_arg(Term),
+    arg(2, Term, Models),
+    is_list(Models),
+    length(Models, Count),
+    Count =< 64,
+    maplist(bounded_text_limit(128), Models).
+registry_validates(provider_secret, Term) :-
+    provider_family_arg(Term),
+    arg(2, Term, Binding),
+    provider_secret_binding(Binding).
 registry_validates(todo_context_mode, Term) :-
     arg(1, Term, Value),
     memberchk(Value, [infer, infer_with_llm, llm_only]).
@@ -406,6 +466,62 @@ nonempty_text(Value) :-
     text_value(Value),
     text_string(Value, Text),
     Text \= "".
+
+%% Generic provider registry (issue #621): structural validation only.
+%% Families and provider ids are an open set — no closed enumeration gate.
+provider_family_arg(Term) :-
+    arg(1, Term, family(Family)),
+    provider_family(Family).
+
+provider_family(Family) :-
+    atom(Family),
+    atom_length(Family, Length),
+    Length >= 1,
+    Length =< 32,
+    atom_codes(Family, [First|Rest]),
+    code_type(First, lower),
+    forall(member(Code, Rest),
+           (code_type(Code, alnum) ; Code =:= 0'_)).
+
+bounded_text(Value, Max) :-
+    text_value(Value),
+    text_string(Value, String),
+    String \= "",
+    string_length(String, Length),
+    Length =< Max.
+
+bounded_text_limit(Max, Value) :-
+    bounded_text(Value, Max).
+
+%% Provider secret bindings (issue #621 slices 2/2b): structural
+%% validation only. Families stay an open set; binding shapes are
+%% exactly key/Value (interim plaintext literal, moved into the store
+%% and replaced by the boot censor-rewrite), censored/Ref (the
+%% censor-rewrite placeholder: a keystore or GPG entry reference, e.g.
+%% keystore:provider:image — configuration, never secret material) and
+%% env/VarName. Validators only ever see shapes and lengths — a failing
+%% key value must not be echoed into diagnostics by callers.
+provider_secret_binding(env(Name)) :-
+    env_var_name(Name).
+provider_secret_binding(key(Value)) :-
+    bounded_text(Value, 4096).
+provider_secret_binding(censored(Ref)) :-
+    bounded_text(Ref, 64).
+
+env_var_name(Name) :-
+    bounded_text(Name, 128),
+    text_string(Name, String),
+    string_codes(String, [First|Rest]),
+    ( code_type(First, alpha) ; First =:= 0'_ ),
+    forall(member(Code, Rest),
+           ( code_type(Code, alnum) ; Code =:= 0'_ )).
+
+http_endpoint_url(Endpoint) :-
+    bounded_text(Endpoint, 2048),
+    text_string(Endpoint, String),
+    ( sub_string(String, 0, 8, _, "https://")
+    ; sub_string(String, 0, 7, _, "http://")
+    ).
 
 file_repository_setting(Alias, Path) :-
     atom(Alias),

@@ -1,0 +1,221 @@
+#+TITLE: RAGE — Forgejo #621 provider registry + secret store — SLICE 1 (generic provider registry fact surface)
+#+DATE: [2026-12-15 Tue]
+
+* Consumption
+
+- Consumed issue: Forgejo #621 (git.starintel.actor/nsaspy/zara) —
+  "platform: generic provider registry + secret store". This worker owns
+  SLICE 1 ONLY: the generic provider registry fact surface in Prolog +
+  legacy shim + Python consumption. Secret store (slice 2), censor-rewrite,
+  and key UI (slices 3-4) are explicitly out of scope here.
+- RAGE start commit: =bc4a31143=
+- Branch: =fix/621-provider-registry=
+- Worktree: =/home/unseen/git/worktrees/zarathushtra-fix-621-provider-registry=
+
+* Iteration 1
+
+** Research (current state at bc4a31143)
+
+Precedence mechanism (verified by reading code, not prose):
+
+- =modules/config_loader.pl:156-177= =load_user_config/0= and
+  =reload_user_config/0= read the provisioned base
+  =~/.config/zarathushtra/config.pl= and the mutable operator overlay
+  =config.local.pl= (=user_config_path/1= at :24, =user_local_config_path/1=
+  at :31, =user_config_dir/1= honoring =XDG_CONFIG_HOME= at :38).
+- Facts list = append(BaseFacts, LocalFacts) then =replace_user_config/1=
+  (=modules/config_loader.pl:272-277=): erases every previously loaded
+  clause via =loaded_clause/1= refs, then =asserta= each fact — so the
+  *last asserted = first clause*; local overlay beats base beats packaged
+  =kb/config.pl= defaults. Resolution everywhere is first-clause-wins
+  (e.g. =modules/llm_client.pl:30-31= cuts after the first
+  =kb_config:llm_provider/1=).
+- Fact-kind registry: =user_config_fact_kind/5=
+  (=modules/config_loader.pl:299-342=) is the authoritative user-config
+  surface: one entry per fact kind (module, sample term, validator,
+  writer scope =guided|manual=). =validate_user_fact/3= (:279) and
+  =validate_server_user_fact/3= (:490) derive from it. The desktop guided
+  editor enumerates ONLY =guided= kinds through
+  =zara/desktop/prolog_studio.py:101-127= (runs a live swipl query), so
+  =manual= kinds require no desktop change — and =zara/desktop/= is
+  out of scope for this slice anyway.
+- Existing conformance tests auto-cover any new registry kind:
+  =t/prolog_config.pl:248-266= (every declared fact is loader-accepted;
+  every kb_config kind is declared dynamic).
+
+Consumers of the legacy surface (grep =llm_provider|llm_model|llm_endpoint=
+over kb/ modules/ zara/ t/):
+
+- =modules/llm_client.pl:30-49= — =get_llm_provider/1,3=,
+  =get_llm_model/1,2=, =get_llm_endpoint/1,2=, =default_endpoint/2=;
+  also a *local* =provider_endpoint/2= (:51-65, not exported).
+- =zara/config.py:567-570= — Python reads the LLM provider from
+  =config.toml= =[llm] provider= (separate TOML seam, not the Prolog one;
+  per-family migration is later-slice work, "no forced rewrites").
+- =t/test_models_kb.py:111= — queries =kb_config:llm_provider(P)= through
+  =PrologEngine.query_once= (the established Python consumption pattern).
+- =zara/desktop/windows/settings.py:126= and =zara/desktop/prolog_studio.py=
+  map the legacy =guided= kinds (not touched in this slice).
+
+No generic =provider(family(...), ...)= facts exist anywhere yet (grep
+confirmed; =api_service_provider/2=, =capability_provider/4=,
+=model_provider/2= are unrelated surfaces).
+
+Family-id reality in the repo today (so the packaged Prolog defaults mirror
+truth instead of the issue's illustrative examples):
+
+- TTS: =zara/config.py:547-556= supports {local, 11labs, edge, qwen3,
+  llamacpp}, default =llamacpp=. The issue's example =id(whisper_cpp)= for
+  TTS is a slip: whisper.cpp is STT, not TTS.
+- STT: config.toml =provider = "faster-whisper"  # or "whisper"=
+- Image: issue says gpt | nanogpt | glm (#617 consumer); default =gpt=.
+- Search: =kb/config.pl:127= search template defaults to Brave.
+- Embeddings: no consumer yet → *no packaged default* (clean failure until
+  one lands).
+- LLM: legacy =llm_provider(ollama)= stays authoritative in =kb/config.pl=
+  — no generic llm default, so the legacy shim fallback remains reachable
+  for legacy-only operator configs (load-order safety; mixed configs still
+  let generic win).
+
+** Design decisions
+
+1. *Facts* (kb/config.pl, established style): =provider/2=,
+   =provider_model/2=, =provider_endpoint/2=, =provider_models_allowlist/2=
+   — discontiguous + dynamic, first clause wins. Packaged defaults only for
+   families with real repo reality (image=gpt, tts=llamacpp,
+   stt='faster-whisper', search=brave). llm stays legacy-authoritative;
+   embeddings stays unassigned → unknown-family queries fail cleanly.
+   Families are an open set: no closed enumeration anywhere.
+2. *Resolution logic* in a new =modules/provider_registry.pl= (AGENTS.md:
+   logic in modules/, facts in kb/): =resolved_provider/2=,
+   =resolved_provider_model/2=, =resolved_provider_endpoint/2=,
+   =resolved_provider_models_allowlist/2=. Generic clause first (cut),
+   then the legacy llm_* fallback for family llm only. Query-time
+   projection = idempotent under reconsult by construction (asserts
+   nothing) and load-order safe (declarative precedence, independent of
+   consult order).
+3. *Loader acceptance*: four new =manual= fact kinds in the
+   =user_config_fact_kind/5= registry with structural validation
+   (family atom: lowercase-leading, 1-32 chars, [a-z0-9_]; id: nonempty
+   text ≤64; model: nonempty text ≤128; endpoint: http/https ≤2048;
+   allowlist: proper list ≤64 of those). No closed id/family enumeration
+   per the issue ("extensible, no closed enumeration gate").
+   =manual= scope = no desktop change (guided editor enumerates guided
+   kinds only); guided fact-editor entries are slice 3-4 UI work.
+4. *Export collision*: =kb_config:provider_endpoint/2= is deliberately NOT
+   exported from the =kb_config= module header while
+   =modules/llm_client.pl= still defines its local =provider_endpoint/2=
+   (:51) — verified experimentally that exporting it produces a load-time
+   "weak import overridden" warning on every boot. Qualified access
+   =kb_config:provider_endpoint(...)= works regardless; revisit the export
+   when llm_client's local predicate migrates behind the registry.
+5. *Python consumption* through =PrologEngine= only: new thin
+   =PrologEngine.get_provider(family)= convenience (get_app_mapping style)
+   plus direct =query_once= of the resolved predicates in tests. No raw
+   pyswip anywhere.
+
+** Planned tests (RED before implementation)
+
+Prolog (plunit, new =t/prolog_providers.pl= wired into
+=scripts/test-prolog-config.sh= following the =prolog_config_recovery=
+pattern):
+
+(a) first clause wins per family (database semantics);
+(b) operator override beats packaged default, and config.local.pl beats
+    config.pl (loader end-to-end);
+(c) legacy-only config projects onto the generic surface (provider, model,
+    endpoint);
+(d) mixed legacy+generic: generic wins; legacy consumer surface untouched;
+(e) unknown family: clean failure, not an exception (explicit catch form);
+(f) shim stable under double =reload_user_config= (no duplicate/derived
+    clauses — idempotency);
+(g) full generic surface loader-accepted; structural negatives rejected
+    (bad family, empty id/model, non-http endpoint, non-list allowlist).
+
+Python (pytest, new =t/test_provider_registry.py=, test_models_kb.py
+fixture pattern — non-audio, never imports zara.wake/sounddevice):
+
+(h) packaged defaults resolve through PrologEngine; unknown family → None;
+(i) legacy shim projection through PrologEngine (default + override);
+(j) mixed legacy+generic: generic wins through PrologEngine;
+(k) first-clause-wins through PrologEngine;
+(l) full surface end-to-end (model/endpoint/allowlist decode).
+
+** RED evidence
+
+Command (fresh XDG per run, matching the gate script):
+
+- =XDG_CONFIG_HOME=<fresh> swipl -q -s t/prolog_providers.pl
+  -g "(run_tests(provider_registry) -> halt(0) ; halt(1))" -t "halt(1)"=
+  → =13 tests failed= (existence errors for
+  =modules/provider_registry.pl= predicates, loader domain errors for
+  every =provider*= fact kind; the 6 rejection tests passed vacuously via
+  shape mismatch and remain meaningful after implementation because
+  =t/prolog_config.pl='s registry conformance tests validate the sample
+  terms against the real validators).
+- =nix develop -c pytest -q t/test_provider_registry.py= → =8 failed=
+  (existence_error on =resolved_provider/2=, AttributeError on
+  =PrologEngine.get_provider=).
+
+Harness bugs found and fixed while proving RED/GREEN (all in the new test
+files, not production code):
+
+- adjacent single-quoted atoms are not concatenation (syntax error
+  swallowed two test clauses) — switched to =atomics_to_string/3=;
+- runtime =consult('../kb/config.pl')= resolves against CWD — capture the
+  path at load time via =prolog_load_context/2=;
+- the reset helper must also =retractall(config_loader:loaded_clause(_))=:
+  retracting kb_config clauses directly leaves the loader's bookkeeping
+  refs dangling and the next =reload_user_config/0= silently fails in
+  =replace_user_config/1= (=erase/1= on a dead ref fails);
+- tests that write base-only config must =remove_config(LocalPath)= first
+  (established pattern, cf. =t/prolog_config.pl= remote budget test).
+
+** GREEN evidence
+
+- =bash scripts/test-prolog-config.sh= → exit 0; all 21
+  =provider_registry= tests pass, plus the pre-existing =prolog_config=
+  block, the kb/config.pl standalone-load precondition, and the
+  =prolog_config_recovery= block.
+- =nix develop -c pytest -q t/test_provider_registry.py= → =8 passed=.
+- Regression: =nix develop -c pytest -q t/test_prolog_engine.py
+  t/test_models_kb.py t/test_prolog_studio.py= → =59 passed=
+  (main.pl boot, kb_config queries, desktop fact-kind enumeration
+  unaffected — new kinds are =manual= and the guided editor enumerates
+  =guided= only).
+- All three gates re-run and recorded through =prolog-verify observe=
+  (=prolog-gate=, =python-gate=, =python-regression=) with
+  =prolog-verify check= at the final HEAD.
+
+** Implementation commits
+
+(see git log; each references #621)
+
+** Outcome
+
+- GATE PASSED at HEAD =7d9b6c68e= (branch =fix/621-provider-registry=).
+- Machine evidence: =prolog-verify check= → "verification passed"
+  (requirements =prolog-gate=, =python-gate=, =python-regression= all
+  observed green at the final HEAD).
+- Worktree clean; nothing pushed, nothing merged (per slice constraints).
+- CHANGELOG.md deliberately untouched (out of scope per worker
+  constraints); proposed one-line entry returned to the parent session.
+
+Delivered slice 1 surface:
+
+- =kb/config.pl= — provider/2, provider_model/2, provider_endpoint/2,
+  provider_models_allowlist/2 (discontiguous + dynamic; packaged defaults
+  image=gpt, tts=llamacpp, stt='faster-whisper', search=brave; no generic
+  llm default — legacy stays authoritative; no embeddings default — clean
+  failure until a consumer lands).
+- =modules/provider_registry.pl= — resolved_provider/2,
+  resolved_provider_model/2, resolved_provider_endpoint/2,
+  resolved_provider_models_allowlist/2 (generic-first with legacy llm
+  projection; deterministic first-clause semantics even when the query
+  binds the value; clean failure for unknown families).
+- =modules/config_loader.pl= — four =manual= fact kinds + structural
+  validators (open family/id set).
+- =main.pl= — boots the registry module.
+- =zara/prolog_engine.py= — =PrologEngine.get_provider(family)=.
+- =t/prolog_providers.pl= + =scripts/test-prolog-config.sh= wiring,
+  =t/test_provider_registry.py=.
