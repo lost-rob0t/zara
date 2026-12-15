@@ -1,0 +1,222 @@
+#+TITLE: RAGE work log — Forgejo #522 (MagicMock CWD residue)
+#+AUTHOR: rage-worker (subagent)
+#+STARTUP: content
+
+* Consumed issue
+
+- Issue: Forgejo #522 — "test hygiene: full battery leaves CWD-relative
+  MagicMock/ dirs in worktrees (digest churn)" (open, nsaspy/zara).
+- Exact RAGE start commit: =bb578df00500ed2ca0000ddb6e7e40adcd3d482e=
+  (branch =fix/522-magicmock-residue=, clean worktree at start).
+- Issue class: test infrastructure hygiene, not chat-path behavior.
+- Symptom (from issue): running =scripts/test-all.sh= or wide adjacent
+  pytest batches leaves an untracked =MagicMock/= directory in the
+  repo/worktree root, created CWD-relative by a MagicMock-based fixture
+  that does not use =tmp_path=. The residue grew during a run, shifted
+  the worktree digest, and made =prolog-verify observe= refuse
+  certification of otherwise-green runs.
+- Acceptance (from issue): a battery run leaves =git status --short=
+  empty in a clean worktree; no =MagicMock/= directory created anywhere;
+  prolog-verify certification survives.
+
+* Iteration 1
+
+** Verification state
+
+- =prolog-verify init --task issue-522= run at start commit bb578df00
+  (see .prolog/facts.kb + .prolog/verify.pl, local/untracked).
+
+** Host GLIBC drift deviation (harness exception)
+
+- The host devshell is broken by the #611 GLIBC drift:
+  =nix develop -c pytest= fails at collection for any test importing the
+  audio stack (=zara.audio= → =sounddevice= → =libportaudio.so= →
+  =libasound.so.2= requires GLIBC_2.43, host glibc is 2.42-84).
+- Per orchestrator instruction: focused pytest runs use the store env
+  python directly
+  (=/nix/store/x3szsmsmjyky3xcpj3khw89r4f1q1vnp-python3-3.13.15-env/bin/python3 -m pytest=)
+  instead of =nix develop -c=. This is a documented AGENTS.md
+  harness-repair exception: ordinary nix-gated TDD was impossible on this
+  host; the orchestrator re-runs gates under a repaired environment at
+  integration. Non-audio modules import fine under the store python.
+
+
+** Research findings (all verified at bb578df00)
+
+1. *Reproduction mechanics.* `os.fspath(MagicMock())` on this interpreter
+   returns =MagicMock/mock[.attr]/<id>=, so `Path(some_mock)` is a
+   CWD-relative path whose first component is literally =MagicMock=.
+   Confirmed empirically:
+   =Path(MagicMock()) == PosixPath('MagicMock/mock/140737103574560')=.
+
+2. *Empirical bisection.* Ran the entire pytest suite in batches on the
+   clean worktree: (a) every normally-collectable file together
+   (5158 passed, wide batch) — no residue; (b) the 55 battery files that
+   cannot collect on this host (#611 GLIBC drift: pyswip→libswipl,
+   sounddevice→portaudio→alsa) run one-by-one under the store python
+   with minimal =pyswip=/=sounddevice=/=av= stands-ins (research
+   instrument only, /tmp/opencode/fake_stubs), each followed by a
+   residue check. Exactly one file creates the residue:
+
+   - =t/test_wake_model_debug.py::test_wake_constructs_whisper_with_cpu_threads_and_one_worker=
+     (test passes while leaking; residue:
+     =MagicMock/mock.config_dir/<id>/client-curve.json=).
+
+3. *Leak chain (file:line evidence, all read at bb578df00):*
+   - =t/test_wake_model_debug.py:16= — =_fake_config()= returns a bare
+     =MagicMock()=, so =config.config_dir= is a child mock; the test
+     patches =zara.wake.get_config= and constructs a REAL
+     =WakeWordListener=.
+   - =zara/wake.py:165= — constructor calls =curve_client_config(self.config)=.
+   - =zara/daemon_client.py:86-92= — no curve credentials =>
+     =_paired_profile(config)= (=daemon_client.py:31-35=: only guards
+     =config_dir is None=; a mock passes) then
+     =ensure_local_pairing(config)=.
+   - =zara/pairing.py:750-787= — endpoint defaults owner-local;
+     =security_directory()= (=pairing.py:797-811=) falls through the
+     mock =get_section("daemon")= (test stubs it to ={}=) to the HOST's
+     real =$XDG_STATE_HOME/zarathushtra/security=, and
+     =_live_owner_control_socket()= (=pairing.py:730-747=) falls back
+     to =default_control_socket_path()= — the LIVE daemon's socket. On
+     this host both succeed, so =store.identity_or_create()=
+     (=zara/client_enrollment.py:51=) generates a real CURVE keypair
+     and =_write_payload= (=client_enrollment.py:175=)
+     =self.path.parent.mkdir(parents=True, exist_ok=True)= with
+     =path = Path(MagicMock)/"client-curve.json"= =>
+     =./MagicMock/mock.config_dir/<id>/client-curve.json= in CWD.
+   - =zara/pairing.py:780-785= additionally sends an =enroll= request
+     to the operator's LIVE daemon control socket (host security state
+     at =~/.local/state/zarathushtra/security= gets a throwaway client
+     record). This is pre-existing full-battery behavior on hosts with
+     a live daemon, not something this fix introduces.
+
+4. *Why the digest churn/growth:* every construction creates a fresh
+   mock (new =<id>=) => a new CWD-relative subtree per run/process;
+   the residue is untracked and never cleaned, so =prolog-verify
+   observe= sees the workspace change mid-run and declines
+   certification, exactly as the issue reports.
+
+5. *Why CI never saw it:* on hosts without a live daemon,
+   =SecurityAdminError= is swallowed (=pairing.py:775-776=) and
+   =ensure_local_pairing= returns None before any write; the leak
+   requires a live owner control socket, i.e. the operator's machine.
+
+** Design decision
+
+- Fix is TEST-HARNESS side per the issue's fix direction: make
+  =_fake_config()= carry =config_dir = None=. Production explicitly
+  short-circuits on =config_dir is None= at both guards
+  (=daemon_client.py:33=, =pairing.py:767=), so the wake-listener
+  construction path becomes fs-neutral: no mock-path escape, no host
+  security-state reads, no live-daemon contact, no keygen. This is the
+  same =curve_client=None= end state CI already exercises on every
+  battery run (no daemon available).
+- Regression test pins the invariant: constructing the listener from
+  the shared fake config inside a =tmp_path= chdir must leave the CWD
+  empty (no =MagicMock/= anywhere, no new entries at all) and the
+  fixture's =config_dir= must be =None= or a real =str=/=Path= (never
+  a mock).
+- Rejected alternative: hardening =ClientEnrollmentStore.for_config= to
+  reject non-str/PathLike =config_dir= in production. Deferred: the
+  issue scopes test hygiene; noted as a possible follow-up.
+
+** TDD evidence (iteration 1)
+
+- RED (pre-fix, machine-observed via =prolog-verify observe=):
+
+  #+begin_example
+  $ PYTHONPATH=/tmp/opencode/fake_stubs:$PWD prolog-verify observe -- \
+      /nix/store/x3szsmsmjyky3xcpj3khw89r4f1q1vnp-python3-3.13.15-env/bin/python3 \
+      -m pytest -q -p no:cacheprovider \
+      "t/test_wake_model_debug.py::test_wake_listener_construction_leaves_no_cwd_residue"
+  >       assert not (tmp_path / "MagicMock").exists()
+  E       AssertionError: assert not True
+  E        +  where True = exists()
+  E        +    where exists = (PosixPath('/tmp/pytest-of-unseen/pytest-43/
+  test_wake_listener_constructio0') / 'MagicMock').exists
+  FAILED t/test_wake_model_debug.py::test_wake_listener_construction_leaves_no_cwd_residue
+  1 failed in 3.39s
+  #+end_example
+
+  Failed for exactly the expected reason: the wake listener construction
+  created a =MagicMock/= tree relative to the CWD (captured inside the
+  =tmp_path= chdir). The residue went into the tmp CWD, so the worktree
+  itself stayed clean during the red run.
+
+- Fix applied: =_fake_config()= sets =config.config_dir = None=.
+  Production short-circuits daemon pairing at =zara/daemon_client.py:33=
+  and =zara/pairing.py:767= when =config_dir is None=, so listener
+  construction reaches the same =curve_client=None= end state CI already
+  exercises on every battery run.
+
+- GREEN (machine-observed via =prolog-verify observe=):
+
+  #+begin_example
+  $ PYTHONPATH=/tmp/opencode/fake_stubs:$PWD prolog-verify observe -- \
+      /nix/store/x3szsmsmjyky3xcpj3khw89r4f1q1vnp-python3-3.13.15-env/bin/python3 \
+      -m pytest -q -p no:cacheprovider t/test_wake_model_debug.py
+  ..................                                                   [100%]
+  18 passed in 3.39s
+  worktree residue check: no MagicMock; git status --short clean apart
+  from the intended change
+  #+end_example
+
+- Stability: three consecutive full-file runs =18 passed= each, zero
+  residue, no accumulation (the growth mechanic from the issue is gone).
+
+- Adjacent wake cluster under the same fallback
+  (=test_wake_import.py test_wake_capture_stall.py
+  test_wake_fail_closed.py test_wake_lifecycle.py test_wake_words.py
+  test_wake_model_debug.py=): =77 passed, 1 failed=, no residue. The
+  single failure
+  (=test_wake_words.py::test_prolog_engine_get_wake_words_uses_canonical_module_owner=,
+  =PrologStartupError: Failed to consult Prolog file ... load errors
+  reported=) is a stub-environment artifact: it drives the real
+  =PrologEngine= against the fake =pyswip= stand-in and fails
+  identically on the pre-fix tree (verified via =git stash= /
+  =git stash pop=). Not caused by this change; runs against real
+  SWI-Prolog on a healthy host.
+
+** Host environment deviations (documented)
+
+- =nix develop -c pytest= cannot collect this test file on this host:
+  =zara.wake= → =sounddevice= → =libportaudio.so= → =libasound.so.2=
+  requires GLIBC_2.43 vs host glibc 2.42-84 (#611). Attempted for the
+  record at the final head and documented here; per orchestrator
+  instruction the focused gates use the store env python
+  (=/nix/store/x3szsmsmjyky3xcpj3khw89r4f1q1vnp-python3-3.13.15-env/bin/python3=)
+  plus minimal =pyswip=/=sounddevice=/=av=/=faster_whisper= stand-ins
+  under =/tmp/opencode/fake_stubs= so the formerly uncollectable
+  battery files could execute at all. The regression path itself
+  (wake → daemon_client → pairing → client_enrollment → pathlib) runs
+  REAL code; the stand-ins only satisfy unrelated module imports. The
+  orchestrator re-runs the full battery under a repaired environment at
+  integration.
+- Red-run side effect (pre-existing battery behavior, now fixed for
+  this fixture): on this host the pre-fix construction sent one
+  =enroll= request to the live daemon control socket and wrote the
+  throwaway =client-curve.json= into the tmp CWD. Post-fix the
+  construction performs zero host-state contact.
+
+** Outcome
+
+- Slice commit: one commit on =fix/522-magicmock-residue= carrying the
+  regression test, the =_fake_config= =config_dir=None= anchor, and this
+  log (see =git log bb578df00..HEAD= for the exact sha).
+- Machine gate at the slice head:
+  1. =prolog-verify require --id regression_node_green -- <store python>
+     -m pytest -q -p no:cacheprovider
+     "t/test_wake_model_debug.py::test_wake_listener_construction_leaves_no_cwd_residue"=
+  2. =prolog-verify require --id no_magicmock_cwd_residue -- <store python>
+     -m pytest -q -p no:cacheprovider t/test_wake_model_debug.py=
+  3. =prolog-verify observe --= both commands → =1 passed= / =18 passed=,
+     no =MagicMock/= residue, =git status --short= clean.
+  4. =prolog-verify set-research not-required= (local-only test-hygiene
+     task, no external research claims).
+  5. =prolog-verify check= → =verification passed=, exit 0.
+- Final HEAD sha: recorded in the parent session's final report; this
+  file is part of that commit, so the sha is =git rev-parse HEAD= on the
+  branch.
+
+
+
