@@ -1,0 +1,74 @@
+#+TITLE: 639 — wire stability floor: protocol v3 gate, oldest-client decode gate, signing unification, 0.5.4
+#+STARTUP: content
+
+* Iteration 1 — issue #639 (Forgejo, no GitHub-era predecessor)
+
+** Consumption
+
+- Start commit (immutable): =d9ed7f7696de87ed9b60ecb6c8476ce20abbb229=
+- Consumed issue: Forgejo #639 (filed 2026-12-16 from the operator's live
+  ZARA-CHAT-ERROR/1 report; no migrated GitHub-era id).
+- Operator directive: old clients must not break unless the change is
+  critical; separate debug build; ONE signing key for every fleet;
+  0.5.4 must update in place over an installed release-signed 0.5.3 and
+  reach the F-Droid channel.
+
+** Research (code + tag evidence, primary checkout read-only)
+
+| Question | Evidence | Finding |
+|----------|----------|---------|
+| What exactly rejected the turn event? | =git show 604707519:android/.../ZaraTextCodec.kt= line 578 | =rejectUnknown(body, setOf("success"), "turn.completed body")= — strict allowlist threw on the failure =reason= field |
+| Who added the field, when? | 60bc020cf (#589, 2026-12-15); user build 2026-12-13 | post-build; daemon =zara/protocol_runtime.py= AgentFailed/TurnFailed branch emits ={"success": false, "reason": ...}= |
+| Why "random"? | body allowlist semantics | =reason= only appears on failed turns → old clients fail exactly on the failure path; successful turns unaffected |
+| Did negotiation exist? | =zara/zmq_transport.py:1194= | =negotiated_version = 2 if 2 in versions else 1=; v2 already gates =turn_event_wait_ms= — mechanism existed, nobody used it for the Dec-15 vocabulary |
+| Full blast radius | =git diff 604707519..HEAD= on the Android codec + server runtime | =turn.completed= +=reason= (#589); provider catalog/select receipts (#619); context usage vocabulary; approval.always.clear (#526); file-policy fields. Unknown *types* hit the old client's unsupported-type throw |
+| What does 0.5.3 advertise? | =ZaraTextCodec.kt:323= | ="versions" to listOf(1L, 2L)= |
+| Signing state | =t/test_android_signing_split.py=, =rage/566-release-signing-split.org= | release keystore for stable/F-Droid/release pages (canonical ids); separate debug keystore for the rolling .debug fleet. Operator now overrides: ONE key |
+| Release machinery | =skills/zara-android-release/SKILL.md=, =.github/workflows/release.yml=, =wiki/hydra-package-mirror.org= | version.properties bump rides the integrated PR; tag v* after exact-head green; hydra builds; mirror publisher attaches assets + F-Droid + apk/stable; android-latest is rolling master |
+| Is any released build newer than the user's? | =git tag --contains a2988087c= → empty; =v0.5.3^{commit} = 604707519= | No. v0.5.3 IS the user's build. No tag carries the fix. 0.5.4 required |
+
+** Design decisions
+
+1. Keep the strict-allowlist codec (security posture). Fix the *skew
+   class*, not the symptom: post-v2 wire vocabulary is gated on
+   negotiated protocol version 3; hello negotiation gains v3.
+2. Wire-floor gate: fixture pins the v0.5.3 client's decode allowlists
+   (generated from tag =v0.5.3=, reviewed into =t/fixtures/=); a contract
+   test asserts every daemon emission path is floor-decodable or
+   explicitly version-gated. This is the mechanical form of the
+   operator's stability principle.
+3. Signing: unify on the release keystore for release AND debug
+   fleets (operator decision 2026-12-16; supersedes the #566 debug-key
+   split). .debug application-id suffix stays (side-by-side install).
+   Accepted cost: devices carrying old debug-signed master builds
+   reinstall once. Contract test, signer-check script, wiki, changelog
+   updated in the same change.
+4. Version: 0.5.4 / versionCode 12, all four version.properties keys
+   aligned (SemVer: backward-compatible fix + additive protocol
+   feature). v0.5.4 mints as prerelease per #585 policy; stability
+   declaration stays operator-owned.
+5. Rejected alternative: unconditionally dropping =reason= emission
+   (loses the feature for updated clients and leaves the gate class
+   unfixed). Rejected: client-side leniency (useless — old clients are
+   already in the field).
+
+** AC → test map
+
+| AC | Test |
+|----|------|
+| AC1 v2 peer never sees reason; v3 peer does | =t/test_wire_protocol_v3_gate.py= (RED first) |
+| AC2 floor gate fails on ungated floor-incompatible emission | =t/test_wire_floor.py= + =t/fixtures/wire_floor_v0_5_3.json= (RED first) |
+| AC3 Android advertises [1,2,3]; parity green | Android codec unit + =t/test_desktop_mobile_parity.py= |
+| AC4 release key signs both fleets; .debug ids stay | =t/test_android_signing_split.py= rewritten (RED first) |
+| AC5 version context 0.5.4/12 aligned | =python scripts/version-context.py --format json= + existing context tests |
+| AC6 battery green at exact head; changelog present | =nix develop -c bash scripts/test-all.sh= at candidate SHA |
+
+** Milestone ledger
+
+Milestone =wire_floor_0_5_4= registered in =.prolog/kb/slice_contract.pl=
+(force-added). Gates are the exact commands recorded via
+=prolog-verify observe=. Run state: =.prolog/runs/= (local, untracked).
+
+** Red/green evidence
+
+(to be appended per slice)
