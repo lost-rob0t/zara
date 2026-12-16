@@ -71,4 +71,33 @@ Milestone =wire_floor_0_5_4= registered in =.prolog/kb/slice_contract.pl=
 
 ** Red/green evidence
 
-(to be appended per slice)
+- Slice 1 RED (at =ddd0023a4= worktree state): =t/test_wire_floor.py= —
+  4 FloorViolations (=turn.completed= reason via AgentFailed/TurnFailed;
+  =tool.completed=/=tool.failed= =result=) + 8 TypeErrors for the target
+  =negotiated_version= seam; 14 unsolicited emissions already
+  floor-clean. Operator crash reproduced as
+  =FloorViolation: turn.completed: floor body rejects unknown fields ['reason'] (floor allowlist ['success'])=.
+- Slice 2 GREEN (=9c0d5b5d2=): wire floor + transport suites 95 passed;
+  end-to-end AC1 through a real gateway:
+  v2 hello → =turn.completed{success:false}= only; v3 hello → + =reason=.
+- Slice 3 (=612a6aa31=): Android codec tests green (result decode,
+  bounds, legacy shape, hello =versions=[1,2,3]=); parity + tts + floor
+  84 passed; desktop client hello bumped [1]→[1,2,3] (would otherwise
+  have silently lost failure reasons under the gate).
+- Slice 4 (=e1ffc01ac=): 43 signing/release/distribution contract tests;
+  =gradle :app:signingReport= observed BOTH paths — provisioned release
+  keystore → debug variant binds =Config: release= alias =zara-release=;
+  unprovisioned → plugin default (CI safe).
+- Master compile regression found and fixed first (=b4c70c38e=):
+  #526 added =ApprovalAlwaysCleared= to the codec without updating
+  =decodeVoiceInbound='s exhaustive when — =:app= did not compile at
+  master =d9ed7f769=.
+- Version context at =3ed26a77a=: 0.5.4 / versionCode 12,
+  =release_ready=true=.
+
+** blast-radius audit note
+
+The fixture + replay enumerated ALL =runtime_event_to_message= branches:
+voice.*/audio.output.* ride =ZaraVoiceStreamCodec= (unchanged since the
+floor tag — verified by diff); solicited families (chats./provider./
+plugin./context./file.access/approval acks) only reach clients that ask.
