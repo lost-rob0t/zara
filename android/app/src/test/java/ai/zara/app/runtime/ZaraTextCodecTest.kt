@@ -11,7 +11,7 @@ class ZaraTextCodecTest {
         val frames = ZaraTextCodec.encodeHello("hello-1", 1, turnEventWaitMillis = 60_000)
         assertEquals("ZARA/1", frames[0].decodeToString())
         assertEquals(
-            "{\"body\":{\"turn_event_wait_ms\":60000,\"versions\":[1,2]},\"id\":\"hello-1\",\"payload_count\":0,\"timestamp_ns\":1,\"type\":\"hello\"}",
+            "{\"body\":{\"turn_event_wait_ms\":60000,\"versions\":[1,2,3]},\"id\":\"hello-1\",\"payload_count\":0,\"timestamp_ns\":1,\"type\":\"hello\"}",
             frames[1].decodeToString(),
         )
     }

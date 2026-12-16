@@ -395,6 +395,18 @@ def _start_gateway_with_client(zmq_ctx, *, offer_formats):
     return supervisor, gateway, client, sink
 
 
+def test_desktop_client_negotiates_protocol_v3(zmq_ctx):
+    supervisor, gateway, client, sink = _start_gateway_with_client(
+        zmq_ctx, offer_formats=False
+    )
+    try:
+        (state,) = gateway._routes.values()
+        assert state.protocol_version == 3
+    finally:
+        client.close(timeout=0.5)
+        gateway.close(timeout=1.0)
+
+
 def test_gateway_delivers_audio_output_to_negotiated_client(zmq_ctx):
     supervisor, gateway, client, sink = _start_gateway_with_client(
         zmq_ctx, offer_formats=True

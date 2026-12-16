@@ -2314,7 +2314,7 @@ class ZmqZaraClient(ZaraClient):
                         timestamp_ns=_now_ns(),
                         payload_count=0,
                         body={
-                            "versions": [1],
+                            "versions": [1, 2, 3],
                             "audio_output_formats": [
                                 dict(format_spec) for format_spec in self._audio_output_formats
                             ],

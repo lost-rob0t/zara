@@ -1049,6 +1049,37 @@ def test_turn_failure_reason_is_carried_on_both_surfaces() -> None:
     assert "(bytes[limit].toInt() and 0xC0) == 0x80" in android_actor
 
 
+def test_wire_protocol_v3_negotiation_and_post_v2_vocabulary_match_on_both_surfaces() -> None:
+    """#639: both surfaces advertise v3; post-v2 vocabulary is gated at the
+    daemon encoder and mirrored by the Android codec (optional bounded
+    tool results), while the floor (v2 peers) keeps pre-#589 shapes."""
+    zmq_transport = (REPO_ROOT / "zara" / "zmq_transport.py").read_text(encoding="utf-8")
+    protocol_runtime = (REPO_ROOT / "zara" / "protocol_runtime.py").read_text(encoding="utf-8")
+    protocol_source = (REPO_ROOT / "zara" / "protocol.py").read_text(encoding="utf-8")
+    android_codec = ANDROID_TEXT_CODEC.read_text(encoding="utf-8")
+
+    # Both surfaces advertise protocol v3 in their hello.
+    assert '"versions": [1, 2, 3]' in zmq_transport
+    assert '"versions" to listOf(1L, 2L, 3L)' in android_codec
+
+    # The daemon negotiates the highest mutually supported version.
+    assert "SUPPORTED_PROTOCOL_VERSIONS = (1, 2, 3)" in protocol_source
+    assert (
+        "version for version in SUPPORTED_PROTOCOL_VERSIONS if version in versions" in zmq_transport
+    )
+
+    # Post-v2 unsolicited vocabulary is gated on the negotiated version.
+    assert "carry_post_v2_vocabulary" in protocol_runtime
+    assert "if carry_post_v2_vocabulary and event.reason:" in protocol_runtime
+    assert "if carry_post_v2_vocabulary:\n                body[\"result\"]" in protocol_runtime
+
+    # Android mirrors the v3 tool-result shape (optional, bounded) and the
+    # desktop client still decodes reason/result leniently.
+    assert "optionalBoundedToolResult" in android_codec
+    assert 'setOf("tool_run_id", "tool_name", "success", "result")' in android_codec
+    assert 'setOf("tool_run_id", "tool_name", "reason", "result")' in android_codec
+
+
 # --- tool revoke affordance parity (#526 slice 3): desktop chips right-click ---
 # --- a previously-allowed tool row to revoke it; Android lands the wire codec ---
 # --- pair now and the mirror surface (its own revoke UI) with the UI slice ---
