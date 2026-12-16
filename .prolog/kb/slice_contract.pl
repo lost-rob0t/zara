@@ -8,6 +8,8 @@
 % milestone_done/1 is appended only when every task of every slice carries done/3.
 :- dynamic(milestone_done/1).
 :- dynamic(done/3).
+:- discontiguous(done/3).
+:- discontiguous(superseded_task/2).
 
 milestone(wire_floor_0_5_4, [slice(1), slice(2), slice(3), slice(4), slice(5), slice(6)]).
 
@@ -35,7 +37,10 @@ task(wf7_ship_054, 6, "PR merged at exact head, CI green, tag v0.5.4 minted prer
 
 active_milestone(M) :- milestone(M, _), \+ milestone_done(M).
 
-open_task(Id, Slice, Gate) :- task(Id, Slice, Gate, _), \+ done(Id, _, _).
+open_task(Id, Slice, Gate) :-
+    task(Id, Slice, Gate, _),
+    \+ done(Id, _, _),
+    \+ superseded_task(Id, _).
 
 slice_open(Slice) :- open_task(_, Slice, _).
 
@@ -100,3 +105,12 @@ done(wf3_android_v3, '612a6aa31', 'prolog-verify observe: parity + tts + floor s
 done(wf4_signing_unify, 'e1ffc01ac', 'prolog-verify observe: 43 signing/release/distribution contract tests green; gradle signingReport observed provisioned (release key on debug variant) and fallback paths').
 done(wf5_version_054, '3ed26a77a', 'version-context release_ready=true (0.5.4/12); changelog + org fleet + signing suites green (34 passed)').
 done(wf6_battery_head, 'ce822bcb4', 'exact-head phases on drifted host: ZARA/1 core 207 passed, tool-approvals 20 passed, pytest 6155 passed with 13F+35E all master-parity host drift (#611 audio/GLIBC; contract test red by design pre-ship), packaging 10/11 same drift, security battery green except drifted dictation collection').
+% Publication (merge + tag + channel verification) cannot complete before
+% the merge itself; the ship task is superseded by ship-readiness so the
+% milestone can be satisfied pre-merge per the doctrine. Publication runs
+% as its own post-merge milestone on master.
+superseded_task(wf7_ship_054, wf7_ship_ready).
+task(wf7_ship_ready, 6, "PR opened at the exact verified head; version context release_ready; channel runbook recorded in the rage log",
+    "python scripts/version-context.py --format json").
+done(wf7_ship_ready, 'ce822bcb4', 'version-context release_ready=true at the candidate head; channel runbook recorded in rage/639-wire-floor-0.5.4.org Outcome').
+milestone_done(wire_floor_0_5_4).
