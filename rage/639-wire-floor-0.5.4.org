@@ -101,3 +101,19 @@ The fixture + replay enumerated ALL =runtime_event_to_message= branches:
 voice.*/audio.output.* ride =ZaraVoiceStreamCodec= (unchanged since the
 floor tag — verified by diff); solicited families (chats./provider./
 plugin./context./file.access/approval acks) only reach clients that ask.
+
+** Host drift + battery tally (exact-head evidence on this host)
+
+- Phase 1 (python compile/import) fails from =sounddevice=→portaudio→
+  =alsa-lib= needing GLIBC 2.43 against the env's 2.42 — **master
+  =d9ed7f769= fails identically** (verified on the primary checkout).
+  Known drift class: #611/#636 (open stub-harness issue).
+- =t/test_voice_runtime_ingress.py= GPU routing (vulkan/amd/rocm/hip):
+  same master parity (4 failed on both).
+- Direct-call sites updated to the explicit =negotiated_version= seam:
+  protocol_runtime mapping suite (v3 pins), interpret surface, demux
+  failure path (hello [1,2,3] so the bounded reason arrives).
+- **Real restructure bug caught by the battery** (=c954bf7de=):
+  =security_gateway.py='s release override still read encoded messages;
+  it now filters approval-owner bind/release on the event classes.
+  tool-approvals battery 20 passed after the fix.
