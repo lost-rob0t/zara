@@ -1527,6 +1527,7 @@ class ZaraTextClientActor(
             is TextServerMessage.CommandAcknowledged,
             is TextServerMessage.ApprovalPolicyAccepted,
             is TextServerMessage.ApprovalInputsAccepted,
+            is TextServerMessage.ApprovalAlwaysCleared,
             is TextServerMessage.FileAccessAccepted,
             is TextServerMessage.ContextUsage,
             is TextServerMessage.ProviderSelected,
