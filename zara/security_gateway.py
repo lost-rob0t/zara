@@ -37,6 +37,7 @@ from zara.security_transport import (
     configure_curve_server_socket,
 )
 from zara.server import PrincipalContext
+from zara.runtime import events
 from zara.zmq_transport import (
     TransportConfig,
     ZaraZmqGateway,
@@ -318,16 +319,10 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
                 return super()._release_turn_events_after_accept(route, turn_id)
 
             filtered = []
-            terminal_types = {
-                "tool.started",
-                "tool.completed",
-                "tool.failed",
-                "tool.cancelled",
-            }
-            for held_message, held_payloads in held:
-                body = held_message.body or {}
-                tool_run_id = body.get("tool_run_id")
-                if held_message.type == "tool.waiting" and isinstance(tool_run_id, str):
+            for held_envelope, held_payloads in held:
+                event = held_envelope.event
+                tool_run_id = getattr(event, "tool_run_id", None)
+                if type(event) is events.ToolWaitingForUser and isinstance(tool_run_id, str):
                     owner_key = (state.principal_id, tool_run_id)
                     if (
                         owner_key not in self._approval_owners
@@ -338,9 +333,18 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
                         route=route,
                         session_id=state.session_id,
                     )
-                elif held_message.type in terminal_types and isinstance(tool_run_id, str):
+                elif (
+                    type(event)
+                    in {
+                        events.ToolStarted,
+                        events.ToolCompleted,
+                        events.ToolFailed,
+                        events.ToolCancelled,
+                    }
+                    and isinstance(tool_run_id, str)
+                ):
                     self._approval_owners.pop((state.principal_id, tool_run_id), None)
-                filtered.append((held_message, held_payloads))
+                filtered.append((held_envelope, held_payloads))
             held.clear()
             held.extend(filtered)
 
