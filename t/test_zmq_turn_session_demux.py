@@ -222,7 +222,7 @@ def _hello(dealer: zmq.Socket, request_id: str) -> str:
                 id=request_id,
                 timestamp_ns=1,
                 payload_count=0,
-                body={"versions": [1]},
+                body={"versions": [1, 2, 3]},
             )
         )
     )

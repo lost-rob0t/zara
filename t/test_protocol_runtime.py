@@ -252,6 +252,7 @@ def test_runtime_events_have_explicit_allowlisted_wire_mapping(event, expected_t
         envelope(event),
         message_id="evt-1",
         timestamp_ns=999,
+        negotiated_version=3,
     )
 
     assert message.type == expected_type
@@ -395,6 +396,7 @@ def test_tool_events_have_closed_wire_mapping(event, expected_type, expected_bod
         envelope(event, sequence=12),
         message_id="tool-event",
         timestamp_ns=1001,
+        negotiated_version=3,
     )
 
     assert message.type == expected_type
@@ -446,6 +448,7 @@ def test_invalid_tool_runtime_events_fail_before_transport(event):
             envelope(event),
             message_id="tool-event",
             timestamp_ns=1001,
+            negotiated_version=3,
         )
 
 
@@ -504,6 +507,7 @@ def test_visible_stt_events_have_closed_wire_mapping_without_fake_turn_or_provid
         envelope(event, sequence=17),
         message_id="voice-event",
         timestamp_ns=1003,
+        negotiated_version=3,
     )
 
     assert message.type == expected_type
@@ -532,6 +536,7 @@ def test_runtime_event_label_and_python_type_are_not_implicitly_serialized():
         envelope(event),
         message_id="evt-2",
         timestamp_ns=1000,
+        negotiated_version=3,
     )
 
     assert message.body == {"text": "safe"}
@@ -545,6 +550,7 @@ def test_unsupported_runtime_event_fails_closed_without_reflection_fallback():
             envelope(events.RuntimeStarted()),
             message_id="evt-3",
             timestamp_ns=1001,
+            negotiated_version=3,
         )
 
 
@@ -578,6 +584,7 @@ def tool_event_message(event: events.RuntimeEvent) -> ProtocolMessage:
         envelope(event, sequence=12),
         message_id="tool-event",
         timestamp_ns=1001,
+        negotiated_version=3,
     )
     return dataclasses.replace(
         message,
@@ -637,6 +644,7 @@ def test_tool_result_payload_truncates_at_the_in_process_bound_when_encoded():
         envelope(event),
         message_id="tool-event",
         timestamp_ns=1001,
+        negotiated_version=3,
     )
 
     assert event.result == "x" * events.MAX_TOOL_RESULT_CHARS
