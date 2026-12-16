@@ -46,11 +46,11 @@ jobs:
 
       - name: Run formal AGENTIC-15 verification
         run: |
-          nix develop -c swipl -q \
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop -c swipl -q \
             -s verification/agentic_fleet_verify.pl \
             -g "(agentic_fleet_verify:verify -> halt(0); halt(1))" \
             -t "halt(1)"
-          nix develop -c swipl -q \
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop -c swipl -q \
             -s t/agentic_fleet_verify.pl \
             -g "(run_tests -> halt(0); halt(1))" \
             -t "halt(1)"
@@ -123,7 +123,7 @@ jobs:
           QT_QPA_PLATFORM: offscreen
           ZARA_SOURCE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          nix develop -c python - <<'PY'
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop -c python - <<'PY'
           import os
           from pathlib import Path
 
@@ -182,7 +182,7 @@ jobs:
           # Without the mkdir the tee below dies with "No such file or
           # directory" and pipefail fails the job even after a green
           # suite (nightly run 665, both hash seeds).
-          nix develop -c python -m pytest -q -o faulthandler_timeout=300 t/ 2>&1 | tee "$ARTIFACT_DIR/deep-regression.log"
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop -c python -m pytest -q -o faulthandler_timeout=300 t/ 2>&1 | tee "$ARTIFACT_DIR/deep-regression.log"
 
       - name: Report failure summary
         if: failure()
@@ -389,7 +389,7 @@ jobs:
 
       - name: Run Android/Wear gate (unit tests + native Trealla + debug APKs + secret inspection)
         id: android_build
-        run: nix develop ./android -c bash scripts/test-android.sh
+        run: PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop ./android -c bash scripts/test-android.sh
 
       - name: Upload Android parity diagnostics
         if: always()
@@ -499,7 +499,7 @@ jobs:
           # Desktop fixtures render deterministically from the exact source SHA,
           # so this job can prove both surfaces locally without relying on the
           # artifact transport, which Forgejo cannot provide via @v4 actions.
-          nix develop -c python - <<'PY'
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop -c python - <<'PY'
           import os
           from pathlib import Path
 
@@ -510,7 +510,7 @@ jobs:
               source_commit=os.environ["SOURCE_SHA"],
           )
           PY
-          nix develop -c python scripts/validate-ui-evidence.py \
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop -c python scripts/validate-ui-evidence.py \
             --source-sha "$SOURCE_SHA" \
             --desktop artifacts/ui/manifest.json \
             --android android/app/build/reports/device/manifest.json
@@ -636,7 +636,7 @@ jobs:
 
       - name: Re-run formal proof after live-app gates
         run: |
-          nix develop -c swipl -q \
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop -c swipl -q \
             -s verification/agentic_fleet_verify.pl \
             -g "(agentic_fleet_verify:verify -> halt(0); halt(1))" \
             -t "halt(1)"
