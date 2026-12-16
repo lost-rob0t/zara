@@ -53,11 +53,11 @@ apksigner="$ANDROID_HOME/build-tools/36.0.0/apksigner"
 zipalign="$ANDROID_HOME/build-tools/36.0.0/zipalign"
 aapt2="$ANDROID_HOME/build-tools/36.0.0/aapt2"
 
-# Channel certificate pins (rage/566). The release key is the product
-# identity; the debug key is the update-compatible rolling-channel key.
-# The lost pre-mint GitHub-era key (a4d8d02c...) never ships again.
+# Channel certificate pin (rage/566, unified by #639 operator decision
+# 2026-12-16): the release key is the product identity and signs BOTH
+# fleets. The lost pre-mint GitHub-era key (a4d8d02c...) never ships
+# again; the retired debug key (4dd2af2a...) is equally gone.
 release_cert="154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a05ac8"
-debug_cert="4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9"
 
 dist="$DIST_OUT/dist"
 release_dir="$dist/release"
@@ -153,7 +153,7 @@ for entry in "${entries[@]}"; do
   fi
   rolling_published="$rolling_dir/$rolling_name"
   cp "$rolling_source" "$rolling_published"
-  verify_signer "$rolling_published" "$debug_cert" "debug"
+  verify_signer "$rolling_published" "$release_cert" "debug"
   verify_badging "$rolling_published" "${application_id}${ZARA_FLEET_ID_SUFFIX}"
   verify_zipalign "$rolling_published"
   write_sidecars "$rolling_published" "rolling" "debug" "${application_id}${ZARA_FLEET_ID_SUFFIX}"
@@ -169,7 +169,7 @@ rolling_assets="${rolling_assets% }"
   echo "version_name=${version}"
   echo "version_code=${version_code}"
   echo "signer_release=${release_cert}"
-  echo "signer_rolling=${debug_cert}"
+  echo "signer_rolling=${release_cert}"
   echo "assets=${release_assets}"
   echo "rolling_assets=${rolling_assets}"
 } > "$dist/bundle.manifest.txt"

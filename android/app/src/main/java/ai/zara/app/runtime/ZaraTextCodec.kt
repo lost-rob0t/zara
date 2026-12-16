@@ -79,11 +79,17 @@ sealed interface TextServerMessage {
                 override val wireType: String = "tool.waiting"
             }
 
-            data class Completed(val success: Boolean) : Kind {
+            data class Completed(
+                val success: Boolean,
+                val result: String = "",
+            ) : Kind {
                 override val wireType: String = "tool.completed"
             }
 
-            data class Failed(val reason: String) : Kind {
+            data class Failed(
+                val reason: String,
+                val result: String = "",
+            ) : Kind {
                 override val wireType: String = "tool.failed"
             }
 
@@ -301,6 +307,11 @@ object ZaraTextCodec {
     private const val maxEnvelopeBytes = 64 * 1024
     private const val maxIdBytes = 128
     private const val maxTextBytes = 1024 * 1024
+
+    // The daemon caps tool results at MAX_TOOL_RESULT_CHARS (280) before
+    // they ride the wire; decode mirrors that bound (bytes allow UTF-8).
+    private const val maxToolResultChars = 280
+    private const val maxToolResultBytes = 280 * 4
     private const val maxApprovalTextBytes = 256
     private const val maxApprovalInputsBytes = 1024
     private const val maxConversationIdBytes = 128
@@ -320,7 +331,7 @@ object ZaraTextCodec {
             linkedMapOf(
                 "body" to linkedMapOf(
                     "turn_event_wait_ms" to turnEventWaitMillis.toLong(),
-                    "versions" to listOf(1L, 2L),
+                    "versions" to listOf(1L, 2L, 3L),
                 ),
                 "id" to id,
                 "payload_count" to 0L,
@@ -1148,12 +1159,18 @@ object ZaraTextCodec {
                 )
             }
             "tool.completed" -> {
-                rejectUnknown(body, setOf("tool_run_id", "tool_name", "success"), "tool.completed body")
-                TextServerMessage.ToolEvent.Kind.Completed(success = requireBoolean(body, "success"))
+                rejectUnknown(body, setOf("tool_run_id", "tool_name", "success", "result"), "tool.completed body")
+                TextServerMessage.ToolEvent.Kind.Completed(
+                    success = requireBoolean(body, "success"),
+                    result = optionalBoundedToolResult(body),
+                )
             }
             "tool.failed" -> {
-                rejectUnknown(body, setOf("tool_run_id", "tool_name", "reason"), "tool.failed body")
-                TextServerMessage.ToolEvent.Kind.Failed(reason = requireWireText(body, "reason"))
+                rejectUnknown(body, setOf("tool_run_id", "tool_name", "reason", "result"), "tool.failed body")
+                TextServerMessage.ToolEvent.Kind.Failed(
+                    reason = requireWireText(body, "reason"),
+                    result = optionalBoundedToolResult(body),
+                )
             }
             else -> {
                 rejectUnknown(body, setOf("tool_run_id", "tool_name", "reason"), "tool.cancelled body")
@@ -1416,6 +1433,14 @@ object ZaraTextCodec {
 
     private fun requireBoundedText(objectValue: Map<String, Any?>, key: String): String =
         requireString(objectValue, key, maxTextBytes)
+
+    private fun optionalBoundedToolResult(objectValue: Map<String, Any?>): String {
+        val value = objectValue["result"] ?: return ""
+        if (value !is String) throw ZaraWireException("result must be a string")
+        if (value.length > maxToolResultChars) throw ZaraWireException("result exceeds character limit")
+        if (value.encodeToByteArray().size > maxToolResultBytes) throw ZaraWireException("result exceeds byte limit")
+        return value
+    }
 
     private fun requireBoolean(objectValue: Map<String, Any?>, key: String): Boolean =
         objectValue[key] as? Boolean ?: throw ZaraWireException("$key must be boolean")

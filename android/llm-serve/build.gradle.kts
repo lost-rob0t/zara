@@ -28,7 +28,6 @@ val zaraAndroidVersionCode =
     zaraVersionProperties.getProperty("android.versionCode")?.toIntOrNull()
         ?: error("version.properties android.versionCode must be an integer")
 
-val debugSigningKeystore = providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE").orNull
 val releaseSigningKeystore = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE").orNull
 val releaseSigningPassword = providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD").orNull
 val fleetIdSuffix = (providers.gradleProperty("zaraFleetIdSuffix").orNull
@@ -103,16 +102,6 @@ android {
     }
 
     signingConfigs {
-        getByName("debug") {
-            if (debugSigningKeystore != null) {
-                val keyFile = file(debugSigningKeystore)
-                require(keyFile.isFile) { "Zara Android debug signing keystore is missing" }
-                storeFile = keyFile
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
-            }
-        }
         create("release") {
             if (releaseSigningKeystore != null) {
                 val keyFile = file(releaseSigningKeystore)
@@ -150,6 +139,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            if (releaseSigningKeystore != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
         release {
             signingConfig = signingConfigs.getByName("release")
         }

@@ -43,10 +43,11 @@ def test_root_flake_exposes_hydra_jobs_surface():
 
 def test_root_flake_builds_the_signed_apk_fleet_as_a_derivation():
     assert "zara-android-apks = " in FLAKE
-    # The derivation consumes the update-compatible signing keystore from a
-    # host secret path; the keystore itself must never enter the flake or
-    # the store.
-    assert 'ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/zara-android/zara-android-debug.keystore"' in FLAKE
+    # The derivation consumes the release signing keystore from a host
+    # secret path; the keystore itself must never enter the flake or the
+    # store. One key signs both fleets (#639).
+    assert 'ZARA_ANDROID_RELEASE_KEYSTORE = "/var/lib/zara-android/zara-android-release.keystore"' in FLAKE
+    assert "ZARA_ANDROID_DEBUG_KEYSTORE" not in FLAKE
     assert "__noChroot = true;" in FLAKE
     # The dist layout + signer verification live in the assembly script the
     # derivation runs after the gate.
@@ -109,7 +110,7 @@ def test_no_workflow_builds_apks_anymore():
             continue
         text = path.read_text()
         assert "assembleDebug" not in text, f"{path.name} still builds APKs"
-        assert "ZARA_ANDROID_DEBUG_KEYSTORE_B64" not in text, f"{path.name} still consumes the signing secret"
+        assert "ZARA_ANDROID_DEBUG_KEYSTORE_B64" not in text, f"{path.name} still consumes the retired signing secret"
 
 
 def test_hydra_distribution_is_documented():

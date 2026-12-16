@@ -35,19 +35,19 @@ class PublishBeforeAcceptSupervisor:
     the turn.accepted reply.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, pre_accept_event=None) -> None:
         self.state = ServerState.READY
         self.bus = bridge.RuntimeEventBus()
+        self.pre_accept_event = pre_accept_event
 
     def submit(self, principal, command):
         if isinstance(command, SubmitTurn):
-            self.bus.publish(
-                events.TurnStarted(
-                    turn_id="turn-canonical",
-                    conversation_id=command.conversation_id,
-                    label="runtime-host",
-                )
+            event = self.pre_accept_event or events.TurnStarted(
+                turn_id="turn-canonical",
+                conversation_id=command.conversation_id,
+                label="runtime-host",
             )
+            self.bus.publish(event)
         future = concurrent.futures.Future()
         future.set_result(
             CommandReceipt(
@@ -93,6 +93,82 @@ def receive_message(socket: zmq.Socket, *, timeout_ms: int = 1500):
     poller.register(socket, zmq.POLLIN)
     assert dict(poller.poll(timeout_ms)).get(socket) == zmq.POLLIN, "no frame arrived"
     return decode_message(socket.recv_multipart()).message
+
+
+def test_failed_turn_carries_reason_only_to_v3_peers(
+    zmq_context,
+    transport_config,
+):
+    """AC1 (#639): the failure reason is post-v2 vocabulary.
+
+    A v2-hello peer receives turn.completed{success:false} (the v0.5.3
+    floor shape) while a v3-hello peer also receives the reason.
+    """
+
+    def run_client(versions):
+        endpoint = unique_endpoint("failure-reason-ac1")
+        supervisor = PublishBeforeAcceptSupervisor(
+            pre_accept_event=events.AgentFailed(
+                turn_id="turn-canonical",
+                conversation_id="conversation-1",
+                reason="rate limited",
+            )
+        )
+        principal = PrincipalContext("local-owner")
+        gateway = ZaraZmqGateway(
+            endpoint,
+            supervisor=supervisor,
+            principal=principal,
+            context=zmq_context,
+            config=transport_config,
+        )
+        gateway.start().result(timeout=1.0)
+        dealer = zmq_context.socket(zmq.DEALER)
+        try:
+            apply_socket_options(dealer, transport_config, router=False)
+            dealer.connect(endpoint)
+            dealer.send_multipart(
+                encode_message(
+                    ProtocolMessage(
+                        type="hello",
+                        id="hello-1",
+                        timestamp_ns=1,
+                        payload_count=0,
+                        body={"versions": versions},
+                    )
+                )
+            )
+            hello = receive_message(dealer)
+            assert hello.type == "hello.ok"
+            dealer.send_multipart(
+                encode_message(
+                    ProtocolMessage(
+                        type="turn.submit",
+                        id="submit-1",
+                        session_id=hello.session_id,
+                        timestamp_ns=2,
+                        payload_count=0,
+                        body={"text": "hello"},
+                    )
+                )
+            )
+            first = receive_message(dealer)
+            assert first.type == "turn.accepted"
+            terminal = receive_message(dealer)
+            assert terminal.type == "turn.completed"
+            assert terminal.body["success"] is False
+            return terminal.body
+        finally:
+            dealer.close(0)
+            gateway.close(timeout=1.0)
+
+    v2_body = run_client([1, 2])
+    assert "reason" not in v2_body, (
+        "a v2 (floor) peer must never receive post-v2 vocabulary"
+    )
+
+    v3_body = run_client([1, 2, 3])
+    assert v3_body["reason"] == "rate limited"
 
 
 def test_turn_events_arrive_after_turn_accepted_and_are_never_dropped(
@@ -197,7 +273,9 @@ def _bare_gateway(route: bytes) -> ZaraZmqGateway:
 def test_turn_event_racing_accepted_flush_is_never_stranded(monkeypatch):
     """A drain that reads awaiting-accept just before completed()'s flush pops
     the early buffer empty and discards the key must not strand its event in
-    the early buffer: the event still rides the FIFO after turn.accepted."""
+    the early buffer: the drain checks and buffers in one lock hold, and the
+    accept flush encodes held events with the route's negotiated version, so
+    the event still rides the FIFO after turn.accepted."""
     real_codec = zara.zmq_transport.runtime_event_to_message
 
     route = b"race-route"
@@ -215,15 +293,20 @@ def test_turn_event_racing_accepted_flush_is_never_stranded(monkeypatch):
         payload_count=0,
     )
 
-    def racing_codec(envelope, *, message_id, timestamp_ns):
-        # Interleaving: while the drain sits between its awaiting-accept check
-        # and its buffer append, completed()'s flush finishes - it pops the
-        # early buffer empty, discards the awaiting key, and queues the reply.
+    def racing_codec(envelope, *, message_id, timestamp_ns, negotiated_version):
+        # Interleaving: while the flush sits between its buffer pop and its
+        # enqueue, completed()'s side discards the awaiting key and queues the
+        # accepted barrier.
         with gateway._lock:
             gateway._early_turn_events.pop(("owner", "turn-race"), None)
             gateway._turns_awaiting_accept.discard(("owner", "turn-race"))
         gateway._enqueue_outbound(route, accepted)
-        return real_codec(envelope, message_id=message_id, timestamp_ns=timestamp_ns)
+        return real_codec(
+            envelope,
+            message_id=message_id,
+            timestamp_ns=timestamp_ns,
+            negotiated_version=negotiated_version,
+        )
 
     monkeypatch.setattr(
         zara.zmq_transport,
@@ -231,17 +314,18 @@ def test_turn_event_racing_accepted_flush_is_never_stranded(monkeypatch):
         racing_codec,
     )
 
-    subscription = _SingleEventSubscription(
-        events.TurnStarted(
-            turn_id="turn-race",
-            conversation_id="conversation-1",
-            label="race",
-        )
+    event = events.TurnStarted(
+        turn_id="turn-race",
+        conversation_id="conversation-1",
+        label="race",
     )
+    held_envelope = bridge.EventEnvelope(sequence=1, occurred_at=0.0, event=event)
+    assert gateway._buffer_early_turn_event("owner", "turn-race", (held_envelope, ()))
     socket = _RecorderSocket()
 
-    gateway._drain_runtime_subscription(socket, subscription, principal_id="owner")
+    gateway._release_turn_events_after_accept(route, "turn-race")
     gateway._drain_outbound(socket)
 
     delivered = [decode_message(frames[1:]).message for frames in socket.sent]
     assert [message.type for message in delivered] == ["turn.accepted", "turn.started"]
+    assert delivered[1].turn_id == "turn-race"

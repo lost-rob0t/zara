@@ -35,6 +35,7 @@ from zara.protocol import (
     AUDIO_INPUT_SAMPLE_RATE,
     AUDIO_OUTPUT_CODEC,
     IMPORT_UPLOAD_CONTENT_TYPE,
+    SUPPORTED_PROTOCOL_VERSIONS,
     ProtocolLimits,
     ProtocolMessage,
     ProtocolValidationError,
@@ -328,6 +329,7 @@ class _RouteState:
     audio_inputs: dict[str, _AudioInputState] = field(default_factory=dict)
     capabilities: frozenset[str] = frozenset()
     next_action_seq: int = 1
+    protocol_version: int = 1
 
 
 @dataclass(frozen=True)
@@ -776,7 +778,7 @@ class ZaraZmqGateway:
         self,
         principal_id: str,
         turn_id: str,
-        held: tuple[ProtocolMessage, tuple[bytes, ...]],
+        held: tuple[bridge.EventEnvelope, tuple[bytes, ...]],
     ) -> bool:
         key = (principal_id, turn_id)
         with self._lock:
@@ -801,14 +803,6 @@ class ZaraZmqGateway:
                 return False
             buffer.append(held)
             return True
-
-    def _take_early_turn_events(
-        self,
-        principal_id: str,
-        turn_id: str,
-    ) -> list[tuple[ProtocolMessage, tuple[bytes, ...]]]:
-        with self._lock:
-            return list(self._early_turn_events.pop((principal_id, turn_id), ()))
 
     def _handle_device_message(
         self,
@@ -1191,7 +1185,9 @@ class ZaraZmqGateway:
                 ),
             )
             return
-        negotiated_version = 2 if 2 in versions else 1
+        negotiated_version = max(
+            (version for version in SUPPORTED_PROTOCOL_VERSIONS if version in versions),
+        )
 
         selected_audio_output = None
         if "audio_output_formats" in body:
@@ -1236,6 +1232,7 @@ class ZaraZmqGateway:
                 principal_id=self._principal.principal_id,
                 ready=True,
                 audio_output=selected_audio_output is not None,
+                protocol_version=negotiated_version,
             )
             self._routes[route] = state
             for key in continuing_turn_keys:
@@ -1722,7 +1719,6 @@ class ZaraZmqGateway:
     ) -> None:
         for envelope in subscription.drain(limit=32):
             event = envelope.event
-            message = None
             route = None
             audio_output_event = isinstance(
                 event,
@@ -1736,14 +1732,6 @@ class ZaraZmqGateway:
             if type(event) is events.AudioOutputChunk:
                 payloads = (event.pcm,)
             if event.turn_id:
-                try:
-                    message = runtime_event_to_message(
-                        envelope,
-                        message_id=_message_id(),
-                        timestamp_ns=_now_ns(),
-                    )
-                except RuntimeCodecError:
-                    continue
                 with self._lock:
                     turn_key = (principal_id, event.turn_id)
                     if turn_key in self._turns_awaiting_accept:
@@ -1756,7 +1744,7 @@ class ZaraZmqGateway:
                         buffered = self._buffer_early_turn_event(
                             principal_id,
                             event.turn_id,
-                            (message, payloads),
+                            (envelope, payloads),
                         )
                         if not buffered:
                             self._fail_queued_turn_accept_backpressure_locked(
@@ -1793,7 +1781,7 @@ class ZaraZmqGateway:
                             buffered = self._buffer_early_turn_event(
                                 principal_id,
                                 event.turn_id,
-                                (message, payloads),
+                                (envelope, payloads),
                             )
                             if not buffered:
                                 for inflight in pending_accepts:
@@ -1822,17 +1810,17 @@ class ZaraZmqGateway:
                         route = matches[0]
             if route is None:
                 continue
-            if message is None:
-                try:
-                    message = runtime_event_to_message(
-                        envelope,
-                        message_id=_message_id(),
-                        timestamp_ns=_now_ns(),
-                    )
-                except RuntimeCodecError:
-                    continue
             state = self._routes.get(route)
             if state is None or not state.ready:
+                continue
+            try:
+                message = runtime_event_to_message(
+                    envelope,
+                    message_id=_message_id(),
+                    timestamp_ns=_now_ns(),
+                    negotiated_version=state.protocol_version,
+                )
+            except RuntimeCodecError:
                 continue
             if audio_output_event and not state.audio_output:
                 continue
@@ -1882,7 +1870,20 @@ class ZaraZmqGateway:
                 if not held_batch:
                     self._turns_awaiting_accept.discard(key)
                     return
-            for held_message, held_payloads in held_batch:
+            for held_envelope, held_payloads in held_batch:
+                with self._lock:
+                    state = self._routes.get(route)
+                    if state is None or not state.ready:
+                        return
+                try:
+                    held_message = runtime_event_to_message(
+                        held_envelope,
+                        message_id=_message_id(),
+                        timestamp_ns=_now_ns(),
+                        negotiated_version=state.protocol_version,
+                    )
+                except RuntimeCodecError:
+                    continue
                 approval_key = None
                 if held_message.type in {
                     "audio.output.start",
@@ -2313,7 +2314,7 @@ class ZmqZaraClient(ZaraClient):
                         timestamp_ns=_now_ns(),
                         payload_count=0,
                         body={
-                            "versions": [1],
+                            "versions": [1, 2, 3],
                             "audio_output_formats": [
                                 dict(format_spec) for format_spec in self._audio_output_formats
                             ],

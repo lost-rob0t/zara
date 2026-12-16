@@ -181,11 +181,13 @@ revalidation.
 - Neither product keystore enters git or the Nix store: Hydra reads
   them from deploy-installed build-accessible host secrets, in place.
   The release keystore (PKCS12, RSA-4096, 30-year validity, alias
-  =zara-release=) signs the stable and F-Droid fleet; its password
-  arrives through a sibling host env file. The update-compatible debug
-  keystore signs only the rolling channel, nightly evidence builds, and
-  local development. The lost pre-mint GitHub-era key (a4d8d02c...) is
-  forbidden as a pin.
+  =zara-release=) signs BOTH fleets since the #639 unification (operator
+  decision 2026-12-16): the stable and F-Droid fleet under canonical ids
+  and the rolling debug fleet under =.debug= ids; its password arrives
+  through a sibling host env file. The retired debug keystore
+  (4dd2af2a...) and the lost pre-mint GitHub-era key (a4d8d02c...) are
+  forbidden as pins. Nightly rolling builds load the release keystore
+  and password from repository secrets.
 - The mirror signs artifacts with a dedicated minisign key; its secret
   lives only in the operator secret dir and on the web host.
 - The F-Droid index key is dedicated to the repository index.

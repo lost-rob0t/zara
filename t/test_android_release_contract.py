@@ -68,13 +68,13 @@ def test_repo_documents_the_semver_release_skill():
     assert "zara.starintel.actor mirror" in skill
 
 
-def test_code_editor_release_uses_update_compatible_signing_key():
+def test_code_editor_rolling_build_signs_with_the_release_key():
     build = (ROOT / "android/code-editor/build.gradle.kts").read_text()
 
-    assert 'providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE")' in build
+    assert 'providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE")' in build
     assert 'signingConfigs' in build
-    assert 'storePassword = "android"' in build
-    assert 'keyAlias = "androiddebugkey"' in build
+    assert "androiddebugkey" not in build
+    assert "ZARA_ANDROID_DEBUG_KEYSTORE" not in build
 
 
 def test_android_gate_validates_code_editor_apk_structure_and_signature():
@@ -205,12 +205,14 @@ def test_release_workflow_does_not_depend_on_the_gh_cli():
     )
 
 
-def test_code_editor_release_uses_update_compatible_signing_key():
+def test_llm_serve_release_uses_the_release_signing_identity():
     build = (ROOT / "android/llm-serve/build.gradle.kts").read_text()
 
-    assert 'providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE")' in build
+    assert 'providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE")' in build
     assert 'applicationId = "ai.zara.llmserve" + fleetIdSuffix' in build
     assert 'signingConfigs' in build
+    assert "ZARA_ANDROID_DEBUG_KEYSTORE" not in build
+    assert "androiddebugkey" not in build
 
 
 def test_android_gate_validates_llm_serve_apk_structure():
@@ -229,22 +231,25 @@ def test_android_latest_verifies_llm_serve_stable_signer_before_publish():
     assert "llm_serve_signer" in gate
     dist = (ROOT / "scripts/build-android-apks.sh").read_text()
     signer_check = (ROOT / "scripts/check-android-apk-signer.sh").read_text()
-    update_key = "4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9"
-    assert update_key in dist, "dist assembly must pin the update-compatible signer digest"
-    assert update_key in signer_check, "signer checker must pin the update-compatible digest"
+    # Operator decision 2026-12-16 (#639): ONE key — the release digest is
+    # the only pin; the retired debug digest must not come back.
+    update_key = "154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a05ac8"
+    retired = "4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9"
+    assert update_key in dist, "dist assembly must pin the release signer digest"
+    assert update_key in signer_check, "signer checker must pin the release digest"
+    assert retired not in dist and retired not in signer_check
     # The lost pre-mint GitHub-era key must never come back as the pin.
     for text, name in ((dist, "build-android-apks.sh"), (signer_check, "check-android-apk-signer.sh")):
         assert 'expected_cert="a4d8d02c' not in text and 'signer" != "a4d8d02c' not in text, name
 
 
-def test_wear_voice_release_uses_update_compatible_signing_key():
+def test_wear_voice_rolling_build_signs_with_the_release_key():
     build = (ROOT / "android/wear-voice/build.gradle.kts").read_text()
 
-    assert 'providers.environmentVariable("ZARA_ANDROID_DEBUG_KEYSTORE")' in build
+    assert 'providers.environmentVariable("ZARA_ANDROID_RELEASE_KEYSTORE")' in build
     assert 'signingConfigs' in build
-    assert 'getByName("debug")' in build
+    assert 'create("release")' in build
     assert 'require(keyFile.isFile)' in build
     assert 'storeFile = keyFile' in build
-    assert 'storePassword = "android"' in build
-    assert 'keyAlias = "androiddebugkey"' in build
-    assert 'keyPassword = "android"' in build
+    assert "getByName(\"debug\")" not in build
+    assert "androiddebugkey" not in build

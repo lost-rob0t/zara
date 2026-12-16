@@ -307,11 +307,13 @@ def test_wire_carries_zara_interpret_events() -> None:
         EventEnvelope(sequence=1, occurred_at=time.time(), event=started),
         message_id="wire-1",
         timestamp_ns=1,
+        negotiated_version=3,
     )
     completed_message = runtime_event_to_message(
         EventEnvelope(sequence=2, occurred_at=time.time(), event=completed),
         message_id="wire-2",
         timestamp_ns=2,
+        negotiated_version=3,
     )
     assert started_message.type == "tool.started"
     assert started_message.body == {

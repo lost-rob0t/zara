@@ -218,14 +218,13 @@
               ZARA_ANDROID_NDK_VERSION = androidFullNdkVersion;
               ZARA_TREALLA_SOURCE_DIR = "${treallaSource}";
               ZARA_ANDROID_PYTHON = "${pythonLibs}/bin/python";
-              # Signing identities consumed in place from deploy-installed
-              # build-accessible host secrets; see hydra-package-mirror
+              # Signing identity consumed in place from a deploy-installed
+              # build-accessible host secret; see hydra-package-mirror
               # docs. The shared secrets directory stays closed to nixbld,
-              # so the keystores live in their own dir. The release key
-              # signs the stable/F-Droid fleet; the update-compatible debug
-              # key signs the rolling .debug-suffixed fleet that installs
-              # side-by-side as "Zara Debug" (rage/566).
-              ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/zara-android/zara-android-debug.keystore";
+              # so the keystore lives in its own dir. The single release
+              # key signs BOTH fleets — stable/F-Droid under canonical ids
+              # and the rolling .debug-suffixed fleet that installs
+              # side-by-side as "Zara Debug" (#639 unified the #566 split).
               ZARA_ANDROID_RELEASE_KEYSTORE = "/var/lib/zara-android/zara-android-release.keystore";
               # ZARA_FLEET_ID_SUFFIX is deliberately NOT set derivation-wide:
               # defaultConfig applies the suffix to every build type, so a

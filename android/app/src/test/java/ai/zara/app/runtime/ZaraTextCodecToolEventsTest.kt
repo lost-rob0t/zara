@@ -48,7 +48,6 @@ class ZaraTextCodecToolEventsTest {
         val failed = ZaraTextCodec.decode(frames(toolJson("tool.failed", "{\"reason\":\"timeout\",\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
             as TextServerMessage.ToolEvent
         assertEquals(TextServerMessage.ToolEvent.Kind.Failed(reason = "timeout"), failed.kind)
-
         val cancelled = ZaraTextCodec.decode(frames(toolJson("tool.cancelled", "{\"reason\":\"user\",\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
             as TextServerMessage.ToolEvent
         assertEquals(TextServerMessage.ToolEvent.Kind.Cancelled(reason = "user"), cancelled.kind)
@@ -62,6 +61,42 @@ class ZaraTextCodecToolEventsTest {
 
         assertEquals(TextServerMessage.ToolEvent.Kind.Queued, (ZaraTextCodec.decode(frames(toolJson("tool.queued", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}"))) as TextServerMessage.ToolEvent).kind)
         assertEquals(TextServerMessage.ToolEvent.Kind.Started, (ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}"))) as TextServerMessage.ToolEvent).kind)
+    }
+
+    @Test fun `v3 tool results decode and stay bounded`() {
+        val completed = ZaraTextCodec.decode(frames(toolJson("tool.completed", "{\"result\":\"found it\",\"success\":true,\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
+            as TextServerMessage.ToolEvent
+        assertEquals(
+            TextServerMessage.ToolEvent.Kind.Completed(success = true, result = "found it"),
+            completed.kind,
+        )
+
+        val failed = ZaraTextCodec.decode(frames(toolJson("tool.failed", "{\"reason\":\"timeout\",\"result\":\"partial\",\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
+            as TextServerMessage.ToolEvent
+        assertEquals(
+            TextServerMessage.ToolEvent.Kind.Failed(reason = "timeout", result = "partial"),
+            failed.kind,
+        )
+
+        // A v2 daemon omits result entirely; the legacy shape still decodes.
+        val legacy = ZaraTextCodec.decode(frames(toolJson("tool.completed", "{\"success\":true,\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
+            as TextServerMessage.ToolEvent
+        assertEquals(
+            TextServerMessage.ToolEvent.Kind.Completed(success = true, result = ""),
+            legacy.kind,
+        )
+
+        // The daemon caps results at MAX_TOOL_RESULT_CHARS (280); reject overflow.
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames(
+                    toolJson(
+                        "tool.completed",
+                        "{\"result\":\"${"x".repeat(281)}\",\"success\":true,\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}",
+                    )
+                )
+            )
+        }
     }
 
     @Test fun `tool events reject malformed envelopes and bodies`() {

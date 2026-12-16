@@ -133,6 +133,7 @@ def test_failure_reason_survives_the_full_wire_round_trip():
         ),
         message_id="evt-4",
         timestamp_ns=999,
+        negotiated_version=3,
     )
     assert message.type == "turn.completed"
     assert message.body == {"success": False, "reason": "rate limit reached"}

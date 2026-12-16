@@ -1,14 +1,20 @@
-"""Contract for the fleet signing split (Forgejo #566, rage/566 log).
+"""Contract for the fleet signing identity (Forgejo #639; supersedes the
+#566 debug-key split by operator decision 2026-12-16).
 
-Two distribution identities, enforced end to end:
+One distribution identity, enforced end to end:
 
-- release: the stable channel, the F-Droid repository, and the Forgejo
-  v* release pages carry the release build type signed with the dedicated
-  long-lived release keystore (canonical application ids, label "Zara").
-- debug: the rolling android-latest channel carries the debug build type
-  signed with the update-compatible debug keystore, suffixed
-  application ids (``ai.zara.app.debug`` …) and the label "Zara Debug"
-  so master builds install side-by-side with the mainlined app.
+- the dedicated long-lived release keystore signs BOTH build types: the
+  release fleet (stable channel, F-Droid repository, Forgejo v* release
+  pages; canonical application ids, label "Zara") and the rolling
+  android-latest debug fleet (``.debug`` suffixed application ids, label
+  "Zara Debug") so the operator's devices update in place and the
+  rolling fleet installs side-by-side under the same signer.
+- Keystore-less environments (CI/PR evidence) keep building: the debug
+  build type binds the release config only when the release keystore is
+  provisioned, else it falls back to the plugin default.
+- The retired debug keystore (4dd2af2a...) must not come back as wiring
+  or a pin. The lost pre-mint GitHub-era key (a4d8d02c...) is lost and
+  must never come back as a pin either.
 
 Neither keystore enters git or the Nix store; CI builds no APKs and must
 keep working without either key.
@@ -23,7 +29,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 ANDROID = ROOT / "android"
 
 RELEASE_CERT = "154cfbf2f3dbea1c370b059794141e53a717c1791fab10d22de38b7b30a05ac8"
-DEBUG_CERT = "4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9"
+RETIRED_DEBUG_CERT = "4dd2af2a3328d197bb67585f5af69d8651b5c5a61c80081a845c9b88c97810a9"
 
 APP_MODULES = {
     "app": "ai.zara.app",
@@ -81,24 +87,39 @@ def test_release_keystore_absence_keeps_local_and_ci_builds_working() -> None:
         assert "if (releaseSigningKeystore != null)" in build, module
 
 
-def test_signer_checker_pins_both_channel_certificates() -> None:
+def test_debug_fleet_signs_with_the_release_keystore_when_provisioned() -> None:
+    # Operator decision 2026-12-16 (#639): ONE key signs every fleet. The
+    # debug build type binds the release signing config only when the
+    # release keystore is provisioned; keystore-less CI falls back to the
+    # plugin default so the evidence battery keeps working.
+    for module in APP_MODULES:
+        build = gradle(module)
+        signing_block = build.split("buildTypes {", 1)[1]
+        assert "debug {" in signing_block, module
+        assert 'signingConfig = signingConfigs.getByName("release")' in signing_block, module
+        # The retired debug keystore wiring is gone from every module.
+        assert "debugSigningKeystore" not in build, module
+
+
+def test_signer_checker_pins_the_release_certificate_for_both_channels() -> None:
     checker = (ROOT / "scripts/check-android-apk-signer.sh").read_text()
     assert RELEASE_CERT in checker
-    assert DEBUG_CERT in checker
+    assert RETIRED_DEBUG_CERT not in checker
     # The lost pre-mint key may be named in prose but must never be a pin.
     assert 'expected_cert="a4d8d02c' not in checker
     assert 'signer" != "a4d8d02c' not in checker
-    # The channel decides the pin; an unknown channel must abort.
-    for token in ("release)", "debug)", "*)"):
+    # The channel decides the pin (release and debug share the release key
+    # since #639); an unknown channel must abort.
+    for token in ("release|debug)", "*)"):
         assert token in checker
 
 
-def test_dist_script_lays_out_release_and_rolling_with_per_channel_pins() -> None:
+def test_dist_script_lays_out_release_and_rolling_with_the_shared_pin() -> None:
     dist = (ROOT / "scripts/build-android-apks.sh").read_text()
     assert "dist/release" in dist
     assert "dist/rolling" in dist
     assert RELEASE_CERT in dist
-    assert DEBUG_CERT in dist
+    assert RETIRED_DEBUG_CERT not in dist
     assert 'release_cert="a4d8d02c' not in dist
     assert 'debug_cert="a4d8d02c' not in dist
     assert "signer_release=" in dist and "signer_rolling=" in dist
@@ -107,9 +128,9 @@ def test_dist_script_lays_out_release_and_rolling_with_per_channel_pins() -> Non
     assert "-latest.apk" in dist
 
 
-def test_flake_derivation_provisions_both_keystores() -> None:
+def test_flake_derivation_provisions_only_the_release_keystore() -> None:
     flake = (ROOT / "flake.nix").read_text()
-    assert 'ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/zara-android/zara-android-debug.keystore"' in flake
+    assert 'ZARA_ANDROID_DEBUG_KEYSTORE = "/var/lib/zara-android/zara-android-debug.keystore"' not in flake
     assert 'ZARA_ANDROID_RELEASE_KEYSTORE = "/var/lib/zara-android/zara-android-release.keystore"' in flake
     assert "/var/lib/zara-android/zara-android-release.env" in flake
 
@@ -265,14 +286,14 @@ def test_updater_offers_only_channels_the_running_variant_can_install() -> None:
     assert "installableChannels" in manager or "visibleChannels" in manager
 
 
-def test_version_context_is_promoted_to_053() -> None:
+def test_version_context_is_promoted_to_054() -> None:
     properties = (ROOT / "version.properties").read_text()
     values = dict(
         line.split("=", 1)
         for line in properties.splitlines()
         if "=" in line and not line.startswith("#")
     )
-    assert values["zara.version"] == "0.5.3"
-    assert values["android.versionCode"] == "11"
-    assert values["release.target"] == "0.5.3"
-    assert values["release.targetAndroidVersionCode"] == "11"
+    assert values["zara.version"] == "0.5.4"
+    assert values["android.versionCode"] == "12"
+    assert values["release.target"] == "0.5.4"
+    assert values["release.targetAndroidVersionCode"] == "12"

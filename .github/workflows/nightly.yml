@@ -345,21 +345,23 @@ jobs:
       - name: Install Nix
         run: bash scripts/install-nix-portable.sh
 
-      - name: Load update-compatible Android signing key for rolling master builds
+      - name: Load the release Android signing key for rolling master builds
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         shell: bash
         env:
-          ZARA_ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ZARA_ANDROID_DEBUG_KEYSTORE_B64 }}
+          ZARA_ANDROID_RELEASE_KEYSTORE_B64: ${{ secrets.ZARA_ANDROID_RELEASE_KEYSTORE_B64 }}
+          ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
-          if [[ -z "$ZARA_ANDROID_DEBUG_KEYSTORE_B64" ]]; then
-            echo "Zara Android signing secret is unavailable." >&2
+          if [[ -z "$ZARA_ANDROID_RELEASE_KEYSTORE_B64" || -z "$ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD" ]]; then
+            echo "Zara Android release signing secrets are unavailable." >&2
             exit 1
           fi
-          keystore="$RUNNER_TEMP/zara-android-debug.keystore"
-          printf '%s' "$ZARA_ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > "$keystore"
+          keystore="$RUNNER_TEMP/zara-android-release.keystore"
+          printf '%s' "$ZARA_ANDROID_RELEASE_KEYSTORE_B64" | base64 --decode > "$keystore"
           chmod 600 "$keystore"
-          echo "ZARA_ANDROID_DEBUG_KEYSTORE=$keystore" >> "$GITHUB_ENV"
+          echo "ZARA_ANDROID_RELEASE_KEYSTORE=$keystore" >> "$GITHUB_ENV"
+          echo "ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD=$ZARA_ANDROID_RELEASE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
 
       - name: Load optional approved Samsung Health SDKs
         shell: bash
