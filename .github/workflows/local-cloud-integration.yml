@@ -55,7 +55,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          nix develop ./android -c bash scripts/test-android.sh \
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop ./android -c bash scripts/test-android.sh \
             2>&1 | tee artifacts/local-cloud/android-gate.log
 
       - name: Retain exact source and diagnostic evidence

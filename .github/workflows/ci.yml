@@ -177,7 +177,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$ARTIFACT_DIR"
-          nix develop -c bash scripts/test-fast.sh 2>&1 | tee "$ARTIFACT_DIR/test-fast.log"
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop -c bash scripts/test-fast.sh 2>&1 | tee "$ARTIFACT_DIR/test-fast.log"
 
       - name: Report failure summary
         if: failure()
@@ -302,7 +302,7 @@ jobs:
           files="$(python scripts/pytest-shard.py 6 "$SHARD")"
           echo "shard $SHARD files:"
           echo "$files" | tr ' ' '\n' | sed 's/^/  /'
-          nix develop -c bash -c "python -m pytest -q -o faulthandler_timeout=300 --junit-xml=\"$ARTIFACT_DIR/junit-$SHARD.xml\" $files" 2>&1 | tee "$ARTIFACT_DIR/pytest-shard-$SHARD.log"
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop -c bash -c "python -m pytest -q -o faulthandler_timeout=300 --junit-xml=\"$ARTIFACT_DIR/junit-$SHARD.xml\" $files" 2>&1 | tee "$ARTIFACT_DIR/pytest-shard-$SHARD.log"
 
       - name: Report failure summary
         if: failure()
@@ -376,7 +376,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$ARTIFACT_DIR"
-          nix develop -c bash scripts/test-security-scripts.sh 2>&1 | tee "$ARTIFACT_DIR/security-scripts.log"
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop -c bash scripts/test-security-scripts.sh 2>&1 | tee "$ARTIFACT_DIR/security-scripts.log"
 
       - name: Report failure summary
         if: failure()
@@ -441,7 +441,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$ARTIFACT_DIR"
-          nix develop -c bash scripts/test-prolog-gates.sh 2>&1 | tee "$ARTIFACT_DIR/prolog-gates.log"
+          PATH="$HOME/.nix-profile/bin:/nix/var/nix/profiles/default/bin:$PATH" nix develop -c bash scripts/test-prolog-gates.sh 2>&1 | tee "$ARTIFACT_DIR/prolog-gates.log"
 
       - name: Report failure summary
         if: failure()
