@@ -25,7 +25,7 @@ def envelope(event: events.RuntimeEvent, *, sequence: int = 7) -> EventEnvelope:
 
 def wire_message(event: events.RuntimeEvent) -> ProtocolMessage:
     message = runtime_event_to_message(
-        envelope(event), message_id="event-1", timestamp_ns=1
+        envelope(event), message_id="event-1", timestamp_ns=1, negotiated_version=3
     )
     return dataclasses.replace(message, session_id=SESSION_ID)
 

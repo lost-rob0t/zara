@@ -16,6 +16,8 @@ from zara.agent.context import ContextUsageSnapshot
 from zara.protocol import (
     AUDIO_OUTPUT_CONTENT_TYPE,
     MAX_IMPORT_RESULT_JSON_BYTES,
+    POST_V2_PROTOCOL_VERSION,
+    SUPPORTED_PROTOCOL_VERSIONS,
     ProtocolMessage,
 )
 from zara.runtime import events
@@ -506,17 +508,32 @@ def runtime_event_to_message(
     *,
     message_id: str,
     timestamp_ns: int,
+    negotiated_version: int,
 ) -> ProtocolMessage:
-    """Encode one explicitly supported RuntimeEvent as a ZARA/1 event."""
+    """Encode one explicitly supported RuntimeEvent as a ZARA/1 event.
+
+    ``negotiated_version`` is the hello-negotiated protocol version of the
+    destination connection; post-v2 unsolicited vocabulary (failure
+    ``reason``, tool ``result``) is emitted only to v3 peers so older
+    clients never receive fields their strict codec rejects (#639).
+    """
 
     if not isinstance(envelope, EventEnvelope):
         raise RuntimeCodecError("runtime event codec requires EventEnvelope")
+    if (
+        type(negotiated_version) is not int
+        or negotiated_version not in SUPPORTED_PROTOCOL_VERSIONS
+    ):
+        raise RuntimeCodecError(
+            f"unsupported negotiated protocol version: {negotiated_version!r}"
+        )
 
     event = envelope.event
     message_type: str
     body: dict[str, Any]
     stream_id = None
     trace_id = None
+    carry_post_v2_vocabulary = negotiated_version >= POST_V2_PROTOCOL_VERSION
 
     if type(event) is events.TurnStarted:
         message_type, body = "turn.started", {}
@@ -526,7 +543,7 @@ def runtime_event_to_message(
         message_type, body = "turn.completed", {"success": event.success}
     elif type(event) in {events.AgentFailed, events.TurnFailed}:
         body = {"success": False}
-        if event.reason:
+        if carry_post_v2_vocabulary and event.reason:
             body["reason"] = event.reason
         message_type = "turn.completed"
     elif type(event) is events.AssistantStarted:
@@ -597,11 +614,13 @@ def runtime_event_to_message(
             if type(event.success) is not bool:
                 raise RuntimeCodecError("wire tool event success must be boolean")
             body["success"] = event.success
-            body["result"] = _wire_tool_result(event.result)
+            if carry_post_v2_vocabulary:
+                body["result"] = _wire_tool_result(event.result)
         elif type(event) is events.ToolFailed:
             message_type = "tool.failed"
             body["reason"] = _wire_tool_text("reason", event.reason)
-            body["result"] = _wire_tool_result(event.result)
+            if carry_post_v2_vocabulary:
+                body["result"] = _wire_tool_result(event.result)
         elif type(event) is events.ToolCancelled:
             message_type = "tool.cancelled"
             body["reason"] = _wire_tool_text("reason", event.reason)

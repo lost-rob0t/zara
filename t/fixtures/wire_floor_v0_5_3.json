@@ -1,0 +1,173 @@
+{
+  "floor_tag": "v0.5.3",
+  "floor_source_sha": "6047075196c253836415f389ff425284a503e75e",
+  "codec_path": "android/app/src/main/java/ai/zara/app/runtime/ZaraTextCodec.kt",
+  "envelope_keys": [
+    "type",
+    "id",
+    "reply_to",
+    "session_id",
+    "conversation_id",
+    "turn_id",
+    "stream_id",
+    "seq",
+    "timestamp_ns",
+    "trace_id",
+    "content_type",
+    "payload_count",
+    "flags",
+    "body"
+  ],
+  "messages": {
+    "approval.always.accepted": {
+      "body_keys": []
+    },
+    "approval.inputs.accepted": {
+      "body_keys": [
+        "inputs",
+        "tool_name"
+      ]
+    },
+    "approval.policy.accepted": {
+      "body_keys": [
+        "allowed_tools",
+        "conversation_id",
+        "policy"
+      ]
+    },
+    "assistant.completed": {
+      "body_keys": [
+        "success",
+        "text"
+      ]
+    },
+    "assistant.delta": {
+      "body_keys": [
+        "text"
+      ]
+    },
+    "assistant.response": {
+      "body_keys": [
+        "text",
+        "truncated"
+      ]
+    },
+    "assistant.started": {
+      "body_keys": []
+    },
+    "chats.list.completed": {
+      "body_keys": null
+    },
+    "chats.read.completed": {
+      "body_keys": null
+    },
+    "file.access.accepted": {
+      "body_keys": [
+        "conversation_id",
+        "mode",
+        "revision"
+      ]
+    },
+    "hello.ok": {
+      "body_keys": null,
+      "conditional": {
+        "v2_plus": [
+          "audio_output_format",
+          "max_payload_bytes",
+          "max_payload_frame_bytes",
+          "max_payload_frames",
+          "turn_event_wait_ms",
+          "version"
+        ],
+        "v1": [
+          "audio_output_format",
+          "max_payload_bytes",
+          "max_payload_frame_bytes",
+          "max_payload_frames",
+          "version"
+        ]
+      }
+    },
+    "plugin.catalog.completed": {
+      "body_keys": null
+    },
+    "protocol.error": {
+      "body_keys": [
+        "code",
+        "message",
+        "retryable"
+      ]
+    },
+    "runtime.error": {
+      "body_keys": [
+        "fatal",
+        "reason"
+      ]
+    },
+    "runtime.stopped": {
+      "body_keys": [
+        "reason"
+      ]
+    },
+    "tool.approve.accepted": {
+      "body_keys": []
+    },
+    "tool.cancelled": {
+      "body_keys": [
+        "reason",
+        "tool_name",
+        "tool_run_id"
+      ]
+    },
+    "tool.completed": {
+      "body_keys": [
+        "success",
+        "tool_name",
+        "tool_run_id"
+      ]
+    },
+    "tool.failed": {
+      "body_keys": [
+        "reason",
+        "tool_name",
+        "tool_run_id"
+      ]
+    },
+    "tool.queued": {
+      "body_keys": [
+        "tool_name",
+        "tool_run_id"
+      ]
+    },
+    "tool.started": {
+      "body_keys": [
+        "tool_name",
+        "tool_run_id"
+      ]
+    },
+    "tool.waiting": {
+      "body_keys": [
+        "kind",
+        "prompt",
+        "tool_name",
+        "tool_run_id"
+      ]
+    },
+    "turn.accepted": {
+      "body_keys": []
+    },
+    "turn.cancelled": {
+      "body_keys": [
+        "reason"
+      ]
+    },
+    "turn.completed": {
+      "body_keys": [
+        "success"
+      ]
+    },
+    "turn.started": {
+      "body_keys": []
+    }
+  }
+}

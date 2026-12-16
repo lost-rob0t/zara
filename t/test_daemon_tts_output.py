@@ -250,7 +250,7 @@ def test_audio_output_started_maps_to_wire_start():
             turn_id="turn-0006", conversation_id="conv-1", stream_id="tts-1", sample_rate=24000
         )
     )
-    message = runtime_event_to_message(envelope, message_id="m1", timestamp_ns=1)
+    message = runtime_event_to_message(envelope, message_id="m1", timestamp_ns=1, negotiated_version=3)
 
     assert message.type == "audio.output.start"
     assert message.turn_id == "turn-0006"
@@ -264,7 +264,7 @@ def test_audio_output_chunk_maps_to_wire_chunk_with_payload():
             turn_id="turn-0007", conversation_id="conv-1", stream_id="tts-1", pcm=b"\x01\x00\x02\x00"
         )
     )
-    message = runtime_event_to_message(envelope, message_id="m2", timestamp_ns=1)
+    message = runtime_event_to_message(envelope, message_id="m2", timestamp_ns=1, negotiated_version=3)
 
     assert message.type == "audio.output.chunk"
     assert message.payload_count == 1
@@ -278,7 +278,7 @@ def test_audio_output_finished_maps_to_wire_done():
             turn_id="turn-0008", conversation_id="conv-1", stream_id="tts-1"
         )
     )
-    message = runtime_event_to_message(envelope, message_id="m3", timestamp_ns=1)
+    message = runtime_event_to_message(envelope, message_id="m3", timestamp_ns=1, negotiated_version=3)
 
     assert message.type == "audio.output.done"
     assert message.turn_id == "turn-0008"

@@ -16,6 +16,13 @@ from zara import debug_trace
 
 
 PROTOCOL_MARKER = b"ZARA/1"
+# ZARA/1 hello negotiation. v2 added turn_event_wait_ms; v3 added the
+# post-v0.5.3 unsolicited vocabulary (turn.completed reason, tool
+# result payloads). Vocabulary newer than a peer's negotiated version
+# must stay off the wire (#639).
+SUPPORTED_PROTOCOL_VERSIONS = (1, 2, 3)
+MAX_PROTOCOL_VERSION = 3
+POST_V2_PROTOCOL_VERSION = 3
 AUDIO_INPUT_CONTENT_TYPE = "audio/pcm;codec=pcm_s16le"
 AUDIO_INPUT_CODEC = "pcm_s16le"
 AUDIO_INPUT_SAMPLE_RATE = 16000
