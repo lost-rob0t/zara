@@ -95,7 +95,18 @@ Milestone =wire_floor_0_5_4= registered in =.prolog/kb/slice_contract.pl=
 - Version context at =3ed26a77a=: 0.5.4 / versionCode 12,
   =release_ready=true=.
 
-** blast-radius audit note
+** Full-suite tally (exact head, drifted host)
+
+=t/= suite minus the 14 audio-collection-drifted files: **6155 passed,
+13 failed, 35 errors — every failure/error byte-identical on master**
+(verified on the primary checkout for the same selection). The one
+non-drift failure is =test_prolog_todo_contract= (red by design while
+wf6/wf7 are open). Phases: ZARA/1 core 207 passed, tool-approvals 20
+passed, prolog load/resolver/capability/api-service/latency green,
+packaging 10/11 (entrypoint import = drift), security battery green
+except drifted dictation collection.
+
+** Blast-radius audit note
 
 The fixture + replay enumerated ALL =runtime_event_to_message= branches:
 voice.*/audio.output.* ride =ZaraVoiceStreamCodec= (unchanged since the

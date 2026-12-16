@@ -92,3 +92,11 @@ contract_violations(Violations) :-
 contract_satisfied :-
     active_milestone(_),
     \+ violation(_).
+
+% Completions — issue #639 milestone wire_floor_0_5_4 (appended per slice).
+done(wf1_floor_fixture, '9c0d5b5d2', 'prolog-verify observe: nix develop -c pytest -q t/test_wire_floor.py (RED first: 4 FloorViolations + 8 API TypeErrors, then green)').
+done(wf2_v3_gate, '9c0d5b5d2', 'prolog-verify observe: wire floor + transport suites green (95 passed); end-to-end AC1 in t/test_zmq_turn_accept_ordering.py::test_failed_turn_carries_reason_only_to_v3_peers').
+done(wf3_android_v3, '612a6aa31', 'prolog-verify observe: parity + tts + floor suites green (84 passed); gradle ZaraTextCodecToolEventsTest/ZaraTextCodecTest green; signingReport observed both binding paths').
+done(wf4_signing_unify, 'e1ffc01ac', 'prolog-verify observe: 43 signing/release/distribution contract tests green; gradle signingReport observed provisioned (release key on debug variant) and fallback paths').
+done(wf5_version_054, '3ed26a77a', 'version-context release_ready=true (0.5.4/12); changelog + org fleet + signing suites green (34 passed)').
+done(wf6_battery_head, 'ce822bcb4', 'exact-head phases on drifted host: ZARA/1 core 207 passed, tool-approvals 20 passed, pytest 6155 passed with 13F+35E all master-parity host drift (#611 audio/GLIBC; contract test red by design pre-ship), packaging 10/11 same drift, security battery green except drifted dictation collection').
