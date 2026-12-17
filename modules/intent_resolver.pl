@@ -24,8 +24,8 @@ resolve(Raw, State, Intent, Args) :-
     -> Args = []
     ; aux_question_tokens(Toks0, Core0, Args)
     -> Intent = ask
-    ; memberchk(timer, Core0)
-    -> parse_timer_command(Core0, Args),
+    ; timer_head_split(Core0, TimerTokens)
+    -> parse_timer_command(TimerTokens, Args),
        Intent = timer
     ; memberchk(alarm, Core0)
     -> Intent = alarm,
@@ -46,12 +46,12 @@ resolve(Raw, State, Intent, Args) :-
     ),
     !.
 
-state_control(conversation, [Word|_], end_conversation) :-
-    memberchk(Word, [stop, end]).
+state_control(conversation, [stop], end_conversation).
+state_control(conversation, [end], end_conversation).
 state_control(dictation, [Word|_], dictation_stop) :-
     memberchk(Word, [stop, end, disable, deactivate]).
 state_control(passive, [stop|_], stop).
-state_control(passive, [end|_], end_conversation).
+state_control(passive, [end], end_conversation).
 
 %% ============================================================
 %% AUXILIARY QUESTIONS (issue #495)
@@ -128,17 +128,51 @@ missing_slots([Word], python(schedule_todo), [task]) :-
     kb_intents:todo_intents_enabled,
     memberchk(Word, [schedule, sched, plan, set]).
 
-parse_timer_command(Tokens, [Seconds, Name]) :-
-    append(_, [timer|TimerTokens], Tokens),
-    append(NameBefore, [AmountToken, UnitToken|NameAfter], TimerTokens),
+% The timer token must be anchored: leading the core, or after one lead
+% token (schedule verbs set/start, a vocative address, or a light
+% imperative). Prose timers ("my pasta timer went off after 5 minutes")
+% never resolve.
+timer_head_split([timer|Rest], Rest).
+timer_head_split([Lead, timer|Rest], Rest) :-
+    timer_lead_token(Lead).
+timer_head_split([Address, Lead, timer|Rest], Rest) :-
+    kb_intents:address_word(Address),
+    timer_lead_token(Lead).
+
+timer_lead_token(set).
+timer_lead_token(start).
+timer_lead_token(Light) :-
+    light_imperative_verb(Light).
+timer_lead_token(Address) :-
+    kb_intents:address_word(Address).
+
+% The duration pair must be reachable from the timer token through an
+% optional "<label-marker> <name>" prefix only ("set timer named pasta
+% for 1 hour"). Prose offsets ("the timer of 5 minutes ago") never
+% parse; the name may trail the duration ("timer 5 minutes called tea").
+parse_timer_command(TimerTokens, [Seconds, Name]) :-
+    duration_split(TimerTokens, PrefixTokens, SuffixTokens, AmountToken, UnitToken),
+    timer_name_prefix(PrefixTokens, NamePrefix),
     number_token(AmountToken, Amount),
     Amount >= 0,
     normalize_unit(UnitToken, Unit),
     unit_seconds(Unit, Amount, Seconds),
-    append(NameBefore, NameAfter, NameTokens0),
-    exclude(timer_name_label, NameTokens0, NameTokens),
+    exclude(timer_name_label, SuffixTokens, SuffixName),
+    append(NamePrefix, SuffixName, NameTokens),
     timer_name(NameTokens, Name),
     !.
+
+duration_split([AmountToken, UnitToken|Suffix], [], Suffix, AmountToken, UnitToken).
+duration_split([Marker, NameToken|Rest], [Marker, NameToken|PrefixName], Suffix, A, U) :-
+    timer_label_marker(Marker),
+    duration_split(Rest, PrefixName, Suffix, A, U).
+
+timer_label_marker(named).
+timer_label_marker(called).
+
+timer_name_prefix([], []).
+timer_name_prefix([Marker|NameTokens], NameTokens) :-
+    timer_label_marker(Marker).
 
 number_token(Number, Number) :-
     number(Number), !.
@@ -179,11 +213,18 @@ try_exact([Word|Rest], Intent, Args) :-
         ( todo_skill_gate(Intent, Word, Rest) ->
             ( Arity = rest, member(Word, [why, what, how, when, where, who]) ->
                 Args = [Word|Rest]
+            ; terminal_intent(Intent), Rest \== [] ->
+                fail
             ; extract_args(Arity, Rest, Intent, Args)
             )
         ; fail
         )
     ; fail ).
+
+% Session-terminal verbs claim only bare utterances: "the end is near"
+% must reach the conversational agent, never end the session.
+terminal_intent(end_conversation).
+terminal_intent(stop).
 
 %% ============================================================
 %% TODO SKILL GATING

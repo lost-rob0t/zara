@@ -131,13 +131,13 @@ cancel_frame(frame(intent(ns(conversation), name(cancel)), [], complete)).
 %% State gates (legacy state_control semantics, projected)
 %% ============================================================
 
-state_control_frame(passive, [stop|_],
+state_control_frame(passive, [stop],
     frame(intent(ns(conversation), name(end)), [], complete)).
-state_control_frame(passive, [end|_],
+state_control_frame(passive, [end],
     frame(intent(ns(conversation), name(end)), [], complete)).
-state_control_frame(conversation, [Word|_], Frame) :-
-    memberchk(Word, [stop, end]),
-    Frame = frame(intent(ns(conversation), name(end)), [], complete).
+state_control_frame(conversation, [Word],
+    frame(intent(ns(conversation), name(end)), [], complete)) :-
+    memberchk(Word, [stop, end]).
 state_control_frame(dictation, [Word|_], Frame) :-
     memberchk(Word, [stop, end, disable, deactivate]),
     Frame = frame(intent(ns(dictation), name(stop)), [], complete).
@@ -195,20 +195,27 @@ scan_skill_head([Address, Word|Rest], Word, Skill, Rest) :-
     kb_intents:python_skill_intent(Word, Skill, _),
     !.
 
-frame_head_([Word|_]) :-
-    ( kb_intents:verb_intent(Word, _, _)
-    ; kb_intents:python_skill_intent(Word, _, _)
-    ).
-frame_head_([Light, Word|_]) :-
+frame_head_([Word|Rest]) :-
+    lead_head_intent(Word, Intent),
+    \+ ( terminal_intent(Intent), Rest \== [] ).
+frame_head_([Light, Word|Rest]) :-
     light_imperative_verb(Light),
-    ( kb_intents:verb_intent(Word, _, _)
-    ; kb_intents:python_skill_intent(Word, _, _)
-    ).
-frame_head_([Address, Word|_]) :-
+    lead_head_intent(Word, Intent),
+    \+ ( terminal_intent(Intent), Rest \== [] ).
+frame_head_([Address, Word|Rest]) :-
     kb_intents:address_word(Address),
-    ( kb_intents:verb_intent(Word, _, _)
-    ; kb_intents:python_skill_intent(Word, _, _)
+    lead_head_intent(Word, Intent),
+    \+ ( terminal_intent(Intent), Rest \== [] ).
+
+lead_head_intent(Word, Intent) :-
+    ( kb_intents:verb_intent(Word, Intent, _)
+    ; kb_intents:python_skill_intent(Word, _, Intent)
     ).
+
+% Session-terminal intents claim only bare utterances: "the end is
+% near" must stay frameless so the turn converses instead of ending.
+terminal_intent(end_conversation).
+terminal_intent(stop).
 
 % Light imperative verbs that precede an object-noun intent verb.
 light_imperative_verb(do).
@@ -220,16 +227,40 @@ light_imperative_verb(make).
 %% ============================================================
 
 frame_for_core([], _Correction, []).
-frame_for_core(Core, Correction, [Frame]) :-
-    append(_, [timer|Rest], Core),
+frame_for_core(Core, Correction, Frames) :-
+    timer_head_split(Core, TimerRest),
     !,
-    frame_from_args(timer, Rest, Correction, Frame).
-frame_for_core(Core, Correction, [Frame]) :-
+    ( frame_from_args(timer, TimerRest, Correction, Frame)
+    ->  Frames = [Frame]
+    ;   Frames = []
+    ).
+frame_for_core(Core, Correction, Frames) :-
     frame_head_(Core),
     !,
-    frame_head(Core, head(Head, Intent, _Arity), Rest),
-    project_frame(Head, Intent, Rest, Correction, Frame).
+    ( frame_head(Core, head(Head, Intent, _Arity), Rest),
+      project_frame(Head, Intent, Rest, Correction, Frame)
+    ->  Frames = [Frame]
+    ;   Frames = []
+    ).
 frame_for_core([_|_], _Correction, []).
+
+% The timer token must be anchored: leading the core, or after one lead
+% token (schedule verbs set/start, a vocative address, or a light
+% imperative). Prose timers ("my pasta timer went off after 5 minutes")
+% never project a frame.
+timer_head_split([timer|Rest], Rest).
+timer_head_split([Lead, timer|Rest], Rest) :-
+    timer_lead_token(Lead).
+timer_head_split([Address, Lead, timer|Rest], Rest) :-
+    kb_intents:address_word(Address),
+    timer_lead_token(Lead).
+
+timer_lead_token(set).
+timer_lead_token(start).
+timer_lead_token(Light) :-
+    light_imperative_verb(Light).
+timer_lead_token(Address) :-
+    kb_intents:address_word(Address).
 project_frame(_Head, Intent, Rest, Correction, Frame) :-
     frame_from_args(Intent, Rest, Correction, Frame).
 
@@ -355,8 +386,7 @@ frame_from_args(Skill, Rest, _Correction, Frame) :-
 %% Timer duration/label helpers
 %% ============================================================
 
-timer_duration_tokens(Tokens, Amount, Unit) :-
-    append(_, [AmountToken, UnitToken|_], Tokens),
+timer_duration_tokens([AmountToken, UnitToken|_], Amount, Unit) :-
     number_token(AmountToken, Amount),
     normalize_unit(UnitToken, Unit).
 

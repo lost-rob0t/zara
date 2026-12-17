@@ -118,7 +118,29 @@ intent_fixture(passive,
 intent_fixture(passive,
     "todo \"solve stale generation bug latest zara 12-16-26T22:18 build er, possible future commits fix it\"",
     python(capture_todo),
-    [solve,stale,generation,bug,latest,zara,'121626t2218',build,er,possible,future,commits,fix,it]).
+    ['solve stale generation bug latest zara 121626t2218 build er possible future commits fix it']).
+
+% Adversarial hardening (2026-12-17): side-effect families behind prose.
+% Quoted spans are opaque payload, never command material.
+nontodo_fixture(passive, "\"search cats\" is my favorite meme").
+nontodo_fixture(passive, "\"timer 5 minutes\" is the format").
+nontodo_fixture(passive, "\"play bohemian rhapsody\" is a great song").
+% Prose timers: the timer token must be anchored and the duration must
+% directly follow it.
+nontodo_fixture(passive, "my pasta timer went off after 5 minutes").
+nontodo_fixture(passive, "timer pasta").
+nontodo_fixture(passive, "the timer went off while i was away").
+% Session-terminal verbs must not fire on prose; bare "stop"/"end" and
+% anchored commands keep working.
+nontodo_fixture(passive, "the end is near").
+nontodo_fixture(conversation, "the end is near").
+% Legit anchored timer commands keep resolving.
+intent_fixture(passive, "set a timer for 5 minutes", timer, [300,'']).
+intent_fixture(passive, "timer 5 minutes called tea", timer, [300,tea]).
+intent_fixture(passive, "sarah timer 5 minutes", timer, [300,'']).
+% Weather resolution stays skill-shaped; the skill itself refuses
+% narrative payloads (t/test_skill_guards.py) so this delegates.
+intent_fixture(passive, "weather balloons are cool", python(noaa_weather), [balloons,are,cool]).
 
 test(stateful_intent_corpus,
      [forall(intent_fixture(State, Input, Intent, Args))]) :-

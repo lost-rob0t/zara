@@ -70,6 +70,13 @@ def set_normal_mode(args: List[Any]) -> str:
 
 
 def noaa_weather(args: List[Any]) -> str:
+    payload = [
+        arg for arg in args if arg is not None and str(arg).strip()
+    ]
+    if len(payload) > 2:
+        raise ValueError(
+            "noaa_weather takes a location or day, not narrative text"
+        )
     return get_noaa_weather()
 
 

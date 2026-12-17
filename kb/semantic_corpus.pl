@@ -469,3 +469,41 @@ corpus_case(todo_capture_quoted_payload,
               origin(utterance))],
         complete)],
     [builtin, skill, positive]).
+
+% --- adversarial hardening (2026-12-17): side-effect families --------------
+%
+% Timers, web searches, session ends, and network skills must never
+% fire from prose or quoted narration.
+
+corpus_case(prose_timer_not_anchored,
+    "my pasta timer went off after 5 minutes", passive, [],
+    [],
+    [builtin, timer, misroute, negative]).
+
+corpus_case(prose_timer_no_duration,
+    "the timer went off while i was away", passive, [],
+    [],
+    [builtin, timer, misroute, negative]).
+
+corpus_case(quoted_prose_timer,
+    "\"timer 5 minutes\" is the format", passive, [],
+    [],
+    [builtin, timer, misroute, negative]).
+
+corpus_case(quoted_prose_search,
+    "\"search cats\" is my favorite meme", passive, [],
+    [],
+    [builtin, search, misroute, negative]).
+
+corpus_case(prose_session_end,
+    "the end is near", passive, [],
+    [],
+    [builtin, conversation, misroute, negative]).
+
+% Anchored timer commands keep their frames.
+corpus_case(timer_after_set_lead,
+    "set a timer for 5 minutes", passive, [],
+    [frame(intent(ns(device), name('timer.set')),
+        [slot(name(duration), value(duration(300)), origin(utterance))],
+        complete)],
+    [builtin, timer, positive]).

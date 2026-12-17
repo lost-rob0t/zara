@@ -208,23 +208,102 @@ slang_map("normal mode", "normalmode").
 
 % Public: normalize_string/2
 % - lowercase
-% - strip punctuation except intra-word apostrophes
 % - expand common slang/contractions
+% - keep double-quoted spans as single opaque tokens (payload, never
+%   command material: "\"timer 5 minutes\" is the format" must not set
+%   a timer)
+% - strip punctuation except intra-word apostrophes
 % - tokenize into atoms
+%
+% Quote splitting works on character codes with plain list recursion:
+% Trealla's split_string/4 treats an empty pad differently and its
+% atom_string/2 does not exist, and this file ships to the Android
+% parity run.
 normalize_string(Raw, Tokens) :-
     string_lower(Raw, Lwr),
     map_all_slang(Lwr, SlangFixed),
-    remove_punct(SlangFixed, Clean),
-    split_string(Clean, " \t\n", " \t\n", Parts),
-    strings_atoms(Parts, Tokens0),
-    maplist(normalize_token, Tokens0, Tokens1),
-    exclude(==(''), Tokens1, Tokens).
+    string_codes(SlangFixed, SlangCodes),
+    quote_pieces(SlangCodes, Pieces),
+    piece_tokens(Pieces, Tokens).
 
-strings_atoms([], []).
-strings_atoms([String|Strings], [Atom|Atoms]) :-
-    string_codes(String, Codes),
-    atom_codes(Atom, Codes),
-    strings_atoms(Strings, Atoms).
+% Split on double quotes (code 34); even segments are plain, odd
+% segments were quoted. An unterminated quote degrades its remainder
+% to plain text.
+quote_pieces([], []).
+quote_pieces(Codes, [plain(Plain)|Rest]) :-
+    quote_take_plain(Codes, Plain, Tail),
+    !,
+    (   Tail = [34|Inside]
+    ->  quote_take_quoted(Inside, Quoted, Tail2),
+        (   Tail2 = [34|Tail3]
+        ->  quote_pieces(Tail3, RestPieces),
+            ( Quoted == [] -> Rest = RestPieces ; Rest = [quoted(Quoted)|RestPieces] )
+        ;   append(Quoted, Tail2, RemainderCodes),
+            append(Plain, [34|RemainderCodes], AllPlain),
+            Rest = [plain(AllPlain)]
+        )
+    ;   Rest = []
+    ).
+
+quote_take_plain([], [], []) :- !.
+quote_take_plain([34|Tail], [], [34|Tail]) :- !.
+quote_take_plain([Code|Tail], [Code|Plain], Tail2) :-
+    quote_take_plain(Tail, Plain, Tail2).
+
+quote_take_quoted([], [], []) :- !.
+quote_take_quoted([34|Tail], [], [34|Tail]) :- !.
+quote_take_quoted([Code|Tail], [Code|Quoted], Tail2) :-
+    quote_take_quoted(Tail, Quoted, Tail2).
+
+piece_tokens([], []).
+piece_tokens([plain(PlainCodes)|Rest], Tokens) :-
+    plain_tokens(PlainCodes, Toks),
+    piece_tokens(Rest, RestTokens),
+    append(Toks, RestTokens, Tokens).
+piece_tokens([quoted(QuotedCodes)|Rest], Tokens) :-
+    quoted_span_atom(QuotedCodes, Span),
+    piece_tokens(Rest, RestTokens),
+    ( Span == ''
+    ->  Tokens = RestTokens
+    ;   Tokens = [Span|RestTokens]
+    ).
+
+plain_tokens(PlainCodes, Toks) :-
+    filter_keep_codes(PlainCodes, CleanCodes),
+    words_from_codes(CleanCodes, Atoms0),
+    maplist(normalize_token, Atoms0, Atoms1),
+    exclude(==(''), Atoms1, Toks).
+
+quoted_span_atom(QuotedCodes, SpanAtom) :-
+    filter_keep_codes(QuotedCodes, CleanCodes),
+    words_from_codes(CleanCodes, Words),
+    (   Words == []
+    ->  SpanAtom = ''
+    ;   atomic_list_concat(Words, ' ', SpanAtom)
+    ).
+
+filter_keep_codes([], []).
+filter_keep_codes([Code|Rest], [Code|Clean]) :-
+    keep_code(Code),
+    !,
+    filter_keep_codes(Rest, Clean).
+filter_keep_codes([_|Rest], Clean) :-
+    filter_keep_codes(Rest, Clean).
+
+words_from_codes([], []).
+words_from_codes([Code|Codes], Toks) :-
+    (   Code =:= 32
+    ->  words_from_codes(Codes, Toks)
+    ;   take_word([Code|Codes], WordCodes, RestCodes),
+        atom_codes(Atom, WordCodes),
+        words_from_codes(RestCodes, RestToks),
+        Toks = [Atom|RestToks]
+    ).
+
+take_word([32|Codes], [], Codes) :- !.
+take_word([Code|Codes], [Code|WordCodes], RestCodes) :-
+    take_word(Codes, WordCodes, RestCodes).
+take_word([], [], []).
 
 % Expand token aliases only after tokenization so a standalone `u` cannot
 % corrupt ordinary words such as `you` or project names beginning with `u`.
@@ -262,12 +341,7 @@ repl([A,B], In, Out) :-
     atom_codes(Out_atom, Out_codes),
     string_codes(Out, Out_codes).
 
-% Keep letters, digits and spaces; drop other punctuation
-remove_punct(In, Out) :-
-    string_codes(In, Cs),
-    include(keep_code, Cs, Ks),
-    string_codes(Out, Ks).
-
+% Keep letters, digits and spaces; drop other punctuation.
 keep_code(C) :-
     ( C >= 0'a, C =< 0'z
     ; C >= 0'0, C =< 0'9
