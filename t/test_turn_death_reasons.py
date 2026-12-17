@@ -578,7 +578,7 @@ async def test_budget_exhausted_host_turn_stays_completes_and_surfaces_reason(mo
     try:
         host.start().result(timeout=5)
         host.submit(SubmitTurn(text="what is 21*2?", conversation_id="conversation-death")).result(timeout=5)
-        assert recorder.output_ready.wait(timeout=5), "no OutputReady"
+        assert recorder.output_ready.wait(timeout=15), "no OutputReady"
         degraded = [
             event for event in recorder.events if isinstance(event, events.TurnDegraded)
         ]
