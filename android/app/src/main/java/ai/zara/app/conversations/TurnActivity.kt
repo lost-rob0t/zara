@@ -18,6 +18,9 @@ data class TurnActivityBlock(
             val toolName: String,
             val state: CommandState,
             val detail: String? = null,
+            val inputs: String? = null,
+            val output: String? = null,
+            val diff: String? = null,
         ) : Kind
     }
 
@@ -31,9 +34,15 @@ sealed interface TurnActivityEvent {
     /** One bounded hidden-reasoning delta (desktop `ReasoningDelta` mirror). */
     data class Thought(val text: String) : TurnActivityEvent
     data class ToolQueued(val toolRunId: String, val toolName: String) : TurnActivityEvent
-    data class ToolStarted(val toolRunId: String, val toolName: String) : TurnActivityEvent
+    data class ToolStarted(val toolRunId: String, val toolName: String, val inputs: String = "") : TurnActivityEvent
     data class ToolWaiting(val toolRunId: String, val toolName: String, val prompt: String) : TurnActivityEvent
-    data class ToolCompleted(val toolRunId: String, val toolName: String, val success: Boolean) : TurnActivityEvent
+    data class ToolCompleted(
+        val toolRunId: String,
+        val toolName: String,
+        val success: Boolean,
+        val result: String = "",
+        val diff: String = "",
+    ) : TurnActivityEvent
     data class ToolFailed(val toolRunId: String, val toolName: String, val reason: String) : TurnActivityEvent
     data class ToolCancelled(val toolRunId: String, val toolName: String, val reason: String) : TurnActivityEvent
 }
@@ -71,7 +80,12 @@ class TurnActivityTracker {
             }
             is TurnActivityEvent.ToolStarted -> {
                 closeOpenThought()
-                upsertCommand(event.toolRunId, event.toolName, TurnActivityBlock.CommandState.Running)
+                upsertCommand(
+                    event.toolRunId,
+                    event.toolName,
+                    TurnActivityBlock.CommandState.Running,
+                    inputs = event.inputs,
+                )
             }
             is TurnActivityEvent.ToolWaiting -> {
                 closeOpenThought()
@@ -81,6 +95,8 @@ class TurnActivityTracker {
                 event.toolRunId,
                 event.toolName,
                 if (event.success) TurnActivityBlock.CommandState.Succeeded else TurnActivityBlock.CommandState.Failed,
+                output = event.result,
+                diff = event.diff,
             )
             is TurnActivityEvent.ToolFailed -> upsertCommand(
                 event.toolRunId,
@@ -116,23 +132,35 @@ class TurnActivityTracker {
         toolName: String,
         state: TurnActivityBlock.CommandState,
         detail: String? = null,
+        inputs: String? = null,
+        output: String? = null,
+        diff: String? = null,
     ) {
         val index = blocks.indexOfFirst { block ->
             val kind = block.kind as? TurnActivityBlock.Kind.Command
             kind?.toolRunId == toolRunId
         }
         val clampedDetail = detail?.take(MAX_COMMAND_DETAIL_CHARS)?.trim()?.ifEmpty { null }
+        val clampedInputs = inputs?.take(MAX_COMMAND_INPUTS_CHARS)?.ifEmpty { null }
+        val clampedOutput = output?.take(MAX_COMMAND_OUTPUT_CHARS)?.ifEmpty { null }
+        val clampedDiff = diff?.take(MAX_COMMAND_DIFF_CHARS)?.ifEmpty { null }
         if (index >= 0) {
             val existing = blocks[index].kind as TurnActivityBlock.Kind.Command
             blocks[index] = blocks[index].copy(
-                kind = existing.copy(state = state, detail = clampedDetail ?: existing.detail.takeIf { state == TurnActivityBlock.CommandState.Waiting }),
+                kind = existing.copy(
+                    state = state,
+                    detail = clampedDetail ?: existing.detail.takeIf { state == TurnActivityBlock.CommandState.Waiting },
+                    inputs = clampedInputs ?: existing.inputs,
+                    output = clampedOutput ?: existing.output,
+                    diff = clampedDiff ?: existing.diff,
+                ),
             )
             return
         }
         if (blocks.size >= MAX_BLOCKS) return
         blocks += TurnActivityBlock(
             ordinal = blocks.size,
-            kind = TurnActivityBlock.Kind.Command(toolRunId, toolName, state, clampedDetail),
+            kind = TurnActivityBlock.Kind.Command(toolRunId, toolName, state, clampedDetail, clampedInputs, clampedOutput, clampedDiff),
         )
     }
 
@@ -147,6 +175,9 @@ class TurnActivityTracker {
         const val MAX_THOUGHT_BLOCKS = 32
         const val MAX_THOUGHT_CHARS = 4_096
         const val MAX_COMMAND_DETAIL_CHARS = 512
+        const val MAX_COMMAND_INPUTS_CHARS = 1_024
+        const val MAX_COMMAND_OUTPUT_CHARS = 280
+        const val MAX_COMMAND_DIFF_CHARS = 4_096
         const val MAX_STREAMING_TEXT_CHARS = 65_536
 
         fun summary(blocks: List<TurnActivityBlock>): String? {

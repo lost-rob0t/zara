@@ -60,7 +60,7 @@ class ZaraTextCodecToolEventsTest {
         )
 
         assertEquals(TextServerMessage.ToolEvent.Kind.Queued, (ZaraTextCodec.decode(frames(toolJson("tool.queued", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}"))) as TextServerMessage.ToolEvent).kind)
-        assertEquals(TextServerMessage.ToolEvent.Kind.Started, (ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}"))) as TextServerMessage.ToolEvent).kind)
+        assertEquals(TextServerMessage.ToolEvent.Kind.Started(), (ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}"))) as TextServerMessage.ToolEvent).kind)
     }
 
     @Test fun `v3 tool results decode and stay bounded`() {
@@ -127,6 +127,118 @@ class ZaraTextCodecToolEventsTest {
         assertThrows(ZaraWireException::class.java) {
             ZaraTextCodec.decode(
                 frames("{\"body\":{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"},\"id\":\"tool-1\",\"payload_count\":0,\"session_id\":\"session-1\",\"timestamp_ns\":10,\"turn_id\":\"turn-1\",\"type\":\"tool.started\"}")
+            )
+        }
+    }
+
+    @Test fun `v4 tool started carries bounded inputs and completed carries bounded diff`() {
+        val started = ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"inputs\":\"query=weather in tokyo\",\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
+            as TextServerMessage.ToolEvent
+        assertEquals(
+            TextServerMessage.ToolEvent.Kind.Started(inputs = "query=weather in tokyo"),
+            started.kind,
+        )
+
+        // A pre-v4 daemon omits inputs entirely; the legacy shape still decodes.
+        val legacyStarted = ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
+            as TextServerMessage.ToolEvent
+        assertEquals(TextServerMessage.ToolEvent.Kind.Started(inputs = ""), legacyStarted.kind)
+
+        val diff = "--- a/notes.org\n+++ b/notes.org\n@@ -1,2 +1,2 @@\n-old line\n+new line\n context"
+        val completed = ZaraTextCodec.decode(
+            frames(
+                toolJson(
+                    "tool.completed",
+                    "{\"diff\":\"${diff.replace("\n", "\\n")}\",\"result\":\"notes.org updated\",\"success\":true,\"tool_run_id\":\"run-1\",\"tool_name\":\"edit_file\"}",
+                )
+            )
+        ) as TextServerMessage.ToolEvent
+        assertEquals(
+            TextServerMessage.ToolEvent.Kind.Completed(success = true, result = "notes.org updated", diff = diff),
+            completed.kind,
+        )
+
+        // A v3 daemon never sends diff; the legacy shape still decodes.
+        val legacyCompleted = ZaraTextCodec.decode(frames(toolJson("tool.completed", "{\"result\":\"found it\",\"success\":true,\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
+            as TextServerMessage.ToolEvent
+        assertEquals(
+            TextServerMessage.ToolEvent.Kind.Completed(success = true, result = "found it"),
+            legacyCompleted.kind,
+        )
+    }
+
+    @Test fun `v4 tool inputs and diff reject overflow and malformed values`() {
+        // The daemon bounds inputs at MAX_TOOL_INPUTS_CHARS (1024); reject overflow.
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames(
+                    toolJson(
+                        "tool.started",
+                        "{\"inputs\":\"${"x".repeat(1025)}\",\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}",
+                    )
+                )
+            )
+        }
+        // The daemon bounds diffs at MAX_TOOL_DIFF_CHARS (4096); reject overflow.
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames(
+                    toolJson(
+                        "tool.completed",
+                        "{\"diff\":\"${"x".repeat(4097)}\",\"success\":true,\"tool_run_id\":\"run-1\",\"tool_name\":\"edit_file\"}",
+                    )
+                )
+            )
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"inputs\":42,\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\"}")))
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(frames(toolJson("tool.completed", "{\"diff\":[],\"success\":true,\"tool_run_id\":\"run-1\",\"tool_name\":\"edit_file\"}")))
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(frames(toolJson("tool.started", "{\"tool_run_id\":\"run-1\",\"tool_name\":\"web_search\",\"extra\":1}")))
+        }
+    }
+
+    @Test fun `v4 assistant thought deltas decode with correlation`() {
+        val message = ZaraTextCodec.decode(
+            frames(
+                "{\"body\":{\"text\":\"considering tool options\"},\"conversation_id\":\"conversation-1\",\"id\":\"thought-1\",\"payload_count\":0,\"seq\":2,\"session_id\":\"session-1\",\"timestamp_ns\":10,\"turn_id\":\"turn-1\",\"type\":\"assistant.thought\"}"
+            )
+        )
+        assertEquals(
+            TextServerMessage.AssistantThought(
+                id = "thought-1",
+                sessionId = "session-1",
+                conversationId = "conversation-1",
+                turnId = "turn-1",
+                sequence = 2,
+                text = "considering tool options",
+            ),
+            message,
+        )
+    }
+
+    @Test fun `v4 assistant thought rejects malformed bodies`() {
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames("{\"body\":{},\"id\":\"thought-1\",\"payload_count\":0,\"seq\":1,\"session_id\":\"session-1\",\"timestamp_ns\":10,\"turn_id\":\"turn-1\",\"type\":\"assistant.thought\"}")
+            )
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames("{\"body\":{\"text\":7},\"id\":\"thought-1\",\"payload_count\":0,\"seq\":1,\"session_id\":\"session-1\",\"timestamp_ns\":10,\"turn_id\":\"turn-1\",\"type\":\"assistant.thought\"}")
+            )
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames("{\"body\":{\"text\":\"ok\",\"extra\":1},\"id\":\"thought-1\",\"payload_count\":0,\"seq\":1,\"session_id\":\"session-1\",\"timestamp_ns\":10,\"turn_id\":\"turn-1\",\"type\":\"assistant.thought\"}")
+            )
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames("{\"body\":{\"text\":\"ok\"},\"id\":\"thought-1\",\"payload_count\":0,\"seq\":1,\"session_id\":\"session-1\",\"timestamp_ns\":10,\"type\":\"assistant.thought\"}")
             )
         }
     }

@@ -126,6 +126,55 @@ class TurnActivityTrackerTest {
         assertEquals(TurnActivityTracker.MAX_THOUGHT_CHARS, thought.text.length)
     }
 
+    @Test fun `command inputs arrive with started and output with completed`() {
+        val tracker = TurnActivityTracker()
+        val diff = "--- a/notes.org\n+++ b/notes.org\n@@ -1 +1 @@\n-old\n+new"
+        tracker.observe(TurnActivityEvent.ToolStarted("run-1", "edit_file", inputs = "path=notes.org"))
+        tracker.observe(TurnActivityEvent.ToolCompleted("run-1", "edit_file", success = true, result = "saved", diff = diff))
+
+        val command = tracker.blocks().single().kind as TurnActivityBlock.Kind.Command
+        assertEquals("path=notes.org", command.inputs)
+        assertEquals("saved", command.output)
+        assertEquals(diff, command.diff)
+        assertEquals(TurnActivityBlock.CommandState.Succeeded, command.state)
+    }
+
+    @Test fun `completion without output preserves started inputs`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.ToolStarted("run-1", "web_search", inputs = "query=weather"))
+        tracker.observe(TurnActivityEvent.ToolCompleted("run-1", "web_search", success = true))
+
+        val command = tracker.blocks().single().kind as TurnActivityBlock.Kind.Command
+        assertEquals("query=weather", command.inputs)
+        assertNull(command.output)
+        assertNull(command.diff)
+    }
+
+    @Test fun `command inputs output and diff are clamped to their bounds`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(
+            TurnActivityEvent.ToolStarted(
+                "run-1",
+                "web_search",
+                inputs = "x".repeat(TurnActivityTracker.MAX_COMMAND_INPUTS_CHARS + 10),
+            )
+        )
+        tracker.observe(
+            TurnActivityEvent.ToolCompleted(
+                "run-1",
+                "web_search",
+                success = true,
+                result = "y".repeat(TurnActivityTracker.MAX_COMMAND_OUTPUT_CHARS + 10),
+                diff = "z".repeat(TurnActivityTracker.MAX_COMMAND_DIFF_CHARS + 10),
+            )
+        )
+
+        val command = tracker.blocks().single().kind as TurnActivityBlock.Kind.Command
+        assertEquals(TurnActivityTracker.MAX_COMMAND_INPUTS_CHARS, command.inputs!!.length)
+        assertEquals(TurnActivityTracker.MAX_COMMAND_OUTPUT_CHARS, command.output!!.length)
+        assertEquals(TurnActivityTracker.MAX_COMMAND_DIFF_CHARS, command.diff!!.length)
+    }
+
     private fun thoughtBlock(text: String) = TurnActivityBlock(0, TurnActivityBlock.Kind.Thought(text))
 
     private fun commandBlock() =

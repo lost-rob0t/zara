@@ -11,9 +11,20 @@ class ZaraTextCodecTest {
         val frames = ZaraTextCodec.encodeHello("hello-1", 1, turnEventWaitMillis = 60_000)
         assertEquals("ZARA/1", frames[0].decodeToString())
         assertEquals(
-            "{\"body\":{\"turn_event_wait_ms\":60000,\"versions\":[1,2,3]},\"id\":\"hello-1\",\"payload_count\":0,\"timestamp_ns\":1,\"type\":\"hello\"}",
+            "{\"body\":{\"turn_event_wait_ms\":60000,\"versions\":[1,2,3,4]},\"id\":\"hello-1\",\"payload_count\":0,\"timestamp_ns\":1,\"type\":\"hello\"}",
             frames[1].decodeToString(),
         )
+    }
+
+    @Test fun `hello ok protocol four carries an optional turn event budget`() {
+        val negotiated = ZaraTextCodec.decode(
+            frames(
+                "{\"body\":{\"max_payload_bytes\":4194304,\"max_payload_frame_bytes\":1048576,\"max_payload_frames\":16,\"turn_event_wait_ms\":45000,\"version\":4},\"id\":\"hello-ok\",\"payload_count\":0,\"reply_to\":\"hello-1\",\"session_id\":\"session-1\",\"timestamp_ns\":2,\"type\":\"hello.ok\"}"
+            )
+        )
+        val hello = negotiated as TextServerMessage.HelloOk
+        assertEquals(4, hello.version)
+        assertEquals(45_000, hello.turnEventWaitMillis)
     }
 
     @Test fun `hello ok protocol two carries an optional turn event budget`() {
