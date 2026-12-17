@@ -55,6 +55,8 @@ This is the canonical user-facing changelog for Zara. Entries describe behavior 
 
 - Expandable tool activity and thinking blocks in chat on both surfaces: tool call rows/bubbles expand on click showing the bounded inputs above and the output below, file-write tools (`write_file`/`edit_file`) render a themed colored unified diff next to the output, and provider reasoning ("thinking") now surfaces as expandable per-turn blocks instead of being silently dropped — desktop gains the tool sections, diff view, and a per-turn Thought chip, Android mirrors the same wire vocabulary (ZARA/1 protocol v4, negotiated per client, so older app builds keep today's shapes) (#643).
 
+- Android reconnects to current desktops again: the app's hello codec only accepted server protocol versions 1–2, so any daemon negotiating v3 (every desktop since the wire-floor release) failed the Android connection with a protocol-version error before the first message; the handshake now accepts v3 and v4, with the v3 acceptance pinned by a regression test (#643).
+
 ### Changed
 
 - Android signing is unified on one release key (#639): the stable/F-Droid releases and the rolling android-latest debug builds ("Zara Debug") are all signed with the same long-lived release key, so every installable build shares one verified signer — the stable app updates in place and the debug fleet still installs side-by-side. Devices carrying an older debug-key-signed master build reinstall once (Android cannot upgrade across signing keys); nothing else moves.
