@@ -753,4 +753,3 @@ def test_goal_clear_resets_the_banner(tmp_path):
         assert not window.goal_label.isVisible()
     finally:
         dispose_chat(window)
-
