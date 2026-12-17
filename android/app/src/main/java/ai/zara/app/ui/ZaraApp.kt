@@ -2795,7 +2795,8 @@ private fun ActivityDiff(diff: String, modifier: Modifier = Modifier) {
             modifier = Modifier.padding(top = 4.dp),
         ) {
             Column(Modifier.padding(8.dp)) {
-                diff.lines().take(MAX_DIFF_RENDER_LINES).forEach { line ->
+                val (rendered, withheld) = diffRenderSlice(diff)
+                rendered.forEach { line ->
                     Text(
                         line.ifEmpty { " " },
                         color = when (diffLineRole(line)) {
@@ -2805,6 +2806,14 @@ private fun ActivityDiff(diff: String, modifier: Modifier = Modifier) {
                             DiffLineRole.Meta -> tokens.textMuted
                             DiffLineRole.Context -> tokens.text
                         },
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
+                    )
+                }
+                withheld?.let { remaining ->
+                    Text(
+                        "… $remaining more lines",
+                        color = tokens.textMuted,
                         fontFamily = FontFamily.Monospace,
                         fontSize = 10.sp,
                     )

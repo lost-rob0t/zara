@@ -173,4 +173,18 @@ class TurnActivityBlocksTest {
         assertEquals(DiffLineRole.Context, diffLineRole(" context"))
         assertEquals(DiffLineRole.Context, diffLineRole(""))
     }
+
+    @Test fun `diff slice withholds lines only past the render cap`() {
+        val (rendered, withheld) =
+            diffRenderSlice((1..MAX_DIFF_RENDER_LINES).joinToString("\n") { "+line $it" })
+        assertEquals(MAX_DIFF_RENDER_LINES, rendered.size)
+        assertNull(withheld)
+
+        val (truncated, remaining) =
+            diffRenderSlice((1..(MAX_DIFF_RENDER_LINES + 7)).joinToString("\n") { "+line $it" })
+        assertEquals(MAX_DIFF_RENDER_LINES, truncated.size)
+        assertEquals(7, remaining)
+
+        assertNull(diffRenderSlice("").second)
+    }
 }

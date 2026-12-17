@@ -38,6 +38,14 @@ fun TurnActivityBlock.Kind.Thought.preview(): String =
         text.take(MAX_THOUGHT_PREVIEW_CHARS).trimEnd() + "…"
     }
 
+/** Lines to render and the count withheld by [MAX_DIFF_RENDER_LINES], if any. */
+fun diffRenderSlice(diff: String): Pair<List<String>, Int?> {
+    val lines = diff.lines()
+    val rendered = lines.take(MAX_DIFF_RENDER_LINES)
+    val remaining = lines.size - rendered.size
+    return rendered to if (remaining > 0) remaining else null
+}
+
 /**
  * Expansion memory hoisted outside the per-activity-list state recreation:
  * mid-turn stream events rebuild [TurnActivityBlocksState] on every activity

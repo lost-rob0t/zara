@@ -51,9 +51,19 @@ class ExpandableActivityContractTest {
         assertTrue(diff.contains("DiffLineRole.Addition -> tokens.success"))
         assertTrue(diff.contains("DiffLineRole.Deletion -> tokens.error"))
         assertTrue(diff.contains("DiffLineRole.Hunk -> tokens.warning"))
-        assertTrue(diff.contains("MAX_DIFF_RENDER_LINES"))
+        assertTrue(diff.contains("diffRenderSlice("))
         assertTrue(diff.contains("\"zara.activity.diff\""))
         assertTrue(!Regex("Color\\(0x").containsMatchIn(diff))
+    }
+
+    @Test fun `truncated diffs disclose the withheld line count in a muted row`() {
+        val diff = zaraApp.substringAfter("private fun ActivityDiff(")
+            .substringBefore("private fun ChatErrorDetailsAction(")
+        assertTrue(diff.contains("diffRenderSlice("))
+        val withheldRow = diff.substringAfter("withheld?.let")
+        assertTrue(withheldRow.contains("more lines"))
+        assertTrue(withheldRow.contains("tokens.textMuted"))
+        assertTrue(!Regex("Color\\(0x").containsMatchIn(withheldRow))
     }
 
     @Test fun `rows keep the command a11y pattern and add expand collapse semantics`() {
