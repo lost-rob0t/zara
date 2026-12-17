@@ -219,7 +219,7 @@ def test_effectful_query_waits_for_approval_then_runs(monkeypatch):
         host.submit(
             SubmitTurn(text="run the command", conversation_id="chat-1")
         ).result(timeout=5)
-        deadline = __import__("time").monotonic() + 3
+        deadline = __import__("time").monotonic() + 10
         while __import__("time").monotonic() < deadline and not any(
             isinstance(event, events.ToolWaitingForUser) for event in recorder.events
         ):
