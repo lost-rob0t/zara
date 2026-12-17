@@ -271,7 +271,58 @@ sealed interface TextServerMessage {
         val providers: List<ProviderCatalogEntryWire>,
         val active: ActiveProviderSelection?,
     ) : TextServerMessage
+
+    /** Receipt for `conversation.pin`: the frozen snapshot for one chat only. */
+    data class ConversationPinned(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val conversationId: String,
+        val provider: String,
+        val model: String,
+        val endpoint: String,
+        val keySource: String,
+        val applied: Boolean,
+        val error: String,
+    ) : TextServerMessage
+
+    /** Receipt for `conversation.pin.fetch`: read-only pin snapshot for one chat. */
+    data class ConversationPinSnapshot(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val conversationId: String,
+        val provider: String,
+        val model: String,
+        val endpoint: String,
+        val keySource: String,
+    ) : TextServerMessage
+
+    /** Receipt for `conversation.skills`; empty `skills` inherits the default selection. */
+    data class ConversationSkillsAccepted(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val conversationId: String,
+        val skills: List<String>,
+        val applied: Boolean,
+        val error: String,
+    ) : TextServerMessage
+
+    /** Receipt for `skill.catalog`: bounded discovered-skill entries for the picker. */
+    data class SkillCatalogCompleted(
+        override val id: String,
+        val replyTo: String,
+        override val sessionId: String,
+        val skills: List<SkillCatalogEntryWire>,
+    ) : TextServerMessage
 }
+
+/** One discovered skill on the ZARA/1 skill catalog (settings_providers_pages). */
+data class SkillCatalogEntryWire(
+    val name: String,
+    val description: String,
+)
 
 /** One supported LLM provider on the ZARA/1 provider catalog (issue #619). */
 data class ProviderCatalogEntryWire(
@@ -316,6 +367,8 @@ object ZaraTextCodec {
     private const val maxApprovalInputsBytes = 1024
     private const val maxConversationIdBytes = 128
     private const val maxProviderModelBytes = 128
+    private const val maxSkillSelection = 64
+    private const val maxSkillNameBytes = 128
     private val TOOL_NAME_REGEX = Regex("[A-Za-z0-9_.:-]+")
     private val envelopeKeys = setOf(
         "type", "id", "reply_to", "session_id", "conversation_id", "turn_id",
@@ -719,6 +772,126 @@ object ZaraTextCodec {
         )
     }
 
+    /** Pin a provider/model snapshot onto one conversation only. */
+    fun encodeConversationPin(
+        requestId: String,
+        sessionId: String,
+        conversationId: String,
+        provider: String,
+        model: String?,
+        timestampNs: Long,
+    ): List<ByteArray> = encodeConversationCommand(
+        requestId = requestId,
+        sessionId = sessionId,
+        conversationId = conversationId,
+        wireType = "conversation.pin",
+        body = providerModelBody(provider, model),
+        timestampNs = timestampNs,
+    )
+
+    /** Read-only pin snapshot request for one conversation. */
+    fun encodeConversationPinFetch(
+        requestId: String,
+        sessionId: String,
+        conversationId: String,
+        timestampNs: Long,
+    ): List<ByteArray> = encodeConversationCommand(
+        requestId = requestId,
+        sessionId = sessionId,
+        conversationId = conversationId,
+        wireType = "conversation.pin.fetch",
+        body = linkedMapOf(),
+        timestampNs = timestampNs,
+    )
+
+    /**
+     * Scope one conversation's loaded skills; `null` inherits the default
+     * selection, an empty list is rejected the same way the daemon rejects it.
+     */
+    fun encodeConversationSkills(
+        requestId: String,
+        sessionId: String,
+        conversationId: String,
+        skills: List<String>?,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        if (skills != null) {
+            if (skills.isEmpty()) throw ZaraWireException("skills must be non-empty or null")
+            if (skills.size > maxSkillSelection) throw ZaraWireException("skills exceeds the entry limit")
+            skills.forEach { requireBoundedSafeText("skill name", it, maxSkillNameBytes) }
+        }
+        val body: Map<String, Any?> = if (skills == null) {
+            linkedMapOf()
+        } else {
+            linkedMapOf("skills" to skills.toList())
+        }
+        return encodeConversationCommand(
+            requestId = requestId,
+            sessionId = sessionId,
+            conversationId = conversationId,
+            wireType = "conversation.skills",
+            body = body,
+            timestampNs = timestampNs,
+        )
+    }
+
+    /** Read-only discovered-skill catalog request. */
+    fun encodeSkillCatalog(
+        requestId: String,
+        sessionId: String,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        requireTimestamp(timestampNs)
+        return frames(
+            linkedMapOf(
+                "body" to linkedMapOf<String, Any?>(),
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to "skill.catalog",
+            )
+        )
+    }
+
+    private fun providerModelBody(provider: String, model: String?): Map<String, Any?> {
+        if (provider !in ZaraProviders.SUPPORTED) {
+            throw ZaraWireException("conversation.pin provider is unsupported")
+        }
+        val body = linkedMapOf<String, Any?>("provider" to provider)
+        if (!model.isNullOrBlank()) {
+            body["model"] = requireBoundedSafeText("model", model, maxProviderModelBytes)
+        }
+        return body
+    }
+
+    private fun encodeConversationCommand(
+        requestId: String,
+        sessionId: String,
+        conversationId: String,
+        wireType: String,
+        body: Map<String, Any?>,
+        timestampNs: Long,
+    ): List<ByteArray> {
+        val id = token("id", requestId)
+        val session = token("session_id", sessionId)
+        val conversation = wireToken("conversation_id", conversationId)
+        requireTimestamp(timestampNs)
+        return frames(
+            linkedMapOf(
+                "body" to body,
+                "conversation_id" to conversation,
+                "id" to id,
+                "payload_count" to 0L,
+                "session_id" to session,
+                "timestamp_ns" to timestampNs,
+                "type" to wireType,
+            )
+        )
+    }
+
     fun decode(frames: List<ByteArray>): TextServerMessage {
         if (frames.size != 2 || !frames[0].contentEquals(marker)) {
             throw ZaraWireException("invalid ZARA/1 text frame")
@@ -1063,6 +1236,96 @@ object ZaraTextCodec {
                     sessionId = wireRequired(sessionId, "provider.catalog.completed requires session_id"),
                     providers = decodeProviderCatalogEntries(body),
                     active = decodeActiveProviderSelection(body),
+                )
+            }
+            "conversation.pinned" -> {
+                rejectUnknown(
+                    body,
+                    setOf("conversation_id", "endpoint", "error", "key_source", "model", "provider", "applied"),
+                    "conversation.pinned body",
+                )
+                if (conversationId != null || turnId != null || sequence != null) {
+                    throw ZaraWireException("conversation.pinned has invalid fields")
+                }
+                TextServerMessage.ConversationPinned(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "conversation.pinned requires reply_to"),
+                    sessionId = wireRequired(sessionId, "conversation.pinned requires session_id"),
+                    conversationId = requireBoundedConversationId(body, "conversation.pinned"),
+                    provider = requireString(body, "provider", 64),
+                    model = requireBoundedSafeText(body, "model", maxProviderModelBytes),
+                    endpoint = requireBoundedSafeText(body, "endpoint", maxApprovalInputsBytes),
+                    keySource = requireBoundedSafeText(body, "key_source", maxApprovalTextBytes),
+                    applied = requireBoolean(body, "applied"),
+                    error = requireBoundedSafeText(body, "error", maxApprovalTextBytes),
+                )
+            }
+            "conversation.pin.snapshot" -> {
+                rejectUnknown(
+                    body,
+                    setOf("conversation_id", "endpoint", "key_source", "model", "provider"),
+                    "conversation.pin.snapshot body",
+                )
+                if (conversationId != null || turnId != null || sequence != null) {
+                    throw ZaraWireException("conversation.pin.snapshot has invalid fields")
+                }
+                TextServerMessage.ConversationPinSnapshot(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "conversation.pin.snapshot requires reply_to"),
+                    sessionId = wireRequired(sessionId, "conversation.pin.snapshot requires session_id"),
+                    conversationId = requireBoundedConversationId(body, "conversation.pin.snapshot"),
+                    provider = requireString(body, "provider", 64),
+                    model = requireBoundedSafeText(body, "model", maxProviderModelBytes),
+                    endpoint = requireBoundedSafeText(body, "endpoint", maxApprovalInputsBytes),
+                    keySource = requireBoundedSafeText(body, "key_source", maxApprovalTextBytes),
+                )
+            }
+            "conversation.skills.accepted" -> {
+                rejectUnknown(
+                    body,
+                    setOf("conversation_id", "error", "skills", "applied"),
+                    "conversation.skills.accepted body",
+                )
+                if (conversationId != null || turnId != null || sequence != null) {
+                    throw ZaraWireException("conversation.skills.accepted has invalid fields")
+                }
+                TextServerMessage.ConversationSkillsAccepted(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "conversation.skills.accepted requires reply_to"),
+                    sessionId = wireRequired(sessionId, "conversation.skills.accepted requires session_id"),
+                    conversationId = requireBoundedConversationId(body, "conversation.skills.accepted"),
+                    skills = requireBoundedStringList(body, "skills", maxSkillSelection, maxSkillNameBytes),
+                    applied = requireBoolean(body, "applied"),
+                    error = requireBoundedSafeText(body, "error", maxApprovalTextBytes),
+                )
+            }
+            "skill.catalog.completed" -> {
+                rejectUnknown(body, setOf("skills"), "skill.catalog.completed body")
+                if (conversationId != null || turnId != null || sequence != null) {
+                    throw ZaraWireException("skill.catalog.completed has invalid fields")
+                }
+                val rawSkills = body["skills"] as? List<*>
+                    ?: throw ZaraWireException("skill.catalog.completed skills must be a list")
+                if (rawSkills.size > maxSkillSelection) {
+                    throw ZaraWireException("skill.catalog.completed exceeds the entry limit")
+                }
+                val skills = rawSkills.map { entry ->
+                    val raw = entry as? Map<*, *>
+                        ?: throw ZaraWireException("skill catalog entry must be an object")
+                    @Suppress("UNCHECKED_CAST")
+                    val typed = raw as? Map<String, Any?>
+                        ?: throw ZaraWireException("skill catalog entry must be an object")
+                    rejectUnknown(typed, setOf("name", "description"), "skill catalog entry")
+                    SkillCatalogEntryWire(
+                        name = requireBoundedSafeText(typed, "name", maxSkillNameBytes),
+                        description = requireBoundedSafeText(typed, "description", maxApprovalTextBytes),
+                    )
+                }
+                TextServerMessage.SkillCatalogCompleted(
+                    id = id,
+                    replyTo = wireRequired(replyTo, "skill.catalog.completed requires reply_to"),
+                    sessionId = wireRequired(sessionId, "skill.catalog.completed requires session_id"),
+                    skills = skills,
                 )
             }
             else -> throw ZaraWireException(

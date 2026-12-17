@@ -1265,6 +1265,10 @@ class ZaraTextClientActor(
                     is TextServerMessage.ContextUsage,
                     is TextServerMessage.ProviderSelected,
                     is TextServerMessage.ProviderCatalogCompleted,
+                    is TextServerMessage.ConversationPinned,
+                    is TextServerMessage.ConversationPinSnapshot,
+                    is TextServerMessage.ConversationSkillsAccepted,
+                    is TextServerMessage.SkillCatalogCompleted,
                     -> throw ZaraWireException(
                         "unexpected response during assistant turn",
                         code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
@@ -1532,6 +1536,10 @@ class ZaraTextClientActor(
             is TextServerMessage.ContextUsage,
             is TextServerMessage.ProviderSelected,
             is TextServerMessage.ProviderCatalogCompleted,
+            is TextServerMessage.ConversationPinned,
+            is TextServerMessage.ConversationPinSnapshot,
+            is TextServerMessage.ConversationSkillsAccepted,
+            is TextServerMessage.SkillCatalogCompleted,
             -> return null
         }
     }
