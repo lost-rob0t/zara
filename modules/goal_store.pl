@@ -86,8 +86,10 @@ set_conversation_goal(ConversationId, GoalText) :-
     load_goal_store,
     text_to_bounded(ConversationId, 128, Id),
     text_to_bounded(GoalText, 2000, Text),
-    (   conversation_goal(Id, Prior),
-        Prior \== Text
+    % Capture unconditionally: reinstating an identical fact is harmless,
+    % and a \== guard would break the same-value overwrite (prior fact
+    % lost from memory while the untouched file still holds it).
+    (   conversation_goal(Id, Prior)
     ->  PriorTerm = conversation_goal(Id, Prior)
     ;   PriorTerm = none
     ),

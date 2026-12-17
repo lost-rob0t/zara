@@ -205,4 +205,26 @@ file_holds_exactly(Path, Id, Text) :-
         close(Stream)
     ).
 
+test(persist_failure_same_value_overwrite_restores_goal) :-
+    goal_store:set_conversation_goal('conv-same', 'goal a'),
+    goal_store_path(Path),
+    atom_concat(Path, '.tmp', TmpPath),
+    % Force the write to fail deterministically while the durable file
+    % stays untouched: occupy the tmp path with a directory so open/3
+    % throws inside the persist.
+    make_directory(TmpPath),
+    % The overwrite of an identical goal must still fail when the persist
+    % fails (proving the failure branch actually ran).
+    \+ goal_store:set_conversation_goal('conv-same', 'goal a'),
+    % Production cleanup may already have removed the tmp path; tolerate
+    % either state, then require it gone.
+    catch(delete_directory(TmpPath), _, true),
+    \+ exists_file(TmpPath),
+    % The SAME-VALUE overwrite leaves the goal pinned: memory answers the
+    % goal and the durable file holds exactly it.
+    once(goal_store:active_goal('conv-same', Text)),
+    Text == 'goal a',
+    file_holds_exactly(Path, 'conv-same', 'goal a'),
+    goal_store:clear_conversation_goal('conv-same').
+
 :- end_tests(slash_commands).
