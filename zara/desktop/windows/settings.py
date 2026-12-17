@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
 
 from zara.client_enrollment import ClientEnrollmentError, ClientEnrollmentStore
 from zara.config import ConfigError, ZaraConfig
+from zara.llm import SUPPORTED_LLM_PROVIDERS
 from zara.desktop.inspector import QueryConsoleController
 from zara.desktop.preferences import SettingsDocument, SettingsValidationError
 from zara.desktop.prolog_studio import (
@@ -88,7 +89,9 @@ from zara.security_state import SecurityStateError
 
 _CATEGORIES = (
     "Appearance",
-    "Assistant",
+    "Providers",
+    "Behavior",
+    "Skills",
     "Connections",
     "Plugins",
     "Voice & Speech",
@@ -192,6 +195,193 @@ class RootsList(QWidget):
         chosen = QFileDialog.getExistingDirectory(self, "Add directory")
         if chosen:
             self.add_root(chosen)
+
+
+class ProfilesEditor(QWidget):
+    """Provider definition editor: one row per ``[[llm.profiles]]`` entry.
+
+    The implicit default profile stays in the flat ``[llm]`` fields; this
+    editor manages only the named profiles. API keys are masked and are
+    written to config.toml only, never into conversation pins.
+    """
+
+    def __init__(
+        self,
+        profiles: list[dict[str, str]],
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("zaraProfilesEditor")
+        self._profiles: list[dict[str, str]] = [
+            {
+                "name": str(profile.get("name") or ""),
+                "provider": str(profile.get("provider") or "ollama"),
+                "model": str(profile.get("model") or ""),
+                "endpoint": str(profile.get("endpoint") or ""),
+                "api_key": str(profile.get("api_key") or ""),
+            }
+            for profile in profiles
+        ]
+
+        self.profile_list = QListWidget()
+        self.profile_list.setObjectName("zaraProfileList")
+        self.profile_list.setAccessibleName("Provider profiles")
+        self.profile_list.setMinimumHeight(90)
+        self.profile_list.currentRowChanged.connect(self._on_row_changed)
+
+        self.name_input = QLineEdit()
+        self.name_input.setAccessibleName("Profile name")
+        self.provider_combo = QComboBox()
+        self.provider_combo.setAccessibleName("Profile provider")
+        for provider in SUPPORTED_LLM_PROVIDERS:
+            self.provider_combo.addItem(provider.title(), provider)
+        self.model_input = QLineEdit()
+        self.model_input.setAccessibleName("Profile model")
+        self.model_input.setPlaceholderText("Provider default")
+        self.endpoint_input = QLineEdit()
+        self.endpoint_input.setAccessibleName("Profile endpoint")
+        self.endpoint_input.setPlaceholderText("Provider default")
+        self.key_input = QLineEdit()
+        self.key_input.setAccessibleName("Profile API key")
+        self.key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self.key_input.setPlaceholderText("Leave empty to use the environment")
+
+        self.form = QFormLayout()
+        self.form.addRow("Name", self.name_input)
+        self.form.addRow("Provider", self.provider_combo)
+        self.form.addRow("Model", self.model_input)
+        self.form.addRow("Endpoint", self.endpoint_input)
+        self.form.addRow("API key", self.key_input)
+
+        self.add_button = QPushButton("Add profile")
+        self.add_button.setObjectName("zaraSecondaryAction")
+        self.add_button.clicked.connect(self.add_profile)
+        self.remove_button = QPushButton("Remove profile")
+        self.remove_button.setObjectName("zaraSecondaryAction")
+        self.remove_button.clicked.connect(self.remove_selected)
+        buttons = QHBoxLayout()
+        buttons.setContentsMargins(0, 0, 0, 0)
+        buttons.addWidget(self.add_button)
+        buttons.addWidget(self.remove_button)
+        buttons.addStretch(1)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(self.profile_list)
+        layout.addLayout(self.form)
+        layout.addLayout(buttons)
+
+        for index, profile in enumerate(self._profiles):
+            self.profile_list.addItem(profile["name"])
+        if self._profiles:
+            self.profile_list.setCurrentRow(0)
+        else:
+            self._clear_fields()
+
+    def profiles(self) -> list[dict[str, str]]:
+        self.commit_editor()
+        return [dict(profile) for profile in self._profiles]
+
+    def profile_names(self) -> list[str]:
+        return [profile["name"] for profile in self._profiles]
+
+    def profile(self, name: str) -> dict[str, str]:
+        for profile in self._profiles:
+            if profile["name"] == name:
+                return dict(profile)
+        raise KeyError(name)
+
+    def upsert_profile(self, profile: dict[str, str]) -> None:
+        self.commit_editor()
+        cleaned = {
+            "name": str(profile.get("name") or "").strip(),
+            "provider": str(profile.get("provider") or "ollama"),
+            "model": str(profile.get("model") or "").strip(),
+            "endpoint": str(profile.get("endpoint") or "").strip(),
+            "api_key": str(profile.get("api_key") or ""),
+        }
+        for index, existing in enumerate(self._profiles):
+            if existing["name"] == cleaned["name"]:
+                self._profiles[index] = cleaned
+                self._reload_list(index)
+                return
+        self._profiles.append(cleaned)
+        self._reload_list(len(self._profiles) - 1)
+
+    def select_profile(self, name: str) -> None:
+        for index, profile in enumerate(self._profiles):
+            if profile["name"] == name:
+                self.profile_list.setCurrentRow(index)
+                return
+        raise KeyError(name)
+
+    def key_field(self) -> QLineEdit:
+        return self.key_input
+
+    def commit_editor(self) -> None:
+        index = self.profile_list.currentRow()
+        if index < 0 or index >= len(self._profiles):
+            return
+        self._profiles[index] = self._fields()
+
+    def add_profile(self) -> None:
+        self.commit_editor()
+        base = "new-profile"
+        name = base
+        counter = 2
+        while name in self.profile_names():
+            name = f"{base}-{counter}"
+            counter += 1
+        provider = str(self.provider_combo.currentData() or "ollama")
+        self._profiles.append(
+            {"name": name, "provider": provider, "model": "", "endpoint": "", "api_key": ""}
+        )
+        self._reload_list(len(self._profiles) - 1)
+
+    def remove_selected(self) -> None:
+        row = self.profile_list.currentRow()
+        if row < 0:
+            return
+        del self._profiles[row]
+        self._reload_list(min(row, len(self._profiles) - 1))
+
+    def _reload_list(self, select_row: int) -> None:
+        self.profile_list.blockSignals(True)
+        self.profile_list.clear()
+        for profile in self._profiles:
+            self.profile_list.addItem(profile["name"])
+        self.profile_list.blockSignals(False)
+        if self._profiles:
+            self.profile_list.setCurrentRow(max(0, min(select_row, len(self._profiles) - 1)))
+            self._load_fields(self._profiles[self.profile_list.currentRow()])
+        else:
+            self._clear_fields()
+
+    def _fields(self) -> dict[str, str]:
+        return {
+            "name": self.name_input.text().strip(),
+            "provider": str(self.provider_combo.currentData() or "ollama"),
+            "model": self.model_input.text().strip(),
+            "endpoint": self.endpoint_input.text().strip(),
+            "api_key": self.key_input.text(),
+        }
+
+    def _load_fields(self, profile: dict[str, str]) -> None:
+        self.name_input.setText(profile["name"])
+        index = self.provider_combo.findData(profile["provider"])
+        self.provider_combo.setCurrentIndex(max(0, index))
+        self.model_input.setText(profile["model"])
+        self.endpoint_input.setText(profile["endpoint"])
+        self.key_input.setText(profile["api_key"])
+
+    def _clear_fields(self) -> None:
+        self._load_fields(
+            {"name": "", "provider": "ollama", "model": "", "endpoint": "", "api_key": ""}
+        )
+
+    def _on_row_changed(self, row: int) -> None:
+        if 0 <= row < len(self._profiles):
+            self._load_fields(self._profiles[row])
 
 
 class ThemePreviewButton(QPushButton):
@@ -361,6 +551,18 @@ class FactEditorDialog(QDialog):
                     widget.setCurrentIndex(index)
 
 
+def default_skill_lister(config: ZaraConfig) -> tuple[Any, ...]:
+    """Discover skills over the configured roots; disabled means none."""
+    from zara.agent import AgentManager
+    from zara.agent.skills import SkillRegistry
+
+    skills_config = config.get_section("skills")
+    if not skills_config.get("enabled", True):
+        return ()
+    roots = AgentManager._skill_roots(None, skills_config)
+    return SkillRegistry(roots).discover()
+
+
 class SettingsWindow(QWidget):
     """One process-owned settings workspace for desktop and Prolog configuration."""
 
@@ -382,6 +584,7 @@ class SettingsWindow(QWidget):
         device_lister: Callable[[ZaraConfig], tuple[dict[str, object], ...]] = default_device_lister,
         device_renamer: Callable[[ZaraConfig, str, str], object] = default_device_renamer,
         catalog_provider: Callable[[], object] | None = None,
+        skill_lister: Callable[[ZaraConfig], Any] | None = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -402,6 +605,7 @@ class SettingsWindow(QWidget):
         self._device_lister = device_lister
         self._device_renamer = device_renamer
         self._catalog_provider = catalog_provider
+        self._skill_lister = skill_lister or default_skill_lister
         self._plugin_entry_labels: list[QLabel] = []
         self._prolog_query_generation = 0
         self._console = QueryConsoleController(prolog_query, self)
@@ -429,7 +633,9 @@ class SettingsWindow(QWidget):
 
         self.stack = QStackedWidget()
         self.stack.addWidget(self._appearance_page())
-        self.stack.addWidget(self._assistant_page())
+        self.stack.addWidget(self._providers_page())
+        self.stack.addWidget(self._behavior_page())
+        self.stack.addWidget(self._skills_page())
         self.stack.addWidget(self._connections_page())
         self.stack.addWidget(self._plugins_page())
         self.stack.addWidget(self._voice_page())
@@ -571,11 +777,28 @@ class SettingsWindow(QWidget):
         widget.setCurrentIndex(max(0, selected))
         return self._register(form, key, label, widget)  # type: ignore[return-value]
 
+    def _profile_models(self, provider: str) -> tuple[str, ...]:
+        try:
+            profiles = self.config.list_llm_profiles()
+        except Exception:
+            return ()
+        models = []
+        for profile in profiles:
+            if profile.get("provider") != provider:
+                continue
+            model = str(profile.get("model") or "").strip()
+            if model and model not in models:
+                models.append(model)
+        return tuple(models)
+
     def _fill_model_choices(self, widget: QComboBox, provider: str) -> None:
         widget.clear()
         widget.addItem("Provider default", "")
-        for model in _MODEL_PRESETS.get(provider, ()):
+        for model in self._profile_models(provider):
             widget.addItem(model, model)
+        for model in _MODEL_PRESETS.get(provider, ()):
+            if widget.findData(model) < 0:
+                widget.addItem(model, model)
 
     def _model_setting(
         self,
@@ -652,17 +875,94 @@ class SettingsWindow(QWidget):
         theme.currentIndexChanged.connect(lambda _index: self._preview_theme(str(theme.currentData())))
         return page
 
-    def _assistant_page(self) -> QWidget:
-        page, form = self._page("Assistant", "Provider, model, conversation depth, and agent behavior.")
-        self._combo_setting(form, "llm.provider", "Provider", [("Ollama", "ollama"), ("OpenAI", "openai"), ("Anthropic", "anthropic"), ("OpenRouter", "openrouter")], "ollama")
-        self._model_setting(form, "llm.model", "llm.provider", "Model")
-        self._line_setting(form, "llm.endpoint", "Endpoint")
+    def _providers_page(self) -> QWidget:
+        page, form = self._page(
+            "Providers",
+            "Provider definitions and the default selection new chats inherit.",
+        )
+        self._combo_setting(form, "llm.provider", "Default provider", [("Ollama", "ollama"), ("OpenAI", "openai"), ("Anthropic", "anthropic"), ("OpenRouter", "openrouter")], "ollama")
+        self._model_setting(form, "llm.model", "llm.provider", "Default model")
+        self._line_setting(form, "llm.endpoint", "Default endpoint")
+        editor = ProfilesEditor(self.config.list_llm_profiles()[1:])
+        self._register(form, "llm.profiles", "Provider profiles", editor)
+        hint = QLabel(
+            "Profiles are named provider definitions under [[llm.profiles]]. "
+            "API keys are stored in config.toml only; conversations record "
+            "where a key came from, never the key itself."
+        )
+        hint.setObjectName("zaraSettingsHint")
+        hint.setWordWrap(True)
+        form.addRow("", hint)
         self._spin_setting(form, "llm.history_limit", "History messages", 20, 1, 500)
         self._spin_setting(form, "agent.max_steps", "Maximum tool steps", 10, 1, 100)
+        return page
+
+    def _behavior_page(self) -> QWidget:
+        page, form = self._page(
+            "Behavior",
+            "The system prompt every conversation starts from.",
+        )
         prompt = QPlainTextEdit(str(self._value("agent.system_prompt", "")))
-        prompt.setMaximumHeight(130)
+        prompt.setMaximumHeight(220)
         self._register(form, "agent.system_prompt", "System prompt", prompt)
         return page
+
+    def _skills_page(self) -> QWidget:
+        page, form = self._page(
+            "Skills",
+            "Skill discovery and per-chat skill selection.",
+        )
+        self._check_setting(form, "skills.enabled", "Skills enabled", True)
+        self._check_setting(form, "skills.prolog_enabled", "Prolog skills enabled", True)
+        self._roots_setting(form, "skills.search_paths", "Skill search paths")
+        self._roots_setting(form, "skills.prolog_search_paths", "Prolog skill search paths")
+
+        self.skills_status = QLabel()
+        self.skills_status.setObjectName("zaraSettingsHint")
+        self.skills_status.setWordWrap(True)
+        form.addRow("Discovery", self.skills_status)
+        discovered = QListWidget()
+        discovered.setObjectName("zaraDiscoveredSkills")
+        discovered.setAccessibleName("Discovered skills")
+        discovered.setMinimumHeight(160)
+        self.discovered_skills_list = discovered
+        form.addRow("Discovered skills", discovered)
+        hint = QLabel(
+            "A chat loads skills automatically unless you pin a selection on it "
+            "with the Skills button in the chat composer."
+        )
+        hint.setObjectName("zaraSettingsHint")
+        hint.setWordWrap(True)
+        form.addRow("", hint)
+        self.refresh_skills_page()
+        return page
+
+    def refresh_skills_page(self) -> None:
+        self.discovered_skills_list.clear()
+        enabled_widget = self.setting_widgets.get("skills.enabled")
+        enabled = enabled_widget.isChecked() if isinstance(enabled_widget, QCheckBox) else True
+        if not enabled:
+            self.skills_status.setText(
+                "Skills are disabled; chats render no skill context until re-enabled."
+            )
+            return
+        try:
+            entries = self._skill_lister(self.config)
+        except Exception as error:
+            LOG.warning("skills settings page discovery failed: %s: %s",
+                        type(error).__name__, error)
+            self.skills_status.setText(
+                f"Skill discovery failed: {type(error).__name__}: {error}"
+            )
+            return
+        self.skills_status.setText(f"{len(entries)} skill(s) discovered.")
+        for entry in entries:
+            name = str(getattr(entry, "name", "") or "").strip()
+            if not name:
+                continue
+            description = str(getattr(entry, "description", "") or "").strip()
+            label = f"{name} — {description}" if description else name
+            self.discovered_skills_list.addItem(label)
 
     def _connections_page(self) -> QWidget:
         page, form = self._page(
@@ -1328,6 +1628,8 @@ class SettingsWindow(QWidget):
     def _setting_value(self, widget: QWidget) -> Any:
         if isinstance(widget, RootsList):
             return widget.roots()
+        if isinstance(widget, ProfilesEditor):
+            return widget.profiles()
         if isinstance(widget, QLineEdit):
             return widget.text()
         if isinstance(widget, QPlainTextEdit):
@@ -1356,8 +1658,11 @@ class SettingsWindow(QWidget):
 
     def save_settings(self) -> None:
         values = {key: self._setting_value(widget) for key, widget in self.setting_widgets.items()}
+        profiles = values.pop("llm.profiles", None)
         try:
             self.document.update(values)
+            if profiles is not None:
+                self.document.set_llm_profiles(profiles)
         except (OSError, SettingsValidationError) as error:
             self.feedback_label.setText(f"Settings were not saved: {error}")
             return

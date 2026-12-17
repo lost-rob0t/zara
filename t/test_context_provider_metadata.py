@@ -553,8 +553,12 @@ class _RecordingSkills:
     def __init__(self):
         self.select_kwargs = None
 
-    def select(self, user_input, *, max_tokens=None, render_counter=None):
-        self.select_kwargs = {"user_input": user_input, "max_tokens": max_tokens}
+    def select(self, user_input, *, max_tokens=None, render_counter=None, allowed=None):
+        self.select_kwargs = {
+            "user_input": user_input,
+            "max_tokens": max_tokens,
+            "allowed": allowed,
+        }
         return SkillSelection(skills=())
 
     def render(self, selection):

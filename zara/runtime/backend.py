@@ -455,6 +455,43 @@ class RuntimeBackend:
             "provider catalog is not available in this runtime backend"
         )
 
+    def pin_conversation_provider(
+        self,
+        conversation_id: str,
+        provider: str,
+        model: Optional[str] = None,
+    ) -> tuple[str, Optional[str]]:
+        """Pin a resolved provider snapshot onto one conversation."""
+        raise UnsupportedRuntimeCommand(
+            "per-conversation provider pinning is not available in this runtime backend"
+        )
+
+    def conversation_pin(self, conversation_id: str) -> dict[str, Any]:
+        """Return the resolved pin snapshot for one conversation."""
+        raise UnsupportedRuntimeCommand(
+            "per-conversation provider pinning is not available in this runtime backend"
+        )
+
+    def set_conversation_skills(
+        self,
+        conversation_id: str,
+        skills: Optional[tuple[str, ...]],
+    ) -> Optional[tuple[str, ...]]:
+        """Scope one conversation's loaded skills; ``None`` inherits all."""
+        raise UnsupportedRuntimeCommand(
+            "per-conversation skill selection is not available in this runtime backend"
+        )
+
+    def conversation_skills(self, conversation_id: str) -> Optional[tuple[str, ...]]:
+        raise UnsupportedRuntimeCommand(
+            "per-conversation skill selection is not available in this runtime backend"
+        )
+
+    def skill_catalog(self) -> tuple[Any, ...]:
+        raise UnsupportedRuntimeCommand(
+            "per-conversation skill selection is not available in this runtime backend"
+        )
+
     async def query_prolog(
         self,
         goal: str,
@@ -668,6 +705,72 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         if manager is None:
             raise RuntimeError("runtime backend is not started")
         return manager.select_provider(provider, model)
+
+    def pin_conversation_provider(
+        self,
+        conversation_id: str,
+        provider: str,
+        model: Optional[str] = None,
+    ) -> tuple[str, Optional[str]]:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        pin = getattr(manager, "pin_conversation", None)
+        if pin is None:
+            raise UnsupportedRuntimeCommand(
+                "per-conversation provider pinning is not available in this backend"
+            )
+        return pin(conversation_id, provider, model)
+
+    def conversation_pin(self, conversation_id: str) -> dict[str, Any]:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        snapshot = getattr(manager, "conversation_snapshot", None)
+        if snapshot is None:
+            raise UnsupportedRuntimeCommand(
+                "per-conversation provider pinning is not available in this backend"
+            )
+        return snapshot(conversation_id)
+
+    def set_conversation_skills(
+        self,
+        conversation_id: str,
+        skills: Optional[tuple[str, ...]],
+    ) -> Optional[tuple[str, ...]]:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        setter = getattr(manager, "set_conversation_skills", None)
+        if setter is None:
+            raise UnsupportedRuntimeCommand(
+                "per-conversation skill selection is not available in this backend"
+            )
+        setter(conversation_id, skills)
+        return skills
+
+    def conversation_skills(self, conversation_id: str) -> Optional[tuple[str, ...]]:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        getter = getattr(manager, "conversation_skills", None)
+        if getter is None:
+            raise UnsupportedRuntimeCommand(
+                "per-conversation skill selection is not available in this backend"
+            )
+        selection = getter(conversation_id)
+        return tuple(sorted(selection)) if selection is not None else None
+
+    def skill_catalog(self) -> tuple[Any, ...]:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        entries = getattr(manager, "skill_browser_entries", None)
+        if entries is None:
+            raise UnsupportedRuntimeCommand(
+                "per-conversation skill selection is not available in this backend"
+            )
+        return tuple(entries())
 
     def provider_catalog(
         self,

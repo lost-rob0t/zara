@@ -20,7 +20,7 @@ class PortableConversationHistoryTest {
         val schema = File("../../zara/conversation_schema.sql").readText()
         val gradle = File("build.gradle.kts").readText()
 
-        assertTrue(schema.contains("schema v4"))
+        assertTrue(schema.contains("schema v5"))
         assertTrue(schema.contains("CREATE TABLE IF NOT EXISTS desktop_conversations"))
         assertTrue(schema.contains("CREATE TABLE IF NOT EXISTS desktop_messages"))
         assertTrue(schema.contains("CREATE TABLE IF NOT EXISTS desktop_symbolic_projections"))
@@ -31,7 +31,7 @@ class PortableConversationHistoryTest {
         assertTrue(gradle.contains("into(output.resolve(\"database\"))"))
         assertTrue(gradle.contains("rename { \"conversation_schema.sql\" }"))
         assertEquals("local:owner", ConversationHistoryContract.localPrincipalId)
-        assertEquals(4, ConversationHistoryContract.schemaVersion)
+        assertEquals(5, ConversationHistoryContract.schemaVersion)
     }
 
     @Test

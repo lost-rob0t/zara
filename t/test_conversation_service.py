@@ -102,15 +102,20 @@ def test_failures_cancellation_tools_and_provider_are_structured(tmp_path):
     service = make_service(tmp_path)
     state = service.create_conversation("Events")
 
-    service.apply_event(
-        events.ProviderChanged(
-            conversation_id=state.conversation.id,
-            provider="openrouter",
-            model="test-model",
+    assert (
+        service.apply_event(
+            events.ProviderChanged(
+                conversation_id=state.conversation.id,
+                provider="openrouter",
+                model="test-model",
+            )
         )
+        is None
     )
-    assert state.provider == "openrouter"
-    assert state.model == "test-model"
+    # ProviderChanged carries a new default selection: per-chat pins are
+    # immutable snapshots and no conversation is retargeted by it.
+    assert state.provider == ""
+    assert state.model == ""
 
     service.apply_event(
         events.AssistantStarted(conversation_id=state.conversation.id, turn_id="turn-fail")

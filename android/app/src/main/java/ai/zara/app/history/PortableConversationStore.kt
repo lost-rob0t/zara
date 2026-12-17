@@ -42,6 +42,9 @@ data class HistoryConversation(
     val updatedAt: String,
     val provider: String = "",
     val model: String = "",
+    val providerEndpoint: String = "",
+    val providerKeySource: String = "",
+    val skills: List<String>? = null,
 )
 
 data class HistoryMessage(
@@ -64,7 +67,7 @@ data class HistoryConversationState(
 )
 
 internal object ConversationHistoryContract {
-    const val schemaVersion = 4
+    const val schemaVersion = 5
     const val localPrincipalId = "local:owner"
     const val legacyLocalPrincipalId = "__zara_legacy_local_owner__"
     const val schemaAsset = "database/conversation_schema.sql"
@@ -136,6 +139,8 @@ class PortableConversationStore(context: Context) : SQLiteOpenHelper(
             put("updated_at", now)
             put("provider", "")
             put("model", "")
+            put("provider_endpoint", "")
+            put("provider_key_source", "")
             put("principal_id", ConversationHistoryContract.localPrincipalId)
         }
         writableDatabase.insertOrThrow("desktop_conversations", null, values)
@@ -214,6 +219,46 @@ class PortableConversationStore(context: Context) : SQLiteOpenHelper(
         )
         check(changed == 1) { "Conversation disappeared while renaming" }
         return existing.copy(title = cleanTitle, updatedAt = now)
+    }
+
+    /**
+     * Persist the per-chat pin snapshot (desktop `record_pin_snapshot`
+     * parity): provider/model/endpoint/key-source identity plus the
+     * per-conversation skill selection (`null` inherits the default).
+     */
+    @Synchronized
+    fun recordPinSnapshot(
+        conversationId: String,
+        provider: String,
+        model: String,
+        providerEndpoint: String = "",
+        providerKeySource: String = "",
+        skills: List<String>? = null,
+    ): HistoryConversation {
+        val existing = requireNotNull(getConversation(conversationId)) { "Unknown conversation $conversationId" }
+        val now = nowIso()
+        val values = ContentValues().apply {
+            put("provider", provider)
+            put("model", model)
+            put("provider_endpoint", providerEndpoint)
+            put("provider_key_source", providerKeySource)
+            put("skills", skillsToJson(skills))
+            put("updated_at", now)
+        }
+        writableDatabase.update(
+            "desktop_conversations",
+            values,
+            "id = ? AND principal_id = ?",
+            arrayOf(conversationId, ConversationHistoryContract.localPrincipalId),
+        )
+        return existing.copy(
+            provider = provider,
+            model = model,
+            providerEndpoint = providerEndpoint,
+            providerKeySource = providerKeySource,
+            skills = skills?.let { it.toSortedSet().toList() },
+            updatedAt = now,
+        )
     }
 
     @Synchronized
@@ -396,6 +441,7 @@ class PortableConversationStore(context: Context) : SQLiteOpenHelper(
         // SQLiteOpenHelper owns user_version instead.
         repairPrincipalColumn(db, "desktop_conversations")
         repairPrincipalColumn(db, "desktop_messages")
+        repairPinColumns(db, "desktop_conversations")
         repairSymbolicPolicyColumns(db)
         schemaStatements().forEach(db::execSQL)
     }
@@ -408,6 +454,19 @@ class PortableConversationStore(context: Context) : SQLiteOpenHelper(
             .filterNot { it.trimStart().startsWith("--") }
             .joinToString("\n")
         return withoutComments.split(';').map(String::trim).filter(String::isNotEmpty)
+    }
+
+    private fun repairPinColumns(db: SQLiteDatabase, table: String) {
+        if (!tableExists(db, table)) return
+        val columns = tableColumns(db, table)
+        for (column in listOf("provider_endpoint", "provider_key_source")) {
+            if (column !in columns) {
+                db.execSQL("ALTER TABLE $table ADD COLUMN $column TEXT NOT NULL DEFAULT ''")
+            }
+        }
+        if ("skills" !in columns) {
+            db.execSQL("ALTER TABLE $table ADD COLUMN skills TEXT")
+        }
     }
 
     private fun repairPrincipalColumn(db: SQLiteDatabase, table: String) {
@@ -483,6 +542,15 @@ class PortableConversationStore(context: Context) : SQLiteOpenHelper(
         updatedAt = getString(getColumnIndexOrThrow("updated_at")),
         provider = getString(getColumnIndexOrThrow("provider")),
         model = getString(getColumnIndexOrThrow("model")),
+        providerEndpoint = getString(getColumnIndexOrThrow("provider_endpoint")),
+        providerKeySource = getString(getColumnIndexOrThrow("provider_key_source")),
+        skills = nullableString("skills")?.let { raw ->
+            runCatching {
+                (org.json.JSONArray(raw).let { parsed ->
+                    (0 until parsed.length()).map { parsed.getString(it) }
+                })
+            }.getOrNull()?.sorted()?.distinct()
+        },
     )
 
     private fun Cursor.toMessage(): HistoryMessage = HistoryMessage(
@@ -499,8 +567,11 @@ class PortableConversationStore(context: Context) : SQLiteOpenHelper(
         updatedAt = getString(getColumnIndexOrThrow("updated_at")),
     )
 
-    private fun Cursor.nullableString(column: String): String? {
-        val index = getColumnIndexOrThrow(column)
+    /** Desktop `_skills_to_json` parity: `null` inherits; otherwise a sorted, deduplicated JSON list. */
+    private fun skillsToJson(skills: List<String>?): String? =
+        skills?.let { selection -> org.json.JSONArray(selection.toSortedSet().toList()).toString() }
+
+    private fun Cursor.nullableString(column: String): String? {        val index = getColumnIndexOrThrow(column)
         return if (isNull(index)) null else getString(index)
     }
 

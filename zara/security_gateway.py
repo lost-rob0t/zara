@@ -168,6 +168,10 @@ class SecureZaraZmqGateway(ZaraZmqGateway):
             "context.compact",
             "context.compaction",
             "provider.select",
+            "conversation.pin",
+            "conversation.pin.fetch",
+            "conversation.skills",
+            "skill.catalog",
         }:
             return Capability.TOOL_APPROVE
         if message_type in {

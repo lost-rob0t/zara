@@ -845,6 +845,15 @@ AAPT2_OVERRIDE
             ];
 
             shellHook = ''
+              # Hermetic audio loading: `nix develop` inherits LD_LIBRARY_PATH
+              # from the caller's session, and a foreign alsa-lib there (e.g. a
+              # desktop session's build against a different glibc) preempts the
+              # shell's own RUNPATH-resolved alsa when the flake's portaudio is
+              # dlopened — every sounddevice/faster_whisper import then fails
+              # with a GLIBC version error. The flake closure provides every
+              # library the runtime needs, so scrub the inherited value.
+              # Gate: scripts/test-devshell-hermetic.sh
+              unset LD_LIBRARY_PATH
               export PYTHONPATH="$PWD''${PYTHONPATH:+:$PYTHONPATH}"
               echo "Python + Whisper + whisper.cpp/Vulkan + SWI-Prolog + LangChain + MCP v2 ready"
               echo ""

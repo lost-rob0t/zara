@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import Optional
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QHBoxLayout,
+    QMenu,
     QInputDialog,
     QFrame,
     QLabel,
@@ -53,7 +55,15 @@ from zara.desktop.state import DesktopStatus, INITIAL_STATUS
 from zara.desktop.theme import refresh_dynamic_style
 from zara.desktop.windows.fork import fork_conversation_here
 from zara.desktop.windows.regenerate import replay_latest_user_turn
-from zara.runtime.commands import CancelTurn, CommandReceipt, SubmitTurn
+from zara.runtime.commands import (
+    CancelTurn,
+    CommandReceipt,
+    ConversationSkillsReceipt,
+    RequestSkillCatalog,
+    SetConversationSkills,
+    SkillCatalogReceipt,
+    SubmitTurn,
+)
 
 
 class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport):
@@ -86,6 +96,8 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self._cancel_request_id: Optional[str] = None
         self._cancel_conversation_id: Optional[str] = None
         self._tool_activity_expanded = False
+        self._pin_endpoint = ""
+        self._pin_key_source = ""
         self._init_approval_decisions()
 
         self.setObjectName("zaraFullChat")
@@ -231,9 +243,19 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self.permission_chip.file_mode_selected.connect(self.set_file_mode)
         self.permission_chip.tool_revoke_requested.connect(self.revoke_tool_always)
         self.provider_gadget = ProviderMenuButton()
-        self.provider_gadget.provider_selected.connect(self.select_provider)
+        self.provider_gadget.provider_selected.connect(self.pin_current_conversation)
         self.provider_gadget.refresh_hook = self.refresh_provider_catalog
         self._init_provider_selection()
+        self.skills_button = QPushButton("Skills")
+        self.skills_button.setObjectName("zaraSkillsButton")
+        self.skills_button.setAccessibleName("Skills for this chat")
+        self.skills_button.setToolTip("Pick which skills this chat loads")
+        self.skills_button.clicked.connect(self.show_skills_menu)
+        self._skill_entries: tuple = ()
+        self._skill_catalog_request_id: Optional[str] = None
+        self._skill_catalog_supported: Optional[bool] = None
+        self._skill_requests: dict[str, Optional[tuple[str, ...]]] = {}
+        self.current_conversation_skills: Optional[frozenset] = None
 
 
         composer_buttons = QVBoxLayout()
@@ -254,6 +276,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         )
         composer_row.addWidget(self.permission_chip, 0, Qt.AlignmentFlag.AlignBottom)
         composer_row.addWidget(self.provider_gadget, 0, Qt.AlignmentFlag.AlignBottom)
+        composer_row.addWidget(self.skills_button, 0, Qt.AlignmentFlag.AlignBottom)
         composer_row.addWidget(self.approval_bar, 3, Qt.AlignmentFlag.AlignBottom)
         composer_row.addWidget(self.composer, 1)
         composer_row.addLayout(composer_buttons)
@@ -419,6 +442,12 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self._sync_controls()
         self._flush_steering_when_idle()
         self._select_history_id(conversation_id)
+        self.refresh_conversation_pin(conversation_id)
+        self.refresh_skill_catalog()
+        state = self.conversations.get_state(conversation_id)
+        skills = state.conversation.skills
+        self.current_conversation_skills = frozenset(skills) if skills else None
+        self._sync_skills_button()
         self.slash_controller.refresh_goal()
 
     def rename_current(self, title: Optional[str] = None) -> None:
@@ -642,6 +671,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
             self.apply_conversation_update(update)
             return
         self._handle_approval_receipt(receipt)
+        self._handle_skill_receipt(receipt)
         self._handle_provider_receipt(receipt)
         self.apply_conversation_update(update)
 
@@ -656,6 +686,8 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
             self.command_error_label.setText(message or "Cancellation failed")
             self.command_error_label.show()
             self._sync_controls()
+            return
+        if self._handle_skill_failure(request_id, message):
             return
         if self.slash_controller.handle_failure(request_id, message):
             self.apply_conversation_update(update)
@@ -751,14 +783,158 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self._update_provider_label()
         self._scroll_to_bottom()
 
+    def show_skills_menu(self) -> None:
+        menu = self.build_skills_menu()
+        menu.exec(self.skills_button.mapToGlobal(self.skills_button.rect().bottomLeft()))
+
+    def refresh_skill_catalog(self) -> None:
+        if self._skill_catalog_request_id is not None or self._skill_catalog_supported is False:
+            return
+        command = RequestSkillCatalog()
+        self._skill_catalog_request_id = command.request_id
+        self._submit_ambient(command)
+
+    def build_skills_menu(self) -> QMenu:
+        menu = QMenu(self)
+        inherit = menu.addAction("Inherit default (all skills)")
+        inherit.setCheckable(True)
+        inherit.setChecked(self.current_conversation_skills is None)
+        inherit.triggered.connect(lambda _checked=False: self.apply_local_skill_selection(None))
+        if self._skill_entries:
+            menu.addSeparator()
+        for entry in self._skill_entries:
+            name = str(getattr(entry, "name", "") or "")
+            if not name:
+                continue
+            description = str(getattr(entry, "description", "") or "")
+            label = f"{name} — {description}" if description else name
+            action = menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(
+                self.current_conversation_skills is not None and name in self.current_conversation_skills
+            )
+            action.triggered.connect(
+                lambda _checked=False, value=name: self._toggle_skill(value)
+            )
+        if not self._skill_entries:
+            unavailable = menu.addAction("No skill catalog available")
+            unavailable.setEnabled(False)
+        return menu
+
+    def _toggle_skill(self, name: str) -> None:
+        current = set(self.current_conversation_skills or ())
+        if name in current:
+            current.discard(name)
+        else:
+            current.add(name)
+        self.apply_local_skill_selection(tuple(sorted(current)))
+
+    def apply_local_skill_selection(self, skills: Optional[Iterable[str]]) -> None:
+        selection = None if skills is None else tuple(sorted(set(skills)))
+        conversation_id = self._current_conversation_id
+        if conversation_id is None:
+            return
+        command = SetConversationSkills(
+            conversation_id=str(conversation_id),
+            skills=selection,
+        )
+        self._skill_requests[command.request_id] = selection
+        self.current_conversation_skills = frozenset(selection) if selection else None
+        self._sync_skills_button()
+        self.conversations.set_conversation_skills(
+            str(conversation_id), list(selection) if selection else None
+        )
+        self.bridge.submit(command)
+
+    def _sync_skills_button(self) -> None:
+        if self.current_conversation_skills is None:
+            self.skills_button.setText("Skills")
+            self.skills_button.setToolTip("This chat loads skills automatically")
+            return
+        names = ", ".join(sorted(self.current_conversation_skills))
+        self.skills_button.setText(f"Skills ({len(self.current_conversation_skills)})")
+        self.skills_button.setToolTip(f"Pinned: {names}")
+
+    def _handle_skill_receipt(self, receipt: object) -> bool:
+        request_id = getattr(receipt, "request_id", None)
+        if isinstance(receipt, SkillCatalogReceipt):
+            self._skill_catalog_request_id = None
+            self._skill_catalog_supported = True
+            self._skill_entries = tuple(receipt.skills)
+            return True
+        if isinstance(receipt, ConversationSkillsReceipt):
+            requested = self._skill_requests.pop(request_id, None)
+            if receipt.applied:
+                skills = receipt.skills or ()
+                self.current_conversation_skills = frozenset(skills) if skills else None
+                self._sync_skills_button()
+                return True
+            if requested is not None and self._current_conversation_id is not None:
+                self.current_conversation_skills = None
+                self._sync_skills_button()
+                try:
+                    self.conversations.set_conversation_skills(
+                        str(self._current_conversation_id), None
+                    )
+                except KeyError:
+                    pass
+                self.command_error_label.setText(
+                    receipt.error or "Skill selection was not applied"
+                )
+                self.command_error_label.show()
+            return True
+        if request_id in self._skill_requests:
+            self._skill_requests.pop(request_id)
+            self.command_error_label.setText("Skill selection failed")
+            self.command_error_label.show()
+            return True
+        return False
+
+    def _handle_skill_failure(self, request_id: str, message: str) -> bool:
+        requested = self._skill_requests.pop(request_id, None)
+        catalog_stale = request_id == self._skill_catalog_request_id
+        if requested is None and not catalog_stale:
+            return False
+        self._skill_catalog_request_id = None
+        if requested is not None:
+            self.current_conversation_skills = None
+            self._sync_skills_button()
+            self.command_error_label.setText(message or "Skill selection failed")
+            self.command_error_label.show()
+        return True
+
     def _update_provider_label(self) -> None:
         if self._current_conversation_id is None:
             self.provider_label.setText("Provider: runtime default")
             return
-        state = self.conversations.get_state(self.current_conversation_id)
+        state = self.conversations.get_state(self._current_conversation_id)
         provider = state.provider or "runtime default"
         suffix = f" / {state.model}" if state.model else ""
-        self.provider_label.setText(f"Provider: {provider}{suffix}")
+        details = self._pin_detail_suffix()
+        self.provider_label.setText(f"Provider: {provider}{suffix}{details}")
+
+    def _pin_detail_suffix(self) -> str:
+        parts = []
+        if self._pin_endpoint:
+            parts.append(self._pin_endpoint)
+        if self._pin_key_source:
+            parts.append(f"key: {self._pin_key_source}")
+        return f" · {', '.join(parts)}" if parts else ""
+
+    def _apply_pin_snapshot(
+        self,
+        provider: str,
+        model: str,
+        endpoint: str,
+        key_source: str,
+    ) -> None:
+        super()._apply_pin_snapshot(provider, model, endpoint, key_source)
+        self._pin_endpoint = endpoint or ""
+        self._pin_key_source = key_source or ""
+        if self._current_conversation_id is not None:
+            suffix = f" / {model}" if model else ""
+            details = self._pin_detail_suffix()
+            self.provider_label.setText(f"Provider: {provider or 'runtime default'}{suffix}{details}")
 
     def _sync_controls(self) -> None:
         if self._current_conversation_id is None:

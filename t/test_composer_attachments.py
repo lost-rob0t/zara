@@ -19,7 +19,14 @@ from zara.desktop.attachments import (
 )
 from zara.desktop.conversation import ConversationService, ConversationStore
 from zara.desktop.windows import FullChatWindow, QuickCopilotWindow
-from zara.runtime.commands import SubmitTurn
+from zara.runtime.commands import RequestConversationPin, RequestSkillCatalog, SubmitTurn
+
+
+def action_commands(bridge):
+    """Ambient per-chat pin/skill-catalog refreshes ride every conversation
+    activation (settings_providers_pages); tests assert on action commands."""
+    ambient = (RequestConversationPin, RequestSkillCatalog)
+    return [command for command in bridge.commands if not isinstance(command, ambient)]
 
 
 class FakeBridge(QObject):
@@ -239,8 +246,9 @@ def test_full_chat_submit_includes_attachments_and_clears_bar(tmp_path, monkeypa
         window.submit_current_text()
         qt_app.processEvents()
 
-        assert len(bridge.commands) == 1
-        submit = bridge.commands[0]
+        commands = action_commands(bridge)
+        assert len(commands) == 1
+        submit = commands[0]
         assert isinstance(submit, SubmitTurn)
         assert submit.text.startswith("read this")
         assert "[Attached file: note.txt]" in submit.text
@@ -267,7 +275,7 @@ def test_full_chat_submit_after_rejected_attachment_sends_plain_text(tmp_path, m
         window.submit_current_text()
         qt_app.processEvents()
 
-        submit = bridge.commands[0]
+        submit = action_commands(bridge)[0]
         assert isinstance(submit, SubmitTurn)
         assert submit.text == "try this", (
             "a file rejected at pick time must not silently attach or block the turn"

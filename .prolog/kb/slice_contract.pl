@@ -115,6 +115,44 @@ task(wf7_ship_ready, 6, "PR opened at the exact verified head; version context r
 done(wf7_ship_ready, 'ce822bcb4', 'version-context release_ready=true at the candidate head; channel runbook recorded in rage/639-wire-floor-0.5.4.org Outcome').
 milestone_done(wire_floor_0_5_4).
 
+% Milestone: settings_providers_pages — operator request 2026-12-16:
+% multi-provider config, per-chat model pinning, desktop settings overhaul
+% (Assistant -> Providers page, new Behavior page for system prompt,
+% Skills page with config + browser + per-chat skill selection).
+% Android parity mirroring is required in the same branch per AGENTS.md.
+milestone(settings_providers_pages, [slice(1), slice(2), slice(3), slice(4), slice(5), slice(6)]).
+
+slice(1, "provider profiles config: [[llm.profiles]] definitions + resolution, legacy flat [llm] stays default profile").
+slice(2, "per-chat model pinning: conversation keeps pinned provider/model snapshot; default changes never retarget existing or mid-generation chats").
+slice(3, "desktop Providers settings page replaces Assistant: provider definitions + model picker").
+slice(4, "desktop Behavior page hosts the system prompt editor").
+slice(5, "desktop Skills page: enabled/prolog toggles, search paths, discovered-skills list, per-chat skill selection that loads it").
+slice(6, "Android parity mirror of per-chat model + skill selection, changelog + wiki, exact-head battery").
+
+task(spp1_profiles, 1, "provider profile schema + resolution API with tests",
+    "nix develop -c pytest -q t/test_llm_provider_profiles.py").
+task(spp2_chat_pin, 2, "per-chat model pinning in runtime+store with tests",
+    "nix develop -c pytest -q t/test_chat_model_pinning.py").
+task(spp3_providers_page, 3, "Providers settings page replaces Assistant",
+    "nix develop -c pytest -q t/test_desktop_settings_providers_page.py").
+task(spp4_behavior_page, 4, "Behavior settings page hosts system prompt",
+    "nix develop -c pytest -q t/test_desktop_settings_behavior_page.py").
+task(spp5_skills_page, 5, "Skills settings page + per-chat skill selection",
+    "nix develop -c pytest -q t/test_desktop_settings_skills_page.py").
+task(spp6_parity_ship, 6, "Android parity, changelog, wiki, full battery green at head",
+    "nix develop -c bash scripts/test-all.sh").
+
+% Completions — milestone settings_providers_pages (appended per slice).
+done(spp1_profiles, 'a65967069', 'prolog-verify observe: nix develop -c pytest -q t/test_llm_provider_profiles.py (RED first: ImportError PROVIDER_DEFAULT_ENDPOINTS, then 23 passed) + adjacent t/test_config.py t/test_llm.py t/test_provider_selection.py 109 passed').
+done(spp2_chat_pin, '2cae83d71', 'prolog-verify observe: nix develop -c pytest -q t/test_chat_model_pinning.py (RED first: 13 failed on missing pin_conversation/pin columns, then 19 passed) + adjacent agent/conversation/provider suites 181 passed').
+done(spp3_providers_page, '7034ace38', 'prolog-verify observe: nix develop -c pytest -q t/test_desktop_settings_providers_page.py (RED first: ImportError PinConversation, then 12 failed, then 20 passed) + adjacent settings/gadget/provider-selection/pinning suites 93 passed').
+done(spp4_behavior_page, '5dc13574c', 'prolog-verify observe: nix develop -c pytest -q t/test_desktop_settings_behavior_page.py (RED first: 3 failed on missing Behavior page, then 4 passed) + adjacent providers/settings/preferences suites 50 passed').
+done(spp5_skills_page, '1057cb397', 'prolog-verify observe: nix develop -c pytest -q t/test_desktop_settings_skills_page.py (RED first: ImportError SetConversationSkills, then 8 failed, then 21 passed) + adjacent settings/skill/conversation suites 172+39 passed').
+done(spp6_parity_ship, 'a58561ae5', 'prolog-verify observe: exact-head battery (scripts/test-all.sh phases) at a58561ae5 - 12/13 phases PASS; pytest 6501 passed/30 skipped with the single by-design contract-test failure (open spp6 task gate, green once this done/3 exists). Includes the operator-challenged failure classification: GLIBC_2.43/portaudio failures were NOT host drift - nix develop inherited LD_LIBRARY_PATH from the qtile session carrying alsa-lib 3w63mji (built against glibc 2.44, RUNPATH 754mnxii) which preempted the flake RUNPATH-consistent alsa gvgz0nm1 (glibc 2.42) when the flake portaudio gk8w07 dlopens; fixed on-branch by scrubbing LD_LIBRARY_PATH in the dev shell + scripts/test-devshell-hermetic.sh gate (red then green). 15 desktop test failures were branch-caused by slices 3-5 ambient pin/skill refreshes + new composer widget + ProviderChanged pin semantics + skill select allowed= kwarg - fixed in a58561ae5. Exact-head battery re-run recorded in .prolog/runs/run-d3598d125.pl at the ledger commit.').
+
+% All six spp tasks carry done/3; the milestone can close (operator merge decision is separate).
+milestone_done(settings_providers_pages).
+
 % MACHINE-SPIRIT/2 — operator desktop/runtime batch, filed 2026-12-16
 % (issues #647-#658). Four implementation slices + one integration slice,
 % mirroring the four-worker execution plan. Gates name the TDD test files

@@ -69,13 +69,22 @@ from .commands import (
     ListPeerChats,
     MuteSpeech,
     PluginCatalogReceipt,
+    PinConversation,
+    PinConversationReceipt,
+    ConversationPinReceipt,
+    ConversationSkillsReceipt,
     PrologQueryReceipt,
     ProviderCatalogReceipt,
     ProviderSelectionReceipt,
     ReadPeerChat,
     RejectTool,
+    RequestConversationPin,
     RequestPluginCatalog,
     RequestProviderCatalog,
+    RequestSkillCatalog,
+    SetConversationSkills,
+    SkillCatalogEntry,
+    SkillCatalogReceipt,
     RevokeTextContext,
     RestartRuntime,
     RuntimeCommand,
@@ -1135,6 +1144,122 @@ class RuntimeHost:
             applied=True,
         )
 
+    def _pin_conversation(self, command: PinConversation) -> PinConversationReceipt:
+        backend = self._require_backend()
+        try:
+            provider, model = backend.pin_conversation_provider(
+                command.conversation_id, command.provider, command.model
+            )
+        except ProviderSelectionError as error:
+            return PinConversationReceipt(
+                request_id=command.request_id,
+                conversation_id=command.conversation_id,
+                provider=command.provider,
+                model=command.model or "",
+                applied=False,
+                error=str(error)[:256],
+            )
+        except UnsupportedRuntimeCommand as error:
+            return PinConversationReceipt(
+                request_id=command.request_id,
+                conversation_id=command.conversation_id,
+                provider=command.provider,
+                model=command.model or "",
+                applied=False,
+                error=str(error)[:256],
+            )
+        if not isinstance(provider, str) or provider != command.provider:
+            raise RuntimeHostError("runtime backend returned an invalid conversation pin")
+        if model is not None and not isinstance(model, str):
+            raise RuntimeHostError("runtime backend returned an invalid conversation pin")
+        try:
+            snapshot = backend.conversation_pin(command.conversation_id)
+            if not isinstance(snapshot, dict):
+                raise RuntimeHostError("runtime backend returned an invalid conversation pin")
+            endpoint = str(snapshot.get("endpoint") or "")
+            key_source = str(snapshot.get("key_source") or "")
+        except UnsupportedRuntimeCommand:
+            endpoint = ""
+            key_source = ""
+        return PinConversationReceipt(
+            request_id=command.request_id,
+            detail="conversation pinned",
+            conversation_id=command.conversation_id,
+            provider=provider,
+            model=model or "",
+            endpoint=endpoint,
+            key_source=key_source,
+            applied=True,
+        )
+
+    def _conversation_pin(self, command: RequestConversationPin) -> ConversationPinReceipt:
+        backend = self._require_backend()
+        try:
+            snapshot = backend.conversation_pin(command.conversation_id)
+        except UnsupportedRuntimeCommand as error:
+            return ConversationPinReceipt(
+                request_id=command.request_id,
+                conversation_id=command.conversation_id,
+                detail=str(error)[:256],
+            )
+        if not isinstance(snapshot, dict):
+            raise RuntimeHostError("runtime backend returned an invalid conversation pin")
+        return ConversationPinReceipt(
+            request_id=command.request_id,
+            detail="conversation pin",
+            conversation_id=command.conversation_id,
+            provider=str(snapshot.get("provider") or ""),
+            model=str(snapshot.get("model") or ""),
+            endpoint=str(snapshot.get("endpoint") or ""),
+            key_source=str(snapshot.get("key_source") or ""),
+        )
+
+    def _set_conversation_skills(self, command: SetConversationSkills) -> ConversationSkillsReceipt:
+        backend = self._require_backend()
+        try:
+            skills = backend.set_conversation_skills(command.conversation_id, command.skills)
+        except (ValueError, RuntimeError) as error:
+            return ConversationSkillsReceipt(
+                request_id=command.request_id,
+                conversation_id=command.conversation_id,
+                skills=command.skills or (),
+                applied=False,
+                error=str(error)[:256],
+            )
+        except UnsupportedRuntimeCommand as error:
+            return ConversationSkillsReceipt(
+                request_id=command.request_id,
+                conversation_id=command.conversation_id,
+                skills=command.skills or (),
+                applied=False,
+                error=str(error)[:256],
+            )
+        return ConversationSkillsReceipt(
+            request_id=command.request_id,
+            detail="conversation skills applied",
+            conversation_id=command.conversation_id,
+            skills=skills or (),
+            applied=True,
+        )
+
+    def _skill_catalog(self, command: RequestSkillCatalog) -> SkillCatalogReceipt:
+        backend = self._require_backend()
+        try:
+            entries = backend.skill_catalog()
+        except UnsupportedRuntimeCommand:
+            return SkillCatalogReceipt(
+                request_id=command.request_id,
+                detail="skill catalog is not available in this runtime backend",
+            )
+        for entry in entries:
+            if not isinstance(entry, SkillCatalogEntry):
+                raise RuntimeHostError("runtime backend returned an invalid skill catalog")
+        return SkillCatalogReceipt(
+            request_id=command.request_id,
+            detail="skill catalog",
+            skills=tuple(entries),
+        )
+
     def _provider_catalog(self, command: RequestProviderCatalog) -> ProviderCatalogReceipt:
         try:
             entries, active_provider, active_model = self._require_backend().provider_catalog()
@@ -1287,6 +1412,14 @@ class RuntimeHost:
                 )
             if isinstance(command, SelectProvider):
                 return self._select_provider(command)
+            if isinstance(command, PinConversation):
+                return self._pin_conversation(command)
+            if isinstance(command, RequestConversationPin):
+                return self._conversation_pin(command)
+            if isinstance(command, SetConversationSkills):
+                return self._set_conversation_skills(command)
+            if isinstance(command, RequestSkillCatalog):
+                return self._skill_catalog(command)
             if isinstance(command, RequestProviderCatalog):
                 return self._provider_catalog(command)
             if isinstance(command, RunPrologQuery):

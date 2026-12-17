@@ -262,13 +262,18 @@ def test_full_chat_window_chip_hides_without_ports(tmp_path):
         command_failed = Signal(str, str)
 
         def submit(self, command):
-            # A scope-less window may only read the goal banner (#650);
-            # nothing else — especially not arbitrary goal text — may leave.
+            # Ambient per-chat pin/skill-catalog refreshes ride conversation
+            # activation (settings_providers_pages), and a scope-less window
+            # may only read the goal banner (#650); anything else means the
+            # window took an action without its permission ports.
+            from zara.runtime.commands import RequestConversationPin, RequestSkillCatalog
+
             if scopeless_window_permits(command):
                 return None
-            raise AssertionError(
+            assert isinstance(command, (RequestConversationPin, RequestSkillCatalog)), (
                 f"unexpected command from a scope-less window: {command!r}"
             )
+            return None
 
     service = ConversationService(
         ConversationStore(DatabaseManager(tmp_path / "full-perm.db"))

@@ -86,6 +86,43 @@ sealed interface ApprovalReceipt {
         val activeProvider: String?,
         val activeModel: String?,
     ) : ApprovalReceipt
+
+    /** `conversation.pinned`: applied=false carries a short actionable daemon error. */
+    data class ConversationPin(
+        override val requestId: String,
+        val conversationId: String,
+        val provider: String,
+        val model: String,
+        val endpoint: String,
+        val keySource: String,
+        val applied: Boolean,
+        val error: String,
+    ) : ApprovalReceipt
+
+    /** `conversation.pin.snapshot`: read-only pin snapshot for the open chat. */
+    data class ConversationPinSnapshot(
+        override val requestId: String,
+        val conversationId: String,
+        val provider: String,
+        val model: String,
+        val endpoint: String,
+        val keySource: String,
+    ) : ApprovalReceipt
+
+    /** `conversation.skills.accepted`; empty `skills` inherits the default selection. */
+    data class ConversationSkills(
+        override val requestId: String,
+        val conversationId: String,
+        val skills: List<String>,
+        val applied: Boolean,
+        val error: String,
+    ) : ApprovalReceipt
+
+    /** `skill.catalog.completed`: bounded discovered-skill entries for the picker. */
+    data class SkillCatalog(
+        override val requestId: String,
+        val skills: List<SkillCatalogEntryWire>,
+    ) : ApprovalReceipt
 }
 
 /** Receipt for one context meter/compaction command (desktop parity). */
@@ -764,6 +801,40 @@ class ZaraTextClientActor(
         ZaraTextCodec.encodeProviderSelect(requestId, sessionId, provider, model, timestampNs)
     }
 
+    override fun conversationPin(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+        provider: String,
+        model: String?,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeConversationPin(requestId, sessionId, conversationId, provider, model, timestampNs)
+    }
+
+    override fun conversationPinFetch(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeConversationPinFetch(requestId, sessionId, conversationId, timestampNs)
+    }
+
+    override fun conversationSkills(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+        skills: List<String>?,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeConversationSkills(requestId, sessionId, conversationId, skills, timestampNs)
+    }
+
+    override fun skillCatalog(
+        generation: Long,
+        sessionId: String,
+    ): CompletableFuture<ApprovalReceipt> = submitApprovalCommand(generation, sessionId) { requestId, timestampNs ->
+        ZaraTextCodec.encodeSkillCatalog(requestId, sessionId, timestampNs)
+    }
+
     /**
      * Queue one authority command. The frame is sent on the executor: either
      * by the open turn stream (which drains the queue between event polls) or
@@ -886,6 +957,10 @@ class ZaraTextClientActor(
             is TextServerMessage.FileAccessAccepted -> message.replyTo
             is TextServerMessage.ProviderSelected -> message.replyTo
             is TextServerMessage.ProviderCatalogCompleted -> message.replyTo
+            is TextServerMessage.ConversationPinned -> message.replyTo
+            is TextServerMessage.ConversationPinSnapshot -> message.replyTo
+            is TextServerMessage.ConversationSkillsAccepted -> message.replyTo
+            is TextServerMessage.SkillCatalogCompleted -> message.replyTo
             else -> return false
         }
         val command = pendingApprovalAcks.remove(requestId) ?: return false
@@ -908,6 +983,20 @@ class ZaraTextClientActor(
                     message.providers,
                     message.active?.provider,
                     message.active?.model,
+                )
+                is TextServerMessage.ConversationPinned -> ApprovalReceipt.ConversationPin(
+                    requestId, message.conversationId, message.provider, message.model,
+                    message.endpoint, message.keySource, message.applied, message.error,
+                )
+                is TextServerMessage.ConversationPinSnapshot -> ApprovalReceipt.ConversationPinSnapshot(
+                    requestId, message.conversationId, message.provider, message.model,
+                    message.endpoint, message.keySource,
+                )
+                is TextServerMessage.ConversationSkillsAccepted -> ApprovalReceipt.ConversationSkills(
+                    requestId, message.conversationId, message.skills, message.applied, message.error,
+                )
+                is TextServerMessage.SkillCatalogCompleted -> ApprovalReceipt.SkillCatalog(
+                    requestId, message.skills,
                 )
                 else -> ApprovalReceipt.Approved(requestId)
             }
@@ -1276,6 +1365,10 @@ class ZaraTextClientActor(
                     is TextServerMessage.ContextUsage,
                     is TextServerMessage.ProviderSelected,
                     is TextServerMessage.ProviderCatalogCompleted,
+                    is TextServerMessage.ConversationPinned,
+                    is TextServerMessage.ConversationPinSnapshot,
+                    is TextServerMessage.ConversationSkillsAccepted,
+                    is TextServerMessage.SkillCatalogCompleted,
                     -> throw ZaraWireException(
                         "unexpected response during assistant turn",
                         code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_UNEXPECTED_MESSAGE,
@@ -1544,6 +1637,10 @@ class ZaraTextClientActor(
             is TextServerMessage.ContextUsage,
             is TextServerMessage.ProviderSelected,
             is TextServerMessage.ProviderCatalogCompleted,
+            is TextServerMessage.ConversationPinned,
+            is TextServerMessage.ConversationPinSnapshot,
+            is TextServerMessage.ConversationSkillsAccepted,
+            is TextServerMessage.SkillCatalogCompleted,
             -> return null
         }
     }

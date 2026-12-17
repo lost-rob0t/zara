@@ -1,8 +1,14 @@
--- Zara portable conversation history schema v4.
+-- Zara portable conversation history schema v5.
 --
 -- Compatibility ABI: the desktop_* table names are intentionally retained so
 -- existing Zara Desktop databases can be opened directly by Android and vice
 -- versa. Do not rename these tables without a migration on both platforms.
+--
+-- v5 adds the per-conversation pin snapshot columns (provider_endpoint,
+-- provider_key_source) and the per-conversation skill selection (skills) so a
+-- database written on either platform preserves pins made on the other.
+-- Existing v4 databases are upgraded in place by ALTER TABLE on both
+-- platforms; the CREATE TABLE statements stay idempotent.
 --
 -- The symbolic projection table is additive to the same conversation-history
 -- database. It is not a second chat/history authority: every row is owned by a
@@ -16,6 +22,9 @@ CREATE TABLE IF NOT EXISTS desktop_conversations (
     updated_at TEXT NOT NULL,
     provider TEXT NOT NULL DEFAULT '',
     model TEXT NOT NULL DEFAULT '',
+    provider_endpoint TEXT NOT NULL DEFAULT '',
+    provider_key_source TEXT NOT NULL DEFAULT '',
+    skills TEXT,
     principal_id TEXT NOT NULL DEFAULT 'local:owner'
 );
 

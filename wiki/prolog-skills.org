@@ -212,6 +212,24 @@ a prolog engine is available. A broken skill disables the tool pair with a
 logged warning instead of failing agent startup; malformed configuration
 values fail closed.
 
+* Settings page and per-chat selection
+
+Settings → Skills mirrors this configuration: the enabled/prolog toggles,
+the =prolog_search_paths= editor, and the discovered-skills list (name plus
+description) fetched through the =skill.catalog= ZARA/1 command.
+
+Per-chat selection scopes one conversation's loaded skills without touching
+the configuration:
+
+- =SetConversationSkills(conversation_id, skills|None)= — =None= inherits
+  the default discovered set; a name list pins the turn's skill context to
+  those skills (bounded count, duplicate-free, validated names).
+- The desktop Skills page and the Android =ChatSkillsChip= share the same
+  selection through the =conversation.skills= wire pair; the pinned list is
+  persisted per conversation in the shared schema (v5 =skills= column).
+- The receipt =ConversationSkillsReceipt(conversation_id, skills, applied,
+  error)= reports failures in-band instead of crashing the turn.
+
 * Migration seam
 
 - skill files are plain SWI-Prolog; the =skill_registry= multifile

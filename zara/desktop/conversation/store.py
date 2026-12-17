@@ -6,6 +6,7 @@ import dataclasses
 import logging
 import uuid
 from datetime import datetime, timezone
+import json
 from typing import Any, Optional, TYPE_CHECKING
 
 from zara.conversation_schema import (
@@ -38,6 +39,24 @@ _TERMINAL_MESSAGE_STATUSES = frozenset(
         MessageStatus.CANCELLED.value,
     }
 )
+
+
+def _skills_to_json(skills):
+    if skills is None:
+        return None
+    return json.dumps(sorted(set(skills)))
+
+
+def _skills_from_json(raw):
+    if raw is None:
+        return None
+    try:
+        names = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
+        return None
+    return sorted(set(names))
 
 
 def _now_iso() -> str:
@@ -146,6 +165,8 @@ class ConversationStore(SymbolicProjectionMixin):
                 "updated_at": record.updated_at,
                 "provider": record.provider,
                 "model": record.model,
+                "provider_endpoint": record.provider_endpoint,
+                "provider_key_source": record.provider_key_source,
                 "principal_id": self._storage_principal_id,
             },
             messages=messages,
@@ -184,6 +205,20 @@ class ConversationStore(SymbolicProjectionMixin):
             self._repair_principal_column(conn, "desktop_messages")
             for statement in conversation_schema_statements():
                 conn.execute(statement)
+            self._repair_pin_columns(conn, "desktop_conversations")
+
+    @staticmethod
+    def _repair_pin_columns(conn, table: str) -> None:
+        columns = {
+            row["name"] for row in conn.execute(f"PRAGMA table_info({table})")
+        }
+        for column in ("provider_endpoint", "provider_key_source"):
+            if columns and column not in columns:
+                conn.execute(
+                    f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
+                )
+        if columns and "skills" not in columns:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN skills TEXT")
 
     @staticmethod
     def _repair_principal_column(conn, table: str) -> None:
@@ -251,8 +286,9 @@ class ConversationStore(SymbolicProjectionMixin):
         self._db.execute(
             """
             INSERT INTO desktop_conversations
-                (id, title, created_at, updated_at, provider, model, principal_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (id, title, created_at, updated_at, provider, model,
+                 provider_endpoint, provider_key_source, skills, principal_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record.id,
@@ -261,6 +297,9 @@ class ConversationStore(SymbolicProjectionMixin):
                 record.updated_at,
                 record.provider,
                 record.model,
+                record.provider_endpoint,
+                record.provider_key_source,
+                _skills_to_json(record.skills),
                 self._storage_principal_id,
             ),
         )
@@ -272,7 +311,8 @@ class ConversationStore(SymbolicProjectionMixin):
         cursor = self._db.execute(
             """
             UPDATE desktop_conversations
-            SET title = ?, updated_at = ?, provider = ?, model = ?
+            SET title = ?, updated_at = ?, provider = ?, model = ?,
+                provider_endpoint = ?, provider_key_source = ?, skills = ?
             WHERE id = ? AND principal_id = ?
             """,
             (
@@ -280,6 +320,9 @@ class ConversationStore(SymbolicProjectionMixin):
                 record.updated_at,
                 record.provider,
                 record.model,
+                record.provider_endpoint,
+                record.provider_key_source,
+                _skills_to_json(record.skills),
                 record.id,
                 self._storage_principal_id,
             ),
@@ -314,6 +357,9 @@ class ConversationStore(SymbolicProjectionMixin):
             updated_at=row["updated_at"],
             provider=row["provider"],
             model=row["model"],
+            provider_endpoint=row["provider_endpoint"],
+            provider_key_source=row["provider_key_source"],
+            skills=_skills_from_json(row["skills"]),
         )
 
     def list_conversations(self, query: str = "", *, limit: int = 100) -> list[ConversationRecord]:
@@ -354,6 +400,9 @@ class ConversationStore(SymbolicProjectionMixin):
                 updated_at=row["updated_at"],
                 provider=row["provider"],
                 model=row["model"],
+                provider_endpoint=row["provider_endpoint"],
+                provider_key_source=row["provider_key_source"],
+                skills=_skills_from_json(row["skills"]),
             )
             for row in rows
         ]
