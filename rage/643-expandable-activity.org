@@ -178,6 +178,3 @@ ThoughtChip.segments, thought-bound unit consistency, remaining nits).
 
 PR: opened at the exact voted code state ec6ce6fea plus this evidence
 commit (append-only rage bookkeeping, no code change).
-
-
-
