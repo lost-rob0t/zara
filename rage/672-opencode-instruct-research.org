@@ -1,0 +1,364 @@
+* Run identity
+- Consumed issue :: #672 ("[research] Download opencode, analyze its instructions/instruct tool, and how to apply it to Zara")
+- Branch :: =rage/672-opencode-instruct-research=
+- RAGE start commit :: =24161628bcb0b527b47469481d18c7e75cbfc500= (origin/master, merge of PR #662 "Settings overhaul")
+- Mode :: Auto-RAGE research iteration (ADADR Analyze/Design; no production code changes)
+- Worktree :: =/home/unseen/git/worktrees/zarathushtra-research-672-opencode-instruct=
+
+* Sources
+- Upstream repo :: https://github.com/sst/opencode (Anomaly/Opencode)
+- Upstream version :: v2.6.3 (=package.json: "version": "2.6.3"=, =CHANGELOG.md "v2.6.3 — 2026-12-17"=)
+- Upstream commit :: =0ebc6545a77e881064f6794477e85d32786ddd4b= (2026-12-18, shallow clone at =/tmp/opencode/opencode-src=)
+- Method :: read actual TypeScript source in =packages/core/src=, =packages/util/src=, =packages/schema/src=, =packages/cli/src=; docs page cross-checked and marked verified/unverified per claim
+- Local docs :: =services/site/src/docs/content/instructions.mdx= (139 lines, English canonical)
+- Forgejo issue :: git.starintel.actor/nsaspy/zara issue #672
+
+* Upstream findings
+
+** (a) The instructions system: discovery, merge, injection
+
+*** Three discovery layers
+opencode assembles ambient instructions from three independent layers
+(=packages/core/src/config/plugin/instruction.ts:206-225=, =refresh= combines
+them in fixed order =[...sources.global, ...sources.project, ...sources.configured]=):
+
+1. *Global*: =~/.config/opencode/AGENTS.md=; when missing and Claude
+   compat is on, =~/.claude/CLAUDE.md= stands in
+   (=instruction.ts:50-57=, =globalFiles=).
+2. *Project*: every =AGENTS.md= found by walking ancestors from the
+   session's working directory up to a stop boundary — the home
+   directory if the workspace lives under it, else the project root
+   (=instruction.ts:47-48=; =projectSource= at =93-103= calling
+   =SessionInstructions.discoverUp=).
+3. *Configured*: the =instructions: []= array in =opencode.json=
+   (=packages/schema/src/config.ts:102-104= "Additional paths or URLs
+   supplying ambient instructions"), which accepts literal files, glob
+   patterns, and HTTP(S) URLs (=instruction.ts:107-127= =match=,
+   =129-162= =configuredSource=, =164-195= remote fetch with 5 s
+   timeout and keep-last-good-copy on failure).
+
+*** Filename precedence and CLAUDE.md fallback
+- Per directory, =AGENTS.md= beats =CLAUDE.md=: names are tried in
+  priority order and the first hit wins
+  (=packages/core/src/session/instructions.ts:78-87= =readFirst=;
+  names from =InstructionDiscovery.filenames= at
+  =packages/core/src/instruction-discovery.ts:127-130=).
+- A symlink between the two loads once because the read file itself is
+  excluded from its own directory's re-probe
+  (=session/instructions.ts:167-176=, filter on
+  =sameDirectory(rules.join(dir, input.names[0]), resolved)=).
+- Toggleable via =InstructionDiscovery= options
+  ={project, global, claude}=, default all on
+  (=instruction-discovery.ts:49-54=, =101-104=); CLI wires env vars
+  =OPENCODE_DISABLE_PROJECT_CONFIG=, =OPENCODE_DISABLE_CLAUDE_CODE=,
+  =OPENCODE_DISABLE_CLAUDE_CODE_PROMPT=, =OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=
+  (=packages/cli/src/server-process.ts:124-136=). Subagent/worker
+  contexts run with project+global discovery explicitly disabled via
+  =InstructionDiscovery.configured({project: false, global: false})=
+  (=packages/core/src/instance.ts:181=).
+
+*** Ancestor walk semantics
+- =ancestors(start, stop, rules)= walks upward inclusively from =start=
+  to =stop= or filesystem root
+  (=session/instructions.ts:43-54=).
+- =discoverUp= probes every candidate name per directory, highest
+  priority first, concurrently, and keeps one file per directory
+  (=session/instructions.ts:89-113=).
+- Ordering: global first, then *nearest-to-farthest* (cwd → root) —
+  the editor insertion order is the render order
+  (=instruction-discovery.ts:30-33= comment; =instruction.ts:67-76=
+  candidate construction). opencode does not resolve conflicts
+  between files; they are concatenated under
+  =Instructions from: <path>= headers
+  (=instruction-discovery.ts:132-134= =render=).
+
+*** Lazy nested-directory discovery (read-triggered)
+Beyond the eager project walk, files *below* the workspace are
+discovered when the agent touches them: after every successful =read=
+or directory listing, a hook walks from the read target up to the
+working directory (exclusive) and injects newly found instruction
+files as durable synthetic messages
+(=packages/core/src/tool/plugin/read.ts:159-173=; walk/exclusion logic
+=session/instructions.ts:129-176=; injection via
+=bus.publish(SessionEvent.Synthetic, ...)= at =209-215=). This is the
+mechanism the docs describe as "Reading a file or listing a directory
+loads any AGENTS.md files between that target and the workspace"
+(=instructions.mdx:60-77=, verified against code).
+
+*** Injection point
+All instruction sources are combined per request in a stable,
+cache-friendly order in =SessionContext.select=
+(=packages/core/src/session/context.ts:252-289=): code-mode guidance,
+MCP, references, skills, machines, discovery (=AGENTS.md=), builtins
+(date/env/tmp), cwd instructions, session entries, and finally the
+agent-specific instructions (last, because agent switching is the most
+volatile; comment at =269-271=). The rendered baseline is frozen into
+the durable event log and replayed into each model request as history
+initial (=instruction-state.ts:212-221= =initial=,
+=context.ts:299-308= =primary=).
+
+** (b) The /init flow ("instruct" tool)
+
+- =/init= is a *command template*, not a bespoke tool:
+  =packages/core/src/plugin/command.ts:29-47= registers =["init",
+  "guided AGENTS.md setup", PROMPT_INITIALIZE]= and expands the
+  template into a normal user prompt (=$ARGUMENTS= substitution,
+  =${path}= → project directory, trailing user input appended).
+- The prompt itself is a 65-line investigation and writing brief:
+  =packages/core/src/plugin/command/initialize.txt=:
+  - investigate README, manifests, lockfiles, CI, existing instruction
+    files first (lines 8-19); "prefer executable sources of truth over
+    prose" (line 19)
+  - extract exact commands, single-test invocations, command order,
+    monorepo boundaries, toolchain quirks (lines 21-32)
+  - ask the user at most one short batch of questions via a =question=
+    tool, only what the repo cannot answer (lines 34-43)
+  - writing rules: high-signal only, "When in doubt, omit", exclude
+    generic advice and speculative claims (lines 45-63)
+  - if =AGENTS.md= already exists, improve in place, preserve verified
+    guidance, delete fluff (line 65).
+- There is no dedicated "write AGENTS.md" tool; generation relies on
+  the ordinary write/edit path plus the prompt's quality bars.
+
+** (c) Interaction with agents, modes, permissions, skills/plugins
+
+- *Per-agent instructions*: =Agent.Info.instructions=
+  (=packages/schema/src/agent.ts:27-36=) adds text *on top of* the
+  default system prompt while the agent is selected ("without
+  replacing it like =system="). A plain string is wrapped with
+  enter/leave framing so models reliably drop it when the session
+  switches agents; ={selected, unselected}= sends both texts verbatim
+  (=packages/core/src/instructions/agent.ts:34-52=, esp. the comment
+  at 43-45). Switching agents mid-session emits one update message
+  (previous agent's =inactive= text + new agent's =active= text,
+  =agent.ts:23-24=).
+- *Modes*: subagent/worker locations get discovery turned off
+  (=instance.ts:181=) — ambient repo guidance is a primary-session
+  concern; delegated workers inherit explicit context instead.
+- *Permissions*: the session's effective permission policy narrows the
+  tool snapshot and hence which instruction sources can contribute
+  (=context.ts:209-210= =Permission.Policy.fromRules=; skill guidance
+  is filtered by policy at =packages/core/src/skill/instructions.ts:49-68=
+  =Skill.available(...policy)=).
+- *Skills*: skill *summaries* (id/name/description) are themselves an
+  instruction source rendered as an =<available_skills>= catalog with
+  delta-update notices (added/changed/removed)
+  (=skill/instructions.ts:25-46=); full skill bodies load on invoke.
+- *MCP*: server instructions render as =<mcp_instructions>= blocks with
+  the same delta machinery (=packages/core/src/mcp/instructions.ts:11-46=).
+- *Plugins*: internal and user plugins register additional instruction
+  sources by transforming shared state; sibling contributors interleave
+  by transform registration order
+  (=instruction-discovery.ts:28-36= Editor doc comment).
+
+** (d) Size, refresh, caching behavior
+
+- *Size cap*: one instruction file is capped at 512 KiB
+  (=session/instructions.ts:22-24= =MAX_BYTES = 512 * 1024= with the
+  comment "Guidance belongs in context; a file this large is not
+  guidance"). Oversized files are *skipped silently*, never truncated
+  into context (=session/instructions.ts:63-76= bounded read rejects
+  before decode; host reads mirror this at
+  =config/plugin/instruction.ts:260-273=).
+- *Refresh*: file watchers subscribe to every discovered instruction
+  file; watcher bursts are debounced 100 ms then trigger a rescan +
+  discovery reload (=config/plugin/instruction.ts:64-80=,
+  =227-234=). Config edits trigger =reconfigure → refresh → reload= on
+  =config.updated= (=236-239=). Nested read-discovered files are *not*
+  refreshed after injection (docs =instructions.mdx:79-80= "Edits to a
+  nested file are not detected automatically after it loads";
+  consistent with the one-shot synthetic injection at
+  =session/instructions.ts:209-215=).
+- *Caching / dedup*: instruction values are content-addressed — each
+  source is hashed (sha256 over canonical JSON, =instructions/index.ts:205-207=)
+  and only hash *deltas* are stored and replayed
+  (=session/instruction-state.ts:21-36= =observe=, =38-61= =commit=).
+  Sessions keep a per-source baseline (=initial_values=) plus folded
+  updates; reverts fold or reset epochs while preserving the prompt
+  cache (=instruction-state.ts:145-170= =rewind= comment). A session's
+  injected-path set is derived from prior synthetic messages, so
+  re-reads do not re-inject, but compaction/revert re-opens injection
+  (in-flight claim released on settle, =session/instructions.ts:126-127=
+  and =217-232=; dedup via =previouslyInjected= at =253-267=).
+- *Failure semantics*: a transient read failure keeps the last known
+  instructions (=Instructions.unavailable=) instead of deleting them;
+  an observed absence is =removed= and rendered as "Previously loaded
+  instructions no longer apply" (=instructions/index.ts:20-25=,
+  =instruction-discovery.ts:91=; docs =instructions.mdx:105-112=
+  verified against =cwd-instructions.ts:93-99=).
+- *Prompt-cache ordering*: sources are ordered "most to least shared
+  across sessions" so the baseline stays a reusable prefix
+  (=context.ts:269-271= comment).
+
+* Zara mapping
+
+What Zara has today (verified in repo at =24161628b=):
+- =[agent].system_prompt= in =config.toml=, inline text or file path,
+  resolved by =ZaraConfig.get_agent_system_prompt()=
+  (=zara/config.py:1155-1195=; relative paths resolve against
+  =config_dir=).
+- Prompt assembly seam: =base_agent_system_prompt= /
+  =build_agent_system_prompt= (=zara/agent/prompting.py:183-203=),
+  consumed via =zara/plugins/builtin/agent_mode_hooks.py:108= and the
+  agent context system message (=zara/agent/context.py:956=).
+- Skill system: =SkillRegistry= roots + =rglob("SKILL.md")= with
+  duplicate detection (=zara/agent/skills.py:136-190=), roots from
+  =[skills]= config (=zara/agent/__init__.py:187-191=; =zara/config.py:349-362=).
+- Trust gate precedent: =drop_untrusted_project_skill_roots=
+  (=zara/agent/tools/registry.py:80-112=) + =skills.trust_project_skills=
+  validation (=registry.py:365-392=) — repo content is untrusted by
+  default and dropped fail-closed.
+- Prolog-first intent routing with AGENTS.md as policy documentation
+  (=zara/runtime/intent_router.py:1-8=).
+- Desktop/Android parity gate: =t/test_desktop_mobile_parity.py=.
+
+** Adoption candidates (minimal, research recommendation only)
+
+1. *Per-project instructions file discovery (AGENTS.md-style)*
+   - New config seam under =[agent]=, following existing conventions:
+     e.g. =[agent].instructions_enabled= (bool, default false) and
+     =[agent].instructions_paths= (list of filenames, default
+     =["AGENTS.md"]=) — added to the =ZaraConfig= defaults block and
+     validated like =skills.*= booleans are today
+     (=zara/config.py:219= area for defaults; validation pattern at
+     =zara/agent/tools/registry.py:365-372=).
+   - Discovery helper modeled on =ancestors=/=discoverUp=: walk from
+     the active *project root* (Zara has a coding-projects concept,
+     =zara/config.py:1140-1153= =coding_agents.projects=) up to a stop
+     boundary; read files ≤ a size cap; concatenate under
+     ="Instructions from: <path>"= headers.
+   - Injection point: extend =build_agent_system_prompt= (or the
+     context assembly at =zara/agent/context.py:956=) to append the
+     discovered block *after* the configured system prompt — same
+     seam opencode uses for its agent-instructions source.
+   - Trust: reuse the =trust_project_skills= pattern. Repo-owned
+     instruction files should be gated by an explicit
+     =[agent].trust_project_instructions= flag defaulting false, with
+     fail-closed resolve handling copied from
+     =drop_untrusted_project_skill_roots= — *unless* the operator
+     decides instruction text is read-only guidance (lower risk than
+     Prolog execution) and a read-only default true is acceptable.
+     This is an operator decision (see open questions).
+   - Mirroring rule: if the desktop Settings page exposes the toggle
+     (=zara/desktop/windows/settings.py:662-664= registers
+     =agent.system_prompt= today; =zara/desktop/preferences.py:80=
+     type registry), the Android settings surface must mirror it in
+     the same branch per the parity rule enforced by
+     =t/test_desktop_mobile_parity.py=.
+
+2. *A =/init=-style bootstrap command*
+   - Zara's equivalent is a small repo-local skill or a
+     =coding-agents= helper that expands a template brief (adapted
+     from opencode's =initialize.txt= content list: exact commands,
+     single-test invocation, monorepo boundaries, quirks, "when in
+     doubt omit") into the existing coding-agent harness
+     (=zara/config.py:1140-1153= harnesses config). No new tool
+     registry needed — Zara already routes such work through LangChain
+     tools/skills (AGENTS.md "Agent System & Tools").
+   - The template itself is content, not code: the cheapest faithful
+     adoption is a Zara-local skill file under =skills/= deriving from
+     the structure of =initialize.txt= (cite upstream lines above).
+
+3. *Instruction-size cap as a constant*
+   - Adopt the "skip, never truncate" rule with a documented cap in
+     whatever loader lands for item 1; opencode's 512 KiB
+     (=session/instructions.ts:22-24=) plus its rationale comment is a
+     good default. Zara's memory layer already caps rendered context
+     (=zara/config.py= =[memory]= =max_chars=), so the cap belongs
+     beside that convention.
+
+4. *Prompt-cache-friendly ordering note*
+   - When multiple instruction layers eventually exist (global config
+     → project → per-directory), keep them ordered most-shared-first,
+     as opencode does (=context.ts:269-271=). Zara's single seam today
+     makes this a documentation note rather than code.
+
+** Relevance to Zara #473 and #464 (stale-context refresh)
+
+Issue #672 frames the value of this research as refreshing stale context in
+long-lived or revived conversations (see also #473 "symbolic-only command
+turns never reach the LLM context" and #464 "tool-bearing turns vanish from
+model history"). The directly relevant upstream mechanism is finding (d):
+instruction sources keep per-source *delta renderers* — a changed value is
+injected as a short update ("Today's date is now: ...",
+=instructions/builtins.ts:37-40=) rather than re-stating the whole block, and
+revived sessions replay the stored baseline then apply any accumulated
+deltas (=instruction-state.ts:212-221= =initial=). A Zara adoption that
+targets #473/#464 would be a *turn-level context refresh note* appended by
+the daemon when a conversation resumes after a long gap (Zara seams:
+=zara/agent/context.py:956= system message assembly, conversation resume in
+=zara/agent/conversation.py= / =zara/tasks/store.py= transitions) — a small,
+self-contained mechanism that does not require the full instruction-state
+machinery rejected below. This deserves its own slice design; it is
+recorded here as a research lead, not implemented.
+
+** What NOT to adopt (YAGNI per repo rules)
+
+1. *Content-addressed instruction-state epochs with hash deltas and
+   replay* (=instruction-state.ts=, 329 lines + DB tables). opencode
+   needs this because sessions are long-lived, resumable, revertible,
+   and moved between machines, and prompt-cache preservation is a
+   product feature. Zara's conversational sessions rebuild context per
+   turn from =ConversationManager=/=MemoryManager=; a per-turn
+   re-read of a handful of small files is strictly simpler and needs
+   no persistence. Revisit only if Zara gains long-lived resumable
+   coding sessions.
+2. *Watcher/debounce live refresh of instruction files*
+   (=config/plugin/instruction.ts:227-239=). Zara sessions are
+   short-lived relative to coding-agent sessions; per-turn re-read
+   gives freshness for free. A file-watcher subsystem for this alone
+   would be over-engineering.
+3. *Remote HTTP(S) instruction sources* (=instruction.ts:164-195=).
+   Fetching executable guidance from a URL is an unneeded supply-chain
+   surface for Zara, and the config-URL pattern conflicts with the
+   repo's fail-closed trust posture for repo content
+   (=registry.py:80-112=). Global config already supports absolute
+   paths, which covers the legitimate case.
+4. *CLAUDE.md fallback and Claude-compat env toggles*. Zara has no
+   Claude-compat requirement; a single configurable filename list
+   (candidate 1's =instructions_paths=) achieves any needed aliasing
+   without the flag surface.
+5. *Read-triggered nested discovery via tool hooks* (=read.ts:159-173=).
+   This depends on opencode's synthetic-message durability machinery
+   (finding (d)) that we are explicitly not adopting. Zara's per-project
+   root walk (candidate 1) covers the 90% case: repo-root + subdirectory
+   files at session start. If deep-repo lazy discovery ever matters,
+   it should be a fresh design with Zara's own durability model.
+6. *Per-agent {selected, unselected} instruction switching protocol*
+   (=instructions/agent.ts=). Zara's subagents are spawned per task
+   with explicit prompts (=zara/agent/subagents.py=), not switched
+   mid-session, so there is nothing to leave/drop. The simple string
+   framing (name the agent in the text) can be borrowed in prose if a
+   future need appears, without the four-text protocol.
+
+* Rejected alternatives
+- Implementing a Zara =instructions= loader now (out of scope): this
+  iteration is research-only; the candidate list above is the design
+  hand-off, not landed code. A follow-up slice would start from
+  candidate 1 + TDD in =t/=.
+- Analyzing opencode V1 (the older Go/TS tree): the issue names the
+  current product; V1's =Instructions= module differs materially and
+  its lessons are superseded by V2 =packages/core=.
+- Basing findings on the docs page alone: every load-bearing claim
+  above was verified against =packages/core/src=; the two doc-only
+  items (env var *names*) were additionally located in
+  =packages/cli/src/server-process.ts= before being cited.
+
+* Open questions for the operator
+1. *Trust default for repo-owned instruction files*: should reading
+   =AGENTS.md= from a project directory require an explicit trust flag
+   (like =skills.trust_project_skills=), or is instruction text
+   (read-only context, never executed) safe enough to default on?
+   opencode defaults on; Zara's skill precedent defaults off.
+2. *Scope of "project"*: should discovery anchor on
+   =coding_agents.projects= roots only (coding sessions), or also on
+   the daemon's own working directory for general conversation mode?
+3. *File cap*: adopt opencode's 512 KiB skip-silently cap, or a much
+   smaller Zara-flavored budget (e.g. aligned with =[memory].max_chars=)?
+4. *Bootstrap command home*: =/init= equivalent as a repo-local skill
+   (skills/), a desktop command palette entry, or a
+   =coding_agents= harness template? Desktop+Android parity applies if
+   it becomes a user-visible command.
+5. *Filename list*: hardcode =AGENTS.md=, or expose
+   =[agent].instructions_paths= from day one (opencode's aliasing
+   lesson suggests a list is cheap insurance)?
