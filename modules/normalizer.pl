@@ -238,9 +238,9 @@ quote_pieces(Codes, [plain(Plain)|Rest]) :-
         (   Tail2 = [34|Tail3]
         ->  quote_pieces(Tail3, RestPieces),
             ( Quoted == [] -> Rest = RestPieces ; Rest = [quoted(Quoted)|RestPieces] )
-        ;   append(Quoted, Tail2, RemainderCodes),
-            append(Plain, [34|RemainderCodes], AllPlain),
-            Rest = [plain(AllPlain)]
+        ;   % Unterminated quote: the rest degrades to its own plain piece.
+            append([34|Quoted], Tail2, RemainderCodes),
+            Rest = [plain(RemainderCodes)]
         )
     ;   Rest = []
     ).
