@@ -203,14 +203,33 @@ def test_chip_follows_conversation_switch(tmp_path):
 
 def scopeless_window_permits(command) -> bool:
     """The scope-less-window gate: a window with no approval scope may only
-    submit the goal-banner read, and ONLY an exact goal_store:active_goal/2
-    query — a goal that merely contains the substring while doing something
-    else must be rejected."""
+    submit the goal-banner read, anchored to the exact production template
+    shape — a quoted conversation id followed by the `, T)` projection
+    variable and nothing else. A goal that starts with the predicate but
+    carries a trailing conjunction (e.g. a smuggled mutating call) or uses
+    a different projection is rejected."""
+
+    import re
 
     from zara.runtime.commands import RunPrologQuery
 
-    return isinstance(command, RunPrologQuery) and command.goal.startswith(
-        "goal_store:active_goal("
+    return isinstance(command, RunPrologQuery) and bool(
+        re.match(r'^goal_store:active_goal\("[^"]*", T\)$', command.goal)
+    )
+
+
+def test_scopeless_bridge_gate_rejects_trailing_conjunction():
+    from zara.runtime.commands import RunPrologQuery
+
+    assert not scopeless_window_permits(
+        RunPrologQuery(
+            goal='goal_store:active_goal("c", T), '
+            'goal_store:set_conversation_goal("c", "x")',
+            max_solutions=1,
+        )
+    )
+    assert not scopeless_window_permits(
+        RunPrologQuery(goal='goal_store:active_goal("c", X)', max_solutions=1)
     )
 
 

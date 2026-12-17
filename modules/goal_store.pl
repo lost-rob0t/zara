@@ -78,18 +78,28 @@ valid_goal_term(conversation_goal(Id, Text)) :-
 %% set_conversation_goal(+ConversationId, +GoalText) is semidet.
 %
 %  Pins the active goal for one conversation and persists the store. The
-%  in-memory fact is written through atomically: when the durable persist
-%  fails, the just-asserted fact is retracted again so memory and file
-%  never diverge and the goal is simply not set.
+%  write-through is atomic: when the durable persist fails, the just-
+%  asserted fact is retracted again AND the prior goal (if any) is
+%  reinstated, so memory and file never diverge and the goal is simply
+%  not set.
 set_conversation_goal(ConversationId, GoalText) :-
     load_goal_store,
     text_to_bounded(ConversationId, 128, Id),
     text_to_bounded(GoalText, 2000, Text),
+    (   conversation_goal(Id, Prior),
+        Prior \== Text
+    ->  PriorTerm = conversation_goal(Id, Prior)
+    ;   PriorTerm = none
+    ),
     ( retractall(conversation_goal(Id, _)) -> true ; true ),
     assertz(conversation_goal(Id, Text)),
     (   catch(persist_goal_store, _, fail)
     ->  true
     ;   retractall(conversation_goal(Id, _)),
+        (   PriorTerm == none
+        ->  true
+        ;   assertz(PriorTerm)
+        ),
         fail
     ).
 

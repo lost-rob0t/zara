@@ -173,4 +173,36 @@ test(persist_failure_cleans_tmp_and_keeps_old_store) :-
     goal_store:set_conversation_goal('conv-keep', 'kept goal'),
     goal_store:clear_conversation_goal('conv-keep').
 
+test(persist_failure_set_over_existing_restores_prior) :-
+    goal_store:set_conversation_goal('conv-over', 'goal a'),
+    goal_store_path(Path),
+    atom_concat(Path, '.tmp', TmpPath),
+    % Force the write to fail deterministically while the durable file
+    % stays untouched: occupy the tmp path with a directory so open/3
+    % throws before anything is renamed.
+    make_directory(TmpPath),
+    \+ goal_store:set_conversation_goal('conv-over', 'goal b'),
+    % The production cleanup may already have removed the tmp path; tolerate
+    % either state, then require it gone.
+    catch(delete_directory(TmpPath), _, true),
+    \+ exists_file(TmpPath),
+    % Memory must still answer the OLD goal: the failed set reinstates the
+    % prior fact instead of leaving memory and file diverged.
+    \+ goal_store:active_goal('conv-over', 'goal b'),
+    once(goal_store:active_goal('conv-over', Prior)),
+    Prior == 'goal a',
+    % The durable file was never touched: exactly goal A, no B.
+    file_holds_exactly(Path, 'conv-over', 'goal a'),
+    goal_store:clear_conversation_goal('conv-over').
+
+file_holds_exactly(Path, Id, Text) :-
+    setup_call_cleanup(
+        open(Path, read, Stream),
+        ( read_term(Stream, Term, []),
+          Term == conversation_goal(Id, Text),
+          read_term(Stream, end_of_file, [])
+        ),
+        close(Stream)
+    ).
+
 :- end_tests(slash_commands).
