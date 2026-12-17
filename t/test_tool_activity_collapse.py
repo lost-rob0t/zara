@@ -529,14 +529,17 @@ def test_running_tool_with_inputs_stays_expandable_and_shows_the_preview():
         qt_app.processEvents()
 
 
-def thought_chip_segments(window):
-    from zara.desktop.chat_widgets import ThoughtChip
+def _reasoning_thought_widgets(window):
+    from zara.desktop.chat_widgets import is_thought_record
 
-    chips = window.findChildren(ThoughtChip)
-    return [chip for chip in chips if chip.isVisibleTo(window) or chip._segments]
+    return [
+        widget
+        for widget in window.message_widgets.values()
+        if is_thought_record(widget.message)
+    ]
 
 
-def test_full_chat_renders_an_expandable_thinking_chip_per_turn(tmp_path):
+def test_full_chat_renders_an_expandable_thought_row_per_turn(tmp_path):
     qt_app, bridge, service, window = make_window(FullChatWindow, tmp_path)
     try:
         conversation_id = window.current_conversation_id
@@ -546,13 +549,13 @@ def test_full_chat_renders_an_expandable_thinking_chip_per_turn(tmp_path):
         emit(bridge, events.TurnStarted(conversation_id=conversation_id, turn_id="turn-th"))
         emit(
             bridge,
-            events.AssistantThought(
+            events.ReasoningDelta(
                 conversation_id=conversation_id, turn_id="turn-th", text="Weighing it. "
             ),
         )
         emit(
             bridge,
-            events.AssistantThought(
+            events.ReasoningDelta(
                 conversation_id=conversation_id, turn_id="turn-th", text="Now sure."
             ),
         )
@@ -565,20 +568,19 @@ def test_full_chat_renders_an_expandable_thinking_chip_per_turn(tmp_path):
                 tool_name="calc",
             ),
         )
-        qt_app.processEvents()
 
-        chips = thought_chip_segments(window)
-        assert len(chips) == 1
-        assert "Weighing it. Now sure." in chips[0]._body_text
+        thought_widgets = _reasoning_thought_widgets(window)
+        assert len(thought_widgets) == 1
+        assert "Weighing it. Now sure." in thought_widgets[0].message.content
 
-        chips[0]._toggle.click()
+        thought_widgets[0].expand_toggle.click()
         qt_app.processEvents()
-        assert chips[0]._body.isVisibleTo(chips[0])
+        assert thought_widgets[0].content_widget.isVisibleTo(thought_widgets[0])
     finally:
         dispose(window)
 
 
-def test_quick_copilot_renders_the_thinking_chip_and_toggles_with_all(tmp_path):
+def test_quick_copilot_renders_the_thought_row_and_toggles_with_all(tmp_path):
     qt_app, bridge, service, window = make_window(QuickCopilotWindow, tmp_path)
     try:
         conversation_id = window.current_conversation_id
@@ -586,10 +588,7 @@ def test_quick_copilot_renders_the_thinking_chip_and_toggles_with_all(tmp_path):
             conversation_id, "what changed?", request_id="req-q-thought"
         )
         service.apply_event(
-            events.TurnStarted(conversation_id=conversation_id, turn_id="turn-q-th")
-        )
-        service.apply_event(
-            events.AssistantThought(
+            events.ReasoningDelta(
                 conversation_id=conversation_id, turn_id="turn-q-th", text="Quick thinking."
             )
         )
@@ -604,12 +603,12 @@ def test_quick_copilot_renders_the_thinking_chip_and_toggles_with_all(tmp_path):
         window.sync_from_shared_state()
         qt_app.processEvents()
 
-        chips = thought_chip_segments(window)
-        assert len(chips) == 1
-        assert "Quick thinking." in chips[0].body_text
+        thought_widgets = _reasoning_thought_widgets(window)
+        assert len(thought_widgets) == 1
+        assert "Quick thinking." in thought_widgets[0].message.content
 
         window.toggle_all_tool_activity()
         qt_app.processEvents()
-        assert chips[0]._body.isVisibleTo(chips[0])
+        assert thought_widgets[0].content_widget.isVisibleTo(thought_widgets[0])
     finally:
         dispose(window)
