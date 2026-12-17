@@ -195,4 +195,8 @@ task(w2_desktop_expandable, 2, "desktop MessageWidget click-to-toggle, inputs ab
     "nix develop -c pytest -q t/test_tool_activity_collapse.py t/test_desktop_turn_stream.py t/test_desktop_mobile_parity.py").
 task(w3_android_expandable, 3, "ZaraTextCodec parses inputs/diff/assistant.thought; TurnActivity command rows show inputs/output/diff themed; thoughts individually expandable; contract tests",
     "nix develop -c pytest -q t/test_desktop_mobile_parity.py && cd android && ./gradlew :app:testDebugUnitTest --tests '*TurnActivity*' --tests '*ZaraTextCodec*'").
-
+% Completions — issue #643 milestone 643_expandable_activity (appended per slice).
+done(w1_wire_inputs_diff_thought, 'dcff3f456', 'worker gates at dcff3f456: protocol 178, transport 26, tool-approvals 51, runtime_tool_approval green; integration observe at closure head recorded in .prolog/runs').
+done(w2_desktop_expandable, 'b936f765e', 'worker gates at b936f765e: desktop suites 123, turn_stream 32, collapse green; integration observe at closure head recorded in .prolog/runs').
+done(w3_android_expandable, 'b4952c795', 'worker gates at b4952c795: gradle :app:testDebugUnitTest 1306/0, parity 36/36, review fixes 797eddf3c/c93b6d1c6/b4952c795 green; integration observe at closure head recorded in .prolog/runs').
+milestone_done('643_expandable_activity').
