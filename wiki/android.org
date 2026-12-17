@@ -210,9 +210,11 @@ wait (default 15000 ms) and the per-receive turn event stream wait (default
 and apply on the next connect; the ZARA/1 v2 hello negotiation clamps the
 client's offer to the server ceiling. Slow LLM turns therefore stream
 assistant text live instead of tearing the session down and looping. The
-text hello advertises protocol v3 (since #639): the daemon version-gates
-post-v0.5.3 vocabulary — turn-failure reasons and tool result payloads —
-to v3 peers so older installed apps keep working against a newer daemon.
+text hello advertises protocol v4 (since #643; v3 since #639): the daemon
+version-gates post-v0.5.3 vocabulary — turn-failure reasons and tool result
+payloads — to v3 peers, and the expandable-activity vocabulary (bounded tool
+inputs/diff previews and =assistant.thought= reasoning deltas) to v4 peers,
+so older installed apps keep working against a newer daemon.
 
 =Settings → Connection= also owns a named *box inventory* alongside the direct
 =tcp://host:port= endpoint (kept for LAN use). Each box names a host, SSH user,
