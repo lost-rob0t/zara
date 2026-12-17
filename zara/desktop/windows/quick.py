@@ -32,8 +32,9 @@ from zara.desktop.chat_widgets import (
     PermissionMenuButton,
     ProviderMenuButton,
     SteeringQueueBar,
+    TranscriptRenderer,
 )
-from zara.desktop.conversation import ConversationService, ConversationUpdate, MessageRole
+from zara.desktop.conversation import ConversationService, ConversationUpdate
 from zara.desktop.file_access import FileAccessControl
 from zara.desktop.permissions import ApprovalControl
 from zara.desktop.qt_bridge import QtRuntimeBridge
@@ -63,6 +64,7 @@ from zara.runtime.commands import (
 _DEFAULT_SIZE = QSize(680, 460)
 _GEOMETRY_KEY = "desktop/quick-copilot/geometry"
 _MAX_VISIBLE_MESSAGES = 6
+_CONTEXT_REFRESH_INTERVAL_MS = 1500
 
 
 def recover_quick_geometry(
@@ -154,8 +156,6 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
         self._status = INITIAL_STATUS
         self._allow_close = False
         self._conversation_id = self._resolve_initial_conversation(initial_conversation_id)
-        self._message_widgets: dict[str, MessageWidget] = {}
-        self._rendered_message_ids: Optional[tuple[str, ...]] = None
         self._cancel_request_id: Optional[str] = None
         self._cancel_conversation_id: Optional[str] = None
         self._submit_request_id: Optional[str] = None
@@ -259,6 +259,13 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
         empty_detail.setAlignment(Qt.AlignmentFlag.AlignCenter)
         empty_layout.addWidget(empty_title)
         empty_layout.addWidget(empty_detail)
+        self.empty_state.hide()
+
+        self._transcript = TranscriptRenderer(
+            self.message_layout,
+            widget_factory=self._make_message_widget,
+            empty_state=self.empty_state,
+        )
 
         self.message_scroll = QScrollArea()
         self.message_scroll.setObjectName("zaraConversationViewport")
@@ -289,6 +296,10 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
         self.permission_chip.tool_revoke_requested.connect(self.revoke_tool_always)
         self.context_meter = ContextMeter()
         self.context_meter.auto_compact_toggled.connect(self._toggle_context_auto_compact)
+        self._context_refresh_timer = QTimer(self)
+        self._context_refresh_timer.setSingleShot(True)
+        self._context_refresh_timer.setInterval(_CONTEXT_REFRESH_INTERVAL_MS)
+        self._context_refresh_timer.timeout.connect(self._refresh_context_usage_mid_turn)
         self.context_compact_button = QPushButton()
         self.context_compact_button.setObjectName("zaraContextCompact")
         self.context_compact_button.setAccessibleName("Compact conversation context")
@@ -360,7 +371,11 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
 
     @property
     def message_widgets(self) -> dict[str, MessageWidget]:
-        return dict(self._message_widgets)
+        return self._transcript.widgets
+
+    @property
+    def _message_widgets(self) -> dict[str, MessageWidget]:
+        return self._transcript.widgets
 
     @property
     def status(self) -> DesktopStatus:
@@ -370,7 +385,8 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
         self.conversations.get_state(conversation_id)
         self._conversation_id = conversation_id
         self.command_error_label.hide()
-        self._rendered_message_ids = None
+        self._transcript.reset()
+        self._context_refresh_timer.stop()
         self._context_usage = None
         self.context_meter.set_usage(None)
         self.sync_from_shared_state()
@@ -412,17 +428,14 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
         fork_conversation_here(self, message_id)
 
     def toggle_all_tool_activity(self) -> None:
-        """Expand or collapse every tool call and thought in this surface."""
+        """Expand or collapse every activity gap and tool call in this surface."""
         self._tool_activity_expanded = not self._tool_activity_expanded
-        for widget in self._message_widgets.values():
-            if widget.message.role is MessageRole.TOOL:
-                widget.set_expanded(self._tool_activity_expanded)
+        self._transcript.set_all_activity_expanded(self._tool_activity_expanded)
         self._sync_thoughts_button()
 
     def refresh_code_theme(self, theme_key: str) -> None:
         """Re-render every visible chat code block with one theme's colors."""
-        for widget in self._message_widgets.values():
-            widget.refresh_code_theme(theme_key)
+        self._transcript.refresh_code_theme(theme_key)
 
     def _sync_thoughts_button(self) -> None:
         expanded = self._tool_activity_expanded
@@ -604,6 +617,18 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
             return
         self._context_fetch_request_ids.add(command.request_id)
 
+    def _refresh_context_usage_mid_turn(self) -> None:
+        """One bounded mid-turn usage refresh; re-arms while the turn runs.
+
+        The meter never fetches per token (issue #655): a single-shot
+        timer bounds the refresh rate, and only genuine turn terminals
+        stop it.
+        """
+        self.sync_context_usage()
+        state = self.conversations.get_state(self.current_conversation_id)
+        if state.active_turn_id:
+            self._context_refresh_timer.start()
+
     def apply_context_usage(self, snapshot) -> None:
         """Apply one runtime snapshot; foreign-conversation snapshots stay cold."""
         if (
@@ -652,21 +677,19 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
     def sync_from_shared_state(self, _event: object = None) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
         visible = self._project_messages(state)
-        visible_ids = tuple(message.id for message in visible)
-        if visible_ids != self._rendered_message_ids:
-            self._rebuild_messages(visible)
-        else:
-            for message in visible:
-                widget = self._message_widgets.get(message.id)
-                if widget is not None:
-                    widget.set_message(message)
+        if self._transcript.render(visible):
+            self._scroll_to_bottom()
         self._update_provider_label()
         self._refresh_approval_bar()
         self._refresh_steering_bar()
         self._sync_controls()
         self._flush_steering_when_idle()
         turn_active = state.active_turn_id is not None
-        if self._turn_was_active and not turn_active:
+        if turn_active:
+            if not self._context_refresh_timer.isActive():
+                self._context_refresh_timer.start()
+        elif self._turn_was_active:
+            self._context_refresh_timer.stop()
             self.sync_context_usage()
         self._turn_was_active = turn_active
 
@@ -811,31 +834,12 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
     def _project_messages(self, state):
         return state.messages[-_MAX_VISIBLE_MESSAGES:]
 
-    def _rebuild_messages(self, messages) -> None:
-        while self.message_layout.count():
-            item = self.message_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None and widget is not self.empty_state:
-                widget.setParent(None)
-                widget.deleteLater()
-        self._message_widgets.clear()
-        if not messages:
-            self.empty_state.show()
-            self.message_layout.addWidget(
-                self.empty_state,
-                1,
-                Qt.AlignmentFlag.AlignCenter,
-            )
-        else:
-            self.empty_state.hide()
-        for message in messages:
-            widget = MessageWidget(message)
-            widget.regenerate_requested.connect(self.regenerate_from_message)
-            widget.fork_requested.connect(self.fork_from_message)
-            widget.set_expanded(self._tool_activity_expanded)
-            self._message_widgets[message.id] = widget
-            self.message_layout.addWidget(widget)
-        self._rendered_message_ids = tuple(message.id for message in messages)
+    def _make_message_widget(self, message) -> MessageWidget:
+        widget = MessageWidget(message)
+        widget.regenerate_requested.connect(self.regenerate_from_message)
+        widget.fork_requested.connect(self.fork_from_message)
+        widget.set_expanded(self._tool_activity_expanded)
+        return widget
 
     def _update_provider_label(self) -> None:
         state = self.conversations.get_state(self.current_conversation_id)

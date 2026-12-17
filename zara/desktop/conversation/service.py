@@ -26,6 +26,9 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="microseconds")
 
 
+_DELTA_SAVE_INTERVAL = 24
+
+
 @dataclass(frozen=True)
 class ConversationUpdate:
     conversation_id: str
@@ -45,6 +48,8 @@ class ConversationService:
         self._states: dict[str, ConversationState] = {}
         self._pending_requests: dict[str, tuple[str, str]] = {}
         self._last_active_conversation_id: Optional[str] = None
+        self._stream_dirty: dict[str, MessageRecord] = {}
+        self._stream_deltas_since_save = 0
 
     def create_conversation(self, title: str = "New chat") -> ConversationState:
         with self._lock:
@@ -379,7 +384,7 @@ class ConversationService:
                 if event.text:
                     message.content += event.text
                 message.status = MessageStatus.STREAMING
-                self.store.save_message(message)
+                self._defer_stream_save(message)
                 if event.turn_id:
                     state.active_turn_id = event.turn_id
                 return ConversationUpdate(
@@ -540,6 +545,38 @@ class ConversationService:
                 )
 
             return None
+
+    def has_streaming_saves(self) -> bool:
+        with self._lock:
+            return bool(self._stream_dirty)
+
+    def flush_streaming_saves(self) -> int:
+        """Persist deferred streaming legs now; returns the saved count.
+
+        Streaming deltas mutate their record in memory and defer the
+        durable write (issue #649): leg boundaries, terminal states, and
+        every non-delta event already save immediately, so this only
+        carries the still-streaming legs between bounded write bursts.
+        """
+        with self._lock:
+            if not self._stream_dirty:
+                return 0
+            dirty = [
+                message
+                for message in self._stream_dirty.values()
+                if message.status is MessageStatus.STREAMING
+            ]
+            self._stream_dirty.clear()
+            self._stream_deltas_since_save = 0
+            for message in dirty:
+                self.store.save_message(message)
+            return len(dirty)
+
+    def _defer_stream_save(self, message: MessageRecord) -> None:
+        self._stream_dirty[message.id] = message
+        self._stream_deltas_since_save += 1
+        if self._stream_deltas_since_save >= _DELTA_SAVE_INTERVAL:
+            self.flush_streaming_saves()
 
     def _track_approval_event(self, state: ConversationState, event: events.RuntimeEvent) -> bool:
         tool_run_id = getattr(event, "tool_run_id", None)

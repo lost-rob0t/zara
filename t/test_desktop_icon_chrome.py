@@ -549,3 +549,53 @@ def test_settings_glyph_is_a_gear_distinct_from_neighbors():
     # A cog has ink on the tooth ring in all eight cardinal/diagonal arms.
     bytes_ = gear.constBits().tobytes() if hasattr(gear, "constBits") else b""
     assert bytes_, "settings glyph paints pixels"
+
+
+# -- compact button: recycle glyph (issue #658) --------------------------
+
+
+def _has_ink(image, center_x: int, center_y: int, radius: int = 1) -> bool:
+    for x in range(center_x - radius, center_x + radius + 1):
+        for y in range(center_y - radius, center_y + radius + 1):
+            if 0 <= x < image.width() and 0 <= y < image.height():
+                if image.pixelColor(x, y).alpha() > 0:
+                    return True
+    return False
+
+
+def test_compact_glyph_is_a_recycle_triangle():
+    """The compact action reads as recycling, not as a squeeze (#658)."""
+    from PySide6.QtGui import QColor
+
+    image = paint_glyph("compact", QColor("#ffffff")).toImage()
+    for corner in ((8, 3), (3, 12), (13, 12)):
+        assert _has_ink(image, *corner), (
+            f"the recycle triangle must have ink at the {corner} corner"
+        )
+    assert not _has_ink(image, 8, 9, radius=0), (
+        "a chasing-arrows triangle outline stays hollow at its centroid"
+    )
+
+
+def test_compact_glyph_is_distinct_from_every_other_required_glyph():
+    from PySide6.QtGui import QColor
+
+    color = QColor("#ffffff")
+    compact = paint_glyph("compact", color).toImage()
+    others = {
+        name: paint_glyph(name, color).toImage()
+        for name in required_icon_names()
+        if name != "compact"
+    }
+    for name, image in others.items():
+        assert compact != image, f"compact must not duplicate the {name} glyph"
+
+
+def test_compact_button_keeps_accessibility_with_the_recycle_icon(tmp_path):
+    window = make_window(tmp_path)
+    button = window.context_compact_button
+    assert button.text() == ""
+    assert button.property("iconButton") is True
+    assert not button.icon().isNull()
+    assert button.accessibleName() == "Compact conversation context"
+    assert button.toolTip() == "Compact the conversation context now"
