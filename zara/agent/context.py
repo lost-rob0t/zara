@@ -11,10 +11,11 @@ import threading
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
+from collections import deque
 from pathlib import Path
 import re
 from dataclasses import dataclass, replace
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any, Callable, Iterable, Optional, Sequence
 
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 
@@ -29,6 +30,12 @@ _GENERATED_PREFIXES = (
 )
 _KIND_RE = re.compile(r"[^a-zA-Z0-9_-]+")
 _PROVIDER_CONTEXT = ContextVar("zara_provider_context", default=None)
+
+# Background-run notice delivery (#654): completed backgrounded tool runs and
+# subagents are queued on the conversation's context owner and ride the next
+# context build as bounded transient entries.
+BACKGROUND_NOTICE_MAX_CHARS = 16_000
+_MAX_PENDING_NOTICES = 8
 
 
 @contextmanager
@@ -554,6 +561,8 @@ class ContextManager:
         self._summary_revision = 0
         self._lease_validator = None
         self._built_lease = None
+        self._background_notices: deque[str] = deque()
+        self._notice_lock = threading.Lock()
 
     @property
     def history(self) -> tuple[BaseMessage, ...]:
@@ -591,6 +600,41 @@ class ContextManager:
         return self._active_lease is not None
 
     @property
+    def active_turn_id(self) -> Optional[str]:
+        """The turn id holding the active lease, or None when idle."""
+        return self._active_lease.turn_id if self._active_lease is not None else None
+
+    def enqueue_background_notice(self, text: str) -> bool:
+        """Queue one bounded background-run result for the next context build.
+
+        Completed backgrounded tool runs and subagents reach the agent through
+        this queue even when their originating turn already ended. The queue is
+        bounded with drop-oldest; the run registry on the background-run
+        manager stays the complete record.
+        """
+        if not isinstance(text, str) or not text.strip():
+            return False
+        notice = text
+        if len(notice) > BACKGROUND_NOTICE_MAX_CHARS:
+            notice = notice[: BACKGROUND_NOTICE_MAX_CHARS - 3] + "..."
+        with self._notice_lock:
+            self._background_notices.append(notice)
+            while len(self._background_notices) > _MAX_PENDING_NOTICES:
+                self._background_notices.popleft()
+        return True
+
+    def pending_background_notices(self) -> tuple[str, ...]:
+        with self._notice_lock:
+            return tuple(self._background_notices)
+
+    def _discard_background_notices(self, count: int) -> None:
+        if count <= 0:
+            return
+        with self._notice_lock:
+            for _ in range(min(count, len(self._background_notices))):
+                self._background_notices.popleft()
+
+    @property
     def summary_work_state(self) -> str:
         return self._summary_work.state
 
@@ -625,10 +669,16 @@ class ContextManager:
         staged = self._stage()
         if regenerate:
             staged._history = _drop_last_human_turn(staged._history)
+        notices = self.pending_background_notices()
+        if notices:
+            transients = tuple(transients) + tuple(
+                TransientContext("background", notice) for notice in notices
+            )
         build = await staged._build_messages(
             lease, user_input, transients=transients, skill_context=skill_context,
         )
         self._require_revision(lease, revision)
+        self._discard_background_notices(len(notices))
         self._audit = build.audit
         self._built_lease = lease
         return build
@@ -884,6 +934,7 @@ class ContextManager:
         self._generation += 1
         self._audit = ContextAudit()
         self._revision += 1
+        self._discard_background_notices(len(self._background_notices))
 
     def _require_active(self, lease: ContextLease) -> None:
         if self._lease_validator is not None:

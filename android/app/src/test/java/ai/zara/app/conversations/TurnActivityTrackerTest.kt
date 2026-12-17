@@ -93,6 +93,39 @@ class TurnActivityTrackerTest {
         assertEquals(TurnActivityTracker.MAX_THOUGHT_CHARS, thought.text.length)
     }
 
+    @Test fun `reasoning deltas accumulate into thought blocks without touching the reply stream`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.Thought("weighing the options"))
+        tracker.observe(TurnActivityEvent.ToolStarted("run-1", "web_search"))
+
+        val thought = tracker.blocks().first().kind as TurnActivityBlock.Kind.Thought
+        assertEquals("weighing the options", thought.text)
+        assertEquals("", tracker.streamingText())
+    }
+
+    @Test fun `first reply delta closes the open reasoning thought like the desktop leg boundary`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.Thought("hidden reasoning"))
+        tracker.observe(TurnActivityEvent.Delta("The answer is 4"))
+        tracker.observe(TurnActivityEvent.ToolStarted("run-1", "web_search"))
+
+        val thoughts = tracker.blocks()
+            .map { it.kind }
+            .filterIsInstance<TurnActivityBlock.Kind.Thought>()
+        assertEquals(listOf("hidden reasoning"), thoughts.map { it.text })
+        assertEquals("The answer is 4", tracker.streamingText())
+    }
+
+    @Test fun `reasoning deltas respect the same thought bound as the desktop`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(
+            TurnActivityEvent.Thought("x".repeat(TurnActivityTracker.MAX_THOUGHT_CHARS + 5_000)),
+        )
+        tracker.observe(TurnActivityEvent.ToolStarted("run-1", "web_search"))
+        val thought = tracker.blocks().first().kind as TurnActivityBlock.Kind.Thought
+        assertEquals(TurnActivityTracker.MAX_THOUGHT_CHARS, thought.text.length)
+    }
+
     private fun thoughtBlock(text: String) = TurnActivityBlock(0, TurnActivityBlock.Kind.Thought(text))
 
     private fun commandBlock() =

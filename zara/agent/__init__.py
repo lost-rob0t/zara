@@ -39,8 +39,8 @@ from .model_limits import resolve_model_context_limit
 from .graph import run_conversation_loop
 from .hooks import AgentLoopAdviceRegistry, HookDiagnostic
 from .loops import AgentLoopBackendOverrideDisabled, AgentLoopDiagnostic, AgentLoopRegistry
-from .prompting import build_agent_system_prompt
-from .reply_format import normalize_org_reply
+from .prompting import build_agent_system_prompt, goal_context_text
+from .reply_format import normalize_org_reply, sanitize_org_emphasis
 from .tools.registry import ToolRegistry
 from .tools.file_access import FileAccessPolicy, bind_file_access_scope
 from .user_hooks import UserHookLoader
@@ -192,6 +192,10 @@ class AgentManager:
     def bind_event_publisher(self, publisher) -> None:
         self.approval_controller.bind_event_publisher(publisher)
 
+    def bind_background_runs(self, background_runs) -> None:
+        """Bind the shared background-run seam (#654) for this agent."""
+        self.background_runs = background_runs
+
     def replace_memory_manager(self, memory_manager) -> None:
         from .tools.memory_tools import (
             build_forget_tool, build_memory_list_tool, build_recall_tool, build_remember_tool,
@@ -289,12 +293,43 @@ class AgentManager:
         reply_format = str(result.get("Format", "")).strip().lower()
         return reply_format or None
 
+    def _active_conversation_goal(self, conversation_id: Optional[str]) -> str:
+        """Read the pinned per-conversation goal from the Prolog goal store.
+
+        A goal lookup failure must never break a turn, so every error
+        degrades to "no goal".
+        """
+
+        if not conversation_id:
+            return ""
+        engine = getattr(self, "prolog_engine", None)
+        query = getattr(engine, "query_once", None)
+        if not callable(query):
+            return ""
+        from zara.prolog_engine import _prolog_string
+
+        try:
+            result = query(
+                f"goal_store:active_goal({_prolog_string(conversation_id)}, Text)"
+            )
+        except Exception:  # noqa: BLE001 - goals are a context upgrade only
+            return ""
+        if not result:
+            return ""
+        return str(result.get("Text", "")).strip()
+
     def _normalize_org_reply(self, response):
         """Apply the bounded org markup guard when the kb reply format is org."""
 
         if self._reply_format() != "org" or not isinstance(response, str):
             return response
         normalized, artifacts = normalize_org_reply(response)
+        if self._org_bold_sanitizer_enabled():
+            normalized, sanitizer_artifacts = sanitize_org_emphasis(normalized)
+            merged = dict(artifacts)
+            for kind, count in sanitizer_artifacts.items():
+                merged[f"sanitized_{kind}"] = count
+            artifacts = merged
         if artifacts:
             import logging
 
@@ -305,6 +340,12 @@ class AgentManager:
                 "[ReplyFormat] org normalization applied %s", summary
             )
         return normalized
+
+    def _org_bold_sanitizer_enabled(self) -> bool:
+        """The #657 bold-abuse sanitizer is on by default and config-gated."""
+
+        section = self.config.get_section("agent") if self.config is not None else {}
+        return bool(section.get("org_bold_sanitizer", True))
 
     def _bind_chat_backfill(self) -> None:
         """Bind the #541 import backfill writer onto the manager we just built.
@@ -521,6 +562,8 @@ class AgentManager:
         extra_system_context: Optional[str] = None,
         attachment_context: Optional[str] = None,
         regenerate_of_turn: Optional[str] = None,
+        tool_allowlist: Optional[tuple[str, ...]] = None,
+        background_runs=None,
     ) -> Dict[str, Any]:
         import logging
         logger = logging.getLogger(__name__)
@@ -554,6 +597,16 @@ class AgentManager:
         logger.info("[AgentManager] user_input_length=%d", len(user_input))
 
         self._ensure_context_runtime()
+        effective_registry = self.tool_registry
+        if tool_allowlist is not None:
+            # A detached child turn always carries an explicit allowlist: an
+            # empty one is deny-all, never the raw registry.
+            from .subagents import RestrictedToolRegistry, SubagentToolPolicy
+
+            policy = SubagentToolPolicy(tool_allowlist)
+            effective_registry = RestrictedToolRegistry(self.tool_registry, policy)
+        if background_runs is None:
+            background_runs = getattr(self, "background_runs", None)
         isolated = conversation_history is not None or extra_system_context is not None
         context_owner = self.context_manager
         if isolated:
@@ -583,11 +636,15 @@ class AgentManager:
             state["_zara_context_transients"].append(TransientContext("runtime", extra_system_context))
         if attachment_context:
             state["_zara_context_transients"].append(TransientContext("attachment", attachment_context))
+        active_goal = self._active_conversation_goal(conversation_id)
+        if active_goal:
+            state["_zara_context_transients"].append(TransientContext("goal", goal_context_text(active_goal)))
+            state["goal"] = active_goal
         try:
-            prepare = getattr(self.tool_registry, "prepare_async", None)
+            prepare = getattr(effective_registry, "prepare_async", None)
             if callable(prepare):
                 await prepare()
-            dynamic = getattr(self.tool_registry, "dynamic_system_context", None)
+            dynamic = getattr(effective_registry, "dynamic_system_context", None)
             dynamic_text = dynamic() if callable(dynamic) else None
             if dynamic_text:
                 state["_zara_context_transients"].append(TransientContext("mcp", dynamic_text))
@@ -606,12 +663,13 @@ class AgentManager:
                     result = await advice_registry.invoke(
                         backend.callback,
                         self.llm_client,
-                        self.tool_registry,
+                        effective_registry,
                         state,
                         approval_controller=self.approval_controller,
                         publisher=self.approval_controller.publisher,
                         principal_id=principal_id,
                         stream_publisher=stream_publisher,
+                        background_runs=background_runs,
                     )
             context_owner.commit_result(lease, result.get("messages", []))
         except BaseException as error:

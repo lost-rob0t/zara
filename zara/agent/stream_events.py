@@ -38,6 +38,20 @@ class ToolCallStarted(LLMStreamEvent):
 
 
 @dataclass(frozen=True, kw_only=True)
+class ThoughtDelta(LLMStreamEvent):
+    """One provider-hidden reasoning delta (Anthropic thinking blocks,
+    DeepSeek-style ``reasoning_content``). Never provider-specific payloads."""
+
+    text: str = ""
+
+
+@dataclass(frozen=True, kw_only=True)
+class ThoughtCompleted(LLMStreamEvent):
+    """The open reasoning segment closed at the first text/tool activity or
+    at stream completion."""
+
+
+@dataclass(frozen=True, kw_only=True)
 class ToolResult(LLMStreamEvent):
     name: str = ""
     id: str = ""

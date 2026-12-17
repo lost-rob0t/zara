@@ -800,6 +800,21 @@ QPushButton#zaraExpandActivity {{
     padding: 0px;
 }}
 
+QPushButton#zaraActivitySummary {{
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    color: {colors["text_muted"]};
+    padding: 2px 6px;
+    text-align: left;
+    min-height: 0;
+}}
+
+QPushButton#zaraActivitySummary:hover {{
+    background: {colors["panel_lift"]};
+    color: {colors["text"]};
+}}
+
 QLabel#zaraMessageStatus {{
     color: {colors["text_muted"]};
     font-family: "Hack Nerd Font Mono";

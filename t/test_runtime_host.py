@@ -20,7 +20,13 @@ from zara.runtime.commands import (
     StartVoice,
     SubmitTurn,
 )
-from zara.runtime.host import RuntimeHost, RuntimeHostState, RuntimeNotReady
+from zara.runtime.host import (
+    PROVIDER_RATE_LIMIT_MESSAGE,
+    RuntimeHost,
+    RuntimeHostState,
+    RuntimeNotReady,
+    _trace_reason_kind,
+)
 
 
 class ImmediateBackend(RuntimeBackend):
@@ -393,19 +399,27 @@ def test_transient_rate_limit_exhausted_degrades_gracefully():
         correlated = [
             event for event in publisher.events if event.turn_id == receipt.turn_id
         ]
+        # #656/#590: exhausted transient retries degrade the turn — a specific
+        # reason is surfaced at the death point, then the graceful provider
+        # message is still presented and the turn completes for the client.
         assert [type(event) for event in correlated] == [
             events.TurnStarted,
             events.AgentStarted,
+            events.TurnDegraded,
             events.ResponseText,
             events.AgentCompleted,
             events.OutputReady,
         ]
-        assert isinstance(correlated[2], events.ResponseText)
-        message = correlated[2].text.lower()
+        degraded = correlated[2]
+        assert degraded.reason == _trace_reason_kind(PROVIDER_RATE_LIMIT_MESSAGE), (
+            "the degraded turn surfaces the specific rate-limit reason"
+        )
+        assert isinstance(correlated[3], events.ResponseText)
+        message = correlated[3].text.lower()
         assert "rate limit" in message
         assert "try again" in message
         assert not any(isinstance(event, events.AgentFailed) for event in correlated)
-        assert correlated[3].success is True
+        assert correlated[4].success is True
         # The degraded turn is presented but not committed as history.
         assert backend.committed == []
     finally:

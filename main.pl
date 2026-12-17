@@ -16,6 +16,8 @@
 :- use_module('modules/skill_rlm_bridge').
 :- use_module('modules/file_skill_resolver').
 :- use_module('modules/config_loader').
+:- use_module('modules/slash_commands').
+:- use_module('modules/goal_store').
 :- use_module('modules/provider_registry'). % generic provider registry resolution (issue #621)
 :- use_module('modules/hooks_loader').
 :- use_module('modules/desktop_ade').
@@ -23,6 +25,7 @@
 
 :- initialization(config_loader:load_user_config).
 :- initialization(hooks_loader:load_user_hooks).
+:- initialization(goal_store:load_goal_store).
 
 main :-
     writeln('Thus spoke Zarathustra...'),

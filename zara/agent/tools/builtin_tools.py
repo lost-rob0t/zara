@@ -25,6 +25,7 @@ from .memory_tools import (
 )
 from .search_tools import build_search_tools
 from .shell_tools import build_shell_tools
+from .subagent_tools import SUBAGENT_TOOL_NAMES, build_subagent_tools
 from .task_tools import TASK_GOAL_MAX_CHARS, TASK_TOOL_NAMES, build_task_tools
 from .todo_tools import build_todo_tools
 from .web_tools import build_web_tools
@@ -33,6 +34,7 @@ from ...noaa import build_noaa_weather_tool
 __all__ = [
     "CHAT_TOOL_NAMES",
     "ChatHubError",
+    "SUBAGENT_TOOL_NAMES",
     "TASK_GOAL_MAX_CHARS",
     "TASK_TOOL_NAMES",
     "build_chat_tools",
@@ -46,6 +48,7 @@ __all__ = [
     "build_remember_tool",
     "build_search_tools",
     "build_shell_tools",
+    "build_subagent_tools",
     "build_task_tools",
     "build_todo_tools",
     "build_web_tools",

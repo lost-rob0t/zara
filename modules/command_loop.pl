@@ -49,6 +49,22 @@ sub_touches_effect(Goal) :-
     compound(Goal),
     functor(Goal, Name, Arity),
     kb_tool_effects:effect_predicate(Name / Arity).
+% call/N is a dynamic dispatch whose target the KB cannot statically see;
+% treat every call/N sub-term as reaching effects (fail closed).
+sub_touches_effect(Goal) :-
+    compound(Goal),
+    functor(Goal, call, _),
+    !.
+% A goal whose functor names an effecting tool (kb_tool_effects:effecting_tool/1,
+% i.e. tool_effect/3 with Class \= read) is a tool invocation regardless of
+% arity. Bare atom mentions stay data and are not flagged, so read-shaped
+% queries that merely mention a tool name (e.g. verb_intent(open, ...))
+% classify pure as before.
+sub_touches_effect(Goal) :-
+    compound(Goal),
+    functor(Goal, Name, _),
+    kb_tool_effects:effecting_tool(Name),
+    !.
 sub_touches_effect(Goal) :-
     atom(Goal),
     kb_tool_effects:effect_predicate(Goal / 0).

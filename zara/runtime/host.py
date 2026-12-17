@@ -26,7 +26,7 @@ from zara.context import validate_context_reference
 from zara.plugins.api import RuntimeStatus
 from zara.plugins.manager import PluginDiagnostic, PluginManager, PluginState
 from zara.provider_retry import is_transient_provider_error
-from zara.error_text import bounded_error_text
+from zara.error_text import bounded_error_text, reason_text_for
 
 from zara.llm import ProviderCatalogEntry, ProviderSelectionError
 
@@ -195,6 +195,9 @@ class RuntimeHost:
         self._coordinator = None
         self._turn_tasks: dict[str, asyncio.Task] = {}
         self._turn_capability_leases: dict[str, TurnCapabilityLease] = {}
+        self._commanded_cancels: set[str] = set()
+        self._background_runs = None
+        self._subagents = None
         self._clarifications = ClarificationCoordinator()
         self._plugin_manager: Optional[PluginManager] = None
         self._last_plugin_diagnostics: tuple[PluginDiagnostic, ...] = ()
@@ -250,6 +253,16 @@ class RuntimeHost:
     def task_runner(self):
         """The long-horizon task runner, or None when disabled."""
         return self._task_runner
+
+    @property
+    def background_runs(self):
+        """The shared background-run seam (#654), or None before start."""
+        return self._background_runs
+
+    @property
+    def subagent_manager(self):
+        """The bounded subagent manager (#647), or None when disabled."""
+        return self._subagents
 
     def run_coroutine(self, coroutine) -> concurrent.futures.Future:
         """Schedule one coroutine on the runtime loop from any thread."""
@@ -362,6 +375,19 @@ class RuntimeHost:
                     loop.run_until_complete(self._stop_task_runner())
                 except Exception:
                     logger.warning("Task runner cleanup after runtime exit failed", exc_info=True)
+            if not loop.is_closed():
+                try:
+                    loop.run_until_complete(
+                        self._stop_subagent_manager(reason="runtime exit")
+                    )
+                except Exception:
+                    logger.warning("Subagent manager cleanup after runtime exit failed", exc_info=True)
+                try:
+                    loop.run_until_complete(
+                        self._stop_background_runs(reason="runtime exit")
+                    )
+                except Exception:
+                    logger.warning("Background-run cleanup after runtime exit failed", exc_info=True)
             pending = [task for task in asyncio.all_tasks(loop) if not task.done()]
             for task in pending:
                 task.cancel()
@@ -432,6 +458,8 @@ class RuntimeHost:
                     await self._start_plugins()
                     await self._bind_configured_memory_provider()
                     await self._start_task_runner()
+                    await self._start_background_runs()
+                    await self._start_subagent_manager()
                     finalize_tools = getattr(self._require_backend(), "finalize_tools", None)
                     if callable(finalize_tools):
                         await finalize_tools()
@@ -599,7 +627,14 @@ class RuntimeHost:
             logger.warning("Task runner stop failed", exc_info=True)
 
     async def _task_submit_turn(
-        self, text, *, turn_id, conversation_id, system_context, latency_trace
+        self,
+        text,
+        *,
+        turn_id,
+        conversation_id,
+        system_context,
+        latency_trace,
+        tool_allowlist=None,
     ):
         lease = self._turn_capability_leases.get(turn_id)
         if lease is None:
@@ -614,9 +649,111 @@ class RuntimeHost:
                     system_context=system_context,
                     conversation_history=[],
                     latency_trace=latency_trace,
+                    tool_allowlist=tool_allowlist,
                 )
         finally:
             self._release_turn_capability_lease(turn_id, lease)
+
+    async def _start_background_runs(self) -> None:
+        from zara.agent.background_runs import BackgroundRunManager
+
+        manager = BackgroundRunManager(publisher=self._publisher)
+        bind = getattr(self._require_backend(), "bind_background_runs", None)
+        if callable(bind):
+            bind(manager)
+        self._background_runs = manager
+        logger.info("[BackgroundRuns] seam started")
+
+    async def _stop_background_runs(self, *, reason: str) -> None:
+        manager = self._background_runs
+        self._background_runs = None
+        backend = self._backend
+        if backend is not None:
+            unbind = getattr(backend, "bind_background_runs", None)
+            if callable(unbind):
+                unbind(None)
+        if manager is None:
+            return
+        try:
+            await manager.shutdown(reason=reason, timeout=self._shutdown_timeout)
+        except Exception:
+            logger.warning("Background-run shutdown failed", exc_info=True)
+
+    async def _start_subagent_manager(self) -> None:
+        config = self._config
+        if config is None:
+            from zara.config import get_config
+
+            config = get_config()
+        get_subagents_config = getattr(config, "get_subagents_config", None)
+        subagents_config = (
+            get_subagents_config() if callable(get_subagents_config) else {"enabled": False}
+        )
+        if not subagents_config.get("enabled", False):
+            return
+
+        from zara.agent.subagents import SubagentManager
+        from zara.agent.tools.builtin_tools import build_subagent_tools
+
+        backend = self._require_backend()
+        registry = getattr(backend, "tool_registry", None)
+        manager = SubagentManager(
+            submit_turn=self._task_submit_turn,
+            allocate_turn_id=self._allocate_task_turn_id,
+            cancel_turn=self._cancel_task_turn,
+            # Deny-by-default children: without a parent tool surface the
+            # derived child policy is empty (deny-all), never the raw registry.
+            parent_tools=(
+                tuple(registry.list_tools()) if registry is not None else ()
+            ),
+            approval_required=(
+                registry.requires_approval
+                if registry is not None
+                else (lambda _name: True)
+            ),
+            publisher=self._publisher,
+            background_runs=self._background_runs,
+            notices=self._deliver_subagent_notice,
+            max_concurrent=int(subagents_config.get("max_concurrent", 2)),
+            result_max_chars=int(subagents_config.get("result_max_chars", 4000)),
+        )
+        backend.register_tools(build_subagent_tools(manager))
+        self._subagents = manager
+        logger.info(
+            "[Subagents] manager started (max_concurrent=%d)",
+            subagents_config.get("max_concurrent", 2),
+        )
+
+    def _deliver_subagent_notice(self, result) -> None:
+        """Hand one finished subagent result to the active conversation."""
+        backend = self._backend
+        if backend is None:
+            return
+        enqueue = getattr(backend, "enqueue_background_notice", None)
+        if not callable(enqueue):
+            return
+        try:
+            enqueue(result.notice_text)
+        except Exception:
+            logger.debug("Subagent notice delivery failed", exc_info=True)
+
+    async def _stop_subagent_manager(self, *, reason: str) -> None:
+        manager = self._subagents
+        self._subagents = None
+        backend = self._backend
+        if backend is not None and manager is not None:
+            try:
+                from zara.agent.tools.builtin_tools import SUBAGENT_TOOL_NAMES
+
+                backend.unregister_tools(list(SUBAGENT_TOOL_NAMES))
+            except Exception:
+                logger.debug("Subagent tool unregistration failed", exc_info=True)
+        if manager is None:
+            return
+        try:
+            await manager.stop(reason=reason)
+        except Exception:
+            logger.warning("Subagent manager stop failed", exc_info=True)
 
     async def _allocate_task_turn_id(self) -> str:
         reply = await self._coordinator_ask(StartTurn())
@@ -1386,6 +1523,68 @@ class RuntimeHost:
         turn_id: str,
         lease: TurnCapabilityLease,
     ) -> None:
+        # #656: no silent turn deaths. Every abnormal exit from the turn task
+        # below carries a specific surfaced reason — the inner machinery
+        # publishes its own terminal events, so this outer guard fires only
+        # for escapes the inner handling cannot reach (a dead backend, a
+        # broken subscriber, internal cancellations nobody commanded).
+        try:
+            await self._execute_turn(command, turn_id, lease)
+        except asyncio.CancelledError:
+            commanded = turn_id in self._commanded_cancels
+            self._commanded_cancels.discard(turn_id)
+            if not commanded:
+                self._publisher(
+                    events.TurnCancelled(
+                        turn_id=turn_id,
+                        conversation_id=command.conversation_id,
+                        label="runtime-host",
+                        reason="internal cancellation",
+                    )
+                )
+                trace_id, _ = self._take_turn_duration(turn_id)
+                debug_trace.emit_isolated(
+                    "turn_cancelled",
+                    trace_id=trace_id,
+                    turn_id=turn_id,
+                    reason_kind="internal_cancellation",
+                )
+                logger.warning(
+                    "[RuntimeHost] turn %s died from an internal cancellation",
+                    turn_id,
+                )
+            raise
+        except Exception as error:
+            reason = reason_text_for(error)
+            logger.exception(
+                "[RuntimeHost] turn %s task crashed without a terminal event", turn_id
+            )
+            trace_id, duration_ms = self._take_turn_duration(turn_id)
+            debug_trace.emit_isolated(
+                "turn_failed",
+                trace_id=trace_id,
+                turn_id=turn_id,
+                reason_kind=type(error).__name__,
+                duration_ms=duration_ms,
+            )
+            self._publisher(
+                events.AgentFailed(
+                    turn_id=turn_id,
+                    conversation_id=command.conversation_id,
+                    label="agent",
+                    reason=reason,
+                )
+            )
+        finally:
+            self._release_turn_capability_lease(turn_id, lease)
+            self._commanded_cancels.discard(turn_id)
+
+    async def _execute_turn(
+        self,
+        command: SubmitTurn,
+        turn_id: str,
+        lease: TurnCapabilityLease,
+    ) -> None:
         backend = self._require_backend()
         self._publisher(
             events.AgentStarted(
@@ -1396,147 +1595,144 @@ class RuntimeHost:
         )
         latency_trace = self._build_turn_latency_trace(command)
         try:
-            try:
-                with bind_turn_capability_lease(lease):
-                    self._require_memory_provider_ready()
-                    result = await backend.submit_turn(
-                        command.text,
-                        turn_id=turn_id,
-                        conversation_id=command.conversation_id,
-                        context_ids=command.context_ids,
-                        latency_trace=latency_trace,
-                        regenerate_of_turn=command.regenerate_of_turn,
-                    )
-            except asyncio.CancelledError:
-                raise
-            except Exception as error:
-                logger.exception(
-                    "turn %s failed: %s",
-                    turn_id,
-                    error,
-                )
-                trace_id, duration_ms = self._take_turn_duration(turn_id)
-                if await self._turn_is_active(turn_id):
-                    if is_transient_provider_error(error):
-                        self._publish_degraded_turn(
-                            turn_id,
-                            command.conversation_id,
-                            error,
-                            trace_id=trace_id,
-                            duration_ms=duration_ms,
-                        )
-                    else:
-                        debug_trace.emit_isolated(
-                            "turn_failed",
-                            trace_id=trace_id,
-                            turn_id=turn_id,
-                            reason_kind=type(error).__name__,
-                            duration_ms=duration_ms,
-                        )
-                        self._publisher(
-                            events.AgentFailed(
-                                turn_id=turn_id,
-                                conversation_id=command.conversation_id,
-                                label="agent",
-                                reason=bounded_error_text(str(error)),
-                            )
-                        )
-                return
-            finally:
-                if latency_trace is not None:
-                    latency_trace.flush()
-
-            if not isinstance(result, RuntimeTurnResult):
-                trace_id, duration_ms = self._take_turn_duration(turn_id)
-                if await self._turn_is_active(turn_id):
-                    debug_trace.emit_isolated(
-                        "turn_failed",
-                        trace_id=trace_id,
-                        turn_id=turn_id,
-                        reason_kind="invalid_turn_result",
-                        duration_ms=duration_ms,
-                    )
-                    self._publisher(
-                        events.AgentFailed(
-                            turn_id=turn_id,
-                            conversation_id=command.conversation_id,
-                            label="agent",
-                            reason="runtime backend returned an invalid turn result",
-                        )
-                    )
-                return
-            if not await self._turn_is_active(turn_id):
-                logger.debug("Suppressing stale result for cancelled turn %s", turn_id)
-                return
-
-            try:
-                # Linearize any backend-owned durable metadata with the same
-                # Core turn lease used for capability composition. Cancellation
-                # that wins first invalidates the lease, while an accepted
-                # bounded commit completes before terminal presentation.
-                with lease.registration():
-                    backend.commit_turn_result(
-                        result,
-                        turn_id=turn_id,
-                        conversation_id=command.conversation_id,
-                    )
-            except Exception as error:
-                trace_id, duration_ms = self._take_turn_duration(turn_id)
-                if await self._turn_is_active(turn_id):
-                    debug_trace.emit_isolated(
-                        "turn_failed",
-                        trace_id=trace_id,
-                        turn_id=turn_id,
-                        reason_kind="commit_failed",
-                        duration_ms=duration_ms,
-                    )
-                    self._publisher(
-                        events.AgentFailed(
-                            turn_id=turn_id,
-                            conversation_id=command.conversation_id,
-                            label="agent",
-                            reason=bounded_error_text(
-                                f"turn result commit failed: {error}"
-                            ),
-                        )
-                    )
-                return
-
-            if result.response:
-                self._publisher(
-                    events.ResponseText(
-                        turn_id=turn_id,
-                        conversation_id=command.conversation_id,
-                        label="Zara",
-                        text=result.response,
-                        truncated=False,
-                    )
-                )
-            self._publisher(
-                events.AgentCompleted(
+            with bind_turn_capability_lease(lease):
+                self._require_memory_provider_ready()
+                result = await backend.submit_turn(
+                    command.text,
                     turn_id=turn_id,
                     conversation_id=command.conversation_id,
-                    label="agent",
-                    success=True,
+                    context_ids=command.context_ids,
+                    latency_trace=latency_trace,
+                    regenerate_of_turn=command.regenerate_of_turn,
                 )
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            logger.exception(
+                "turn %s failed: %s",
+                turn_id,
+                error,
             )
             trace_id, duration_ms = self._take_turn_duration(turn_id)
-            debug_trace.emit_isolated(
-                "turn_completed",
-                trace_id=trace_id,
-                turn_id=turn_id,
-                duration_ms=duration_ms,
-                steps=len(result.tool_results),
-            )
+            if await self._turn_is_active(turn_id):
+                if is_transient_provider_error(error):
+                    self._publish_degraded_turn(
+                        turn_id,
+                        command.conversation_id,
+                        error,
+                        trace_id=trace_id,
+                        duration_ms=duration_ms,
+                    )
+                else:
+                    debug_trace.emit_isolated(
+                        "turn_failed",
+                        trace_id=trace_id,
+                        turn_id=turn_id,
+                        reason_kind=type(error).__name__,
+                        duration_ms=duration_ms,
+                    )
+                    self._publisher(
+                        events.AgentFailed(
+                            turn_id=turn_id,
+                            conversation_id=command.conversation_id,
+                            label="agent",
+                            reason=reason_text_for(error),
+                        )
+                    )
+            return
+        finally:
+            if latency_trace is not None:
+                latency_trace.flush()
+
+        if not isinstance(result, RuntimeTurnResult):
+            trace_id, duration_ms = self._take_turn_duration(turn_id)
+            if await self._turn_is_active(turn_id):
+                debug_trace.emit_isolated(
+                    "turn_failed",
+                    trace_id=trace_id,
+                    turn_id=turn_id,
+                    reason_kind="invalid_turn_result",
+                    duration_ms=duration_ms,
+                )
+                self._publisher(
+                    events.AgentFailed(
+                        turn_id=turn_id,
+                        conversation_id=command.conversation_id,
+                        label="agent",
+                        reason="runtime backend returned an invalid turn result",
+                    )
+                )
+            return
+        if not await self._turn_is_active(turn_id):
+            logger.debug("Suppressing stale result for cancelled turn %s", turn_id)
+            return
+
+        try:
+            # Linearize any backend-owned durable metadata with the same
+            # Core turn lease used for capability composition. Cancellation
+            # that wins first invalidates the lease, while an accepted
+            # bounded commit completes before terminal presentation.
+            with lease.registration():
+                backend.commit_turn_result(
+                    result,
+                    turn_id=turn_id,
+                    conversation_id=command.conversation_id,
+                )
+        except Exception as error:
+            trace_id, duration_ms = self._take_turn_duration(turn_id)
+            if await self._turn_is_active(turn_id):
+                debug_trace.emit_isolated(
+                    "turn_failed",
+                    trace_id=trace_id,
+                    turn_id=turn_id,
+                    reason_kind="commit_failed",
+                    duration_ms=duration_ms,
+                )
+                self._publisher(
+                    events.AgentFailed(
+                        turn_id=turn_id,
+                        conversation_id=command.conversation_id,
+                        label="agent",
+                        reason=reason_text_for(
+                            RuntimeError(f"turn result commit failed: {error}")
+                        ),
+                    )
+                )
+            return
+
+        if result.response:
             self._publisher(
-                events.OutputReady(
+                events.ResponseText(
                     turn_id=turn_id,
                     conversation_id=command.conversation_id,
                     label="Zara",
+                    text=result.response,
+                    truncated=False,
                 )
             )
-        finally:
-            self._release_turn_capability_lease(turn_id, lease)
+        self._publisher(
+            events.AgentCompleted(
+                turn_id=turn_id,
+                conversation_id=command.conversation_id,
+                label="agent",
+                success=True,
+            )
+        )
+        trace_id, duration_ms = self._take_turn_duration(turn_id)
+        debug_trace.emit_isolated(
+            "turn_completed",
+            trace_id=trace_id,
+            turn_id=turn_id,
+            duration_ms=duration_ms,
+            steps=len(result.tool_results),
+        )
+        self._publisher(
+            events.OutputReady(
+                turn_id=turn_id,
+                conversation_id=command.conversation_id,
+                label="Zara",
+            )
+        )
 
     def _publish_degraded_turn(
         self,
@@ -1556,6 +1752,14 @@ class RuntimeHost:
             "provider retries (%s)",
             turn_id,
             type(error).__name__,
+        )
+        self._publisher(
+            events.TurnDegraded(
+                turn_id=turn_id,
+                conversation_id=conversation_id,
+                label="agent",
+                reason=_trace_reason_kind(message),
+            )
         )
         self._publisher(
             events.ResponseText(
@@ -1593,6 +1797,7 @@ class RuntimeHost:
         reply = await self._coordinator_ask(ActorCancelTurn(turn_id=command.turn_id))
         if not isinstance(reply, TurnCancelledReply):
             raise RuntimeHostError(f"unexpected turn cancellation reply: {reply!r}")
+        self._commanded_cancels.add(command.turn_id)
         self._invalidate_turn_capability_lease(command.turn_id)
         task = self._turn_tasks.get(command.turn_id)
         if task is not None and not task.done():
@@ -1635,6 +1840,8 @@ class RuntimeHost:
         with self._state_lock:
             self._state = RuntimeHostState.STARTING
         await self._cancel_all_turns(reason="runtime restart")
+        await self._stop_subagent_manager(reason="runtime restart")
+        await self._stop_background_runs(reason="runtime restart")
         await self._stop_task_runner()
         self._invalidate_all_turn_capability_leases()
         await self._stop_backend()
@@ -1671,6 +1878,8 @@ class RuntimeHost:
         try:
             await self._bind_configured_memory_provider()
             await self._start_task_runner()
+            await self._start_background_runs()
+            await self._start_subagent_manager()
             finalize_tools = getattr(self._require_backend(), "finalize_tools", None)
             if callable(finalize_tools):
                 await finalize_tools()
@@ -1685,6 +1894,8 @@ class RuntimeHost:
         with self._state_lock:
             self._state = RuntimeHostState.STOPPING
         await self._cancel_all_turns(reason="runtime shutdown")
+        await self._stop_subagent_manager(reason="runtime shutdown")
+        await self._stop_background_runs(reason="runtime shutdown")
         await self._stop_task_runner()
         self._invalidate_all_turn_capability_leases()
         await self._stop_backend()
@@ -1707,6 +1918,7 @@ class RuntimeHost:
 
     async def _cancel_all_turns(self, *, reason: str) -> None:
         turn_ids = tuple(self._turn_tasks)
+        self._commanded_cancels.update(turn_ids)
         for lease_turn_id in tuple(self._turn_capability_leases):
             self._invalidate_turn_capability_lease(lease_turn_id)
             self._cancel_plugin_capability_turn(lease_turn_id)

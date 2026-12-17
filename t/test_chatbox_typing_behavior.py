@@ -284,3 +284,23 @@ def test_set_message_skips_identical_rebuild(monkeypatch):
 
 
 __all__ = ["FakeBridge"]
+
+
+def test_bare_composer_has_a_slash_menu_default_and_handles_keys():
+    """A composer without a wired SlashCommandController must survive key
+    events: the slash_menu attribute defaults to None and keyPressEvent
+    never touches a missing attribute."""
+    qt_app = app()
+    composer = ChatComposer()
+
+    assert composer.slash_menu is None
+
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtCore import QEvent, Qt
+
+    event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_A, Qt.KeyboardModifier.NoModifier)
+    composer.keyPressEvent(event)  # must not raise
+
+    enter = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier)
+    composer.keyPressEvent(enter)  # submits via the signal; must not raise
+    qt_app.processEvents()

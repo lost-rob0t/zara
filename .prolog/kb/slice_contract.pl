@@ -114,3 +114,32 @@ task(wf7_ship_ready, 6, "PR opened at the exact verified head; version context r
     "python scripts/version-context.py --format json").
 done(wf7_ship_ready, 'ce822bcb4', 'version-context release_ready=true at the candidate head; channel runbook recorded in rage/639-wire-floor-0.5.4.org Outcome').
 milestone_done(wire_floor_0_5_4).
+
+% MACHINE-SPIRIT/2 — operator desktop/runtime batch, filed 2026-12-16
+% (issues #647-#658). Four implementation slices + one integration slice,
+% mirroring the four-worker execution plan. Gates name the TDD test files
+% each slice must create.
+milestone(operator_batch_2026_12, [slice(1), slice(2), slice(3), slice(4), slice(5)]).
+
+slice(1, "desktop transcript layer: lag coalescing + expansion summary rows + live context meter + recycle icon (#649 #653 #655 #658)").
+slice(2, "desktop streaming + reasoning/thought blocks end to end (#651; runtime half of #471)").
+slice(3, "backgroundable tool/bash runs + bounded subagents + surfaced mid-turn death reasons (#654 #647 #656)").
+slice(4, "Prolog slash commands + composer menu + /goal early-stop fix + org formatting discipline (#648 #652 #650 #657)").
+slice(5, "integration: changelog, parity surfaces, full battery at the candidate head, ship readiness").
+
+task(ob1_transcript_layer, 1, "coalesced delta persistence/UI updates keep a 60-tool-call turn responsive; top-level transcript shows only Zara messages with live summary rows counting bash commands/thoughts/tool calls; context meter updates mid-turn; compact button uses a recycle glyph",
+    "nix develop -c pytest -q t/test_transcript_expansion.py t/test_context_meter_desktop.py t/test_desktop_icon_chrome.py").
+task(ob2_streaming_thoughts, 2, "provider reasoning captured + lifecycle events (no longer dropped in _content_text); desktop renders progressive text deltas; expanded thinking blocks stream live",
+    "nix develop -c pytest -q t/test_reasoning_stream.py t/test_desktop_turn_stream.py").
+task(ob3_background_subagents, 3, "tool/bash calls backgroundable with results inserted on completion (post-turn included); bounded parallel subagents ride the same seam; every mid-turn death path surfaces a specific reason",
+    "nix develop -c pytest -q t/test_background_runs.py t/test_subagent_lifecycle.py").
+task(ob4_commands_goal_org, 4, "slash commands declared in Prolog user config (insert/invoke, gated); composer slash menu above the prompt; /goal persists per conversation and early-stop has a regression fix; org ** discipline guidance + sanitizer",
+    "nix develop -c pytest -q t/test_slash_commands.py t/test_goal_command.py t/test_org_bold_discipline.py").
+task(ob5_integration_battery, 5, "CHANGELOG reconciled for the batch; parity contract surfaces updated; full battery green at the exact candidate head; ship readiness recorded",
+    "nix develop -c bash scripts/test-all.sh").
+done(ob1_transcript_layer, '5d9ecd5c1', 'prolog-verify observe: gate 87 passed (transcript_expansion + context_meter + icon_chrome + adaptive_copilot + quick_copilot) and adjacent 16 passed at 5d9ecd5c1; surfaces stayed green through every later combined gate (138/222/208/139 runs)').
+done(ob2_streaming_thoughts, '274d6386d', 'prolog-verify observe: reasoning_stream + turn_stream + expansion + meter + icon + adaptive + quick = 138 passed and wire_floor + parity + reasoning = 107 passed at 274d6386d; kept green in later combined gates (171/139)').
+done(ob3_background_subagents, 'f6f0abed9', 'prolog-verify observe: 10-suite gate 222 passed at f6f0abed9 (background_runs + subagent_lifecycle + turn_death_reasons + agent_history + turn_stream + reasoning + wire_floor + slash + goal + org_bold); blocker-fix verified by R3b adversarial trace; denied-call hardening aee7689bb gate 162 passed, R3c PASS').
+done(ob4_commands_goal_org, '771e59edc', 'prolog-verify observe: slash/goal/org gate 61->107->91->54 passed across d75c6eed7/e264260cc/771e59edc with plunit 23/24/25; review chain R4 FAIL -> 4ff70eac8 -> R4b PASS -> micros -> R4c/R4d PASS-WITH-NOTES with same-value atomicity closed').
+done(ob5_integration_battery, 'a39ebba35', 'full battery drift-reconciled vs origin/master at a39ebba35 (prolog-verify observe): phase 1 fails identically at master (portaudio/alsa GLIBC_2.43 store skew, #611-class); phases 2-6,8,9 PASS; phases 7,11,12,13 fail byte-identical at master; full pytest failure lists diffed — only divergences were the by-design open-ledger contract test, the runtime_host degraded-contract pin (updated baf7e253d), and the inherited knife-edge poll deadline (hardened e683732c0); CHANGELOG + rage/ log + parity surfaces landed; ledger closed pre-ship per the wf6/wf7 doctrine').
+milestone_done(operator_batch_2026_12).

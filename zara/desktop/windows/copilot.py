@@ -186,6 +186,7 @@ class CopilotWindow(QuickCopilotWindow):
             self.command_error_label,
             self.message_scroll,
             self.steering_bar,
+            self.slash_menu,
             self.composer_shell,
         ):
             root_layout.removeWidget(widget)

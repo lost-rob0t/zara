@@ -245,8 +245,11 @@ def test_copilot_queues_mid_generation_message_above_prompt(tmp_path) -> None:
         assert not window.steering_bar.isHidden()
         assert window.composer.toPlainText() == ""
 
+        # The steering queue stays above the prompt; the slash menu
+        # (#652) lives between it and the composer shell.
         layout = window.steering_bar.parentWidget().layout()
-        assert layout.indexOf(window.steering_bar) == layout.indexOf(window.composer_shell) - 1
+        assert layout.indexOf(window.steering_bar) < layout.indexOf(window.slash_menu)
+        assert layout.indexOf(window.slash_menu) < layout.indexOf(window.composer_shell)
     finally:
         dispose(window)
 
@@ -567,6 +570,7 @@ def test_full_chat_send_now_ignores_unknown_entry_id(tmp_path) -> None:
         conversation_id = window.current_conversation_id
         begin_turn(service, conversation_id, "first question", "req-1", "turn-1")
         window.apply_conversation_update(None)
+        bridge.commands.clear()
 
         window._send_steering_entry_now("missing")
         qt_app.processEvents()
@@ -638,7 +642,9 @@ def test_full_chat_queues_mid_generation_message(tmp_path) -> None:
         ]
         assert not window.steering_bar.isHidden()
         layout = window.steering_bar.parentWidget().layout()
-        assert layout.indexOf(window.steering_bar) == layout.indexOf(window.composer_shell) - 1
+        assert layout.indexOf(window.steering_bar) < layout.indexOf(window.goal_label)
+        assert layout.indexOf(window.goal_label) < layout.indexOf(window.slash_menu)
+        assert layout.indexOf(window.slash_menu) < layout.indexOf(window.composer_shell)
 
         complete_turn(service, conversation_id, "turn-1")
         window.apply_conversation_update(None)

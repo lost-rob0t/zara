@@ -9,6 +9,7 @@ meaning.
 
 from __future__ import annotations
 
+import math
 from typing import Optional
 
 from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer, Signal
@@ -146,24 +147,27 @@ def _draw_inspector(painter, rect, color):
         p.lineTo(rect.right() - 3, rect.bottom() - 4)))
 
 
-def _draw_compact(painter, rect, color):
-    """Squeeze glyph: a spine with two arrows pressing toward it."""
-    middle = rect.center().y()
+def _draw_recycle(painter, rect, color):
+    """Recycle glyph: chasing-arrow triangle for context compaction."""
+    top = QPointF(rect.center().x(), rect.top() + 2)
+    left = QPointF(rect.left() + 2, rect.bottom() - 3)
+    right = QPointF(rect.right() - 2, rect.bottom() - 3)
     _path(painter, color, lambda p: (
-        p.moveTo(rect.left() + 3, middle),
-        p.lineTo(rect.right() - 3, middle)))
-    _path(painter, color, lambda p: (
-        p.moveTo(rect.center().x() - 4, rect.top() + 3),
-        p.lineTo(rect.center().x() - 4, middle - 2),
-        p.moveTo(rect.center().x() - 6.2, middle - 4.2),
-        p.lineTo(rect.center().x() - 4, middle - 2),
-        p.lineTo(rect.center().x() - 1.8, middle - 4.2)))
-    _path(painter, color, lambda p: (
-        p.moveTo(rect.center().x() + 4, rect.bottom() - 3),
-        p.lineTo(rect.center().x() + 4, middle + 2),
-        p.moveTo(rect.center().x() + 1.8, middle + 4.2),
-        p.lineTo(rect.center().x() + 4, middle + 2),
-        p.lineTo(rect.center().x() + 6.2, middle + 4.2)))
+        p.moveTo(top),
+        p.lineTo(right),
+        p.lineTo(left),
+        p.closeSubpath()))
+    for start, end in ((left, top), (top, right), (right, left)):
+        middle = QPointF((start.x() + end.x()) / 2, (start.y() + end.y()) / 2)
+        angle = math.atan2(end.y() - start.y(), end.x() - start.x())
+        _path(painter, color, lambda p, middle=middle, angle=angle: (
+            p.moveTo(
+                middle.x() + 2.4 * math.cos(angle + 2.5),
+                middle.y() + 2.4 * math.sin(angle + 2.5)),
+            p.lineTo(middle.x(), middle.y()),
+            p.lineTo(
+                middle.x() + 2.4 * math.cos(angle - 2.5),
+                middle.y() + 2.4 * math.sin(angle - 2.5))))
 
 
 def _draw_new_chat(painter, rect, color):
@@ -185,8 +189,6 @@ def _draw_history(painter, rect, color):
 
 def _draw_settings(painter, rect, color):
     """Cog: outer ring, eight teeth, hub hole — reads as a gear at 16px."""
-    import math
-
     center = rect.center()
     radius = min(rect.width(), rect.height()) / 2 - 1
     _pen(painter, color, 1.8)
@@ -358,7 +360,7 @@ _GLYPHS = {
     "permissions": _draw_permissions,
     "provider": _draw_provider,
     "shield-check": _draw_shield_check,
-    "compact": _draw_compact,
+    "compact": _draw_recycle,
 }
 
 _STATE_GLYPHS = {

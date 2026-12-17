@@ -1129,6 +1129,17 @@ class ZaraTextClientActor(
                         activityTracker.observe(TurnActivityEvent.Delta(event.text))
                         notifyTurnStream(activityTracker)
                     }
+                    is TextServerMessage.ThoughtDelta -> {
+                        verifyEvent(
+                            event.sessionId,
+                            event.turnId,
+                            accepted.turnId,
+                            event.conversationId,
+                            accepted.conversationId,
+                        )
+                        activityTracker.observe(TurnActivityEvent.Thought(event.text))
+                        notifyTurnStream(activityTracker)
+                    }
                     is TextServerMessage.ToolEvent -> {
                         verifyEvent(
                             event.sessionId,
@@ -1517,6 +1528,7 @@ class ZaraTextClientActor(
             is TextServerMessage.TurnAccepted,
             is TextServerMessage.Progress,
             is TextServerMessage.AssistantDelta,
+            is TextServerMessage.ThoughtDelta,
             is TextServerMessage.AssistantCompleted,
             is TextServerMessage.TurnCompleted,
             is TextServerMessage.AssistantResponse,

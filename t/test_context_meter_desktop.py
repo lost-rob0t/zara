@@ -15,6 +15,7 @@ from zara.database import DatabaseManager
 from zara.desktop.chat_widgets import ContextMeter
 from zara.desktop.conversation import ConversationService, ConversationStore
 from zara.desktop.windows import QuickCopilotWindow
+from zara.runtime import events
 from zara.runtime.commands import (
     CompactContext,
     CommandReceipt,
@@ -221,8 +222,6 @@ def test_completed_turn_triggers_a_usage_refresh(tmp_path):
         )
         window.sync_from_shared_state()
         assert window._turn_was_active
-        from zara.runtime import events
-
         window.conversations.apply_event(events.AgentCompleted(
             turn_id="turn-meter", conversation_id=conversation_id, label="agent", success=True,
         ))
@@ -307,5 +306,120 @@ def test_window_primes_usage_once_the_client_is_ready(tmp_path):
             command for command in bridge.commands if isinstance(command, FetchContextUsage)
         ]
         assert len(fetches) == 1
+    finally:
+        dispose(window)
+
+
+def start_active_turn(window, qt_app, *, turn_id="turn-meter-live"):
+    conversation_id = window.current_conversation_id
+    window.composer.setPlainText("live usage please")
+    window.submit_current_text()
+    submit = window.bridge.commands[-1]
+    window.conversations.bind_receipt(
+        CommandReceipt(request_id=submit.request_id, turn_id=turn_id)
+    )
+    window.conversations.apply_event(events.TurnStarted(
+        conversation_id=conversation_id, turn_id=turn_id
+    ))
+    window.sync_from_shared_state()
+    qt_app.processEvents()
+    return conversation_id, submit
+
+
+def fetch_count(bridge) -> int:
+    return len([
+        command for command in bridge.commands if isinstance(command, FetchContextUsage)
+    ])
+
+
+def test_active_turn_arms_a_bounded_midturn_usage_refresh(tmp_path):
+    qt_app, window, bridge = make_window(tmp_path)
+    try:
+        assert not window._context_refresh_timer.isActive()
+        conversation_id, submit = start_active_turn(window, qt_app)
+        assert window._turn_was_active
+        assert window._context_refresh_timer.isActive(), (
+            "a running turn must arm the bounded mid-turn refresh"
+        )
+
+        for _ in range(10):
+            window.sync_from_shared_state()
+        assert fetch_count(bridge) == 0, (
+            "arming the timer must not fetch immediately; only ticks fetch"
+        )
+    finally:
+        dispose(window)
+
+
+def test_midturn_refresh_tick_fetches_once_and_rearms_while_active(tmp_path):
+    qt_app, window, bridge = make_window(tmp_path)
+    try:
+        conversation_id, submit = start_active_turn(window, qt_app)
+        assert fetch_count(bridge) == 0
+        window._refresh_context_usage_mid_turn()
+        qt_app.processEvents()
+        assert fetch_count(bridge) == 1, "one bounded fetch per tick"
+        in_flight = next(iter(window._context_fetch_request_ids))
+        window.handle_command_completed(ContextUsageReceipt(
+            request_id=in_flight,
+            snapshot=supported_snapshot(
+                used_tokens=3000, active_conversation_id=conversation_id
+            ),
+        ))
+        qt_app.processEvents()
+        assert window.context_meter.text() == "38%"
+
+        window._refresh_context_usage_mid_turn()
+        qt_app.processEvents()
+        assert fetch_count(bridge) == 2
+        assert window._context_refresh_timer.isActive(), (
+            "the refresh re-arms while the turn still runs"
+        )
+    finally:
+        dispose(window)
+
+
+def test_deltas_mid_turn_never_fetch_usage_per_token(tmp_path):
+    from zara.runtime import events as runtime_events
+
+    qt_app, window, bridge = make_window(tmp_path)
+    try:
+        conversation_id, submit = start_active_turn(window, qt_app)
+        baseline = fetch_count(bridge)
+        for index in range(30):
+            window.conversations.apply_event(runtime_events.AssistantDelta(
+                conversation_id=conversation_id, turn_id="turn-meter-live",
+                text=f"token {index} ",
+            ))
+            window.sync_from_shared_state()
+        qt_app.processEvents()
+        assert fetch_count(bridge) == baseline, (
+            "per-token usage fetches are forbidden; only the bounded timer fetches"
+        )
+    finally:
+        dispose(window)
+
+
+def test_turn_end_stops_the_midturn_timer_and_refreshes_once(tmp_path):
+    from zara.runtime import events as runtime_events
+
+    qt_app, window, bridge = make_window(tmp_path)
+    try:
+        conversation_id, submit = start_active_turn(window, qt_app)
+        window._refresh_context_usage_mid_turn()
+        qt_app.processEvents()
+        in_flight = next(iter(window._context_fetch_request_ids))
+        window.handle_command_completed(ContextUsageReceipt(
+            request_id=in_flight,
+            snapshot=supported_snapshot(active_conversation_id=conversation_id),
+        ))
+        assert window._context_refresh_timer.isActive()
+        window.conversations.apply_event(runtime_events.AgentCompleted(
+            conversation_id=conversation_id, turn_id="turn-meter-live", success=True,
+        ))
+        window.sync_from_shared_state()
+        qt_app.processEvents()
+        assert not window._context_refresh_timer.isActive()
+        assert fetch_count(bridge) == 2, "turn end fetches once more, then stops"
     finally:
         dispose(window)

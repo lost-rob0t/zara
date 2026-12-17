@@ -75,6 +75,19 @@ class AgentFailed(RuntimeEvent):
     reason: str = ""
 
 
+@dataclass(frozen=True, kw_only=True)
+class TurnDegraded(RuntimeEvent):
+    """The turn ended without completing its goal, with a specific reason.
+
+    Surfaced for step/budget exhaustion and graceful provider degradation:
+    the turn still answers, but surfaces the stop reason in machine-readable
+    form (#656). Wire vocabulary: ``turn.degraded {reason}``, post-v2,
+    gated to protocol-v3 peers like ``assistant.thought``.
+    """
+
+    reason: str = ""
+
+
 # Assistant/model generation ----------------------------------------------
 
 @dataclass(frozen=True, kw_only=True)
@@ -96,6 +109,30 @@ class AssistantComplete(RuntimeEvent):
 @dataclass(frozen=True, kw_only=True)
 class AssistantFailed(RuntimeEvent):
     reason: str = ""
+
+
+MAX_THOUGHT_CHARS = 4096
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReasoningStarted(RuntimeEvent):
+    """The provider began surfacing hidden reasoning for this turn."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReasoningDelta(RuntimeEvent):
+    """One bounded reasoning-text delta (the wire carries ``assistant.thought``)."""
+
+    text: str = ""
+
+    def __post_init__(self) -> None:
+        if len(self.text) > MAX_THOUGHT_CHARS:
+            object.__setattr__(self, "text", self.text[:MAX_THOUGHT_CHARS])
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReasoningCompleted(RuntimeEvent):
+    """The open reasoning segment closed; partial reasoning stands as kept."""
 
 
 @dataclass(frozen=True, kw_only=True)

@@ -33,11 +33,14 @@ from zara.desktop.chat_widgets import (
     PermissionMenuButton,
     ProviderMenuButton,
     SteeringQueueBar,
+    TranscriptRenderer,
 )
-from zara.desktop.conversation import ConversationService, ConversationUpdate, MessageRole
+from zara.desktop.conversation import ConversationService, ConversationUpdate
 from zara.desktop.file_access import FileAccessControl
 from zara.desktop.permissions import ApprovalControl
+from zara.desktop.chat_widgets import SlashCommandMenu
 from zara.desktop.qt_bridge import QtRuntimeBridge
+from zara.desktop.slash_support import SlashCommandController
 from zara.desktop.icons import (
     SpinnerIcon,
     announcement_for_state,
@@ -80,7 +83,6 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self._allow_close = False
         self._status = INITIAL_STATUS
         self._current_conversation_id: Optional[str] = None
-        self._message_widgets: dict[str, MessageWidget] = {}
         self._cancel_request_id: Optional[str] = None
         self._cancel_conversation_id: Optional[str] = None
         self._tool_activity_expanded = False
@@ -193,6 +195,10 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self.message_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.message_layout.setContentsMargins(4, 6, 10, 6)
         self.message_layout.setSpacing(11)
+        self._transcript = TranscriptRenderer(
+            self.message_layout,
+            widget_factory=self._make_message_widget,
+        )
 
         self.message_scroll = QScrollArea()
         self.message_scroll.setObjectName("zaraConversationViewport")
@@ -206,6 +212,11 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self.composer.setPlaceholderText("Message Zara…")
         self.composer.setMinimumWidth(160)
         self.composer.setMaximumHeight(200)
+        self.slash_menu = SlashCommandMenu()
+        self.goal_label = QLabel()
+        self.goal_label.setObjectName("zaraGoalBanner")
+        self.goal_label.setWordWrap(True)
+        self.goal_label.hide()
         self.action_button = ComposerActionButton()
         self.action_button.setEnabled(False)
         self.attach_bar = AttachmentBar()
@@ -258,6 +269,8 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         conversation_layout.addWidget(self.command_error_label)
         conversation_layout.addWidget(self.message_scroll, 1)
         conversation_layout.addWidget(self.steering_bar)
+        conversation_layout.addWidget(self.goal_label)
+        conversation_layout.addWidget(self.slash_menu)
         conversation_layout.addWidget(self.composer_shell)
 
         self.splitter = QSplitter()
@@ -279,6 +292,18 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self.rename_button.clicked.connect(lambda _checked=False: self.rename_current())
         self.composer.submit_requested.connect(self.submit_current_text)
         self.composer.textChanged.connect(self._sync_controls)
+        self.slash_controller = SlashCommandController(
+            composer=self.composer,
+            menu=self.slash_menu,
+            submit_turn=self._submit_turn_text,
+            submit_composer=self.submit_current_text,
+            query=self.bridge.submit,
+            conversation_id=lambda: self._current_conversation_id,
+            report_error=self._show_command_error,
+            system_notice=self._slash_system_notice,
+            parent=self,
+        )
+        self.slash_controller.goal_changed.connect(self._on_goal_changed)
         self.action_button.clicked.connect(self._activate_composer_action)
         self.restart_button.clicked.connect(self.restart_requested.emit)
         self.diagnostics_button.clicked.connect(self.diagnostics_requested.emit)
@@ -304,7 +329,11 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
 
     @property
     def message_widgets(self) -> dict[str, MessageWidget]:
-        return dict(self._message_widgets)
+        return self._transcript.widgets
+
+    @property
+    def _message_widgets(self) -> dict[str, MessageWidget]:
+        return self._transcript.widgets
 
     def set_status(self, status: DesktopStatus) -> None:
         self._status = status
@@ -390,6 +419,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self._sync_controls()
         self._flush_steering_when_idle()
         self._select_history_id(conversation_id)
+        self.slash_controller.refresh_goal()
 
     def rename_current(self, title: Optional[str] = None) -> None:
         if title is None:
@@ -429,6 +459,8 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         text = self.composer.toPlainText().strip()
         if not text and not self.attach_bar.files():
             return
+        if self.slash_controller.handle_submission(text):
+            return
         self._submit_turn_text(text)
 
     def regenerate_from_message(self, message_id: str) -> None:
@@ -446,17 +478,21 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         fork_conversation_here(self, message_id)
 
     def toggle_all_tool_activity(self) -> None:
-        """Expand or collapse every tool call and thought in this surface."""
+        """Expand or collapse every activity gap and tool call in this surface."""
         self._tool_activity_expanded = not self._tool_activity_expanded
-        for widget in self._message_widgets.values():
-            if widget.message.role is MessageRole.TOOL:
-                widget.set_expanded(self._tool_activity_expanded)
+        self._transcript.set_all_activity_expanded(self._tool_activity_expanded)
         self._sync_thoughts_button()
 
     def refresh_code_theme(self, theme_key: str) -> None:
         """Re-render every visible chat code block with one theme's colors."""
-        for widget in self._message_widgets.values():
-            widget.refresh_code_theme(theme_key)
+        self._transcript.refresh_code_theme(theme_key)
+
+    def _make_message_widget(self, message) -> MessageWidget:
+        widget = MessageWidget(message)
+        widget.regenerate_requested.connect(self.regenerate_from_message)
+        widget.fork_requested.connect(self.fork_from_message)
+        widget.set_expanded(self._tool_activity_expanded)
+        return widget
 
     def _sync_thoughts_button(self) -> None:
         expanded = self._tool_activity_expanded
@@ -602,6 +638,9 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         request_id = getattr(receipt, "request_id", None)
         if request_id == self._cancel_request_id:
             self._clear_owned_cancellation()
+        if self.slash_controller.handle_receipt(receipt):
+            self.apply_conversation_update(update)
+            return
         self._handle_approval_receipt(receipt)
         self._handle_provider_receipt(receipt)
         self.apply_conversation_update(update)
@@ -618,6 +657,9 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
             self.command_error_label.show()
             self._sync_controls()
             return
+        if self.slash_controller.handle_failure(request_id, message):
+            self.apply_conversation_update(update)
+            return
         if self._handle_provider_failure(request_id, message):
             return
         if self._handle_approval_failure(request_id, message):
@@ -626,6 +668,26 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
             self.command_error_label.setText(message or "Message could not be sent")
             self.command_error_label.show()
         self.apply_conversation_update(update)
+
+    def _on_goal_changed(self, goal_text: str) -> None:
+        clean = (goal_text or "").strip()
+        if clean:
+            self.goal_label.setText(f"Active goal: {clean}")
+            self.goal_label.show()
+        else:
+            self.goal_label.clear()
+            self.goal_label.hide()
+
+    def _slash_system_notice(self, content: str, error: str) -> None:
+        """Land one system row so failed slash commands stay in history."""
+        conversation_id = self._current_conversation_id
+        if not conversation_id:
+            return
+        update = self.conversations.add_system_notice(conversation_id, content, error)
+        if update is None:
+            return
+        self._render_update(update)
+        self.conversation_changed.emit(update)
 
     def _open_initial_conversation(self) -> None:
         history = self.conversations.list_conversations(limit=1)
@@ -671,48 +733,20 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         update = self.conversations.mark_command_failed(request_id, message)
         self.handle_command_failed(request_id, message, update)
 
-    def _render_update(self, update: ConversationUpdate) -> None:
-        if update.conversation_id != self._current_conversation_id:
-            return
-        state = self.conversations.get_state(update.conversation_id)
-        if update.full_reload:
-            self._render_current()
-        else:
-            for message_id in update.message_ids:
-                message = state.message_by_id(message_id)
-                if message is None:
-                    continue
-                widget = self._message_widgets.get(message_id)
-                if widget is None:
-                    widget = MessageWidget(message)
-                    widget.regenerate_requested.connect(self.regenerate_from_message)
-                    widget.fork_requested.connect(self.fork_from_message)
-                    widget.set_expanded(self._tool_activity_expanded)
-                    self._message_widgets[message_id] = widget
-                    self.message_layout.addWidget(widget)
-                else:
-                    widget.set_message(message)
-        if update.metadata_changed:
+    def _render_update(self, update: Optional[ConversationUpdate] = None) -> None:
+        state = self.conversations.get_state(self.current_conversation_id)
+        if update is not None and update.full_reload:
+            self._transcript.reset()
+        self._transcript.render(state.messages)
+        if update is not None and update.metadata_changed:
             self.title_label.setText(state.conversation.title)
             self._update_provider_label()
             self.refresh_history()
 
     def _render_current(self) -> None:
-        while self.message_layout.count():
-            item = self.message_layout.takeAt(0)
-            widget = item.widget()
-            if widget is not None:
-                widget.setParent(None)
-                widget.deleteLater()
-        self._message_widgets.clear()
         state = self.conversations.get_state(self.current_conversation_id)
-        for message in state.messages:
-            widget = MessageWidget(message)
-            widget.regenerate_requested.connect(self.regenerate_from_message)
-            widget.fork_requested.connect(self.fork_from_message)
-            widget.set_expanded(self._tool_activity_expanded)
-            self._message_widgets[message.id] = widget
-            self.message_layout.addWidget(widget)
+        self._transcript.reset()
+        self._transcript.render(state.messages)
         self.title_label.setText(state.conversation.title)
         self._update_provider_label()
         self._scroll_to_bottom()
