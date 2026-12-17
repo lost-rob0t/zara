@@ -78,6 +78,11 @@ intent_fixture(passive, "do you have my todos", ask, [do,have,my,todos]).
 intent_fixture(passive, "open youtube", open, [youtube]).
 intent_fixture(passive, "list todos", python(list_todos), [todos]).
 
+% Leading vocatives may precede the verb head ("hey zara game mode");
+% the daemon strips the wake span, the resolver keeps parity.
+intent_fixture(passive, "hey zara game mode", python(set_game_mode), []).
+nontodo_fixture(passive, "zara remembers the old build system").
+
 % Issue #363: generic verbs must not claim turns that are not about todos.
 % These utterances must resolve to NO deterministic intent so the turn
 % falls through to the conversational agent.
@@ -87,6 +92,33 @@ nontodo_fixture(conversation, "list experts").
 nontodo_fixture(passive, "set up bluetooth").
 nontodo_fixture(conversation, "edit the prolog file").
 nontodo_fixture(passive, "export the report to pdf").
+
+% Intent misrouting regression corpus (2026-12-16/17 live session).
+%
+% REPRO A: quoted prose with a verb-like token ("message") in the middle
+% must never resolve; the turn belongs to the conversational agent.
+nontodo_fixture(passive, "probably \"unexpected message recived\" Android lags behind the desktop app.").
+nontodo_fixture(passive, "unexpected message received while streaming").
+nontodo_fixture(passive, "the build message received from the server was garbled").
+% Nearby statements without any leading command verb stay unresolved too.
+nontodo_fixture(passive, "android lags behind the desktop app").
+nontodo_fixture(passive, "he remembers the old build system").
+% Past-tense "i remember ..." is a statement, not the remember command.
+nontodo_fixture(passive, "i remember the trip to the store").
+
+% REPRO B: "remember <fact>" is a durable memory write, never a todo
+% capture. The verb is stripped; the remainder is the fact text.
+intent_fixture(passive,
+    "remember I mostly take 2 15 minute breaks instead of one 30 minute one. works better for store that way",
+    python(remember_fact),
+    [i,mostly,take,'2','15',minute,breaks,instead,of,one,'30',minute,one,works,better,store,way]).
+
+% Positive control: quoted capture payload stays a todo capture with the
+% verb stripped and the quoted remainder as the task text.
+intent_fixture(passive,
+    "todo \"solve stale generation bug latest zara 12-16-26T22:18 build er, possible future commits fix it\"",
+    python(capture_todo),
+    [solve,stale,generation,bug,latest,zara,'121626t2218',build,er,possible,future,commits,fix,it]).
 
 test(stateful_intent_corpus,
      [forall(intent_fixture(State, Input, Intent, Args))]) :-

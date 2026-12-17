@@ -30,8 +30,8 @@ test(resolution_failure_has_structured_result) :-
     setup_call_cleanup(
         asserta(kb_config:llm_provider(reply_test_failure), Ref),
         ( command_loop:resolution_result("xyzzy quux", Result),
-          assertion(Result = command_result(
-              failure, command_resolution, ["xyzzy quux"], exception(_)))
+          assertion(Result == command_result(
+              failure, command_resolution, ["xyzzy quux"], failed))
         ),
         erase(Ref)
     ).
@@ -50,12 +50,13 @@ test(search_reply_uses_complete_query) :-
         assertion(Text == "Searching for nietzsche books.")
     )).
 
-test(text_reply_uses_contact_argument) :-
-    without_rich_replies((
-        zara_hooks:reply_text(
-            command_result(success, text, ['Ada Lovelace', hello], none), Text),
-        assertion(Text == "Sent the message to Ada Lovelace.")
-    )).
+% The text intent has no executable handler on this surface (see
+% t/commands.pl text_intent_has_no_handler), so there is no success
+% phrase pretending a message was sent; only the generic fallback
+% applies.
+test(text_intent_has_no_success_phrase) :-
+    zara_hooks:reply_phrases(success, text, Phrases),
+    assertion(Phrases == ["Completed ~w."]).
 
 test(failure_does_not_masquerade_as_success) :-
     without_rich_replies((

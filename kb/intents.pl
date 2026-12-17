@@ -161,6 +161,16 @@ aux_question_subject(she).
 aux_question_subject(they).
 aux_question_subject(we).
 
+% Leading addresses (vocatives) that may precede the verb head
+% ("hey zara game mode"). The daemon usually strips the wake span before
+% resolving; the resolver keeps the console and voice paths equivalent.
+% Mirrors the legacy recognition aliases in zara/wake_words.py.
+address_word(zarathushtra).
+address_word(zarathustra).
+address_word(zara).
+address_word(sarah).
+address_word(sara).
+
 % Fun
 verb_intent(say, speak, rest).
 
@@ -174,6 +184,12 @@ verb_intent(say, speak, rest).
 declared_python_skill_intent(greet, say_hello, rest).
 declared_python_skill_intent(weather, noaa_weather, rest).
 declared_python_skill_intent(forecast, noaa_weather, rest).
+
+% Durable memory writes. "remember <fact>" stores a long-term fact
+% (memory-operations skill doctrine); it is a memory skill, not a todo
+% capture, so it lives in the declared table and is not gated by the
+% optional todo surface. recall/list/forget stay agent tools.
+declared_python_skill_intent(remember, remember_fact, rest).
 
 % Voice profile switches (normal <-> game audio output)
 python_skill_intent(gamemode, set_game_mode, 0).
@@ -199,7 +215,6 @@ todo_python_skill_intent(todo, capture_todo, rest).
 todo_python_skill_intent(add, capture_todo, rest).
 todo_python_skill_intent(note, capture_todo, rest).
 todo_python_skill_intent(remind, capture_todo, rest).
-todo_python_skill_intent(remember, capture_todo, rest).
 todo_python_skill_intent(reminder, capture_todo, rest).
 todo_python_skill_intent(schedule, schedule_todo, rest).
 todo_python_skill_intent(sched, schedule_todo, rest).

@@ -11,6 +11,11 @@ test(unknown_intent_fails, [fail]) :-
 test(malformed_arguments_fail, [fail]) :-
     commands:execute(open, []).
 
+% The text intent has no real sender on this surface: parser vocabulary
+% must not pretend an executable handler exists (prolog-intents skill).
+test(text_intent_has_no_handler, [fail]) :-
+    commands:execute(text, ['Ada Lovelace', hello]).
+
 test(missing_executable_fails, [fail]) :-
     commands:launch_process('command_that_does_not_exist_zara', []).
 

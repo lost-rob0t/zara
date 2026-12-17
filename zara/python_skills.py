@@ -11,6 +11,7 @@ from .coding.skills import (
     start_code_session,
     stop_code_session,
 )
+from .memory_skills import remember_fact
 from .noaa import get_noaa_weather
 from .todo_skills import (
     capture_todo,
@@ -79,6 +80,7 @@ class PythonSkillRegistry:
             "noaa_weather": noaa_weather,
             "set_game_mode": set_game_mode,
             "set_normal_mode": set_normal_mode,
+            "remember_fact": remember_fact,
             "capture_todo": capture_todo,
             "complete_todo": complete_todo,
             "list_todos": list_todos,

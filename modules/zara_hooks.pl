@@ -27,7 +27,6 @@ hook_stage(after_reply).
 concise_phrase(success, greet, "Hello.").
 concise_phrase(success, open, "Opened ~w.").
 concise_phrase(success, search, "Searching for ~w.").
-concise_phrase(success, text, "Sent the message to ~w.").
 concise_phrase(success, call, "Started a call with ~w.").
 concise_phrase(success, play, "Playing ~w.").
 concise_phrase(success, pause, "Paused playback.").
@@ -51,8 +50,6 @@ rich_phrase(success, open,
             "The gate to ~w is open; let new creation arise.").
 rich_phrase(success, search,
             "Seek, for the question shapes the seeker: ~w.").
-rich_phrase(success, text,
-            "The word has crossed the distance to ~w.").
 rich_phrase(success, call,
             "The voice now reaches across the distance to ~w.").
 rich_phrase(success, play,

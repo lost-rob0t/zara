@@ -32,8 +32,9 @@ execute(pause, []) :-
 % execute(call, [Contact]) :-
 %     format('Calling: ~w~n', [Contact]), !.
 
-execute(text, [Contact, Message]) :-
-    format('Texting ~w: ~w~n', [Contact, Message]), !.
+% The text intent resolves (pending/clarification) but has no sender on
+% this surface: no execute clause, so execution fails closed and the
+% turn falls through instead of claiming a message was sent.
 
 execute(open, [AppName]) :-
     open_app(AppName), !.
@@ -130,8 +131,3 @@ launch_status(Executable, Status) :-
 process_executable(Executable, Executable) :-
     sub_atom(Executable, _, _, _, '/'), !.
 process_executable(Executable, path(Executable)).
-
-tokens_to_string([], "unspecified task") :- !.
-tokens_to_string(Toks, S) :-
-    maplist(atom_string, Toks, Parts),
-    atomic_list_concat(Parts, ' ', S).

@@ -166,19 +166,54 @@ frame_head(Tokens, head(Word, python(Skill), rest), Rest) :-
     scan_skill_head(Tokens, Word, Skill, Rest),
     !.
 
+% The head must lead the tokens: first token, or the first token after
+% a leading light imperative verb ("do a search for cats", "take a
+% screenshot"). Mid-utterance verb-like tokens must never capture
+% prose; failing here leaves the turn frameless so the runtime
+% delegates to the conversational agent (rage/364 ask-vs-guess).
 scan_verb_head([Word|Rest], Word, Intent, Arity, Rest) :-
-    kb_intents:verb_intent(Word, Intent, Arity).
-scan_verb_head([_|Tokens], Word, Intent, Arity, Rest) :-
-    scan_verb_head(Tokens, Word, Intent, Arity, Rest).
+    kb_intents:verb_intent(Word, Intent, Arity),
+    !.
+scan_verb_head([Light, Word|Rest], Word, Intent, Arity, Rest) :-
+    light_imperative_verb(Light),
+    kb_intents:verb_intent(Word, Intent, Arity),
+    !.
+scan_verb_head([Address, Word|Rest], Word, Intent, Arity, Rest) :-
+    kb_intents:address_word(Address),
+    kb_intents:verb_intent(Word, Intent, Arity),
+    !.
 
 scan_skill_head([Word|Rest], Word, Skill, Rest) :-
-    kb_intents:python_skill_intent(Word, Skill, _).
-scan_skill_head([_|Tokens], Word, Skill, Rest) :-
-    scan_skill_head(Tokens, Word, Skill, Rest).
+    kb_intents:python_skill_intent(Word, Skill, _),
+    !.
+scan_skill_head([Light, Word|Rest], Word, Skill, Rest) :-
+    light_imperative_verb(Light),
+    kb_intents:python_skill_intent(Word, Skill, _),
+    !.
+scan_skill_head([Address, Word|Rest], Word, Skill, Rest) :-
+    kb_intents:address_word(Address),
+    kb_intents:python_skill_intent(Word, Skill, _),
+    !.
 
-frame_head_([Word|_]) :- kb_intents:verb_intent(Word, _, _).
-frame_head_([Word|_]) :- kb_intents:python_skill_intent(Word, _, _).
-frame_head_([_|Tokens]) :- frame_head_(Tokens).
+frame_head_([Word|_]) :-
+    ( kb_intents:verb_intent(Word, _, _)
+    ; kb_intents:python_skill_intent(Word, _, _)
+    ).
+frame_head_([Light, Word|_]) :-
+    light_imperative_verb(Light),
+    ( kb_intents:verb_intent(Word, _, _)
+    ; kb_intents:python_skill_intent(Word, _, _)
+    ).
+frame_head_([Address, Word|_]) :-
+    kb_intents:address_word(Address),
+    ( kb_intents:verb_intent(Word, _, _)
+    ; kb_intents:python_skill_intent(Word, _, _)
+    ).
+
+% Light imperative verbs that precede an object-noun intent verb.
+light_imperative_verb(do).
+light_imperative_verb(take).
+light_imperative_verb(make).
 
 %% ============================================================
 %% Core -> frame

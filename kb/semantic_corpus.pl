@@ -397,3 +397,75 @@ corpus_case(unicode_ascii_normalizer_defect, "text alice café", passive, [],
 % recorded defect in rage/154-intentframe-research.org). The expected
 % frame below pins the CURRENT behavior so drift is detected; the
 % Unicode-preserving normalizer (#122/#172) must flip this case.
+
+% --- misrouting regression (2026-12-16/17 live session) ---------------------
+%
+% Mid-utterance verb-like tokens must never capture prose: a turn that
+% does not lead with its command verb resolves to no frame so the
+% runtime delegates to the conversational agent (rage/364 ask-vs-guess).
+
+corpus_case(repro_midutterance_prose,
+    "probably \"unexpected message recived\" Android lags behind the desktop app",
+    passive, [],
+    [],
+    [builtin, misroute, negative]).
+
+corpus_case(repro_message_leading_prose,
+    "the build message received from the server was garbled",
+    passive, [],
+    [],
+    [builtin, misroute, negative]).
+
+corpus_case(repro_message_prose_unquoted,
+    "unexpected message received while streaming",
+    passive, [],
+    [],
+    [builtin, misroute, negative]).
+
+corpus_case(repro_statement_no_verb,
+    "android lags behind the desktop app",
+    passive, [],
+    [],
+    [builtin, misroute, negative]).
+
+corpus_case(repro_past_tense_remember,
+    "i remember the trip to the store",
+    passive, [],
+    [],
+    [builtin, misroute, negative]).
+
+corpus_case(repro_third_person_remember,
+    "he remembers the old build system",
+    passive, [],
+    [],
+    [builtin, misroute, negative]).
+
+% "remember <fact>" is a durable memory write, never a todo capture;
+% the verb is stripped and the remainder is the fact text.
+corpus_case(remember_fact_complete,
+    "remember I mostly take 2 15 minute breaks instead of one 30 minute one. works better for store that way",
+    passive, [],
+    [frame(intent(ns(skill), name(remember_fact)),
+        [slot(name(query),
+              value(text('i mostly take 2 15 minute breaks instead of one 30 minute one works better store way')),
+              origin(utterance))],
+        complete)],
+    [builtin, skill, memory, positive]).
+
+% Bare "remember" asks for the fact instead of guessing a payload.
+corpus_case(remember_fact_pending,
+    "remember", passive, [],
+    [frame(intent(ns(skill), name(remember_fact)), [], missing([query]))],
+    [builtin, skill, memory, pending]).
+
+% Positive control: quoted capture payload stays a todo capture with the
+% verb stripped and the quoted remainder as the task text.
+corpus_case(todo_capture_quoted_payload,
+    "todo \"solve stale generation bug latest zara 12-16-26T22:18 build er, possible future commits fix it\"",
+    passive, [],
+    [frame(intent(ns(skill), name(capture_todo)),
+        [slot(name(query),
+              value(text('solve stale generation bug latest zara 121626t2218 build er possible future commits fix it')),
+              origin(utterance))],
+        complete)],
+    [builtin, skill, positive]).

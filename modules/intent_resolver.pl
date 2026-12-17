@@ -9,7 +9,6 @@
 :- use_module(library(lists)).
 :- use_module(normalizer).
 :- use_module('../kb/intents').
-:- use_module('object_intents').
 
 %% ============================================================
 %% PUBLIC API
@@ -117,9 +116,7 @@ resolve_canonical(Toks, Intent, Args) :-
     Intent = pending(PendingIntent),
     Args = Slots.
 resolve_canonical(Toks, Intent, Args) :-
-    try_exact(Toks, Intent0, Args0),
-    object_intents:refine_intent(Intent0, Toks, Intent),
-    Args = Args0.
+    try_exact(Toks, Intent, Args).
 
 missing_slots([Word], open, [app]) :-
     memberchk(Word, [open, launch, start, run]).
@@ -224,12 +221,32 @@ todo_skill_gate(_, _, _).
 
 %% ============================================================
 %% VERB SELECTION
+%%
+%% The verb head must lead the core: the first token, or the first
+%% token after a leading light imperative verb ("do a search for
+%% cats", "take a screenshot"). Prose with a verb-like token anywhere
+%% else must never resolve — mid-utterance captures misrouted quoted
+%% prose into executable intents (2026-12-16/17 live session); failing
+%% here routes the turn to the conversational agent (rage/364
+%% ask-vs-guess).
 %% ============================================================
 
-select_verb_head([W|Rs], W, Rs) :-
-    kb_intents:verb_intent(W, _, _), !.
-select_verb_head([_|Rs], Verb, Tail) :-
-    select_verb_head(Rs, Verb, Tail).
+select_verb_head([Verb|Rest], Verb, Rest) :-
+    kb_intents:verb_intent(Verb, _, _),
+    !.
+select_verb_head([Light, Verb|Rest], Verb, Rest) :-
+    light_imperative_verb(Light),
+    kb_intents:verb_intent(Verb, _, _),
+    !.
+select_verb_head([Address, Verb|Rest], Verb, Rest) :-
+    kb_intents:address_word(Address),
+    kb_intents:verb_intent(Verb, _, _),
+    !.
+
+% Light imperative verbs that precede an object-noun intent verb.
+light_imperative_verb(do).
+light_imperative_verb(take).
+light_imperative_verb(make).
 
 %%============================================================
 %%integer Extraction
