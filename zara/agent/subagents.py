@@ -130,8 +130,10 @@ class RestrictedToolRegistry:
     """Read-only registry view exposing only policy-permitted tools.
 
     Tools outside the allowlist are simply not bound for the child turn: the
-    model cannot call them, and if it tries anyway the tools node answers
-    with the existing structured "no longer available" failure.
+    model cannot call them, and if it tries anyway no approval is ever
+    requested — the executor answers the call with its structured unknown-tool
+    failure, so a hallucinated denied tool can never open the operator
+    approval channel (which the child shares with its parent) or recurse.
     """
 
     def __init__(self, parent: Any, policy: SubagentToolPolicy) -> None:
@@ -152,7 +154,11 @@ class RestrictedToolRegistry:
 
     def requires_approval(self, name: str, conversation_id=None, args=None) -> bool:
         if not self._policy.permitted(name):
-            return True
+            # A policy-denied tool can never run in this turn, so no approval
+            # decision can ever apply to it. Answering "not approval-gated"
+            # keeps the executor's structured denial instead of detouring the
+            # call through the operator approval channel.
+            return False
         return bool(
             self._parent.requires_approval(
                 name, conversation_id=conversation_id, args=args

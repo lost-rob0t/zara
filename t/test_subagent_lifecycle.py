@@ -14,7 +14,9 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from langchain_core.messages import AIMessage
 
+from zara.agent.approval import ApprovalResolution, ToolApprovalController
 from zara.agent.background_runs import BackgroundRunManager
 from zara.agent.subagents import (
     SUBAGENT_TOOL_NAMES,
@@ -715,7 +717,9 @@ class ChildProcessHarness:
 
     The child submit seam calls the real ``process_async`` with the allowlist
     the manager handed it, and the recording loop captures the effective tool
-    registry the child turn actually runs against.
+    registry the child turn actually runs against. With ``real_loop=True`` the
+    real run_conversation_loop backend runs instead, so approval/tool-node
+    behavior is exercised end to end.
     """
 
     def __init__(self, parent_registry):
@@ -723,8 +727,9 @@ class ChildProcessHarness:
         self.registries = []
         self.submit_calls = []
         self.cancel_calls = []
+        self.child_results = []
 
-    def build_agent_manager(self):
+    def build_agent_manager(self, real_loop=False, llm=None):
         from types import SimpleNamespace
 
         from zara.agent import AgentManager
@@ -735,7 +740,7 @@ class ChildProcessHarness:
         harness = self
         manager = AgentManager.__new__(AgentManager)
         manager.config = MaxStepsStyleConfig()
-        manager.llm_client = _StaticLLM()
+        manager.llm_client = llm or _StaticLLM()
         manager.tool_registry = self.parent_registry
         manager.memory_manager = None
         manager.memory_context_limit = 1200
@@ -746,13 +751,14 @@ class ChildProcessHarness:
         manager.agent_loop_advice = AgentLoopAdviceRegistry(
             enabled=True, allow_override=False
         )
-        manager.agent_loop_registry = AgentLoopRegistry()
+        if not real_loop:
+            manager.agent_loop_registry = AgentLoopRegistry()
 
-        async def recording_loop(_llm, tool_registry, _state, **_kwargs):
-            harness.registries.append(tool_registry)
-            return {"messages": [], "response": "child ok", "tool_results": []}
+            async def recording_loop(_llm, tool_registry, _state, **_kwargs):
+                harness.registries.append(tool_registry)
+                return {"messages": [], "response": "child ok", "tool_results": []}
 
-        manager.agent_loop_registry.register("langgraph", "test:child", recording_loop)
+            manager.agent_loop_registry.register("langgraph", "test:child", recording_loop)
         return manager
 
     def build_subagent_manager(self, agent_manager, **overrides):
@@ -776,7 +782,7 @@ class ChildProcessHarness:
                     "tool_allowlist": tool_allowlist,
                 }
             )
-            await agent_manager.process_async(
+            result = await agent_manager.process_async(
                 text,
                 turn_id=turn_id,
                 conversation_id=None,
@@ -784,7 +790,8 @@ class ChildProcessHarness:
                 extra_system_context=system_context,
                 tool_allowlist=tool_allowlist,
             )
-            return type("TurnResult", (), {"response": "child ok"})()
+            harness.child_results.append(result)
+            return type("TurnResult", (), {"response": result.get("response", "")})()
 
         async def spy_cancel_turn(turn_id):
             harness.cancel_calls.append(turn_id)
@@ -818,8 +825,8 @@ async def test_process_async_empty_allowlist_is_deny_all_never_raw_registry():
     child_registry = harness.registries[-1]
     assert child_registry.to_langchain_tools() == [], "no tool is bound"
     assert child_registry.get_tool("web_search") is None
-    assert child_registry.requires_approval("web_search") is True, (
-        "the deny-all child fails closed"
+    assert child_registry.requires_approval("web_search") is False, (
+        "the deny-all child never opens the approval channel"
     )
 
 
@@ -853,8 +860,8 @@ async def test_production_spawn_without_tools_gets_restricted_inherited_registry
     assert child_registry.get_tool("spawn_subagent") is None, (
         "recursion is impossible on the production path"
     )
-    assert child_registry.requires_approval("spawn_subagent") is True, (
-        "a denied tool fails closed instead of becoming invocable"
+    assert child_registry.requires_approval("spawn_subagent") is False, (
+        "a denied tool never opens the approval channel"
     )
 
 
@@ -921,6 +928,95 @@ async def test_production_spawn_with_empty_parent_policy_grants_no_tools():
         "no parent policy means deny-all, never the raw registry"
     )
     assert child_registry.get_tool("web_search") is None
+
+
+class RecordingApprovalController(ToolApprovalController):
+    """The real controller, recording operator prompts instead of waiting.
+
+    ``wait_for_decision`` is the exact seam the conversation loop drives when
+    an approval interrupt fires, so a recorded request is proof that a turn
+    tried to open the operator approval channel.
+    """
+
+    def __init__(self):
+        super().__init__(timeout_seconds=0.5)
+        self.bind_event_publisher(lambda _event: None)
+        self.requests = []
+
+    async def wait_for_decision(self, request, *, inputs=""):
+        self.requests.append((request.tool_name, request.tool_run_id))
+        return ApprovalResolution(decision="reject")
+
+
+class DeniedToolChildLLM:
+    """First leg hallucinates a policy-denied tool; second leg gives up."""
+
+    def bind_tools(self, _tools):
+        return self
+
+    async def ainvoke(self, messages):
+        from langchain_core.messages import ToolMessage as _ToolMessage
+
+        if any(isinstance(message, _ToolMessage) for message in messages):
+            return AIMessage(content="Staying within my available tools.")
+        return AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "id": "call-denied-1",
+                    "name": "spawn_subagent",
+                    "args": {"task": "recurse into another subagent"},
+                }
+            ],
+        )
+
+
+@pytest.mark.asyncio
+async def test_child_hallucinated_denied_tool_never_interrupts_the_operator():
+    from zara.agent.graph import MODEL_HISTORY_TOOL_RESULT_CHARS
+    from zara.agent.subagents import bind_parent_turn, reset_parent_turn
+    from zara.agent.tools.builtin_tools import build_subagent_tools
+
+    registry = ParentPolicyRegistry()
+    harness = ChildProcessHarness(registry)
+    agent_manager = harness.build_agent_manager(real_loop=True, llm=DeniedToolChildLLM())
+    controller = RecordingApprovalController()
+    agent_manager.approval_controller = controller
+    subagents = harness.build_subagent_manager(agent_manager)
+    registry.install_spawn_tools(subagents)
+
+    tools = {tool.name: tool for tool in build_subagent_tools(subagents)}
+    token = bind_parent_turn("turn-parent-denied")
+    try:
+        outcome = await asyncio.wait_for(
+            tools["spawn_subagent"].ainvoke({"task": "Try to recurse."}),
+            timeout=8,
+        )
+    finally:
+        reset_parent_turn(token)
+
+    assert controller.requests == [], (
+        "a policy-denied hallucinated call must never raise an operator approval"
+    )
+    assert controller.pending_count == 0
+    assert "completed" in outcome, "the child turn completed instead of hanging"
+
+    assert harness.child_results, "the child ran through process_async"
+    child = harness.child_results[-1]
+    denied = [
+        result
+        for result in child["tool_results"]
+        if result["tool"] == "spawn_subagent"
+    ]
+    assert denied and denied[0]["success"] is False, (
+        "the denied call fails with a structured error tool result"
+    )
+    denial = str(denied[0]["result"])
+    assert "spawn_subagent" in denial, "the denial names the tool"
+    assert len(denial) <= MODEL_HISTORY_TOOL_RESULT_CHARS, "the denial is bounded"
+    assert "staying within my available tools" in child["response"].lower(), (
+        "the child recovers and finishes its turn"
+    )
 
 
 # ---------------------------------------------------------------------------
