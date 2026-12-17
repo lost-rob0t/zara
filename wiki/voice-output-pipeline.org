@@ -36,6 +36,11 @@ stream (=zara/wake_daemon.py=).
 - Bounded prebuffer :: =[tts].speaker_prebuffer_blocks= (default 1, i.e. start
   on first block) and =[tts].speaker_prebuffer_timeout= (default 0.25s) trade
   a bounded start delay for underrun resilience.
+- Android speaker (=#674=) :: =AndroidPcmOutput= keeps a >=500 ms jitter
+  margin (=sampleRate= bytes of mono s16le) above the framework minimum and
+  starts playback only when the first PCM chunk arrives — never on an empty
+  buffer. The Android voice stream requests no audio focus, so speaking never
+  ducks other apps' audio; playback mixes over it like the desktop.
 
 * Deterministic latency gate
 
