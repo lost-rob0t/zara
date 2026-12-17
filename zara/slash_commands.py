@@ -89,6 +89,20 @@ def command_from_solution(solution: Mapping[str, Any]) -> Optional[SlashCommand]
     )
 
 
+def invoke_gate_from_solutions(solutions) -> bool:
+    """Shared fail-closed invoke-gate decision (#648/#652).
+
+    True means the goal requires approval. The ONLY pure verdict is a
+    successful classification that returns zero solutions (the Prolog goal
+    failed); a missing or failed classification, a malformed receipt, or
+    any solution at all gates the goal.
+    """
+
+    if solutions is None:
+        return True
+    return bool(tuple(solutions))
+
+
 class SlashCommandService:
     """Registry reads and gated invocation through one Prolog engine."""
 
@@ -147,8 +161,8 @@ class SlashCommandService:
                 f"{prolog_string_literal(goal_text)})"
             )
         except Exception:
-            return True
-        return result is not None
+            return invoke_gate_from_solutions(None)
+        return invoke_gate_from_solutions([result] if result is not None else [])
 
     def execute_invoke(self, goal_text: str) -> Optional[Mapping[str, Any]]:
         return self._query_once(goal_text)
@@ -160,5 +174,6 @@ __all__ = [
     "SlashDecision",
     "command_from_solution",
     "decision_from_solution",
+    "invoke_gate_from_solutions",
     "prolog_string_literal",
 ]

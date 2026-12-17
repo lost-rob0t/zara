@@ -22,7 +22,7 @@ from zara.desktop.permissions import (
 )
 from zara.desktop.windows import CopilotWindow
 from zara.desktop.windows.chat import FullChatWindow
-from zara.runtime.commands import ApprovalPolicyReceipt, FileAccessReceipt, SubmitTurn
+from zara.runtime.commands import ApprovalPolicyReceipt, FileAccessReceipt
 
 
 class FakeBridge:
@@ -213,10 +213,14 @@ def test_full_chat_window_chip_hides_without_ports(tmp_path):
         command_failed = Signal(str, str)
 
         def submit(self, command):
-            # The goal banner reads its pinned goal on conversation load
-            # (#650); nothing else may leave a scope-less window.
-            assert not isinstance(command, SubmitTurn), (
-                "no turns from a scope-less window"
+            # A scope-less window may only read the goal banner (#650);
+            # nothing else — especially not arbitrary goal text — may leave.
+            from zara.runtime.commands import RunPrologQuery
+
+            if isinstance(command, RunPrologQuery) and "goal_store:active_goal" in command.goal:
+                return None
+            raise AssertionError(
+                f"unexpected command from a scope-less window: {command!r}"
             )
 
     service = ConversationService(

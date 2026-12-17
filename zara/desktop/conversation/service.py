@@ -302,6 +302,33 @@ class ConversationService:
                 active_turn_changed=True,
             )
 
+    def add_system_notice(
+        self,
+        conversation_id: str,
+        content: str,
+        error: str = "",
+    ) -> Optional[ConversationUpdate]:
+        """Append one one-line system row so non-turn command failures stay
+        visible in the transcript instead of being consumed silently."""
+
+        with self._lock:
+            try:
+                state = self.get_state(conversation_id)
+            except KeyError:
+                return None
+            notice = self._new_message(
+                state,
+                role=MessageRole.SYSTEM,
+                turn_id=None,
+                content=content,
+                status=MessageStatus.ERROR,
+                error=error or content,
+            )
+            return ConversationUpdate(
+                conversation_id=conversation_id,
+                message_ids=(notice.id,),
+            )
+
     def apply_event(self, event: events.RuntimeEvent) -> Optional[ConversationUpdate]:
         with self._lock:
             conversation_id = event.conversation_id or self._last_active_conversation_id

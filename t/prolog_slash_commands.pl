@@ -145,4 +145,12 @@ test(bounded_goal_text_is_rejected) :-
     atom_chars(LongGoal, LongChars),
     \+ goal_store:set_conversation_goal('conv-big', LongGoal).
 
+test(persist_leaves_no_tmp_file_behind) :-
+    goal_store:set_conversation_goal('conv-tmp', 'temp goal'),
+    goal_store_path(Path),
+    atom_concat(Path, '.tmp', TmpPath),
+    \+ exists_file(TmpPath),
+    exists_file(Path),
+    goal_store:clear_conversation_goal('conv-tmp').
+
 :- end_tests(slash_commands).

@@ -21,7 +21,7 @@ from PySide6.QtWidgets import QApplication
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from zara.database import DatabaseManager
-from zara.desktop.conversation import ConversationService, ConversationStore
+from zara.desktop.conversation import ConversationService, ConversationStore, MessageRole
 from zara.desktop.windows.chat import FullChatWindow
 from zara.prolog_engine import PrologEngine
 from zara.runtime.commands import RunPrologQuery, SubmitTurn
@@ -163,6 +163,20 @@ def test_gate_classifier_flags_effectful_invoke_goals(service):
     assert service.invoke_requires_approval(
         "commands:launch_process('rm_rf_helper', [])"
     )
+
+
+def test_gate_classifier_flags_call_wrapped_goals(service):
+    """Any call/N sub-term is a dynamic dispatch the KB cannot classify as
+    pure, so it must gate."""
+    assert service.invoke_requires_approval("catch(call(retractall, foo), _, true)")
+    assert service.invoke_requires_approval("call(config_loader:reload_user_config)")
+
+
+def test_gate_classifier_flags_effecting_tool_names(service):
+    """Goals naming an effecting tool (kb/tool_effects tool_effect/3, class
+    \\= read) are state-changing regardless of arity."""
+    assert service.invoke_requires_approval("add_todo(1)")
+    assert service.invoke_requires_approval("user:open(music)")
 
 
 def test_gate_classifier_passes_pure_invoke_goals(service):
@@ -327,9 +341,33 @@ def resolve_stub(command: RunPrologQuery):
 GOAL_STATE: dict = {}
 
 
-def make_chat(tmp_path, resolver=resolve_stub):
+class GateFailingBridge(SlashBridge):
+    """A mixed-version daemon whose effect classifier is missing: the gate
+    query itself fails instead of answering."""
+
+    def __init__(self, resolver=resolve_stub) -> None:
+        super().__init__(resolver)
+
+    def submit(self, command):
+        if isinstance(command, RunPrologQuery) and "query_touches_effects" in getattr(command, "goal", ""):
+            raise RuntimeError("Prolog query failed")
+        return super().submit(command)
+
+
+def empty_registry_resolver(command: RunPrologQuery):
+    """A daemon with zero registered slash commands."""
+    from zara.runtime.commands import PrologQueryReceipt
+
+    if "slash_command_summary" in command.goal:
+        return PrologQueryReceipt(
+            request_id=command.request_id, detail="stub", solutions=()
+        )
+    return resolve_stub(command)
+
+
+def make_chat(tmp_path, resolver=resolve_stub, bridge=None):
     qt = qt_app()
-    bridge = SlashBridge(resolver)
+    bridge = bridge if bridge is not None else SlashBridge(resolver)
     service = ConversationService(
         ConversationStore(DatabaseManager(tmp_path / "slash-menu.db"))
     )
@@ -518,9 +556,97 @@ def test_pure_invoke_runs_through_the_prolog_seam(tmp_path):
         dispose_chat(window)
 
 
+def test_desktop_gate_failure_stays_gated(tmp_path):
+    """A failed gate classification (mixed-version daemon without
+    command_loop:query_touches_effects/1) must never degrade to ungated
+    execution: the command is refused with a visible error."""
+    qt, bridge, _service, window = make_chat(tmp_path, bridge=GateFailingBridge())
+    try:
+        from zara.slash_commands import SlashDecision
+
+        window.slash_controller._apply_decision(
+            SlashDecision("invoke", "config_loader:reload_user_config", ""),
+            original_text="/reload",
+        )
+        qt.processEvents()
+        assert window.command_error_label.isVisible()
+        assert not any(
+            isinstance(command, RunPrologQuery)
+            and "reload_user_config" in command.goal
+            and "query_touches_effects" not in command.goal
+            for command in bridge.commands
+        )
+    finally:
+        dispose_chat(window)
+
+
+def test_desktop_gate_shares_the_service_fail_closed_semantics():
+    """The desktop gate must route through the shared classifier decision
+    helper, not hand-roll its own solution counting."""
+    support = (Path(__file__).resolve().parents[1] / "zara" / "desktop" / "slash_support.py").read_text(
+        encoding="utf-8"
+    )
+    assert "invoke_gate_from_solutions" in support
+    assert "bool(solutions)" not in support
+
+
+def test_empty_slash_submit_shows_usage_text(tmp_path):
+    qt, bridge, _service, window = make_chat(
+        tmp_path, resolver=empty_registry_resolver
+    )
+    try:
+        # A daemon with zero registered commands cannot open the menu, so the
+        # bare "/" reaches the resolution path and must answer the usage text.
+        window.composer.setPlainText("/")
+        qt.processEvents()
+        assert not window.slash_menu.isVisible()
+        QTest.keyClick(window.composer, Qt.Key.Key_Return)
+        qt.processEvents()
+        assert window.command_error_label.isVisible()
+        assert "Type a command name" in window.command_error_label.text()
+    finally:
+        dispose_chat(window)
+
+
+def test_second_submit_while_resolving_gets_feedback(tmp_path):
+    qt, bridge, _service, window = make_chat(tmp_path)
+    try:
+        window.slash_controller._resolving = True
+        intercepted = window.slash_controller.handle_submission("/goal x")
+        qt.processEvents()
+        assert intercepted
+        assert window.command_error_label.isVisible()
+        assert "resolving" in window.command_error_label.text().lower()
+    finally:
+        dispose_chat(window)
+
+
+def test_failed_invoke_lands_a_system_row(tmp_path):
+    qt, bridge, service, window = make_chat(tmp_path, bridge=GateFailingBridge())
+    try:
+        conversation_id = window.current_conversation_id
+        from zara.slash_commands import SlashDecision
+
+        window.slash_controller._apply_decision(
+            SlashDecision("invoke", "config_loader:reload_user_config", ""),
+            original_text="/reload",
+        )
+        qt.processEvents()
+
+        system_rows = [
+            m
+            for m in service.get_state(conversation_id).messages
+            if m.role is MessageRole.SYSTEM
+        ]
+        assert system_rows, "a failed invoke must land a one-line system row"
+        joined = " ".join(row.content for row in system_rows)
+        assert "reload_user_config" in joined or "invoke" in joined.lower()
+    finally:
+        dispose_chat(window)
+
+
 def test_gated_invoke_requires_confirmation_and_refusal_shows_error(tmp_path):
     qt, bridge, _service, window = make_chat(tmp_path)
-    window.confirm_gated_invoke = lambda info: False
     try:
         from zara.slash_commands import SlashDecision
 

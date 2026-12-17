@@ -66,6 +66,9 @@ def make_window(tmp_path, bridge=None, approvals=None):
     window = FullChatWindow(bridge, service, approvals=control)
     window.show()
     application.processEvents()
+    # Conversation load submits one goal-banner read (#650); fixtures assert
+    # the stimulus under test, so the construction baseline is cleared.
+    bridge.submitted.clear()
     return application, service, bridge, window
 
 

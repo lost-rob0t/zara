@@ -116,15 +116,18 @@ text_to_bounded(Text, Limit, Bounded) :-
 
 %% persist_goal_store is det.
 %
-%  Rewrites the durable goal file from the current facts. The file only
-%  ever holds bounded goal terms, so a full rewrite stays small and
-%  keeps set/clear crash-consistent enough for one-user runtime state.
+%  Rewrites the durable goal file from the current facts through a
+%  temp-file + rename so a crash mid-write can never truncate the store.
+%  The file only ever holds bounded goal terms, so a full rewrite stays
+%  small and set/clear stay crash-consistent for one-user runtime state.
 persist_goal_store :-
     ensure_goal_store_dir,
     goal_store_path(Path),
+    atom_concat(Path, '.tmp', TmpPath),
     setup_call_cleanup(
-        open(Path, write, Stream),
+        open(TmpPath, write, Stream),
         forall(conversation_goal(Id, Text),
                ( format(Stream, 'conversation_goal(~q, ~q).~n', [Id, Text]) )),
         close(Stream)
-    ).
+    ),
+    rename_file(TmpPath, Path).

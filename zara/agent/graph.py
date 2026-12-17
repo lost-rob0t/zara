@@ -1120,9 +1120,11 @@ def _with_goal_continuation(msgs: List[BaseMessage], state: Dict[str, Any]) -> L
     The diagnosed early-stop cause: the tools→agent transition re-invoked the
     model with bare tool results and no objective, so the model commonly
     answered briefly instead of resuming multi-step work toward the goal.
-    When a conversation goal is active and this leg follows tool results, a
-    bounded continuation SystemMessage is appended to this leg's view only —
-    it is never returned from the node, so it never enters history.
+    When a conversation goal is active and this leg follows tool results, the
+    continuation rides the LEADING system message (providers such as
+    langchain-anthropic reject any SystemMessage at index > 0). It is never
+    returned from the node, so it never enters conversation history; the
+    =zara_goal_continuation= marker keeps the carrier identifiable.
     """
 
     goal = str(state.get("goal") or "").strip()
@@ -1135,7 +1137,30 @@ def _with_goal_continuation(msgs: List[BaseMessage], state: Dict[str, Any]) -> L
     continuation = goal_continuation_text(goal)
     if not continuation:
         return msgs
-    return [*msgs, SystemMessage(id="zara-goal-continuation", content=continuation)]
+
+    leading = msgs[0]
+    if isinstance(leading, SystemMessage) and isinstance(leading.content, str):
+        base = leading.content.strip()
+        merged_content = f"{base}\n\n{continuation}" if base else continuation
+        merged = SystemMessage(
+            content=merged_content,
+            id=getattr(leading, "id", None) or "zara-goal-continuation",
+            additional_kwargs={
+                **dict(getattr(leading, "additional_kwargs", None) or {}),
+                "zara_goal_continuation": True,
+            },
+        )
+        return [merged, *msgs[1:]]
+    # Defensive: no str-content leading system message — prepend a fresh one
+    # at index 0. Never append a system message at index > 0.
+    return [
+        SystemMessage(
+            content=continuation,
+            id="zara-goal-continuation",
+            additional_kwargs={"zara_goal_continuation": True},
+        ),
+        *msgs,
+    ]
 
 
 def should_continue(state: Dict[str, Any]) -> Literal["approval", "end"]:

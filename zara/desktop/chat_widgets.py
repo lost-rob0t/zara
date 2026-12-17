@@ -445,6 +445,7 @@ class ChatComposer(QPlainTextEdit):
         super().__init__(parent)
         self._preferred_height = minimum_height
         self._minimum_composer_height = minimum_height
+        self.slash_menu: Optional["SlashCommandMenu"] = None
         self.setMinimumHeight(minimum_height)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.document().documentLayout().documentSizeChanged.connect(self._fit_document)

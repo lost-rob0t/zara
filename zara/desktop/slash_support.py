@@ -18,6 +18,7 @@ from zara.slash_commands import (
     SlashDecision,
     command_from_solution,
     decision_from_solution,
+    invoke_gate_from_solutions,
     prolog_string_literal,
 )
 
@@ -47,6 +48,7 @@ class SlashCommandController(QObject):
         query: Callable[[RunPrologQuery], object],
         conversation_id: Callable[[], str],
         report_error: Callable[[str], None],
+        system_notice: Optional[Callable[[str, str], None]] = None,
         parent: Optional[QObject] = None,
     ) -> None:
         super().__init__(parent)
@@ -57,6 +59,7 @@ class SlashCommandController(QObject):
         self._query = query
         self._conversation_id = conversation_id
         self._report_error = report_error
+        self._system_notice = system_notice
         self.confirm_invoke: Callable[[str], bool] = self._confirm_invoke_dialog
         self._pending: dict[str, tuple[str, str]] = {}
         self._resolving = False
@@ -89,10 +92,47 @@ class SlashCommandController(QObject):
             and not any(character.isspace() for character in text[1:])
         )
 
+    def _dispatch(
+        self,
+        role: str,
+        context: str,
+        command: RunPrologQuery,
+        *,
+        report: bool = False,
+    ) -> None:
+        """Register and submit one query, degrading on a dead daemon.
+
+        A bridge that refuses the submit (client not ready) must never take
+        down window construction or the composer flow: banner and menu
+        refreshes degrade silently, submissions and executions surface the
+        failure through the error reporter.
+        """
+
+        self._pending[command.request_id] = (role, context)
+        try:
+            self._query(command)
+        except Exception as error:  # noqa: BLE001 - bridges raise freely
+            self._fail(role, context, str(error) or "Command failed.")
+
+    def _fail(self, role: str, context: str, message: str) -> None:
+        """Surface one failed slash query: error label, plus a one-line
+        system row for executed/gated invokes so the failure stays visible
+        in the transcript instead of being consumed silently. Callers must
+        already have removed the pending entry."""
+
+        if role == "resolve":
+            self._resolving = False
+        self._report_error(message or "Command failed.")
+        if role in {"gate", "invoke"} and self._system_notice is not None:
+            subject = context or "prolog query"
+            self._system_notice(
+                f"Command failed: {subject}",
+                message or "the command could not be executed",
+            )
+
     def refresh_commands(self) -> None:
         command = RunPrologQuery(goal=COMMAND_LIST_QUERY, max_solutions=_MENU_OPEN_QUERY_LIMIT)
-        self._pending[command.request_id] = ("list", "")
-        self._query(command)
+        self._dispatch("list", "", command)
 
     def refresh_goal(self) -> None:
         conversation_id = self._conversation_id()
@@ -102,8 +142,7 @@ class SlashCommandController(QObject):
             goal=f"goal_store:active_goal({prolog_string_literal(conversation_id)}, T)",
             max_solutions=1,
         )
-        self._pending[command.request_id] = ("goal_read", "")
-        self._query(command)
+        self._dispatch("goal_read", "", command)
 
     def _on_command_chosen(self, command) -> None:
         self._composer.setPlainText(f"/{command.name} ")
@@ -122,6 +161,9 @@ class SlashCommandController(QObject):
         if not text.startswith("/"):
             return False
         if self._resolving:
+            self._report_error(
+                "Still resolving the previous command — try again in a moment."
+            )
             return True
         self._resolving = True
         command = RunPrologQuery(
@@ -131,8 +173,7 @@ class SlashCommandController(QObject):
             ),
             max_solutions=1,
         )
-        self._pending[command.request_id] = ("resolve", text)
-        self._query(command)
+        self._dispatch("resolve", text, command, report=True)
         return True
 
     def handle_receipt(self, receipt: object) -> bool:
@@ -160,12 +201,13 @@ class SlashCommandController(QObject):
             self._resolving = False
             decision = decision_from_solution(solutions[0] if solutions else None)
             if decision is None:
-                self._report_error("That command could not be resolved.")
-                return True
+                decision = SlashDecision(kind="error", text="empty_command", detail="")
             self._apply_decision(decision, context)
             return True
         if role == "gate":
-            self._run_gated_invoke(context, gated=bool(solutions))
+            self._run_gated_invoke(
+                context, gated=invoke_gate_from_solutions(solutions)
+            )
             return True
         if role == "invoke":
             return True
@@ -183,10 +225,8 @@ class SlashCommandController(QObject):
     def handle_failure(self, request_id: str, message: str) -> bool:
         if request_id not in self._pending:
             return False
-        role, _context = self._pending.pop(request_id)
-        if role == "resolve":
-            self._resolving = False
-        self._report_error(message or "Command failed.")
+        role, context = self._pending.pop(request_id)
+        self._fail(role, context, message or "Command failed.")
         return True
 
     def pending_count(self) -> int:
@@ -211,8 +251,7 @@ class SlashCommandController(QObject):
                 ),
                 max_solutions=1,
             )
-            self._pending[command.request_id] = ("gate", decision.text)
-            self._query(command)
+            self._dispatch("gate", decision.text, command, report=True)
             return
         if decision.kind == "builtin":
             self._apply_builtin(decision, original_text)
@@ -257,8 +296,7 @@ class SlashCommandController(QObject):
             self._report_error(_ERROR_USAGE["missing_goal_text"])
             return
         command = RunPrologQuery(goal=goal_query, max_solutions=1)
-        self._pending[command.request_id] = ("goal_set", goal_text)
-        self._query(command)
+        self._dispatch("goal_set", goal_text, command, report=True)
 
     def _run_gated_invoke(self, goal_text: str, *, gated: bool) -> None:
         if not gated:
@@ -274,8 +312,7 @@ class SlashCommandController(QObject):
 
     def _execute_invoke(self, goal_text: str) -> None:
         command = RunPrologQuery(goal=goal_text, max_solutions=1)
-        self._pending[command.request_id] = ("invoke", "")
-        self._query(command)
+        self._dispatch("invoke", "", command, report=True)
 
     def _confirm_invoke_dialog(self, goal_text: str) -> bool:
         from PySide6.QtWidgets import QMessageBox

@@ -342,13 +342,15 @@ async def test_goal_continuation_prompt_follows_tool_results():
     assert not any(
         getattr(message, "id", "") == "zara-goal-continuation" for message in first_leg
     )
-    continuation = [
-        message
-        for message in second_leg
-        if getattr(message, "id", "") == "zara-goal-continuation"
-    ]
-    assert continuation, "post-tool leg must receive a goal continuation prompt"
-    assert "finish the operator batch" in str(continuation[0].content)
+    # The continuation rides the LEADING system message (providers reject
+    # system messages at index > 0); the marker attribute keeps it visible.
+    leading = second_leg[0]
+    assert isinstance(leading, SystemMessage)
+    assert "finish the operator batch" in str(leading.content)
+    assert leading.additional_kwargs.get("zara_goal_continuation") is True
+    assert not any(
+        isinstance(message, SystemMessage) for message in second_leg[1:]
+    )
 
 
 @pytest.mark.asyncio
@@ -382,6 +384,68 @@ async def test_continuation_prompt_is_view_only_and_never_committed():
         getattr(message, "id", "") != "zara-goal-continuation"
         for message in result.get("messages", [])
     )
+
+
+@pytest.mark.asyncio
+async def test_goal_continuation_is_provider_portable():
+    """The post-tool leg must survive real provider message validation.
+
+    langchain-anthropic rejects any SystemMessage that is not the leading
+    message, so a continuation appended after tool results would kill every
+    goal-pinned tool leg on anthropic. The continuation must ride the
+    leading system message instead.
+    """
+
+    from langchain_anthropic.chat_models import _format_messages
+
+    llm = _LegCapturingLLM()
+
+    await run_conversation_loop(
+        llm,
+        _ContinuationCaptureRegistry(),
+        base_state(goal="finish the operator batch"),
+    )
+
+    assert len(llm.seen_legs) == 2
+    second_leg = llm.seen_legs[1]
+    trailing_systems = [
+        message
+        for message in second_leg[1:]
+        if isinstance(message, SystemMessage)
+    ]
+    assert not trailing_systems, (
+        "no injected SystemMessage may appear at index > 0"
+    )
+    leading = second_leg[0]
+    assert isinstance(leading, SystemMessage)
+    assert "finish the operator batch" in str(leading.content)
+    assert "canonical" in str(leading.content), (
+        "the original system prompt content must survive the merge"
+    )
+    try:
+        _format_messages(second_leg)
+    except Exception as error:  # noqa: BLE001 - the assertion IS the check
+        raise AssertionError(
+            f"post-tool leg rejected by provider message validation: {error}"
+        ) from error
+
+
+@pytest.mark.asyncio
+async def test_goal_continuation_view_only_with_merged_carrier():
+    llm = _LegCapturingLLM()
+
+    result = await run_conversation_loop(
+        llm,
+        _ContinuationCaptureRegistry(),
+        base_state(goal="finish the operator batch"),
+    )
+
+    for message in result.get("messages", []):
+        if isinstance(message, SystemMessage):
+            assert "finish the operator batch" not in str(message.content)
+        assert not getattr(message, "additional_kwargs", {}).get(
+            "zara_goal_continuation"
+        )
 
 
 def test_org_guidance_is_available_for_prompt_checks():

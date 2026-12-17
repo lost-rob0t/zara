@@ -124,9 +124,12 @@ class QuickComposer(ChatComposer):
     escape_requested = Signal()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt API
-        menu = self.slash_menu
-        if event.key() == Qt.Key.Key_Escape and menu is not None and menu.is_open():
-            menu.dismiss()
+        if event.key() == Qt.Key.Key_Escape:
+            menu = self.slash_menu
+            if menu is not None and menu.is_open():
+                menu.dismiss()
+            else:
+                self.escape_requested.emit()
             event.accept()
             return
         super().keyPressEvent(event)

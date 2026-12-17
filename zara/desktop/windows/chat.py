@@ -300,6 +300,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
             query=self.bridge.submit,
             conversation_id=lambda: self._current_conversation_id,
             report_error=self._show_command_error,
+            system_notice=self._slash_system_notice,
             parent=self,
         )
         self.slash_controller.goal_changed.connect(self._on_goal_changed)
@@ -676,6 +677,17 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         else:
             self.goal_label.clear()
             self.goal_label.hide()
+
+    def _slash_system_notice(self, content: str, error: str) -> None:
+        """Land one system row so failed slash commands stay in history."""
+        conversation_id = self._current_conversation_id
+        if not conversation_id:
+            return
+        update = self.conversations.add_system_notice(conversation_id, content, error)
+        if update is None:
+            return
+        self._render_update(update)
+        self.conversation_changed.emit(update)
 
     def _open_initial_conversation(self) -> None:
         history = self.conversations.list_conversations(limit=1)
