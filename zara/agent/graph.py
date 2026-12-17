@@ -37,6 +37,7 @@ from .approval import (
     approval_inputs_preview,
     valid_tool_name,
 )
+from .tools.file_tools import FILE_WRITE_TOOL_NAMES
 from . import stream_events
 from .sentence_chunker import SentenceChunker
 
@@ -773,6 +774,21 @@ def _tool_error_summary(error: BaseException) -> str:
     return _redact_secrets(f"{type(error).__name__}: {message}")
 
 
+def _tool_diff_source(tool: Any) -> Any:
+    metadata = getattr(tool, "metadata", None) or {}
+    return metadata.get("zara_diff_source")
+
+
+def _consumed_tool_diff(tool_name: Any, binding: Any) -> str:
+    if tool_name not in FILE_WRITE_TOOL_NAMES:
+        return ""
+    source = _tool_diff_source(binding)
+    pop = getattr(source, "pop_last_diff", None)
+    if not callable(pop):
+        return ""
+    return pop()
+
+
 def _tool_failure_detail(tool_name: str, detail: Any) -> str:
     if not detail:
         return f"Tool {tool_name} failed"
@@ -1030,6 +1046,9 @@ def create_tools_node(
                     label=tool_name,
                     tool_run_id=tool_run_id,
                     tool_name=tool_name,
+                    inputs=approval_inputs_preview(
+                        tool_call.get("args"), limit=events.MAX_TOOL_INPUTS_CHARS
+                    ),
                 )
             )
             single_call = AIMessage(content="", tool_calls=[cleaned_call])
@@ -1108,6 +1127,7 @@ def create_tools_node(
                         tool_run_id=tool_run_id,
                         tool_name=tool_name,
                         success=True,
+                        diff=_consumed_tool_diff(tool_name, bindings.get(tool_name)),
                     )
                 )
         if removed_calls and getattr(assistant_message, "id", None):

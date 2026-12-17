@@ -26,6 +26,7 @@ SEARCH_FILE_CAP = 2000
 POLICY_ERROR = "path rejected by file access policy"
 
 FILE_WRITE_TOOL_NAMES = ("write_file", "edit_file")
+MAX_TOOL_DIFF_CHARS = 4096
 
 
 class FileReadArgs(BaseModel):
@@ -141,11 +142,31 @@ class FileTooling:
         self.max_bytes = config.max_bytes
         self._static_mode = parse_file_access_mode(config.mode)
         self._mode_provider = config.mode_provider
+        self._last_diff = ""
         self.base_dir = self._normalize_root(config.base_dir)
         readable = config.readable_roots or (self.base_dir,)
         writable = config.writable_roots or (self.base_dir,)
         self.readable_roots = tuple(self._normalize_root(root) for root in readable)
         self.writable_roots = tuple(self._normalize_root(root) for root in writable)
+
+    def pop_last_diff(self) -> str:
+        """Return and clear the last successful file-write unified diff (#643).
+
+        The diff is computed from the before/after content already in hand at
+        the write seam and is bounded to MAX_TOOL_DIFF_CHARS; failed or
+        read-only operations capture nothing.
+        """
+        diff = self._last_diff
+        self._last_diff = ""
+        return diff
+
+    def _record_diff(self, before: str, after: str, path: Path) -> None:
+        diff = "\n".join(
+            _unified_diff(before.splitlines(), after.splitlines(), self._display_path(path))
+        )
+        if len(diff) > MAX_TOOL_DIFF_CHARS:
+            diff = diff[:MAX_TOOL_DIFF_CHARS]
+        self._last_diff = diff
 
     @staticmethod
     def _normalize_root(root: Path) -> Path:
@@ -240,6 +261,7 @@ class FileTooling:
             return f"Error: {error if isinstance(error, FilePolicyError) else POLICY_ERROR}"
 
     def write_file(self, path: str, content: str, allow_overwrite: bool = False) -> str:
+        self._last_diff = ""
         if self._mode() is FileAccessMode.READONLY:
             return "Error: file access is read-only for this conversation"
         encoded = content.encode("utf-8")
@@ -247,6 +269,7 @@ class FileTooling:
             return "Error: content exceeds the configured size limit"
 
         temporary: Optional[Path] = None
+        before_content = ""
         try:
             target = self._resolve_path(path, self.writable_roots)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -263,6 +286,7 @@ class FileTooling:
                     raise FilePolicyError("path is not a regular file")
                 if not allow_overwrite:
                     raise FilePolicyError("file exists; allow_overwrite is required")
+                before_content = self._read_text(target)
 
             descriptor, temporary_name = tempfile.mkstemp(prefix=".zara-write-", dir=parent)
             temporary = Path(temporary_name)
@@ -277,6 +301,8 @@ class FileTooling:
                 os.link(temporary, target, follow_symlinks=False)
                 temporary.unlink()
             temporary = None
+            if target_mode is not None:
+                self._record_diff(before_content, content, target)
             return f"Wrote {self._display_path(target)}"
         except FileExistsError:
             return "Error: file exists; allow_overwrite is required"
@@ -299,6 +325,7 @@ class FileTooling:
         *,
         replace_all: bool = False,
     ) -> str:
+        self._last_diff = ""
         if self._mode() is FileAccessMode.READONLY:
             return "Error: file access is read-only for this conversation"
         if not isinstance(old_text, str) or not old_text:
@@ -340,6 +367,7 @@ class FileTooling:
                 os.fsync(file_handle.fileno())
             os.replace(temporary, target)
             temporary = None
+            self._record_diff(current, updated, target)
             return f"Edited {self._display_path(target)}"
         except OSError:
             return "Error: atomic edit failed"
@@ -536,6 +564,7 @@ def build_file_tools(
             name="write_file",
             description="Atomically write UTF-8 text within configured writable roots.",
             args_schema=FileWriteArgs,
+            metadata={"zara_diff_source": tooling},
         ),
         StructuredTool.from_function(
             func=tooling.edit_file,
@@ -545,6 +574,7 @@ def build_file_tools(
                 "unique unless replace_all is true; the write is atomic."
             ),
             args_schema=FileEditArgs,
+            metadata={"zara_diff_source": tooling},
         ),
         StructuredTool.from_function(
             func=tooling.find_files,

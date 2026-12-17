@@ -243,6 +243,23 @@ def wait_for_tool_event(recorder, event_type, tool_run_id, timeout=3.0):
     return False
 
 
+def _secret_preview_leaks(recorded, secret):
+    """Return events whose repr carries the secret outside the sanctioned
+    ToolStarted inputs preview (#643 narrowed the old blanket invariant)."""
+    import dataclasses
+
+    leaks = []
+    for event in recorded:
+        if secret not in repr(event):
+            continue
+        if isinstance(event, events.ToolStarted):
+            stripped = dataclasses.replace(event, inputs="")
+            if secret not in repr(stripped):
+                continue
+        leaks.append(type(event).__name__)
+    return leaks
+
+
 def test_required_tool_waits_for_runtime_approval_and_runs_once(monkeypatch, tmp_path):
     secret = "PRIVATE-TOOL-ARGUMENT"
     host, recorder, _manager, effects = build_runtime(
@@ -279,7 +296,7 @@ def test_required_tool_waits_for_runtime_approval_and_runs_once(monkeypatch, tmp
             events.ToolStarted,
             events.ToolCompleted,
         ]
-        assert all(secret not in repr(event) for event in recorder.events)
+        assert _secret_preview_leaks(recorder.events, secret) == []
     finally:
         stop_host(host)
 
@@ -1182,7 +1199,7 @@ def test_fetch_approval_inputs_returns_preview_and_events_stay_secret_free(
         assert "value" in receipt.inputs
         assert secret in receipt.inputs
         assert len(receipt.inputs) <= 400
-        assert all(secret not in repr(event) for event in recorder.events)
+        assert _secret_preview_leaks(recorder.events, secret) == []
     finally:
         stop_host(host)
 

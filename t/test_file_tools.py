@@ -424,3 +424,97 @@ def test_configured_file_roots_cannot_escape_selected_repository(tmp_path):
 
     inside = {"readable_roots": [root / "sub"], "writable_roots": []}
     ensure_roots_within_repository(inside, root)
+
+
+# ---------------------------------------------------------------------------
+# #643 diff producer: write_file/edit_file capture the unified diff from the
+# content already in hand at the write seam; consumers pop it once.
+
+
+def test_edit_file_captures_the_unified_diff_from_in_hand_content(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "notes.txt").write_text("alpha\nbravo\ncharlie\n")
+    tooling = build_tooling(root)
+
+    result = tooling.edit_file("notes.txt", "bravo", "bravo-delta")
+
+    assert result == "Edited notes.txt"
+    diff = tooling.pop_last_diff()
+    assert "--- a/notes.txt" in diff
+    assert "+++ b/notes.txt" in diff
+    assert "-bravo" in diff
+    assert "+bravo-delta" in diff
+    assert " alpha" in diff
+    assert tooling.pop_last_diff() == ""
+
+
+def test_edit_file_failure_captures_no_diff(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "notes.txt").write_text("alpha\n")
+    tooling = build_tooling(root)
+
+    result = tooling.edit_file("notes.txt", "missing", "replacement")
+
+    assert result.startswith("Error:")
+    assert tooling.pop_last_diff() == ""
+
+
+def test_write_file_captures_the_diff_only_for_an_overwrite(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    tooling = build_tooling(root)
+
+    tooling.write_file("fresh.txt", "created")
+    assert tooling.pop_last_diff() == ""
+
+    tooling.write_file("fresh.txt", "replaced", allow_overwrite=True)
+    diff = tooling.pop_last_diff()
+    assert "--- a/fresh.txt" in diff
+    assert "-created" in diff
+    assert "+replaced" in diff
+    assert tooling.pop_last_diff() == ""
+
+
+def test_write_file_failure_captures_no_diff(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "locked.txt").write_text("keep")
+    tooling = build_tooling(root, mode="readonly")
+
+    tooling.write_file("locked.txt", "changed", allow_overwrite=True)
+    assert tooling.pop_last_diff() == ""
+
+
+def test_captured_diff_is_bounded(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "big.txt").write_text("old\n")
+    tooling = build_tooling(root)
+
+    from zara.runtime.events import MAX_TOOL_DIFF_CHARS
+
+    tooling.edit_file("big.txt", "old", "new\n" + ("x" * (MAX_TOOL_DIFF_CHARS * 2)))
+
+    diff = tooling.pop_last_diff()
+    assert len(diff) <= MAX_TOOL_DIFF_CHARS
+
+
+def test_built_file_write_tools_carry_a_diff_source_handle(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    tools = build_file_tools(base_dir=root, readable_roots=(root,), writable_roots=(root,))
+
+    handles = {}
+    for tool in tools:
+        if tool.name in ("write_file", "edit_file"):
+            source = (tool.metadata or {}).get("zara_diff_source")
+            assert source is not None, tool.name
+            handles[tool.name] = source
+        else:
+            assert not (tool.metadata or {}).get("zara_diff_source"), tool.name
+
+    (root / "probe.txt").write_text("before")
+    handles["edit_file"].edit_file("probe.txt", "before", "after")
+    assert handles["edit_file"].pop_last_diff() != ""

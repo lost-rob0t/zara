@@ -20,7 +20,6 @@ _MAX_INPUT_VALUE_CHARS = 120
 _MAX_INPUT_ENTRIES = 8
 _TOOL_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.:-]+\Z")
 
-
 def valid_tool_name(name: object) -> bool:
     return (
         isinstance(name, str)
@@ -56,12 +55,12 @@ def _render_input_value(value) -> str:
     )
 
 
-def approval_inputs_preview(args) -> str:
+def approval_inputs_preview(args, *, limit: int = MAX_APPROVAL_INPUTS_CHARS) -> str:
     """Render one bounded, control-free mapping preview of tool-call args.
 
-    The preview exists only for the approval controller and the
-    FetchApprovalInputs receipt; it must never be attached to a published
-    runtime event.
+    The preview feeds the approval controller, the FetchApprovalInputs
+    receipt, and (since #643) the optional tool.started ``inputs`` wire
+    field; the caller picks the bound. It is never logged or persisted.
     """
 
     if not isinstance(args, Mapping):
@@ -72,7 +71,7 @@ def approval_inputs_preview(args) -> str:
         if not name:
             continue
         parts.append(f"{name}={_render_input_value(value)}")
-    return _truncate_bounded(", ".join(parts), MAX_APPROVAL_INPUTS_CHARS)
+    return _truncate_bounded(", ".join(parts), limit)
 
 
 class ToolApprovalError(RuntimeError):
