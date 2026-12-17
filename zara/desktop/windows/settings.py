@@ -90,6 +90,7 @@ from zara.security_state import SecurityStateError
 _CATEGORIES = (
     "Appearance",
     "Providers",
+    "Behavior",
     "Connections",
     "Plugins",
     "Voice & Speech",
@@ -618,6 +619,7 @@ class SettingsWindow(QWidget):
         self.stack = QStackedWidget()
         self.stack.addWidget(self._appearance_page())
         self.stack.addWidget(self._providers_page())
+        self.stack.addWidget(self._behavior_page())
         self.stack.addWidget(self._connections_page())
         self.stack.addWidget(self._plugins_page())
         self.stack.addWidget(self._voice_page())
@@ -877,8 +879,15 @@ class SettingsWindow(QWidget):
         form.addRow("", hint)
         self._spin_setting(form, "llm.history_limit", "History messages", 20, 1, 500)
         self._spin_setting(form, "agent.max_steps", "Maximum tool steps", 10, 1, 100)
+        return page
+
+    def _behavior_page(self) -> QWidget:
+        page, form = self._page(
+            "Behavior",
+            "The system prompt every conversation starts from.",
+        )
         prompt = QPlainTextEdit(str(self._value("agent.system_prompt", "")))
-        prompt.setMaximumHeight(130)
+        prompt.setMaximumHeight(220)
         self._register(form, "agent.system_prompt", "System prompt", prompt)
         return page
 

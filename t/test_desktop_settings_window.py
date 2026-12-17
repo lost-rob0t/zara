@@ -66,6 +66,7 @@ def test_settings_has_complete_navigation_and_many_real_controls(tmp_path):
         assert [window.category_list.item(index).text() for index in range(window.category_list.count())] == [
             "Appearance",
             "Providers",
+            "Behavior",
             "Connections",
             "Plugins",
             "Voice & Speech",
