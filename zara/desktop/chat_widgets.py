@@ -18,6 +18,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QListWidget,
+    QListWidgetItem,
     QMenu,
     QPlainTextEdit,
     QPushButton,
@@ -296,6 +298,139 @@ class BottomPinScroller(QObject):
         QTimer.singleShot(0, lambda: self._bar().setValue(self._bar().maximum()))
 
 
+class SlashCommandMenu(QFrame):
+    """Registry-driven command menu shown above the composer (#652).
+
+    The menu reads the same Prolog command registry the runtime resolves
+    against: user-config commands appear with zero UI changes. It lives in
+    the layout directly above the composer shell, so it grows and shrinks
+    with the filtered list without ever covering the transcript anchor.
+    """
+
+    command_chosen = Signal(object)
+
+    _ROW_HEIGHT = 30
+    _MENU_PADDING = 10
+    _MAX_VISIBLE_ROWS = 8
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("zaraSlashMenu")
+        self._commands: list = []
+        self._filtered: list = []
+        self._active = 0
+        self.dismissed_callback: Optional[Callable[[], None]] = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        self._list = QListWidget(self)
+        self._list.setObjectName("zaraSlashMenuList")
+        self._list.setFrameShape(QFrame.Shape.NoFrame)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.itemClicked.connect(self._on_item_clicked)
+        layout.addWidget(self._list)
+        self.hide()
+
+    def set_commands(self, commands) -> None:
+        """Replace the registry projection and re-apply the live filter."""
+
+        self._commands = list(commands)
+        self._refilter()
+
+    def open_for(self, composer_text: str) -> bool:
+        """Open with the filter implied by one composer query; False closes."""
+
+        prefix = composer_text[1:] if composer_text.startswith("/") else None
+        if prefix is None or any(character.isspace() for character in prefix):
+            self.dismiss()
+            return False
+        self._filter_prefix = prefix.strip().lower()
+        self._refilter()
+        if not self._filtered:
+            self.hide()
+            return False
+        self.show()
+        return True
+
+    def dismiss(self) -> None:
+        self.hide()
+        self._list.clear()
+        callback = self.dismissed_callback
+        if callback is not None:
+            callback()
+
+    def is_open(self) -> bool:
+        return self.isVisible()
+
+    def row_count(self) -> int:
+        return self._list.count()
+
+    def command_name(self, row: int) -> str:
+        item = self._list.item(row)
+        return str(item.data(Qt.ItemDataRole.UserRole)) if item is not None else ""
+
+    def command_description(self, row: int) -> str:
+        item = self._list.item(row)
+        if item is None:
+            return ""
+        command = item.data(Qt.ItemDataRole.UserRole + 1)
+        return str(getattr(command, "description", ""))
+
+    def active_command(self):
+        if not self._filtered:
+            return None
+        index = min(max(self._active, 0), len(self._filtered) - 1)
+        return self._filtered[index]
+
+    def completion_text(self, command) -> str:
+        return f"/{getattr(command, 'name', '')}"
+
+    def move_selection(self, delta: int) -> None:
+        if not self._filtered:
+            return
+        count = len(self._filtered)
+        self._active = (self._active + delta) % count
+        self._list.setCurrentRow(self._active)
+
+    def choose_active(self) -> None:
+        command = self.active_command()
+        if command is None:
+            return
+        self.command_chosen.emit(command)
+
+    def _on_item_clicked(self, item) -> None:
+        name = str(item.data(Qt.ItemDataRole.UserRole))
+        for index, command in enumerate(self._filtered):
+            if getattr(command, "name", "") == name:
+                self._active = index
+                break
+        self.choose_active()
+
+    def _refilter(self) -> None:
+        prefix = getattr(self, "_filter_prefix", "")
+        self._filtered = [
+            command
+            for command in self._commands
+            if not prefix
+            or command.name.lower().startswith(prefix)
+            or prefix in getattr(command, "description", "").lower()
+        ]
+        self._filtered.sort(key=lambda command: str(command.name))
+        self._active = 0
+        self._list.clear()
+        for command in self._filtered:
+            kind = getattr(command, "kind", "")
+            label = f"/{command.name} — {getattr(command, 'description', '')} ({kind})"
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, str(command.name))
+            item.setData(Qt.ItemDataRole.UserRole + 1, command)
+            self._list.addItem(item)
+        if self._filtered:
+            self._list.setCurrentRow(0)
+        visible = min(len(self._filtered), self._MAX_VISIBLE_ROWS)
+        height = visible * self._ROW_HEIGHT + self._MENU_PADDING * 2
+        self.setFixedHeight(max(height, self._MENU_PADDING * 2))
+
+
 class ChatComposer(QPlainTextEdit):
     """Multiline composer: Enter submits, Shift+Enter inserts a newline."""
 
@@ -327,6 +462,30 @@ class ChatComposer(QPlainTextEdit):
         return hint
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt API
+        menu = self.slash_menu
+        if menu is not None and menu.is_open():
+            if event.key() in {Qt.Key.Key_Return, Qt.Key.Key_Enter}:
+                active = menu.active_command()
+                typed = self.toPlainText()
+                if active is not None and typed == menu.completion_text(active):
+                    menu.dismiss()
+                    self.submit_requested.emit()
+                else:
+                    menu.choose_active()
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Up:
+                menu.move_selection(-1)
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Down:
+                menu.move_selection(1)
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Escape:
+                menu.dismiss()
+                event.accept()
+                return
         if event.key() in {Qt.Key.Key_Return, Qt.Key.Key_Enter}:
             if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
                 super().keyPressEvent(event)

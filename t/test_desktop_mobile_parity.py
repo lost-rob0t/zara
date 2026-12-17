@@ -892,6 +892,7 @@ def test_android_tunnels_use_the_sanctioned_jsch_dependency() -> None:
 
 DESKTOP_CHAT_WIDGETS = REPO_ROOT / "zara" / "desktop" / "chat_widgets.py"
 DESKTOP_QUICK_WINDOW = REPO_ROOT / "zara" / "desktop" / "windows" / "quick.py"
+DESKTOP_CHAT_WINDOW = REPO_ROOT / "zara" / "desktop" / "windows" / "chat.py"
 ANDROID_ZARA_APP = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "ai" / "zara" / "app" / "ui" / "ZaraApp.kt"
 ANDROID_MAIN_ACTIVITY = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "ai" / "zara" / "app" / "MainActivity.kt"
 ANDROID_TEXT_CODEC = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "ai" / "zara" / "app" / "runtime" / "ZaraTextCodec.kt"
@@ -1193,3 +1194,60 @@ def test_tool_revoke_affordance_and_wire_pair_match_on_both_surfaces() -> None:
     assert "ApprovalAlwaysCleared(" in android_codec
     assert 'requireBoolean(body, "revoked")' in android_codec
     assert "ApprovalAlwaysCleared" in android_actor
+
+
+def test_slash_command_menu_is_registry_driven_above_both_desktop_prompts() -> None:
+    """#652 contract: the composer slash menu reads the Prolog command
+    registry through the same runtime seam the submissions resolve against,
+    and it is wired above the composer shell on every desktop chat surface
+    (full chat, quick copilot, copilot).
+
+    Android remainder: the Compose command sheet reading the same registry
+    is tracked with #652 and lands as its own Android slice; this contract
+    pins the desktop projection it must mirror.
+    """
+    widgets = DESKTOP_CHAT_WIDGETS.read_text(encoding="utf-8")
+    quick = DESKTOP_QUICK_WINDOW.read_text(encoding="utf-8")
+    chat = DESKTOP_CHAT_WINDOW.read_text(encoding="utf-8")
+    copilot = (REPO_ROOT / "zara" / "desktop" / "windows" / "copilot.py").read_text(
+        encoding="utf-8"
+    )
+    support = (REPO_ROOT / "zara" / "desktop" / "slash_support.py").read_text(
+        encoding="utf-8"
+    )
+
+    # One shared menu widget and one shared resolution controller.
+    assert "class SlashCommandMenu(QFrame)" in widgets
+    assert 'setObjectName("zaraSlashMenu")' in widgets
+    assert "command_chosen = Signal(object)" in widgets
+    assert "class SlashCommandController(QObject)" in support
+    assert "slash_commands:resolve_slash_decision(" in support
+    assert "slash_commands:slash_command_summary(N, D, K, A)" in support
+    # Invoke actions never bypass the effect gate: classification happens in
+    # Prolog before execution, gated runs need explicit confirmation.
+    assert "command_loop:query_touches_effects(" in support
+    assert "def _confirm_invoke_dialog" in support
+
+    # Every desktop chat surface owns the menu directly above the composer:
+    # chat and quick construct it, the copilot inherits it and re-takes the
+    # widget into its adaptive chat column.
+    assert "self.slash_menu = SlashCommandMenu()" in chat
+    assert "self.slash_menu = SlashCommandMenu()" in quick
+    assert "self.slash_menu," in copilot
+    assert "SlashCommandController(" in chat
+    assert "SlashCommandController(" in quick
+    assert "addWidget(self.slash_menu)" in chat
+    assert "addWidget(self.slash_menu)" in quick
+    assert "chat_layout.addWidget(widget)" in copilot
+
+    # The composer routes slash keys to the menu: Enter completes or submits,
+    # arrows move the selection, Escape dismisses.
+    assert "menu.completion_text(active)" in widgets
+    assert "menu.move_selection(-1)" in widgets
+    assert "menu.move_selection(1)" in widgets
+    assert "menu.dismiss()" in widgets
+
+    # Submissions starting with '/' resolve through the registry first and
+    # are never sent to the model as turns.
+    assert "if self.slash_controller.handle_submission(text):" in chat
+    assert "if self.slash_controller.handle_submission(text):" in quick

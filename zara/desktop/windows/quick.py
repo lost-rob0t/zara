@@ -31,9 +31,11 @@ from zara.desktop.chat_widgets import (
     MessageWidget,
     PermissionMenuButton,
     ProviderMenuButton,
+    SlashCommandMenu,
     SteeringQueueBar,
     TranscriptRenderer,
 )
+from zara.desktop.slash_support import SlashCommandController
 from zara.desktop.conversation import ConversationService, ConversationUpdate
 from zara.desktop.file_access import FileAccessControl
 from zara.desktop.permissions import ApprovalControl
@@ -122,8 +124,9 @@ class QuickComposer(ChatComposer):
     escape_requested = Signal()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt API
-        if event.key() == Qt.Key.Key_Escape:
-            self.escape_requested.emit()
+        menu = self.slash_menu
+        if event.key() == Qt.Key.Key_Escape and menu is not None and menu.is_open():
+            menu.dismiss()
             event.accept()
             return
         super().keyPressEvent(event)
@@ -280,6 +283,7 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
         self.composer.setMinimumHeight(32)
         self.composer.setMinimumWidth(160)
         self.composer.setMaximumHeight(80)
+        self.slash_menu = SlashCommandMenu()
         self.setFocusProxy(self.composer)
         self.action_button = ComposerActionButton()
         self.action_button.setEnabled(False)
@@ -349,11 +353,22 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
         layout.addWidget(self.command_error_label)
         layout.addWidget(self.message_scroll, 1)
         layout.addWidget(self.steering_bar)
+        layout.addWidget(self.slash_menu)
         layout.addWidget(self.composer_shell)
 
         self.composer.submit_requested.connect(self.submit_current_text)
         self.composer.textChanged.connect(self._sync_controls)
         self.composer.escape_requested.connect(self.hide)
+        self.slash_controller = SlashCommandController(
+            composer=self.composer,
+            menu=self.slash_menu,
+            submit_turn=self._submit_turn_text,
+            submit_composer=self.submit_current_text,
+            query=self.bridge.submit,
+            conversation_id=lambda: self._conversation_id,
+            report_error=self._show_command_error,
+            parent=self,
+        )
         self.action_button.clicked.connect(self._activate_composer_action)
         self.new_chat_button.clicked.connect(self.new_chat)
         self.expand_button.clicked.connect(self._request_expand)
@@ -409,6 +424,8 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
     def submit_current_text(self) -> None:
         text = self.composer.toPlainText().strip()
         if not text and not self.attach_bar.files():
+            return
+        if self.slash_controller.handle_submission(text):
             return
         self._submit_turn_text(text)
 
@@ -717,6 +734,8 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
             self._clear_owned_cancellation()
         if request_id == self._submit_request_id:
             self._submit_request_id = None
+        if self.slash_controller.handle_receipt(receipt):
+            return
         self._handle_approval_receipt(receipt)
         if self._apply_context_receipt(receipt):
             return
@@ -731,6 +750,8 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
         if request_id == self._submit_request_id:
             self._submit_request_id = None
             relevant = True
+        if self.slash_controller.handle_failure(request_id, message):
+            return
         if self._handle_provider_failure(request_id, message):
             self.sync_from_shared_state()
             return

@@ -39,8 +39,8 @@ from .model_limits import resolve_model_context_limit
 from .graph import run_conversation_loop
 from .hooks import AgentLoopAdviceRegistry, HookDiagnostic
 from .loops import AgentLoopBackendOverrideDisabled, AgentLoopDiagnostic, AgentLoopRegistry
-from .prompting import build_agent_system_prompt
-from .reply_format import normalize_org_reply
+from .prompting import build_agent_system_prompt, goal_context_text
+from .reply_format import normalize_org_reply, sanitize_org_emphasis
 from .tools.registry import ToolRegistry
 from .tools.file_access import FileAccessPolicy, bind_file_access_scope
 from .user_hooks import UserHookLoader
@@ -293,12 +293,43 @@ class AgentManager:
         reply_format = str(result.get("Format", "")).strip().lower()
         return reply_format or None
 
+    def _active_conversation_goal(self, conversation_id: Optional[str]) -> str:
+        """Read the pinned per-conversation goal from the Prolog goal store.
+
+        A goal lookup failure must never break a turn, so every error
+        degrades to "no goal".
+        """
+
+        if not conversation_id:
+            return ""
+        engine = getattr(self, "prolog_engine", None)
+        query = getattr(engine, "query_once", None)
+        if not callable(query):
+            return ""
+        from zara.prolog_engine import _prolog_string
+
+        try:
+            result = query(
+                f"goal_store:active_goal({_prolog_string(conversation_id)}, Text)"
+            )
+        except Exception:  # noqa: BLE001 - goals are a context upgrade only
+            return ""
+        if not result:
+            return ""
+        return str(result.get("Text", "")).strip()
+
     def _normalize_org_reply(self, response):
         """Apply the bounded org markup guard when the kb reply format is org."""
 
         if self._reply_format() != "org" or not isinstance(response, str):
             return response
         normalized, artifacts = normalize_org_reply(response)
+        if self._org_bold_sanitizer_enabled():
+            normalized, sanitizer_artifacts = sanitize_org_emphasis(normalized)
+            merged = dict(artifacts)
+            for kind, count in sanitizer_artifacts.items():
+                merged[f"sanitized_{kind}"] = count
+            artifacts = merged
         if artifacts:
             import logging
 
@@ -309,6 +340,12 @@ class AgentManager:
                 "[ReplyFormat] org normalization applied %s", summary
             )
         return normalized
+
+    def _org_bold_sanitizer_enabled(self) -> bool:
+        """The #657 bold-abuse sanitizer is on by default and config-gated."""
+
+        section = self.config.get_section("agent") if self.config is not None else {}
+        return bool(section.get("org_bold_sanitizer", True))
 
     def _bind_chat_backfill(self) -> None:
         """Bind the #541 import backfill writer onto the manager we just built.
@@ -597,6 +634,10 @@ class AgentManager:
             state["_zara_context_transients"].append(TransientContext("runtime", extra_system_context))
         if attachment_context:
             state["_zara_context_transients"].append(TransientContext("attachment", attachment_context))
+        active_goal = self._active_conversation_goal(conversation_id)
+        if active_goal:
+            state["_zara_context_transients"].append(TransientContext("goal", goal_context_text(active_goal)))
+            state["goal"] = active_goal
         try:
             prepare = getattr(effective_registry, "prepare_async", None)
             if callable(prepare):

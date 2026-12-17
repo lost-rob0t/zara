@@ -1,0 +1,104 @@
+#+title: Slash commands, pinned goals, and org reply discipline
+
+* Slash commands are Prolog, not Python (#648)
+
+Commands live in the *user's Prolog config* (~/.config/zarathushtra/config.pl
+or config.local.pl), as
+
+#+BEGIN_SRC prolog
+slash_command(review, "Review recent work",
+              insert("Please review the changes in %s and report findings.", manual)).
+slash_command(reload, "Reload runtime config", invoke("config_loader:reload_user_config")).
+#+END_SRC
+
+- The fact kind is registered in =modules/config_loader.pl=
+  (=user_config_fact_kind(slash_command, kb_config, ...)=) with one
+  validator covering =insert(Template)=, =insert(Template, manual|auto)=
+  and =invoke(GoalTemplate)= actions. =kb/config.pl= declares
+  =kb_config:slash_command/3= dynamic so the container exists before any
+  fact is asserted.
+- The canonical registry view is =modules/slash_commands.pl=
+  (=slash_commands:slash_command/3=): user facts first, the built-in
+  =/goal= command registers through the same predicate as a module-level
+  =builtin_slash_command/3= fact, and a user fact with the same name wins.
+- Resolution is one flat predicate,
+  =slash_commands:resolve_slash_decision(+Text, -Kind, -A, -B)=, safe to
+  ship over the ZARA/1 Prolog-query seam. =%s= slots consume arguments in
+  order; leftover insert arguments are appended, invoke arguments are
+  joined into one quoted Prolog string. Unknown commands answer
+  =unknown(Name, Alternatives)=; unfilled slots answer typed errors.
+- The registry adds *no authorization bypass*: =invoke= goals are
+  classified by the existing Prolog effect gate
+  (=command_loop:query_touches_effects/1=, kb/tool_effects.pl) and
+  effect-touching goals require explicit operator confirmation on the
+  desktop before they run through the authenticated =RunPrologQuery=
+  seam.
+
+Python surface: =zara/slash_commands.py= is a thin engine boundary
+(=SlashCommandService=, =SlashDecision=); all parsing/expansion logic
+stays in Prolog.
+
+* The composer menu (#652)
+
+Typing =/= at the start of a desktop composer (full chat, quick copilot,
+copilot) opens =SlashCommandMenu= (=zara/desktop/chat_widgets.py=) in the
+layout directly above the composer shell: it grows and shrinks with the
+filtered list and never covers the transcript anchor. Filtering is live,
+the menu is keyboard operable (up/down, Enter completes or submits an
+exact command name, Escape dismisses) and mouse operable. The menu list
+and every submission resolution run through the same registry queries
+(=slash_support.SlashCommandController= over =RunPrologQuery=), so a
+command declared only in Prolog config appears in the menu with zero UI
+changes.
+
+* Pinned goals and the early-stop fix (#650)
+
+- =/goal <text>= pins a per-conversation goal; =/goal clear= resets it.
+  Dispatch is a =builtin(goal)= decision; the goal store itself is Prolog
+  (=modules/goal_store.pl=): =conversation_goal/2= facts persisted to
+  =~/.config/zarathushtra/goals.pl= so goals survive daemon and desktop
+  restarts.
+- =AgentManager.process_async= reads the active goal
+  (=goal_store:active_goal/2=, fail-safe) and injects two things: a
+  goal context transient into the turn context (iteration policy with an
+  explicit blocker requirement, =goal_context_text=) and =state["goal"]=
+  for the graph.
+- The diagnosed early-stop cause: the graph's tools->agent transition
+  re-invoked the model with bare tool results and no objective, so the
+  model commonly answered briefly instead of resuming multi-step work.
+  Fix: =zara/agent/graph.py::_with_goal_continuation= appends a bounded,
+  *view-only* continuation SystemMessage (=zara-goal-continuation=) on
+  legs that follow tool results when a goal is active. The message is
+  never returned from the node, so it never enters conversation history.
+- Step-budget exhaustion was already surfaced as a typed
+  =TurnDegraded= reason (#656); budget is a hard stop, not a hang.
+  The completion-heuristic cause (no pinned objective, "one short
+  sentence" routing guidance) is addressed by the goal context injection.
+
+* Org formatting discipline (#657)
+
+- The org reply guidance (=zara/agent/prompting.py=) now carries a
+  concise discipline block: bold sparingly, prefer plain paragraphs and
+  lists, headings only for genuinely long structured replies.
+- =zara/agent/reply_format.py::sanitize_org_emphasis= is the bounded
+  runtime sanitizer (one fix point, applied in
+  =AgentManager._normalize_org_reply=, gated by
+  =[agent] org_bold_sanitizer=, default on): markdown-style =**bold**=
+  demotes to single-star org emphasis; when emphasis is abused (more
+  than =MAX_ORG_KEEP_EMPHASIS= spans on over half the prose lines) every
+  span beyond the first few in document order loses its markers. Src and
+  example blocks, colon-literal lines, and real org headings are never
+  touched; only markers move, never words.
+
+* Gates
+
+#+BEGIN_SRC bash
+nix develop -c pytest -q t/test_slash_commands.py t/test_goal_command.py t/test_org_bold_discipline.py
+nix develop -c bash scripts/test-prolog-slash-commands.sh   # registry + goal store (plunit)
+nix develop -c bash scripts/test-prolog-config.sh           # config fact kinds
+#+END_SRC
+
+The desktop menu surface is pinned in
+=t/test_desktop_mobile_parity.py::test_slash_command_menu_is_registry_driven_above_both_desktop_prompts=;
+the Android composer command sheet reading the same registry is the
+remaining #652 Android slice.

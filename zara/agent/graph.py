@@ -118,6 +118,9 @@ class AgentState(TypedDict, total=False):
     max_steps: int
     # Cumulative transient-provider retries consumed by this turn (#590).
     provider_retries: int
+    # Pinned per-conversation goal (#650): drives the post-tool continuation
+    # prompt that keeps multi-step work moving instead of stopping early.
+    goal: str
 
     # Optional extras (kept for compatibility with existing callers)
     user_input: str
@@ -482,6 +485,8 @@ def create_agent_node(
             turn_id=turn_id,
             conversation_id=conversation_id,
         )
+
+        msgs = _with_goal_continuation(msgs, state)
 
         # NOTE: history is cleaned in AgentManager; we keep logging here light.
         logger.info("[AgentNode] Calling LLM with %d messages", len(msgs))
@@ -1105,6 +1110,30 @@ def create_tools_node(
         return {"messages": results, "tool_decisions": {}}
 
     return gated_tools_node
+
+
+def _with_goal_continuation(msgs: List[BaseMessage], state: Dict[str, Any]) -> List[BaseMessage]:
+    """Inject a view-only goal continuation prompt on post-tool legs (#650).
+
+    The diagnosed early-stop cause: the tools→agent transition re-invoked the
+    model with bare tool results and no objective, so the model commonly
+    answered briefly instead of resuming multi-step work toward the goal.
+    When a conversation goal is active and this leg follows tool results, a
+    bounded continuation SystemMessage is appended to this leg's view only —
+    it is never returned from the node, so it never enters history.
+    """
+
+    goal = str(state.get("goal") or "").strip()
+    if not goal:
+        return msgs
+    if not msgs or not isinstance(msgs[-1], ToolMessage):
+        return msgs
+    from .prompting import goal_continuation_text
+
+    continuation = goal_continuation_text(goal)
+    if not continuation:
+        return msgs
+    return [*msgs, SystemMessage(id="zara-goal-continuation", content=continuation)]
 
 
 def should_continue(state: Dict[str, Any]) -> Literal["approval", "end"]:

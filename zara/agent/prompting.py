@@ -54,6 +54,11 @@ Structure:
 
 Inline emphasis uses Org markers only: *bold*, ~code~, =verbatim=, _underline_.
 
+Formatting discipline:
+- Bold sparingly: *bold* is for genuine emphasis only, at most a couple per reply; never bold whole sentences or paragraphs, and never use bold as decoration.
+- Prefer plain paragraphs and lists; markup noise over substance reads as shouting.
+- Headings only for genuinely long, structured replies.
+
 Example reply:
 
 * Reading plan
@@ -114,6 +119,59 @@ def trailing_reply_format_directive(reply_format: Optional[str]) -> str:
     return _TRAILING_REPLY_DIRECTIVES["org"]
 
 
+GOAL_CONTEXT_LIMIT_CHARS = 2000
+
+
+def goal_context_text(goal: str) -> str:
+    """Render the pinned per-conversation goal as turn context (#650).
+
+    The text carries the iteration policy the early-stop diagnosis demanded:
+    the agent keeps working across tool results until the goal is met, and
+    states a concrete blocker instead of trailing off.
+    """
+
+    trimmed = (goal or "").strip()
+    if not trimmed:
+        return ""
+    if len(trimmed) > GOAL_CONTEXT_LIMIT_CHARS:
+        trimmed = trimmed[:GOAL_CONTEXT_LIMIT_CHARS].rstrip()
+    return (
+        "# Active Goal\n\n"
+        f"The operator pinned a goal for this conversation: {trimmed}\n\n"
+        "Iteration policy: keep working toward this goal across tool calls in "
+        "this turn; do not end the turn with a plan or a partial result while a "
+        "step remains doable. When the goal is met, state what was accomplished. "
+        "When genuinely blocked, state the exact blocker and what would unblock "
+        "it — never trail off."
+    )
+
+
+GOAL_CONTINUATION_LIMIT_CHARS = 2000
+
+
+def goal_continuation_text(goal: str) -> str:
+    """Render the per-leg continuation prompt injected after tool results.
+
+    This is the diagnosed early-stop fix (#650): the tools→agent transition
+    previously re-invoked the model with bare tool results and no objective,
+    so the model commonly answered briefly instead of resuming multi-step
+    work. The message is view-only: it never enters conversation history.
+    """
+
+    trimmed = (goal or "").strip()
+    if not trimmed:
+        return ""
+    if len(trimmed) > GOAL_CONTINUATION_LIMIT_CHARS:
+        trimmed = trimmed[:GOAL_CONTINUATION_LIMIT_CHARS].rstrip()
+    return (
+        f"Goal continuation: the operator's active goal is {trimmed}. The tool "
+        "results above are intermediate progress. Continue executing the "
+        "remaining steps toward the goal now; end the turn only when the goal "
+        "is met (report what was accomplished) or you must state a specific "
+        "blocker."
+    )
+
+
 def reply_format_guidance(reply_format: Optional[str]) -> str:
     """Return the markup instruction block for one reply format."""
 
@@ -148,6 +206,8 @@ __all__ = [
     "DEFAULT_AGENT_SYSTEM_PROMPT",
     "base_agent_system_prompt",
     "build_agent_system_prompt",
+    "goal_context_text",
+    "goal_continuation_text",
     "reply_format_guidance",
     "trailing_reply_format_directive",
 ]

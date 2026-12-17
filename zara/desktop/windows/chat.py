@@ -38,7 +38,9 @@ from zara.desktop.chat_widgets import (
 from zara.desktop.conversation import ConversationService, ConversationUpdate
 from zara.desktop.file_access import FileAccessControl
 from zara.desktop.permissions import ApprovalControl
+from zara.desktop.chat_widgets import SlashCommandMenu
 from zara.desktop.qt_bridge import QtRuntimeBridge
+from zara.desktop.slash_support import SlashCommandController
 from zara.desktop.icons import (
     SpinnerIcon,
     announcement_for_state,
@@ -210,6 +212,11 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self.composer.setPlaceholderText("Message Zara…")
         self.composer.setMinimumWidth(160)
         self.composer.setMaximumHeight(200)
+        self.slash_menu = SlashCommandMenu()
+        self.goal_label = QLabel()
+        self.goal_label.setObjectName("zaraGoalBanner")
+        self.goal_label.setWordWrap(True)
+        self.goal_label.hide()
         self.action_button = ComposerActionButton()
         self.action_button.setEnabled(False)
         self.attach_bar = AttachmentBar()
@@ -262,6 +269,8 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         conversation_layout.addWidget(self.command_error_label)
         conversation_layout.addWidget(self.message_scroll, 1)
         conversation_layout.addWidget(self.steering_bar)
+        conversation_layout.addWidget(self.goal_label)
+        conversation_layout.addWidget(self.slash_menu)
         conversation_layout.addWidget(self.composer_shell)
 
         self.splitter = QSplitter()
@@ -283,6 +292,17 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self.rename_button.clicked.connect(lambda _checked=False: self.rename_current())
         self.composer.submit_requested.connect(self.submit_current_text)
         self.composer.textChanged.connect(self._sync_controls)
+        self.slash_controller = SlashCommandController(
+            composer=self.composer,
+            menu=self.slash_menu,
+            submit_turn=self._submit_turn_text,
+            submit_composer=self.submit_current_text,
+            query=self.bridge.submit,
+            conversation_id=lambda: self._current_conversation_id,
+            report_error=self._show_command_error,
+            parent=self,
+        )
+        self.slash_controller.goal_changed.connect(self._on_goal_changed)
         self.action_button.clicked.connect(self._activate_composer_action)
         self.restart_button.clicked.connect(self.restart_requested.emit)
         self.diagnostics_button.clicked.connect(self.diagnostics_requested.emit)
@@ -398,6 +418,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self._sync_controls()
         self._flush_steering_when_idle()
         self._select_history_id(conversation_id)
+        self.slash_controller.refresh_goal()
 
     def rename_current(self, title: Optional[str] = None) -> None:
         if title is None:
@@ -436,6 +457,8 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
     def submit_current_text(self) -> None:
         text = self.composer.toPlainText().strip()
         if not text and not self.attach_bar.files():
+            return
+        if self.slash_controller.handle_submission(text):
             return
         self._submit_turn_text(text)
 
@@ -614,6 +637,9 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         request_id = getattr(receipt, "request_id", None)
         if request_id == self._cancel_request_id:
             self._clear_owned_cancellation()
+        if self.slash_controller.handle_receipt(receipt):
+            self.apply_conversation_update(update)
+            return
         self._handle_approval_receipt(receipt)
         self._handle_provider_receipt(receipt)
         self.apply_conversation_update(update)
@@ -630,6 +656,9 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
             self.command_error_label.show()
             self._sync_controls()
             return
+        if self.slash_controller.handle_failure(request_id, message):
+            self.apply_conversation_update(update)
+            return
         if self._handle_provider_failure(request_id, message):
             return
         if self._handle_approval_failure(request_id, message):
@@ -638,6 +667,15 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
             self.command_error_label.setText(message or "Message could not be sent")
             self.command_error_label.show()
         self.apply_conversation_update(update)
+
+    def _on_goal_changed(self, goal_text: str) -> None:
+        clean = (goal_text or "").strip()
+        if clean:
+            self.goal_label.setText(f"Active goal: {clean}")
+            self.goal_label.show()
+        else:
+            self.goal_label.clear()
+            self.goal_label.hide()
 
     def _open_initial_conversation(self) -> None:
         history = self.conversations.list_conversations(limit=1)
