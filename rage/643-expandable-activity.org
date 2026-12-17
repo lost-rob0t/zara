@@ -145,4 +145,39 @@ tracked files while an observation chain is running.
 
 Council vote follows this entry.
 
+** Council vote — 3/3 APPROVE (head ec6ce6fea)
+
+Three fresh councilors, independent lenses, blind to the prior review
+verdicts. Spot-checks each councilor ran: C1 173 pytest + codec gradle
+green; C2 244 pytest + 69 Android green; C3 62 pytest + 4 gradle classes
+green.
+
+- C1 security & privacy: APPROVE. No cross-principal leak; new fields
+  bounded, principal-scoped, excluded from desktop persistence/export/TTS/
+  logs; narrowed invariant spec-driven with rejection/failure pins intact.
+- C2 wire & parity: APPROVE. v4 gating verified over all new vocabulary,
+  both floors pinned, pinned codec strings byte-for-byte, turn-ordering
+  holds by construction, both surfaces behavior-verified by its own runs.
+- C3 YAGNI & tests: APPROVE. All four acceptances delivered on both
+  surfaces, tests behavioral, pin updates legitimate, no coverage gaming.
+
+Fast-follow MAJORs (explicitly not ship-blocking per council):
+1. write_file diff capture reads pre-overwrite content outside
+   readable_roots (writable-but-not-readable config; runtime-unverified,
+   code-reading judgment) — C1.
+2. char-vs-byte bound mismatch: producer clamps by chars, wire validator
+   rejects by bytes; multi-byte inputs/thoughts silently dropped for v4
+   peers (C2 verified repro: 400 CJK chars → dropped tool.started; 3000
+   CJK chars → thought lost).
+
+Punch-list filed as the follow-up issue (hardening + cleanup: the two
+MAJORs, privacy-posture operator note, OSError pre-read edge, cross-turn
+diff mispairing, producer-level truncation disclosure, stale approval
+docstring, weak Android-half thinking parity pins, dead
+ThoughtChip.segments, thought-bound unit consistency, remaining nits).
+
+PR: opened at the exact voted code state ec6ce6fea plus this evidence
+commit (append-only rage bookkeeping, no code change).
+
+
 
