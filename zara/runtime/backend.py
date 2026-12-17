@@ -455,6 +455,23 @@ class RuntimeBackend:
             "provider catalog is not available in this runtime backend"
         )
 
+    def pin_conversation_provider(
+        self,
+        conversation_id: str,
+        provider: str,
+        model: Optional[str] = None,
+    ) -> tuple[str, Optional[str]]:
+        """Pin a resolved provider snapshot onto one conversation."""
+        raise UnsupportedRuntimeCommand(
+            "per-conversation provider pinning is not available in this runtime backend"
+        )
+
+    def conversation_pin(self, conversation_id: str) -> dict[str, Any]:
+        """Return the resolved pin snapshot for one conversation."""
+        raise UnsupportedRuntimeCommand(
+            "per-conversation provider pinning is not available in this runtime backend"
+        )
+
     async def query_prolog(
         self,
         goal: str,
@@ -675,6 +692,17 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 "per-conversation provider pinning is not available in this backend"
             )
         return pin(conversation_id, provider, model)
+
+    def conversation_pin(self, conversation_id: str) -> dict[str, Any]:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        snapshot = getattr(manager, "conversation_snapshot", None)
+        if snapshot is None:
+            raise UnsupportedRuntimeCommand(
+                "per-conversation provider pinning is not available in this backend"
+            )
+        return snapshot(conversation_id)
 
     def provider_catalog(
         self,

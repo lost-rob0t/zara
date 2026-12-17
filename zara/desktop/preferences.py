@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from zara.config import ConfigError, ZaraConfig
+from zara.llm import SUPPORTED_LLM_PROVIDERS
 from zara.desktop.theme import THEME_REGISTRY
 
 
@@ -115,6 +116,23 @@ def _string_list(value: Any) -> bool:
     return all(isinstance(item, str) and item.strip() for item in value)
 
 
+def _strip_llm_profile_tables(text: str) -> str:
+    """Remove every ``[[llm.profiles]]`` block, leaving the rest intact."""
+    lines = text.splitlines(keepends=True)
+    kept: list[str] = []
+    in_profiles = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped == "[[llm.profiles]]":
+            in_profiles = True
+            continue
+        if in_profiles and stripped.startswith("["):
+            in_profiles = False
+        if not in_profiles:
+            kept.append(line)
+    return "".join(kept).rstrip("\n")
+
+
 def _toml_literal(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -169,6 +187,50 @@ class SettingsDocument:
 
     def __init__(self, config: ZaraConfig) -> None:
         self.config = config
+
+    def set_llm_profiles(self, profiles: Any) -> None:
+        """Replace the ``[[llm.profiles]]`` tables with the edited definitions."""
+        if not isinstance(profiles, list) or any(
+            not isinstance(profile, Mapping) for profile in profiles
+        ):
+            raise SettingsValidationError("llm.profiles must be a list of profile tables")
+        cleaned: list[dict[str, str]] = []
+        for profile in profiles:
+            name = str(profile.get("name") or "").strip()
+            provider = str(profile.get("provider") or "")
+            if not name or name == "default":
+                raise SettingsValidationError(f"invalid llm profile name {name!r}")
+            if provider not in SUPPORTED_LLM_PROVIDERS:
+                raise SettingsValidationError(
+                    f"llm profile {name!r} has unsupported provider {provider!r}"
+                )
+            cleaned.append(
+                {
+                    "name": name,
+                    "provider": provider,
+                    "model": str(profile.get("model") or "").strip(),
+                    "endpoint": str(profile.get("endpoint") or "").strip(),
+                    "api_key": str(profile.get("api_key") or ""),
+                }
+            )
+        names = [profile["name"] for profile in cleaned]
+        if len(set(names)) != len(names):
+            raise SettingsValidationError("llm profile names must be unique")
+
+        text = _strip_llm_profile_tables(self.config.config_file.read_text(encoding="utf-8"))
+        if cleaned:
+            blocks = []
+            for profile in cleaned:
+                lines = [f'name = {_toml_literal(profile["name"])}',
+                         f'provider = {_toml_literal(profile["provider"])}']
+                for field in ("model", "endpoint", "api_key"):
+                    if profile[field]:
+                        lines.append(f"{field} = {_toml_literal(profile[field])}")
+                blocks.append("[[llm.profiles]]\n" + "\n".join(lines) + "\n")
+            if text and not text.endswith("\n"):
+                text += "\n"
+            text = text + "\n" + "\n".join(blocks)
+        self.replace_source(text)
 
     def update(self, values: Mapping[str, Any]) -> None:
         for dotted_key, value in values.items():

@@ -144,3 +144,4 @@ task(spp6_parity_ship, 6, "Android parity, changelog, wiki, full battery green a
 % Completions — milestone settings_providers_pages (appended per slice).
 done(spp1_profiles, 'a65967069', 'prolog-verify observe: nix develop -c pytest -q t/test_llm_provider_profiles.py (RED first: ImportError PROVIDER_DEFAULT_ENDPOINTS, then 23 passed) + adjacent t/test_config.py t/test_llm.py t/test_provider_selection.py 109 passed').
 done(spp2_chat_pin, '2cae83d71', 'prolog-verify observe: nix develop -c pytest -q t/test_chat_model_pinning.py (RED first: 13 failed on missing pin_conversation/pin columns, then 19 passed) + adjacent agent/conversation/provider suites 181 passed').
+done(spp3_providers_page, 'GATE_SHA', 'prolog-verify observe: nix develop -c pytest -q t/test_desktop_settings_providers_page.py (RED first: ImportError PinConversation, then 12 failed, then 20 passed) + adjacent settings/gadget/provider-selection/pinning suites 93 passed').

@@ -25,6 +25,7 @@ from zara.llm import (
 MAX_CONTEXT_IDS = 32
 MAX_CONTEXT_ID_CHARS = 128
 PROVIDER_ID_MAX_BYTES = 64
+CONVERSATION_ID_MAX_BYTES = 128
 MODEL_ID_MAX_BYTES = 128
 
 
@@ -650,3 +651,59 @@ class ProviderCatalogReceipt(CommandReceipt):
     providers: tuple[Any, ...] = ()
     active_provider: Optional[str] = None
     active_model: Optional[str] = None
+
+
+def _validate_conversation_id(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("conversation_id must be a non-empty string")
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeError:
+        raise ValueError("conversation_id must contain valid UTF-8") from None
+    if len(encoded) > CONVERSATION_ID_MAX_BYTES:
+        raise ValueError("conversation_id exceeds the byte limit")
+    return value
+
+
+@dataclass(frozen=True, kw_only=True)
+class PinConversation(RuntimeCommand):
+    """Pin a resolved provider snapshot onto one conversation only."""
+
+    conversation_id: str
+    provider: str
+    model: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        _validate_conversation_id(self.conversation_id)
+        _validate_provider_name(self.provider, "provider")
+        object.__setattr__(self, "model", _validate_model_name(self.model))
+
+
+@dataclass(frozen=True, kw_only=True)
+class RequestConversationPin(RuntimeCommand):
+    """Read-only pin snapshot request for one conversation."""
+
+    conversation_id: str
+
+    def __post_init__(self) -> None:
+        _validate_conversation_id(self.conversation_id)
+
+
+@dataclass(frozen=True)
+class PinConversationReceipt(CommandReceipt):
+    conversation_id: str = ""
+    provider: str = ""
+    model: str = ""
+    endpoint: str = ""
+    key_source: str = ""
+    applied: bool = False
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class ConversationPinReceipt(CommandReceipt):
+    conversation_id: str = ""
+    provider: str = ""
+    model: str = ""
+    endpoint: str = ""
+    key_source: str = ""

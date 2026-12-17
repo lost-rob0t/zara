@@ -84,6 +84,8 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self._cancel_request_id: Optional[str] = None
         self._cancel_conversation_id: Optional[str] = None
         self._tool_activity_expanded = False
+        self._pin_endpoint = ""
+        self._pin_key_source = ""
         self._init_approval_decisions()
 
         self.setObjectName("zaraFullChat")
@@ -220,7 +222,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self.permission_chip.file_mode_selected.connect(self.set_file_mode)
         self.permission_chip.tool_revoke_requested.connect(self.revoke_tool_always)
         self.provider_gadget = ProviderMenuButton()
-        self.provider_gadget.provider_selected.connect(self.select_provider)
+        self.provider_gadget.provider_selected.connect(self.pin_current_conversation)
         self.provider_gadget.refresh_hook = self.refresh_provider_catalog
         self._init_provider_selection()
 
@@ -390,6 +392,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         self._sync_controls()
         self._flush_steering_when_idle()
         self._select_history_id(conversation_id)
+        self.refresh_conversation_pin(conversation_id)
 
     def rename_current(self, title: Optional[str] = None) -> None:
         if title is None:
@@ -721,10 +724,34 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
         if self._current_conversation_id is None:
             self.provider_label.setText("Provider: runtime default")
             return
-        state = self.conversations.get_state(self.current_conversation_id)
+        state = self.conversations.get_state(self._current_conversation_id)
         provider = state.provider or "runtime default"
         suffix = f" / {state.model}" if state.model else ""
-        self.provider_label.setText(f"Provider: {provider}{suffix}")
+        details = self._pin_detail_suffix()
+        self.provider_label.setText(f"Provider: {provider}{suffix}{details}")
+
+    def _pin_detail_suffix(self) -> str:
+        parts = []
+        if self._pin_endpoint:
+            parts.append(self._pin_endpoint)
+        if self._pin_key_source:
+            parts.append(f"key: {self._pin_key_source}")
+        return f" · {', '.join(parts)}" if parts else ""
+
+    def _apply_pin_snapshot(
+        self,
+        provider: str,
+        model: str,
+        endpoint: str,
+        key_source: str,
+    ) -> None:
+        super()._apply_pin_snapshot(provider, model, endpoint, key_source)
+        self._pin_endpoint = endpoint or ""
+        self._pin_key_source = key_source or ""
+        if self._current_conversation_id is not None:
+            suffix = f" / {model}" if model else ""
+            details = self._pin_detail_suffix()
+            self.provider_label.setText(f"Provider: {provider or 'runtime default'}{suffix}{details}")
 
     def _sync_controls(self) -> None:
         if self._current_conversation_id is None:

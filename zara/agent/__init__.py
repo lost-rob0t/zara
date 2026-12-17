@@ -639,11 +639,25 @@ class AgentManager:
 
 
     def provider_catalog(self) -> tuple[tuple[ProviderCatalogEntry, ...], str, str]:
+        profile_models: Dict[str, tuple[str, ...]] = {}
+        list_profiles = getattr(self.config, "list_llm_profiles", None)
+        if callable(list_profiles):
+            try:
+                for profile in list_profiles():
+                    provider = str(profile.get("provider") or "")
+                    model = str(profile.get("model") or "").strip()
+                    if provider not in SUPPORTED_LLM_PROVIDERS or not model:
+                        continue
+                    models = profile_models.setdefault(provider, ())
+                    if model not in models:
+                        profile_models[provider] = (*models, model)
+            except Exception as error:
+                logger.warning("[AgentManager] provider profile catalog unavailable: %s", error)
         entries = tuple(
             ProviderCatalogEntry(
                 id=provider,
                 requires_key=provider in PROVIDER_KEY_ENV,
-                models=PROVIDER_MODEL_CATALOG[provider],
+                models=profile_models.get(provider) or PROVIDER_MODEL_CATALOG[provider],
             )
             for provider in SUPPORTED_LLM_PROVIDERS
         )
