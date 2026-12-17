@@ -114,3 +114,29 @@ task(wf7_ship_ready, 6, "PR opened at the exact verified head; version context r
     "python scripts/version-context.py --format json").
 done(wf7_ship_ready, 'ce822bcb4', 'version-context release_ready=true at the candidate head; channel runbook recorded in rage/639-wire-floor-0.5.4.org Outcome').
 milestone_done(wire_floor_0_5_4).
+% Milestone: settings_providers_pages — operator request 2026-12-16:
+% multi-provider config, per-chat model pinning, desktop settings overhaul
+% (Assistant -> Providers page, new Behavior page for system prompt,
+% Skills page with config + browser + per-chat skill selection).
+% Android parity mirroring is required in the same branch per AGENTS.md.
+milestone(settings_providers_pages, [slice(1), slice(2), slice(3), slice(4), slice(5), slice(6)]).
+
+slice(1, "provider profiles config: [[llm.profiles]] definitions + resolution, legacy flat [llm] stays default profile").
+slice(2, "per-chat model pinning: conversation keeps pinned provider/model snapshot; default changes never retarget existing or mid-generation chats").
+slice(3, "desktop Providers settings page replaces Assistant: provider definitions + model picker").
+slice(4, "desktop Behavior page hosts the system prompt editor").
+slice(5, "desktop Skills page: enabled/prolog toggles, search paths, discovered-skills list, per-chat skill selection that loads it").
+slice(6, "Android parity mirror of per-chat model + skill selection, changelog + wiki, exact-head battery").
+
+task(spp1_profiles, 1, "provider profile schema + resolution API with tests",
+    "nix develop -c pytest -q t/test_llm_provider_profiles.py").
+task(spp2_chat_pin, 2, "per-chat model pinning in runtime+store with tests",
+    "nix develop -c pytest -q t/test_chat_model_pinning.py").
+task(spp3_providers_page, 3, "Providers settings page replaces Assistant",
+    "nix develop -c pytest -q t/test_desktop_settings_providers_page.py").
+task(spp4_behavior_page, 4, "Behavior settings page hosts system prompt",
+    "nix develop -c pytest -q t/test_desktop_settings_behavior_page.py").
+task(spp5_skills_page, 5, "Skills settings page + per-chat skill selection",
+    "nix develop -c pytest -q t/test_desktop_settings_skills_page.py").
+task(spp6_parity_ship, 6, "Android parity, changelog, wiki, full battery green at head",
+    "nix develop -c bash scripts/test-all.sh").
