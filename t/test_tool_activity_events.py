@@ -169,6 +169,34 @@ def test_read_tool_events_carry_inputs_without_diff(tmp_path):
     assert completed[0].diff == ""
 
 
+def test_sibling_file_write_calls_pair_their_own_diffs(tmp_path):
+    (tmp_path / "a.txt").write_text("alpha\n")
+    (tmp_path / "b.txt").write_text("bravo\n")
+    registry = FileToolRegistry(build_file_tools(base_dir=tmp_path))
+    published = []
+    node = create_tools_node(registry, publisher=published.append)
+
+    asyncio.run(
+        node(
+            _state(
+                [
+                    _call("edit_file", "call-a", {"path": "a.txt", "old_text": "alpha", "new_text": "ALPHA"}),
+                    _call("edit_file", "call-b", {"path": "b.txt", "old_text": "bravo", "new_text": "BRAVO"}),
+                ]
+            ),
+            _tool_node_config(),
+        )
+    )
+
+    completed_a = _published(published, events.ToolCompleted, "call-a")
+    completed_b = _published(published, events.ToolCompleted, "call-b")
+    assert len(completed_a) == 1 and len(completed_b) == 1
+    assert "a/notes" not in completed_a[0].diff and "a.txt" in completed_a[0].diff
+    assert "ALPHA" in completed_a[0].diff
+    assert "BRAVO" in completed_b[0].diff
+    assert "ALPHA" not in completed_b[0].diff
+
+
 def test_failed_edit_reports_the_error_text_without_a_diff(tmp_path):
     (tmp_path / "notes.txt").write_text("alpha\n")
     registry = FileToolRegistry(build_file_tools(base_dir=tmp_path))
