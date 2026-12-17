@@ -197,6 +197,11 @@ class MainActivity : ComponentActivity() {
     private var fileModes by mutableStateOf(mapOf<String, String>())
     private var providerCatalogState by mutableStateOf<ApprovalReceipt.ProviderCatalog?>(null)
     private var providerBusy by mutableStateOf(false)
+    private var conversationPinState by mutableStateOf<ApprovalReceipt.ConversationPinSnapshot?>(null)
+    private var skillCatalogState by mutableStateOf<ApprovalReceipt.SkillCatalog?>(null)
+    private var chatSkillsState by mutableStateOf<List<String>?>(null)
+    private var chatModelBusy by mutableStateOf(false)
+    private var chatSkillsBusy by mutableStateOf(false)
     private var allowedToolCounts by mutableStateOf(mapOf<String, Int>())
     private var contextUsage by mutableStateOf<ContextUsageSnapshot?>(null)
     private var contextCompactBusy by mutableStateOf(false)
@@ -416,6 +421,105 @@ class MainActivity : ComponentActivity() {
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 (receipt as? ApprovalReceipt.ProviderCatalog)?.let { providerCatalogState = it }
+            }
+        }
+    }
+
+    /** Per-chat pin snapshot mirror of the desktop Providers page picker. */
+    private fun refreshConversationPin(conversationId: String?) {
+        conversationPinState = null
+        chatSkillsState = null
+        if (conversationId == null) return
+        if (runtimeState.server !is ServerConnection.Connected) return
+        appSession.conversationPinFetch(conversationId).whenComplete { receipt, _ ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                (receipt as? ApprovalReceipt.ConversationPinSnapshot)?.let { snapshot ->
+                    if (snapshot.conversationId == conversationId) conversationPinState = snapshot
+                }
+            }
+        }
+    }
+
+    private fun refreshSkillCatalog() {
+        if (runtimeState.server !is ServerConnection.Connected) return
+        appSession.skillCatalog().whenComplete { receipt, _ ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                (receipt as? ApprovalReceipt.SkillCatalog)?.let { skillCatalogState = it }
+            }
+        }
+    }
+
+    private fun onChatModelPinned(provider: String, model: String?) {
+        val conversationId = selectedRemoteConversationId()
+        if (conversationId == null) {
+            operationError = "Model pinning applies once this chat exists on the runtime"
+            return
+        }
+        if (runtimeState.server !is ServerConnection.Connected) {
+            operationError = "Model pinning needs a connected remote runtime"
+            return
+        }
+        val previous = conversationPinState
+        conversationPinState = previous?.copy(provider = provider, model = model ?: "")
+        chatModelBusy = true
+        appSession.conversationPin(conversationId, provider, model).whenComplete { receipt, error ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                chatModelBusy = false
+                if (error != null) {
+                    conversationPinState = previous
+                    operationError = UiOperationFailure.summarize(error)
+                    return@runOnUiThread
+                }
+                (receipt as? ApprovalReceipt.ConversationPin)?.let { pin ->
+                    if (pin.applied) {
+                        conversationPinState = ApprovalReceipt.ConversationPinSnapshot(
+                            requestId = pin.requestId,
+                            conversationId = pin.conversationId,
+                            provider = pin.provider,
+                            model = pin.model,
+                            endpoint = pin.endpoint,
+                            keySource = pin.keySource,
+                        )
+                    } else {
+                        conversationPinState = previous
+                        operationError = pin.error.ifBlank { "Cannot pin ${pin.provider}" }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun onChatSkillsSelected(skills: List<String>?) {
+        val conversationId = selectedRemoteConversationId()
+        if (conversationId == null) {
+            operationError = "Skill selection applies once this chat exists on the runtime"
+            return
+        }
+        if (runtimeState.server !is ServerConnection.Connected) {
+            operationError = "Skill selection needs a connected remote runtime"
+            return
+        }
+        val previous = skillCatalogState
+        chatSkillsBusy = true
+        appSession.conversationSkills(conversationId, skills).whenComplete { receipt, error ->
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                chatSkillsBusy = false
+                if (error != null) {
+                    skillCatalogState = previous
+                    operationError = UiOperationFailure.summarize(error)
+                    return@runOnUiThread
+                }
+                (receipt as? ApprovalReceipt.ConversationSkills)?.let { selection ->
+                    if (selection.applied) {
+                        chatSkillsState = selection.skills.ifEmpty { null }
+                    } else {
+                        operationError = selection.error.ifBlank { "Cannot scope skills" }
+                    }
+                }
             }
         }
     }
@@ -886,6 +990,8 @@ class MainActivity : ComponentActivity() {
                 primeApprovalScope(currentRemoteConversationId)
                 primeContextUsage(currentRemoteConversationId)
                 primeProviderCatalog()
+                refreshConversationPin(currentRemoteConversationId)
+                refreshSkillCatalog()
             }
 
             ZaraApp(
@@ -1037,6 +1143,13 @@ class MainActivity : ComponentActivity() {
                 providerBusy = providerBusy,
                 providerLocalModel = localAiState.model?.id,
                 onProviderSelected = ::onProviderSelected,
+                conversationPin = conversationPinState,
+                skillCatalog = skillCatalogState,
+                chatSkills = chatSkillsState,
+                chatModelBusy = chatModelBusy,
+                chatSkillsBusy = chatSkillsBusy,
+                onChatModelPinned = ::onChatModelPinned,
+                onChatSkillsSelected = ::onChatSkillsSelected,
                 onRefreshPluginCatalog = { refreshPluginCatalog() },
                 chatImportState = chatImportState,
                 onChatImportPickArchive = {

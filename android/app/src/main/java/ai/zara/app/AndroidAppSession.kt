@@ -549,6 +549,51 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         return controller.providerSelect(provider, model)
     }
 
+    /** Per-chat model pin against the open conversation (settings_providers_pages parity). */
+    fun conversationPin(
+        conversationId: String,
+        provider: String,
+        model: String? = null,
+    ): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Conversation pinning needs a connected remote runtime"),
+            )
+        }
+        return controller.conversationPin(conversationId, provider, model)
+    }
+
+    fun conversationPinFetch(conversationId: String): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Conversation pinning needs a connected remote runtime"),
+            )
+        }
+        return controller.conversationPinFetch(conversationId)
+    }
+
+    /** Per-chat skill selection; `null` inherits the default skill set. */
+    fun conversationSkills(
+        conversationId: String,
+        skills: List<String>?,
+    ): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Skill selection needs a connected remote runtime"),
+            )
+        }
+        return controller.conversationSkills(conversationId, skills)
+    }
+
+    fun skillCatalog(): CompletableFuture<ApprovalReceipt> {
+        if (!requireApprovalAuthority()) {
+            return CompletableFuture.failedFuture(
+                IllegalStateException("Skill catalog needs a connected remote runtime"),
+            )
+        }
+        return controller.skillCatalog()
+    }
+
     fun runtimeMode(): RuntimeMode = runtimeMode
 
     fun setRuntimeMode(mode: RuntimeMode) {

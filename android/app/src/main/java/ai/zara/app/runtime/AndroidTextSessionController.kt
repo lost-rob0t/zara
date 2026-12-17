@@ -145,6 +145,36 @@ interface TextSessionClient : AutoCloseable {
     ): CompletableFuture<ApprovalReceipt> =
         CompletableFuture.failedFuture(UnsupportedOperationException("provider selection is not supported"))
 
+    fun conversationPin(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+        provider: String,
+        model: String? = null,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("conversation pinning is not supported"))
+
+    fun conversationPinFetch(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("conversation pinning is not supported"))
+
+    fun conversationSkills(
+        generation: Long,
+        sessionId: String,
+        conversationId: String,
+        skills: List<String>?,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("skill selection is not supported"))
+
+    fun skillCatalog(
+        generation: Long,
+        sessionId: String,
+    ): CompletableFuture<ApprovalReceipt> =
+        CompletableFuture.failedFuture(UnsupportedOperationException("skill catalog is not supported"))
+
     fun disconnect(): CompletableFuture<Unit>
 
     override fun close()
@@ -370,6 +400,33 @@ class AndroidTextSessionController(
     fun providerSelect(provider: String, model: String? = null): CompletableFuture<ApprovalReceipt> =
         approvalCommand { generation, sessionId ->
             client.providerSelect(generation, sessionId, provider, model)
+        }
+
+    fun conversationPin(
+        conversationId: String,
+        provider: String,
+        model: String? = null,
+    ): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId ->
+            client.conversationPin(generation, sessionId, conversationId, provider, model)
+        }
+
+    fun conversationPinFetch(conversationId: String): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId ->
+            client.conversationPinFetch(generation, sessionId, conversationId)
+        }
+
+    fun conversationSkills(
+        conversationId: String,
+        skills: List<String>?,
+    ): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId ->
+            client.conversationSkills(generation, sessionId, conversationId, skills)
+        }
+
+    fun skillCatalog(): CompletableFuture<ApprovalReceipt> =
+        approvalCommand { generation, sessionId ->
+            client.skillCatalog(generation, sessionId)
         }
 
     private fun submitTextInternal(

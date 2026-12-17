@@ -325,6 +325,13 @@ fun ZaraApp(
     providerBusy: Boolean = false,
     providerLocalModel: String? = null,
     onProviderSelected: (String, String?) -> Unit = { _, _ -> },
+    conversationPin: ApprovalReceipt.ConversationPinSnapshot? = null,
+    skillCatalog: ApprovalReceipt.SkillCatalog? = null,
+    chatSkills: List<String>? = null,
+    chatModelBusy: Boolean = false,
+    chatSkillsBusy: Boolean = false,
+    onChatModelPinned: (String, String?) -> Unit = { _, _ -> },
+    onChatSkillsSelected: (List<String>?) -> Unit = {},
     onSelectTheme: (ZaraTheme) -> Unit,
     onSelectRuntimeMode: (RuntimeMode) -> Unit,
     onSetLocalEmbeddingEnabled: (Boolean) -> Unit,
@@ -577,6 +584,13 @@ fun ZaraApp(
                                                     providerBusy = providerBusy,
                                                     providerLocalModel = providerLocalModel,
                                                     onProviderSelected = onProviderSelected,
+                                                    conversationPin = conversationPin,
+                                                    skillCatalog = skillCatalog,
+                                                    chatSkills = chatSkills,
+                                                    chatModelBusy = chatModelBusy,
+                                                    chatSkillsBusy = chatSkillsBusy,
+                                                    onChatModelPinned = onChatModelPinned,
+                                                    onChatSkillsSelected = onChatSkillsSelected,
                                                 )
                                             }
                                             AppSurface.Logic -> PrologStudioSurface(
@@ -1436,6 +1450,13 @@ private fun ChatSurface(
     providerBusy: Boolean = false,
     providerLocalModel: String? = null,
     onProviderSelected: (String, String?) -> Unit = { _, _ -> },
+    conversationPin: ApprovalReceipt.ConversationPinSnapshot? = null,
+    skillCatalog: ApprovalReceipt.SkillCatalog? = null,
+    chatSkills: List<String>? = null,
+    chatModelBusy: Boolean = false,
+    chatSkillsBusy: Boolean = false,
+    onChatModelPinned: (String, String?) -> Unit = { _, _ -> },
+    onChatSkillsSelected: (List<String>?) -> Unit = {},
 ) {
     var input by rememberSaveable { mutableStateOf("") }
     val remoteReady = state.server is ServerConnection.Connected &&
@@ -1623,6 +1644,13 @@ private fun ChatSurface(
             providerLocalModel = providerLocalModel,
             providerRemoteMode = runtimeMode == RuntimeMode.Remote,
             onProviderSelected = onProviderSelected,
+            conversationPin = conversationPin,
+            skillCatalog = skillCatalog,
+            chatSkills = chatSkills,
+            chatModelBusy = chatModelBusy,
+            chatSkillsBusy = chatSkillsBusy,
+            onChatModelPinned = onChatModelPinned,
+            onChatSkillsSelected = onChatSkillsSelected,
         )
         Text(
             chatFooter(
@@ -1792,6 +1820,13 @@ private fun CompactComposer(
     providerLocalModel: String? = null,
     providerRemoteMode: Boolean = false,
     onProviderSelected: (String, String?) -> Unit = { _, _ -> },
+    conversationPin: ApprovalReceipt.ConversationPinSnapshot? = null,
+    skillCatalog: ApprovalReceipt.SkillCatalog? = null,
+    chatSkills: List<String>? = null,
+    chatModelBusy: Boolean = false,
+    chatSkillsBusy: Boolean = false,
+    onChatModelPinned: (String, String?) -> Unit = { _, _ -> },
+    onChatSkillsSelected: (List<String>?) -> Unit = {},
 ) {
     val tokens = LocalZaraTokens.current
     Surface(
@@ -1886,6 +1921,22 @@ private fun CompactComposer(
                     remoteMode = providerRemoteMode,
                     enabled = ready,
                     onProviderSelected = onProviderSelected,
+                )
+                ChatModelChip(
+                    catalog = providerCatalog,
+                    pin = conversationPin,
+                    remoteMode = providerRemoteMode,
+                    busy = chatModelBusy,
+                    enabled = ready,
+                    onModelPinned = onChatModelPinned,
+                )
+                ChatSkillsChip(
+                    catalog = skillCatalog,
+                    chatSkills = chatSkills,
+                    remoteMode = providerRemoteMode,
+                    busy = chatSkillsBusy,
+                    enabled = ready,
+                    onSkillsSelected = onChatSkillsSelected,
                 )
                 PermissionChip(
                     available = permissionsAvailable,
@@ -2302,9 +2353,195 @@ private fun ProviderGadgetChip(
     }
 }
 
+/**
+ * Per-chat model chip (settings_providers_pages parity): pins the picked
+ * provider/model snapshot onto the open chat only and shows its resolved
+ * provider/model/endpoint/key source, mirroring the desktop Providers page.
+ */
+@Composable
+private fun ChatModelChip(
+    catalog: ApprovalReceipt.ProviderCatalog?,
+    pin: ApprovalReceipt.ConversationPinSnapshot?,
+    remoteMode: Boolean,
+    busy: Boolean,
+    enabled: Boolean,
+    onModelPinned: (String, String?) -> Unit,
+) {
+    val tokens = LocalZaraTokens.current
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val summary = when {
+        !remoteMode -> "Chat model: on-device — pinning is a remote-runtime capability"
+        pin == null -> "Chat model: inherits the default provider/model"
+        else -> "Chat model: ${ZaraProviders.LABELS[pin.provider] ?: pin.provider}/${pin.model.ifBlank { "default" }}" +
+            " — endpoint ${pin.endpoint.ifBlank { "default" }}, key source ${pin.keySource.ifBlank { "default" }}"
+    }
+    Box {
+        IconButton(
+            onClick = { menuOpen = true },
+            enabled = enabled && remoteMode && catalog != null && !busy,
+            modifier = Modifier.semantics {
+                contentDescription = summary
+            }.testTag("zara.composer.chatModel"),
+        ) {
+            Icon(
+                ProviderChipIcon,
+                contentDescription = null,
+                tint = when {
+                    pin != null -> tokens.accentCyan
+                    else -> tokens.textMuted
+                },
+            )
+        }
+        if (remoteMode && catalog != null) {
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            summary,
+                            color = tokens.textMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                        )
+                    },
+                    enabled = false,
+                    onClick = {},
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            "Model for this chat",
+                            color = tokens.textMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                        )
+                    },
+                    enabled = false,
+                    onClick = {},
+                )
+                catalog.providers.forEach { entry ->
+                    entry.models.forEach { model ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    "${ZaraProviders.LABELS[entry.id] ?: entry.id}/$model",
+                                    color = tokens.text,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                )
+                            },
+                            leadingIcon = {
+                                if (entry.id == pin?.provider && model == pin.model) {
+                                    Icon(CheckIcon, contentDescription = null, tint = tokens.accentCyan)
+                                }
+                            },
+                            onClick = {
+                                menuOpen = false
+                                onModelPinned(entry.id, model)
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Per-chat skills chip (settings_providers_pages parity): scopes the open
+ * chat's loaded skills to the picked names; "Inherit default skills" clears
+ * the pin and inherits the discovered default selection.
+ */
+@Composable
+private fun ChatSkillsChip(
+    catalog: ApprovalReceipt.SkillCatalog?,
+    chatSkills: List<String>?,
+    remoteMode: Boolean,
+    busy: Boolean,
+    enabled: Boolean,
+    onSkillsSelected: (List<String>?) -> Unit,
+) {
+    val tokens = LocalZaraTokens.current
+    var menuOpen by rememberSaveable { mutableStateOf(false) }
+    val pinnedSkills = chatSkills.orEmpty()
+    val summary = when {
+        !remoteMode -> "Chat skills: on-device — selection is a remote-runtime capability"
+        catalog == null -> "Chat skills: connect to a remote runtime to load the catalog"
+        pinnedSkills.isEmpty() -> "Chat skills: inherit default skills"
+        else -> "Chat skills: ${pinnedSkills.joinToString(", ")}"
+    }
+    Box {
+        IconButton(
+            onClick = { menuOpen = true },
+            enabled = enabled && remoteMode && catalog != null && !busy,
+            modifier = Modifier.semantics {
+                contentDescription = summary
+            }.testTag("zara.composer.chatSkills"),
+        ) {
+            Icon(
+                CodeIcon,
+                contentDescription = null,
+                tint = when {
+                    pinnedSkills.isNotEmpty() -> tokens.accentCyan
+                    else -> tokens.textMuted
+                },
+            )
+        }
+        if (remoteMode && catalog != null) {
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            summary,
+                            color = tokens.textMuted,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 10.sp,
+                        )
+                    },
+                    enabled = false,
+                    onClick = {},
+                )
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            "Inherit default skills",
+                            color = tokens.text,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                        )
+                    },
+                    onClick = {
+                        menuOpen = false
+                        onSkillsSelected(null)
+                    },
+                )
+                catalog.skills.forEach { entry ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                entry.name,
+                                color = tokens.text,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                            )
+                        },
+                        leadingIcon = {
+                            if (entry.name in pinnedSkills) {
+                                Icon(CheckIcon, contentDescription = null, tint = tokens.accentCyan)
+                            }
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onSkillsSelected((pinnedSkills + entry.name).distinct())
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** Layered-arc provider glyph (24dp monochrome, desktop `provider` icon mirror). */
-private val ProviderChipIcon: ImageVector = ImageVector.Builder(
-    name = "ZaraProvider",
+private val ProviderChipIcon: ImageVector = ImageVector.Builder(    name = "ZaraProvider",
     defaultWidth = 24.dp,
     defaultHeight = 24.dp,
     viewportWidth = 24f,
