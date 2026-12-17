@@ -420,3 +420,169 @@ def test_visible_stt_text_and_end_bodies_fail_closed(message_type, body):
             ),
             limits=LIMITS,
         )
+
+
+# ---------------------------------------------------------------------------
+# Protocol v4 (#643): expandable tool activity. tool.started gains an optional
+# bounded inputs preview, tool.completed gains an optional bounded unified
+# diff for file-write tools, and assistant.thought carries provider reasoning
+# deltas. All post-v3 vocabulary is additive: v2/v3 floor shapes are intact.
+
+
+def test_protocol_v4_constants_are_pinned():
+    from zara import protocol as zara_protocol
+
+    assert zara_protocol.SUPPORTED_PROTOCOL_VERSIONS == (1, 2, 3, 4)
+    assert zara_protocol.MAX_PROTOCOL_VERSION == 4
+    assert zara_protocol.POST_V2_PROTOCOL_VERSION == 3
+    assert zara_protocol.POST_V3_PROTOCOL_VERSION == 4
+    assert zara_protocol.MAX_TOOL_INPUTS_CHARS == 1024
+    assert zara_protocol.MAX_TOOL_DIFF_CHARS == 4096
+
+
+def _tool_event_message(message_type, body):
+    return message(
+        type=message_type,
+        session_id="session-1",
+        conversation_id="conversation-1",
+        turn_id="turn-1",
+        seq=9,
+        body=body,
+    )
+
+
+def test_tool_started_inputs_round_trips_at_the_bound():
+    body = {
+        "tool_run_id": "tool-call-1",
+        "tool_name": "write_file",
+        "inputs": "path=notes.txt, content=first line",
+    }
+    encoded = encode_message(_tool_event_message("tool.started", body))
+    decoded = decode_message(encoded)
+
+    assert decoded.message.body == body
+
+
+def test_tool_started_inputs_reject_oversized_or_unsafe_previews():
+    for body in (
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "write_file",
+            "inputs": "x" * 1025,
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "write_file",
+            "inputs": "path=a\npath=b",
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "write_file",
+            "inputs": 7,
+        },
+    ):
+        with pytest.raises(ProtocolValidationError):
+            encode_message(_tool_event_message("tool.started", body))
+
+
+def test_tool_started_without_inputs_keeps_the_v3_floor_shape():
+    body = {"tool_run_id": "tool-call-1", "tool_name": "web_search"}
+    encoded = encode_message(_tool_event_message("tool.started", body))
+    decoded = decode_message(encoded)
+
+    assert decoded.message.body == body
+
+
+def test_tool_completed_diff_round_trips_multiline_at_the_bound():
+    diff_text = "\n".join(
+        ["--- a/notes.txt", "+++ b/notes.txt", "@@ -1,1 +1,2 @@", "-old", "+new", " keep"]
+    )
+    body = {
+        "tool_run_id": "tool-call-1",
+        "tool_name": "edit_file",
+        "success": True,
+        "result": "Edited notes.txt",
+        "diff": diff_text,
+    }
+    encoded = encode_message(_tool_event_message("tool.completed", body))
+    decoded = decode_message(encoded)
+
+    assert decoded.message.body == body
+
+
+def test_tool_completed_diff_rejects_oversized_or_non_string_payloads():
+    for body in (
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "edit_file",
+            "success": True,
+            "diff": "-" + "x" * 4096,
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "edit_file",
+            "success": True,
+            "diff": ["not", "text"],
+        },
+        {
+            "tool_run_id": "tool-call-1",
+            "tool_name": "edit_file",
+            "success": True,
+            "result": "ok",
+            "arguments": {"path": "secret"},
+        },
+    ):
+        with pytest.raises(ProtocolValidationError):
+            encode_message(_tool_event_message("tool.completed", body))
+
+
+def test_tool_completed_without_diff_keeps_the_v3_floor_shape():
+    body = {
+        "tool_run_id": "tool-call-1",
+        "tool_name": "web_search",
+        "success": True,
+        "result": "42",
+    }
+    encoded = encode_message(_tool_event_message("tool.completed", body))
+    decoded = decode_message(encoded)
+
+    assert decoded.message.body == body
+
+
+def test_assistant_thought_round_trips_turn_scoped_delta():
+    body = {"text": "Considering the file layout first."}
+    encoded = encode_message(
+        message(
+            type="assistant.thought",
+            session_id="session-1",
+            conversation_id="conversation-1",
+            turn_id="turn-1",
+            seq=11,
+            body=body,
+        )
+    )
+    decoded = decode_message(encoded)
+
+    assert decoded.message.body == body
+    assert decoded.message.turn_id == "turn-1"
+
+
+def test_assistant_thought_decode_accepts_verbatim_reasoning_text():
+    # The thought wire contract is display-only: bounds are enforced where the
+    # delta is produced (runtime codec) and consumed (transport decode), so the
+    # protocol layer must not reject newline-bearing reasoning text that the
+    # v3-gated encoder deliberately keeps verbatim.
+    body = {"text": "line one\nline two\ttabbed\rwrapped"}
+    encoded = encode_message(
+        message(
+            type="assistant.thought",
+            session_id="session-1",
+            conversation_id="conversation-1",
+            turn_id="turn-1",
+            seq=12,
+            body=body,
+        )
+    )
+    decoded = decode_message(encoded)
+
+    assert decoded.message.body == body

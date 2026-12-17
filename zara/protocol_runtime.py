@@ -16,7 +16,10 @@ from zara.agent.context import ContextUsageSnapshot
 from zara.protocol import (
     AUDIO_OUTPUT_CONTENT_TYPE,
     MAX_IMPORT_RESULT_JSON_BYTES,
+    MAX_TOOL_DIFF_CHARS,
+    MAX_TOOL_INPUTS_CHARS,
     POST_V2_PROTOCOL_VERSION,
+    POST_V3_PROTOCOL_VERSION,
     SUPPORTED_PROTOCOL_VERSIONS,
     ProtocolMessage,
 )
@@ -297,6 +300,23 @@ def _wire_thought_text(name: str, value: Any) -> str:
         if ord(character) not in _THOUGHT_CONTROL_CHARS
     )
     return cleaned[: events.MAX_THOUGHT_CHARS]
+
+
+def _wire_tool_inputs(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    clean = "".join(
+        character
+        for character in value
+        if ord(character) >= 0x20 and ord(character) != 0x7F
+    )
+    return clean[:MAX_TOOL_INPUTS_CHARS]
+
+
+def _wire_tool_diff(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    return value[:MAX_TOOL_DIFF_CHARS]
 
 
 def _closed_body(
@@ -751,8 +771,10 @@ def runtime_event_to_message(
 
     ``negotiated_version`` is the hello-negotiated protocol version of the
     destination connection; post-v2 unsolicited vocabulary (failure
-    ``reason``, tool ``result``) is emitted only to v3 peers so older
-    clients never receive fields their strict codec rejects (#639).
+    ``reason``, tool ``result``) is emitted only to v3 peers and post-v3
+    vocabulary (tool ``inputs``/``diff`` previews, ``assistant.thought``
+    deltas) only to v4 peers, so older clients never receive fields their
+    strict codec rejects (#639, #643).
     """
 
     if not isinstance(envelope, EventEnvelope):
@@ -771,6 +793,7 @@ def runtime_event_to_message(
     stream_id = None
     trace_id = None
     carry_post_v2_vocabulary = negotiated_version >= POST_V2_PROTOCOL_VERSION
+    carry_post_v3_vocabulary = negotiated_version >= POST_V3_PROTOCOL_VERSION
 
     if type(event) is events.TurnStarted:
         message_type, body = "turn.started", {}
@@ -866,6 +889,8 @@ def runtime_event_to_message(
             message_type = "tool.queued"
         elif type(event) is events.ToolStarted:
             message_type = "tool.started"
+            if carry_post_v3_vocabulary and event.inputs:
+                body["inputs"] = _wire_tool_inputs(event.inputs)
         elif type(event) is events.ToolCompleted:
             message_type = "tool.completed"
             if type(event.success) is not bool:
@@ -873,6 +898,8 @@ def runtime_event_to_message(
             body["success"] = event.success
             if carry_post_v2_vocabulary:
                 body["result"] = _wire_tool_result(event.result)
+            if carry_post_v3_vocabulary and event.diff:
+                body["diff"] = _wire_tool_diff(event.diff)
         elif type(event) is events.ToolFailed:
             message_type = "tool.failed"
             body["reason"] = _wire_tool_text("reason", event.reason)

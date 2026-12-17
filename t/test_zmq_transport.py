@@ -1024,6 +1024,13 @@ def test_hello_negotiates_version_three_with_turn_event_wait(zmq_context, transp
     assert reply.body["turn_event_wait_ms"] == 45_000
 
 
+def test_hello_negotiates_version_four(zmq_context, transport_config):
+    reply = _negotiate_hello(zmq_context, transport_config, [1, 2, 3, 4])
+    assert reply.type == "hello.ok"
+    assert reply.body["version"] == 4
+    assert "turn_event_wait_ms" not in reply.body
+
+
 def test_hello_version_two_without_offer_omits_the_extension(zmq_context, transport_config):
     reply = _negotiate_hello(zmq_context, transport_config, [1, 2])
     assert reply.type == "hello.ok"
