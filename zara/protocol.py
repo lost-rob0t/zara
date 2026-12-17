@@ -140,6 +140,7 @@ SERVER_MESSAGE_TYPES = frozenset(
         "device.action.cancel",
         "assistant.started",
         "assistant.delta",
+        "assistant.thought",
         "assistant.completed",
         "assistant.response",
         "voice.speech.started",

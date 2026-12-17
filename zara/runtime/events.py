@@ -98,6 +98,30 @@ class AssistantFailed(RuntimeEvent):
     reason: str = ""
 
 
+MAX_THOUGHT_CHARS = 4096
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReasoningStarted(RuntimeEvent):
+    """The provider began surfacing hidden reasoning for this turn."""
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReasoningDelta(RuntimeEvent):
+    """One bounded reasoning-text delta (the wire carries ``assistant.thought``)."""
+
+    text: str = ""
+
+    def __post_init__(self) -> None:
+        if len(self.text) > MAX_THOUGHT_CHARS:
+            object.__setattr__(self, "text", self.text[:MAX_THOUGHT_CHARS])
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReasoningCompleted(RuntimeEvent):
+    """The open reasoning segment closed; partial reasoning stands as kept."""
+
+
 @dataclass(frozen=True, kw_only=True)
 class ResponseText(RuntimeEvent):
     """User-facing response text for secondary surfaces such as Pets."""

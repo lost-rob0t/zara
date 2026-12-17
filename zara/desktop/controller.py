@@ -498,6 +498,10 @@ class DesktopController(QObject):
         # Mark finalized before QApplication.quit() emits aboutToQuit, keeping
         # cleanup idempotent and preventing a second client close.
         self._finalized = True
+        # The runtime stream dies with the client: drain deferred streaming
+        # writes first or quitting mid-stream loses up to one flush interval
+        # of assistant text (#649 review follow-up).
+        self._flush_streaming_saves()
         try:
             self._close_client()
         finally:
@@ -509,6 +513,7 @@ class DesktopController(QObject):
         if self._finalized:
             return
         self._finalized = True
+        self._flush_streaming_saves()
         try:
             self._close_client()
         finally:

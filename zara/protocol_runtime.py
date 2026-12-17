@@ -115,6 +115,21 @@ def _wire_tool_result(value: Any) -> str:
     return value[: events.MAX_TOOL_RESULT_CHARS]
 
 
+_THOUGHT_CONTROL_CHARS = frozenset(
+    {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0B, 0x0C, 0x0E, 0x0F, 0x7F}
+    | set(range(0x10, 0x20))
+)
+
+
+def _wire_thought_text(name: str, value: Any) -> str:
+    """Bound one reasoning delta for the wire (#643: {text} delta, bounded)."""
+    if not isinstance(value, str):
+        raise RuntimeCodecError(f"wire thought event {name} must be a string")
+    if any(ord(character) in _THOUGHT_CONTROL_CHARS for character in value):
+        raise RuntimeCodecError(f"wire thought event {name} contains control characters")
+    return value[: events.MAX_THOUGHT_CHARS]
+
+
 def _closed_body(
     message: ProtocolMessage,
     *,
@@ -550,6 +565,18 @@ def runtime_event_to_message(
         message_type, body = "assistant.started", {}
     elif type(event) is events.AssistantDelta:
         message_type, body = "assistant.delta", {"text": event.text}
+    elif type(event) is events.ReasoningDelta:
+        # #643: assistant.thought is post-v2 vocabulary — a v2 floor peer's
+        # strict codec rejects unknown types, so it never leaves for them
+        # (the transport skips the encode error) and v3 peers get the
+        # bounded {text} delta.
+        if not carry_post_v2_vocabulary:
+            raise RuntimeCodecError("assistant.thought requires protocol v3")
+        message_type, body = "assistant.thought", {
+            "text": _wire_thought_text("text", event.text)
+        }
+    elif type(event) in {events.ReasoningStarted, events.ReasoningCompleted}:
+        raise RuntimeCodecError("reasoning lifecycle boundaries stay in process")
     elif type(event) is events.AssistantComplete:
         message_type, body = "assistant.completed", {
             "text": event.text,

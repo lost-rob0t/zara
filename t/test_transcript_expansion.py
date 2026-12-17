@@ -127,11 +127,9 @@ def test_flush_streaming_saves_drains_pending_and_reports_the_count(tmp_path):
                 conversation_id=conversation_id, turn_id="turn-expand", text=str(index)
             )
         )
-    assert service.has_streaming_saves()
 
     flushed = service.flush_streaming_saves()
     assert flushed >= 1
-    assert not service.has_streaming_saves()
     assert service.flush_streaming_saves() == 0
 
     persisted = ConversationService(

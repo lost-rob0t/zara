@@ -1222,11 +1222,40 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         from ..agent import stream_events
 
         started = False
+        thought_started = False
 
         def publish(event) -> None:
-            nonlocal started
+            nonlocal started, thought_started
             try:
-                if type(event) is stream_events.SentenceReady:
+                if type(event) is stream_events.ThoughtDelta:
+                    if not thought_started:
+                        thought_started = True
+                        publisher(
+                            events.ReasoningStarted(
+                                turn_id=turn_id,
+                                conversation_id=conversation_id,
+                                label="agent",
+                            )
+                        )
+                    publisher(
+                        events.ReasoningDelta(
+                            turn_id=turn_id,
+                            conversation_id=conversation_id,
+                            label="agent",
+                            text=event.text,
+                        )
+                    )
+                elif type(event) is stream_events.ThoughtCompleted:
+                    if thought_started:
+                        thought_started = False
+                        publisher(
+                            events.ReasoningCompleted(
+                                turn_id=turn_id,
+                                conversation_id=conversation_id,
+                                label="agent",
+                            )
+                        )
+                elif type(event) is stream_events.SentenceReady:
                     if not started:
                         started = True
                         publisher(

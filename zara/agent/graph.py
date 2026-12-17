@@ -51,12 +51,40 @@ def _content_text(content: Any) -> str:
     if isinstance(content, list):
         parts = []
         for block in content:
-            if isinstance(block, dict) and block.get("type") == "text":
+            if isinstance(block, str):
+                # LangChain merges list+str chunk content into a mixed
+                # list whose text lands as a bare string block.
+                parts.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text":
                 text = block.get("text")
                 if isinstance(text, str):
                     parts.append(text)
         return "".join(parts)
     return ""
+
+
+def _reasoning_text(chunk: Any) -> str:
+    """Extract provider-hidden reasoning from one stream chunk.
+
+    Two provider shapes are captured (issue #471): Anthropic thinking
+    content blocks and DeepSeek-style ``reasoning_content`` stream kwargs.
+    Both arrive as per-chunk deltas, like text.
+    """
+    parts: List[str] = []
+    kwargs = getattr(chunk, "additional_kwargs", None)
+    if isinstance(kwargs, dict):
+        reasoning = kwargs.get("reasoning_content")
+        if isinstance(reasoning, str) and reasoning:
+            parts.append(reasoning)
+    content = getattr(chunk, "content", "")
+    if isinstance(content, list):
+        for block in content:
+            if not isinstance(block, dict) or block.get("type") != "thinking":
+                continue
+            text = block.get("thinking")
+            if isinstance(text, str) and text:
+                parts.append(text)
+    return "".join(parts)
 
 # ----------------------------------------------------------------------
 # LangGraph message reducer (critical)
@@ -231,6 +259,7 @@ def _streamed_response(
     seen_fragments: set = set()
     first_token_recorded = False
     first_sentence_recorded = False
+    thought_open = False
 
     async def pump() -> None:
         try:
@@ -254,6 +283,17 @@ def _streamed_response(
     def publish_delta(text: str) -> None:
         publish(stream_events.TextDelta(text=text))
 
+    def publish_thought(text: str) -> None:
+        nonlocal thought_open
+        thought_open = True
+        publish(stream_events.ThoughtDelta(text=text))
+
+    def close_thought() -> None:
+        nonlocal thought_open
+        if thought_open:
+            thought_open = False
+            publish(stream_events.ThoughtCompleted())
+
     async def consume():
         nonlocal aggregated, first_token_recorded
         while True:
@@ -273,10 +313,15 @@ def _streamed_response(
 
             aggregated = item if aggregated is None else aggregated + item
 
+            reasoning = _reasoning_text(item)
+            if reasoning:
+                publish_thought(reasoning)
+
             for fragment in getattr(item, "tool_call_chunks", None) or []:
                 key = _fragment_key(fragment)
                 if key not in seen_fragments:
                     seen_fragments.add(key)
+                    close_thought()
                     publish(
                         stream_events.ToolCallStarted(
                             name=_tool_call_fragment_field(fragment, "name") or "",
@@ -290,6 +335,7 @@ def _streamed_response(
             text = _content_text(getattr(item, "content", ""))
             if not text:
                 continue
+            close_thought()
             if trace is not None and not first_token_recorded:
                 trace.record(
                     "llm_first_token",
@@ -317,6 +363,8 @@ def _streamed_response(
             except BaseException:
                 pass
             await stream.aclose()
+
+        close_thought()
 
         final_sentences = chunker.flush()
         for index, sentence in enumerate(final_sentences):

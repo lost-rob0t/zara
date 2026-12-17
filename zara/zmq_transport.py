@@ -2948,6 +2948,10 @@ class ZmqZaraClient(ZaraClient):
             event = events.AssistantStarted(**common)
         elif message.type == "assistant.delta":
             event = events.AssistantDelta(text=str(body.get("text", "")), **common)
+        elif message.type == "assistant.thought":
+            event = events.ReasoningDelta(
+                text=str(body.get("text", ""))[: events.MAX_THOUGHT_CHARS], **common
+            )
         elif message.type == "assistant.completed":
             event = events.AssistantComplete(
                 text=str(body.get("text", "")),

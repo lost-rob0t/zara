@@ -28,6 +28,8 @@ def _now_iso() -> str:
 
 _DELTA_SAVE_INTERVAL = 24
 
+_THOUGHT_PREFIX = "Thought: "
+
 
 @dataclass(frozen=True)
 class ConversationUpdate:
@@ -438,6 +440,19 @@ class ConversationService:
                     message_ids=(message.id,),
                 )
 
+            if isinstance(event, (
+                events.ReasoningStarted,
+                events.ReasoningDelta,
+                events.ReasoningCompleted,
+            )):
+                if not event.turn_id:
+                    return None
+                message = self._reduce_reasoning_event(state, event)
+                return ConversationUpdate(
+                    conversation_id=conversation_id,
+                    message_ids=(message.id,),
+                )
+
             if isinstance(event, (events.AssistantFailed, events.AgentFailed, events.TurnFailed)):
                 message = self._ensure_assistant(state, event.turn_id)
                 reason = event.reason or "assistant failed"
@@ -446,12 +461,13 @@ class ConversationService:
                 if not message.content:
                     message.content = "Zara could not complete this response."
                 self.store.save_message(message)
+                closed_thoughts = self._close_open_thoughts(state, event.turn_id)
                 approvals_changed = self._clear_turn_approvals(state, event.turn_id)
                 if state.active_turn_id == event.turn_id:
                     state.active_turn_id = None
                 return ConversationUpdate(
                     conversation_id=conversation_id,
-                    message_ids=(message.id,),
+                    message_ids=(message.id,) + closed_thoughts,
                     active_turn_changed=True,
                     approvals_changed=approvals_changed,
                 )
@@ -523,6 +539,13 @@ class ConversationService:
                 events.ToolFailed,
                 events.ToolCancelled,
             )):
+                # Reasoning closes before tool activity begins; keep the
+                # rows in that order even when the runtime boundary was
+                # lost (mirrors Android's closeOpenThought).
+                if isinstance(
+                    event, (events.ToolQueued, events.ToolStarted, events.ToolWaitingForUser)
+                ):
+                    self._close_open_thoughts(state, event.turn_id)
                 message = self._reduce_tool_event(state, event)
                 return ConversationUpdate(
                     conversation_id=conversation_id,
@@ -545,10 +568,6 @@ class ConversationService:
                 )
 
             return None
-
-    def has_streaming_saves(self) -> bool:
-        with self._lock:
-            return bool(self._stream_dirty)
 
     def flush_streaming_saves(self) -> int:
         """Persist deferred streaming legs now; returns the saved count.
@@ -676,6 +695,74 @@ class ConversationService:
             message.error = event.reason
         self.store.save_message(message)
         return message
+
+    def _reduce_reasoning_event(
+        self, state: ConversationState, event: events.RuntimeEvent
+    ) -> MessageRecord:
+        message = self._open_thought(state, event.turn_id)
+        if isinstance(event, events.ReasoningStarted):
+            if message is not None:
+                message.status = MessageStatus.COMPLETE
+                self.store.save_message(message)
+            return self._new_message(
+                state,
+                role=MessageRole.TOOL,
+                turn_id=event.turn_id,
+                content=_THOUGHT_PREFIX,
+                status=MessageStatus.STREAMING,
+            )
+        if message is None:
+            message = self._new_message(
+                state,
+                role=MessageRole.TOOL,
+                turn_id=event.turn_id,
+                content=_THOUGHT_PREFIX,
+                status=MessageStatus.STREAMING,
+            )
+        if isinstance(event, events.ReasoningDelta):
+            if event.text:
+                message.content = (
+                    message.content + event.text
+                )[: len(_THOUGHT_PREFIX) + events.MAX_THOUGHT_CHARS]
+                message.status = MessageStatus.STREAMING
+                self._defer_stream_save(message)
+            return message
+        message.status = MessageStatus.COMPLETE
+        self.store.save_message(message)
+        return message
+
+    def _open_thought(
+        self, state: ConversationState, turn_id: Optional[str]
+    ) -> Optional[MessageRecord]:
+        if not turn_id:
+            return None
+        for candidate in reversed(state.messages):
+            if (
+                candidate.role is MessageRole.TOOL
+                and candidate.turn_id == turn_id
+                and candidate.status is MessageStatus.STREAMING
+                and candidate.content.startswith(_THOUGHT_PREFIX)
+            ):
+                return candidate
+        return None
+
+    def _close_open_thoughts(
+        self, state: ConversationState, turn_id: Optional[str]
+    ) -> tuple[str, ...]:
+        if not turn_id:
+            return ()
+        closed: list[str] = []
+        for candidate in state.messages:
+            if (
+                candidate.role is MessageRole.TOOL
+                and candidate.turn_id == turn_id
+                and candidate.status is MessageStatus.STREAMING
+                and candidate.content.startswith(_THOUGHT_PREFIX)
+            ):
+                candidate.status = MessageStatus.COMPLETE
+                self.store.save_message(candidate)
+                closed.append(candidate.id)
+        return tuple(closed)
 
     def _tool_follows(self, state: ConversationState, message: MessageRecord) -> bool:
         following = False

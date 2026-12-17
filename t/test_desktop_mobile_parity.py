@@ -1080,6 +1080,81 @@ def test_wire_protocol_v3_negotiation_and_post_v2_vocabulary_match_on_both_surfa
     assert 'setOf("tool_run_id", "tool_name", "reason", "result")' in android_codec
 
 
+# --- provider reasoning + thinking blocks (#471/#643/#651): the daemon ---
+# --- captures hidden reasoning and streams it as the v3-gated ---
+# --- assistant.thought delta; desktop reduces it into the same ---
+# --- expandable activity layers as Android's TurnActivityBlock model ---
+
+DESKTOP_CONVERSATION_SERVICE = (
+    REPO_ROOT / "zara" / "desktop" / "conversation" / "service.py"
+)
+ANDROID_TURN_ACTIVITY = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "ai"
+    / "zara"
+    / "app"
+    / "conversations"
+    / "TurnActivity.kt"
+)
+
+
+def test_provider_reasoning_is_captured_and_wire_gated_on_both_surfaces() -> None:
+    graph = (REPO_ROOT / "zara" / "agent" / "graph.py").read_text(encoding="utf-8")
+    stream = (REPO_ROOT / "zara" / "agent" / "stream_events.py").read_text(
+        encoding="utf-8"
+    )
+    protocol_source = (REPO_ROOT / "zara" / "protocol.py").read_text(encoding="utf-8")
+    protocol_runtime = (REPO_ROOT / "zara" / "protocol_runtime.py").read_text(
+        encoding="utf-8"
+    )
+    zmq_transport = (REPO_ROOT / "zara" / "zmq_transport.py").read_text(encoding="utf-8")
+    service = DESKTOP_CONVERSATION_SERVICE.read_text(encoding="utf-8")
+    android_tracker = ANDROID_TURN_ACTIVITY.read_text(encoding="utf-8")
+
+    # Runtime: both provider reasoning shapes are captured instead of being
+    # dropped by _content_text (Anthropic thinking blocks + DeepSeek-style
+    # reasoning_content kwargs).
+    assert "def _reasoning_text(chunk: Any) -> str:" in graph
+    assert 'kwargs.get("reasoning_content")' in graph
+    assert 'block.get("type") != "thinking"' in graph
+
+    # The typed stream event carries reasoning deltas; nothing
+    # provider-specific escapes the runtime contract.
+    assert "class ThoughtDelta(LLMStreamEvent):" in stream
+    assert "class ThoughtCompleted(LLMStreamEvent):" in stream
+
+    # Wire (#643): the pinned assistant.thought {text} delta, bounded and
+    # v3-gated — v2 floor peers never receive the unknown type.
+    assert '"assistant.thought"' in protocol_source
+    assert "assistant.thought requires protocol v3" in protocol_runtime
+    assert "_wire_thought_text" in protocol_runtime
+    assert "reasoning lifecycle boundaries stay in process" in protocol_runtime
+    assert '"assistant.thought"' in zmq_transport
+
+    # Desktop reduction mirrors Android's existing TurnActivityBlock.Kind.
+    # Thought model: bounded reasoning segments as expandable activity.
+    assert "MAX_THOUGHT_CHARS" in zmq_transport
+    assert '"Thought: "' in service
+    assert "events.ReasoningStarted" in service
+    assert "events.ReasoningDelta" in service
+    assert "events.ReasoningCompleted" in service
+    assert "MAX_THOUGHT_CHARS = 4_096" in android_tracker
+    assert "data class Thought(val text: String) : Kind" in android_tracker
+
+
+def test_desktop_thinking_blocks_use_the_activity_expansion_layers() -> None:
+    widgets = DESKTOP_CHAT_WIDGETS.read_text(encoding="utf-8")
+    assert 'THOUGHT_TOOL_NAMES = frozenset({"thought"})' in widgets
+    assert "def is_thought_record(record) -> bool:" in widgets
+    assert 'f"Thought for {seconds}s"' in widgets, "the header ticks live (#651)"
+    assert "_THOUGHT_CLOCK_INTERVAL_MS" in widgets
+
+
 # --- tool revoke affordance parity (#526 slice 3): desktop chips right-click ---
 # --- a previously-allowed tool row to revoke it; Android lands the wire codec ---
 # --- pair now and the mirror surface (its own revoke UI) with the UI slice ---
