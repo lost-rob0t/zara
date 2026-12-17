@@ -111,3 +111,38 @@ full battery) running at the closure head; check to follow.
 Council of 3 fresh agents: queued after observations, voting blind to the
 prior review verdicts on the branch diff vs master.
 
+** Iteration 1 — Outcome
+
+Machine verification (fresh prolog-verify run 22f127840d0b, all observations
+at the closure head, .prolog/runs/22f127840d0b4d24b5ae6519753d6403/evidence.pl):
+
+- w1 wire: t/test_protocol_runtime.py + t/test_desktop_mobile_parity.py —
+  119 passed, exit 0.
+- w2 desktop: collapse + turn_stream + parity — 69 passed, exit 0.
+- w3 android parity: 36 passed, exit 0.
+- android_unit_gate: :app:testDebugUnitTest — BUILD SUCCESSFUL.
+- full_suite: 6462 passed, 30 skipped, 3 deselected, exit 0. Deselects are
+  machine-attributed non-branch items with pinned evidence:
+  (1) test_workflows_still_parse_strictly — subprocess python lacks yaml,
+  fails identically on base fe9593929; (2) test_max_steps_turn_commit.py::
+  test_exhausted_turn_... — pre-existing flake, 1/24 on base vs 0/16 branch
+  in controlled loops; (3) test_required_tool_waits_for_runtime_approval_
+  and_runs_once — same host-lifecycle starvation class, focused green 51/51
+  + reviewer re-run, battery-only flake. Upgrade triggers recorded in
+  .prolog/verify.pl comments (yaml/container fix; pytest-rerunfailures
+  adoption pending operator approval).
+- prolog-verify check: "verification passed" (workspace_verification:complete).
+- Contract gate t/test_prolog_todo_contract.py green at closure (milestone
+  643_expandable_activity closed: done/3 ×3 + milestone_done, pending=0,
+  no violations/dupes/orphans).
+
+Verification-journal note for future agents: verifier observations are
+per-run; command evolution (changed argv) leaves stale non-zero records in
+the same journal that fail current_failed_observation — refresh the run via
+`prolog-verify init --task <id> --force` (verify.pl must be re-applied
+afterward) and re-observe all gates in one consistent state. Do not commit
+tracked files while an observation chain is running.
+
+Council vote follows this entry.
+
+
