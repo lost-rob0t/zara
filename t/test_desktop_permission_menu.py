@@ -201,6 +201,36 @@ def test_chip_follows_conversation_switch(tmp_path):
     close_window(window)
 
 
+def scopeless_window_permits(command) -> bool:
+    """The scope-less-window gate: a window with no approval scope may only
+    submit the goal-banner read, and ONLY an exact goal_store:active_goal/2
+    query — a goal that merely contains the substring while doing something
+    else must be rejected."""
+
+    from zara.runtime.commands import RunPrologQuery
+
+    return isinstance(command, RunPrologQuery) and command.goal.startswith(
+        "goal_store:active_goal("
+    )
+
+
+def test_scopeless_bridge_gate_is_prefix_strict():
+    from zara.runtime.commands import RunPrologQuery, SubmitTurn
+
+    assert scopeless_window_permits(
+        RunPrologQuery(goal='goal_store:active_goal("conv", T)', max_solutions=1)
+    )
+    assert not scopeless_window_permits(
+        RunPrologQuery(goal="evil(X), goal_store:active_goal(y)", max_solutions=1)
+    )
+    assert not scopeless_window_permits(
+        RunPrologQuery(
+            goal="format('goal_store:active_goal(~w)', [X])", max_solutions=1
+        )
+    )
+    assert not scopeless_window_permits(SubmitTurn(text="hello"))
+
+
 def test_full_chat_window_chip_hides_without_ports(tmp_path):
     application = qt_app()
     from zara.desktop.conversation import ConversationService, ConversationStore
@@ -215,9 +245,7 @@ def test_full_chat_window_chip_hides_without_ports(tmp_path):
         def submit(self, command):
             # A scope-less window may only read the goal banner (#650);
             # nothing else — especially not arbitrary goal text — may leave.
-            from zara.runtime.commands import RunPrologQuery
-
-            if isinstance(command, RunPrologQuery) and "goal_store:active_goal" in command.goal:
+            if scopeless_window_permits(command):
                 return None
             raise AssertionError(
                 f"unexpected command from a scope-less window: {command!r}"

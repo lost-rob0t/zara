@@ -66,10 +66,15 @@ changes.
 - The diagnosed early-stop cause: the graph's tools->agent transition
   re-invoked the model with bare tool results and no objective, so the
   model commonly answered briefly instead of resuming multi-step work.
-  Fix: =zara/agent/graph.py::_with_goal_continuation= appends a bounded,
-  *view-only* continuation SystemMessage (=zara-goal-continuation=) on
-  legs that follow tool results when a goal is active. The message is
-  never returned from the node, so it never enters conversation history.
+  Fix: =zara/agent/graph.py::_with_goal_continuation= merges a bounded,
+  *view-only* continuation prompt into the LEADING system message on legs
+  that follow tool results when a goal is active (marked with
+  =zara_goal_continuation= in =additional_kwargs=; the original prompt
+  content and id are preserved). Providers such as langchain-anthropic
+  reject any SystemMessage at index > 0, so appending a continuation
+  SystemMessage after tool results would kill every goal-pinned tool leg.
+  The merged view is never returned from the node, so it never enters
+  conversation history.
 - Step-budget exhaustion was already surfaced as a typed
   =TurnDegraded= reason (#656); budget is a hard stop, not a hang.
   The completion-heuristic cause (no pinned objective, "one short

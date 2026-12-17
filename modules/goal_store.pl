@@ -77,14 +77,21 @@ valid_goal_term(conversation_goal(Id, Text)) :-
 
 %% set_conversation_goal(+ConversationId, +GoalText) is semidet.
 %
-%  Pins the active goal for one conversation and persists the store.
+%  Pins the active goal for one conversation and persists the store. The
+%  in-memory fact is written through atomically: when the durable persist
+%  fails, the just-asserted fact is retracted again so memory and file
+%  never diverge and the goal is simply not set.
 set_conversation_goal(ConversationId, GoalText) :-
     load_goal_store,
     text_to_bounded(ConversationId, 128, Id),
     text_to_bounded(GoalText, 2000, Text),
     ( retractall(conversation_goal(Id, _)) -> true ; true ),
     assertz(conversation_goal(Id, Text)),
-    persist_goal_store.
+    (   catch(persist_goal_store, _, fail)
+    ->  true
+    ;   retractall(conversation_goal(Id, _)),
+        fail
+    ).
 
 %% clear_conversation_goal(+ConversationId) is semidet.
 %
@@ -118,16 +125,28 @@ text_to_bounded(Text, Limit, Bounded) :-
 %
 %  Rewrites the durable goal file from the current facts through a
 %  temp-file + rename so a crash mid-write can never truncate the store.
+%  Any write or rename failure removes the partial .tmp before the error
+%  propagates, leaving the previous store file intact and loadable.
 %  The file only ever holds bounded goal terms, so a full rewrite stays
 %  small and set/clear stay crash-consistent for one-user runtime state.
 persist_goal_store :-
     ensure_goal_store_dir,
     goal_store_path(Path),
     atom_concat(Path, '.tmp', TmpPath),
+    catch(
+        (   write_goal_store_tmp(TmpPath),
+            rename_file(TmpPath, Path)
+        ),
+        Error,
+        (   catch(delete_file(TmpPath), _, true),
+            throw(Error)
+        )
+    ).
+
+write_goal_store_tmp(TmpPath) :-
     setup_call_cleanup(
         open(TmpPath, write, Stream),
         forall(conversation_goal(Id, Text),
                ( format(Stream, 'conversation_goal(~q, ~q).~n', [Id, Text]) )),
         close(Stream)
-    ),
-    rename_file(TmpPath, Path).
+    ).

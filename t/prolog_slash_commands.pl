@@ -153,4 +153,24 @@ test(persist_leaves_no_tmp_file_behind) :-
     exists_file(Path),
     goal_store:clear_conversation_goal('conv-tmp').
 
+test(persist_failure_cleans_tmp_and_keeps_old_store) :-
+    goal_store:set_conversation_goal('conv-keep', 'kept goal'),
+    goal_store_path(Path),
+    atom_concat(Path, '.tmp', TmpPath),
+    % Force the rename to fail deterministically: occupy the store target
+    % with a directory so rename_file/2 throws after the tmp was written.
+    delete_file(Path),
+    make_directory(Path),
+    \+ goal_store:set_conversation_goal('conv-new', 'new goal'),
+    \+ exists_file(TmpPath),
+    % The pre-existing truth is untouched: nothing from the failed set is
+    % visible and the previous goal still answers.
+    \+ goal_store:active_goal('conv-new', _),
+    once(goal_store:active_goal('conv-keep', Text)),
+    Text == 'kept goal',
+    % Restore a writable store for the rest of the suite.
+    delete_directory(Path),
+    goal_store:set_conversation_goal('conv-keep', 'kept goal'),
+    goal_store:clear_conversation_goal('conv-keep').
+
 :- end_tests(slash_commands).

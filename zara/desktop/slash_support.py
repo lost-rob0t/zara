@@ -112,6 +112,7 @@ class SlashCommandController(QObject):
         try:
             self._query(command)
         except Exception as error:  # noqa: BLE001 - bridges raise freely
+            self._pending.pop(command.request_id, None)
             self._fail(role, context, str(error) or "Command failed.")
 
     def _fail(self, role: str, context: str, message: str) -> None:

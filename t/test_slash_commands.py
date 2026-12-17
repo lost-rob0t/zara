@@ -254,10 +254,10 @@ class SlashBridge(QObject):
     command_completed = Signal(object)
     command_failed = Signal(str, str)
 
-    def __init__(self, resolver) -> None:
+    def __init__(self, resolver=None) -> None:
         super().__init__()
         self.commands = []
-        self._resolver = resolver
+        self._resolver = resolver or resolve_stub
         self._counter = 0
 
     def submit(self, command):
@@ -552,6 +552,32 @@ def test_pure_invoke_runs_through_the_prolog_seam(tmp_path):
             if isinstance(c, RunPrologQuery)
         ]
         assert any("reload_user_config" in goal for goal in queries)
+    finally:
+        dispose_chat(window)
+
+
+def test_synchronous_submit_failure_does_not_leak_pending(tmp_path):
+    """A bridge that raises on submit must leave no pending entry behind:
+    the resolve submission pops its registration before surfacing the
+    failure, so the controller returns to its pre-submission state."""
+
+    class RejectingBridge(SlashBridge):
+        def submit(self, command):
+            if isinstance(command, RunPrologQuery) and "resolve_slash_decision" in getattr(command, "goal", ""):
+                raise RuntimeError("client handshake is not ready")
+            return super().submit(command)
+
+    qt, bridge, _service, window = make_chat(tmp_path, bridge=RejectingBridge())
+    try:
+        baseline = window.slash_controller.pending_count()
+        intercepted = window.slash_controller.handle_submission("/goal ship it")
+        qt.processEvents()
+
+        assert intercepted
+        assert window.command_error_label.isVisible()
+        assert "handshake" in window.command_error_label.text()
+        assert window.slash_controller.pending_count() == baseline
+        assert not window.slash_controller._resolving
     finally:
         dispose_chat(window)
 
