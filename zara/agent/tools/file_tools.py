@@ -269,7 +269,7 @@ class FileTooling:
             return "Error: content exceeds the configured size limit"
 
         temporary: Optional[Path] = None
-        before_content = ""
+        before_content: Optional[str] = None
         try:
             target = self._resolve_path(path, self.writable_roots)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -286,7 +286,10 @@ class FileTooling:
                     raise FilePolicyError("path is not a regular file")
                 if not allow_overwrite:
                     raise FilePolicyError("file exists; allow_overwrite is required")
-                before_content = self._read_text(target)
+                try:
+                    before_content = self._read_text(target)
+                except FilePolicyError:
+                    before_content = None
 
             descriptor, temporary_name = tempfile.mkstemp(prefix=".zara-write-", dir=parent)
             temporary = Path(temporary_name)
@@ -301,7 +304,7 @@ class FileTooling:
                 os.link(temporary, target, follow_symlinks=False)
                 temporary.unlink()
             temporary = None
-            if target_mode is not None:
+            if target_mode is not None and before_content is not None:
                 self._record_diff(before_content, content, target)
             return f"Wrote {self._display_path(target)}"
         except FileExistsError:

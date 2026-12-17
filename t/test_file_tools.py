@@ -518,3 +518,16 @@ def test_built_file_write_tools_carry_a_diff_source_handle(tmp_path):
     (root / "probe.txt").write_text("before")
     handles["edit_file"].edit_file("probe.txt", "before", "after")
     assert handles["edit_file"].pop_last_diff() != ""
+
+
+def test_overwriting_an_oversized_file_still_succeeds_without_a_diff(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    (root / "huge.txt").write_text("x" * 400)
+    tooling = build_tooling(root, max_bytes=200)
+
+    result = tooling.write_file("huge.txt", "small", allow_overwrite=True)
+
+    assert result == "Wrote huge.txt"
+    assert (root / "huge.txt").read_text() == "small"
+    assert tooling.pop_last_diff() == ""
