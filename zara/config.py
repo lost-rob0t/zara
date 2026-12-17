@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from zara.llm import SUPPORTED_LLM_PROVIDERS
+from zara.llm_providers import ProviderProfileError, validate_llm_profiles
 
 DEFAULT_FILE_TOOL_MAX_BYTES = 20000
 DEFAULT_FILE_TOOL_MODE = "sandbox"
@@ -203,6 +204,21 @@ history_limit = 20
 # anthropic_api_key = ""
 # openai_api_key = ""
 # openrouter_api_key = ""
+
+# Named provider profiles. Each profile may override provider, model,
+# endpoint, and api_key; anything omitted falls back to the [llm] settings
+# above, then to provider defaults. Select a profile per chat or by name.
+#[[llm.profiles]]
+# name = "work"
+# provider = "anthropic"
+# model = "claude-sonnet-4-20250514"
+# endpoint = ""
+# api_key = ""
+#
+#[[llm.profiles]]
+# name = "free"
+# provider = "openrouter"
+# model = "openrouter/free"
 
 [agent]
 # Conversational agent settings
@@ -616,6 +632,10 @@ class ZaraConfig:
             value = llm_config.get(key, minimum)
             if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
                 raise ConfigError(f"llm.{key} must be an integer of at least {minimum}")
+        try:
+            validate_llm_profiles(llm_config)
+        except ProviderProfileError as error:
+            raise ConfigError(str(error)) from None
 
         hooks_config = config.get("hooks", {})
         if not isinstance(hooks_config, dict):
@@ -949,6 +969,18 @@ class ZaraConfig:
             "max_retries": int(llm_config.get("max_retries", 2)),
             "history_limit": int(llm_config.get("history_limit", 20)),
         }
+
+    def list_llm_profiles(self) -> List[Dict[str, Any]]:
+        """Return the default profile plus every ``[[llm.profiles]]`` entry."""
+        from .llm_providers import list_llm_profiles as _list_profiles
+
+        return _list_profiles(self.get_section("llm"))
+
+    def get_llm_profile_config(self, name: Optional[str] = None) -> Dict[str, Any]:
+        """Resolve one provider profile to a fully-populated llm config dict."""
+        from .llm_providers import resolve_llm_profile as _resolve_profile
+
+        return _resolve_profile(self.get_section("llm"), name)
 
     def get_latency_config(self) -> Dict[str, Any]:
         """Return structured latency metric settings and deterministic budgets."""

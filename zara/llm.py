@@ -49,6 +49,13 @@ PROVIDER_MODEL_CATALOG = {
     ),
 }
 
+PROVIDER_DEFAULT_ENDPOINTS = {
+    "anthropic": "https://api.anthropic.com/v1/messages",
+    "openai": "https://api.openai.com/v1/chat/completions",
+    "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+    "ollama": "http://localhost:11434/api/chat",
+}
+
 PROVIDER_KEY_ENV = {
     "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
