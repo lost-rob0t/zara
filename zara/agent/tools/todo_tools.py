@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from ...todo_skills import (
     capture_todo,
     complete_todo,
+    delete_todo,
     edit_todo,
     export_todos,
     list_todos,
@@ -95,6 +96,12 @@ def reopen_todo_tool(todo_id: str) -> str:
     return reopen_todo([todo_id])
 
 
+@tool("delete_todo", args_schema=TodoIdArgs)
+def delete_todo_tool(todo_id: str) -> str:
+    """Remove a todo from the canonical Org store by stable Org id or prefix."""
+    return delete_todo([todo_id])
+
+
 @tool("search_todos", args_schema=TodoSearchArgs)
 def search_todos_tool(query: str) -> str:
     """Search canonical Org todos by text."""
@@ -128,13 +135,14 @@ def open_org_todos_tool(todo_id: Optional[str] = None) -> str:
 def build_todo_tools() -> list[StructuredTool]:
     # Destructive mutations and the editor launch join the canonical
     # approval lifecycle; incremental mutations and reads stay ungated.
-    destructive = (edit_todo_tool, export_todos_tool, open_org_todos_tool)
+    destructive = (edit_todo_tool, export_todos_tool, open_org_todos_tool, delete_todo_tool)
     tools = [
         list_todos_tool,
         add_todo_tool,
         edit_todo_tool,
         complete_todo_tool,
         reopen_todo_tool,
+        delete_todo_tool,
         search_todos_tool,
         schedule_todo_tool,
         export_todos_tool,

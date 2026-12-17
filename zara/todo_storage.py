@@ -226,6 +226,12 @@ class TodoStore:
                 self._replace_tags(conn, todo_id, clean_tags)
             self._replace_occurrences(conn, todo_id, occurrences)
 
+    def delete_todo(self, todo_id: int) -> None:
+        with self._db.transaction() as conn:
+            cursor = conn.execute("DELETE FROM todos WHERE id = ?", (todo_id,))
+            if cursor.rowcount != 1:
+                raise ValueError("Todo not found")
+
     def get_todo(self, todo_id: int) -> Optional[TodoRecord]:
         row = self._db.fetch_one("SELECT * FROM todos WHERE id = ?", (todo_id,))
         return _row_to_record(row) if row else None

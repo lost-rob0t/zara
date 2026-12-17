@@ -210,6 +210,14 @@ class OrgTodoStore:
         lines[task.start : task.end] = block.splitlines(keepends=True)
         _atomic_write(task.path, "".join(lines))
 
+    def delete_todo(self, todo_id: TodoId) -> None:
+        task = self._find_task(todo_id)
+        if task is None:
+            raise ValueError("Todo not found")
+        lines = task.path.read_text(encoding="utf-8").splitlines(keepends=True)
+        del lines[task.start : task.end]
+        _atomic_write(task.path, "".join(lines))
+
     def get_todo(self, todo_id: TodoId) -> Optional[TodoRecord]:
         task = self._find_task(todo_id)
         return task.record if task is not None else None

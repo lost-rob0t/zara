@@ -62,6 +62,8 @@ The parser recognizes Zara/gpt-todos states including =TODO=, =STRT=, =WAIT=, =H
 The =todo_brief= tool/intent projects Org todos through these rules. Prolog remains the reasoning layer; Org remains durable state.
 
 * Intents and agent tools
+The agent toolkit covers capture, list, search, edit, complete, reopen, delete, schedule, export, brief and the Org editor target. =delete_todo= removes a task permanently (hard delete) by stable ID or unique prefix — on the SQLite backend child tags/occurrences/reminders cascade, on the Org backend the task block is removed from the file. Deletion is irreversible, so =delete_todo= carries the =zara_requires_approval= marker and runs through the canonical approval lifecycle like the other destructive todo tools.
+
 Examples:
 
 #+begin_example

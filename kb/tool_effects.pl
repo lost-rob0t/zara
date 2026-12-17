@@ -40,6 +40,7 @@ tool_effect(schedule_todo, write, [durable_state]).
 tool_effect(edit_todo, effect, [durable_state]).
 tool_effect(export_todos, effect, [durable_state]).
 tool_effect(open_org_todos, effect, [process]).
+tool_effect(delete_todo, effect, [durable_state]).
 
 % --- Canonical command surface (commands:execute/2) ----------------------------
 
