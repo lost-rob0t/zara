@@ -58,14 +58,173 @@ from zara.runtime.commands import (
     RevokeTextContext,
     RequestPluginCatalog,
     RequestProviderCatalog,
+    RequestConversationPin,
+    RequestSkillCatalog,
     RunPrologQuery,
     RuntimeCommand,
     SelectProvider,
     SetChatApprovalPolicy,
     SetContextAutoCompact,
+    SetConversationSkills,
     SetFileAccess,
+    PinConversation,
     SubmitTurn,
 )
+
+def _wire_pin_text(value: Any, *, max_bytes: int = 256) -> str:
+    if not isinstance(value, str):
+        return ""
+    if any(ord(character) < 0x20 or ord(character) == 0x7F for character in value):
+        return ""
+    return value[:max_bytes]
+
+
+def conversation_pinned_body(receipt) -> dict[str, Any]:
+    """Serialize a PinConversationReceipt into a bounded wire body."""
+    from zara.runtime.commands import PinConversationReceipt
+
+    if not isinstance(receipt, PinConversationReceipt):
+        raise RuntimeCodecError("conversation.pin response requires a pin receipt")
+    return {
+        "conversation_id": _wire_tool_token("conversation id", receipt.conversation_id, max_bytes=128),
+        "provider": _wire_tool_token("provider", receipt.provider, max_bytes=64),
+        "model": _wire_provider_model(receipt.model),
+        "endpoint": _wire_pin_text(receipt.endpoint),
+        "key_source": _wire_pin_text(receipt.key_source),
+        "applied": bool(receipt.applied),
+        "error": _wire_pin_text(receipt.error or "", max_bytes=256),
+    }
+
+
+def conversation_pin_body(receipt) -> dict[str, Any]:
+    """Serialize a ConversationPinReceipt into a bounded wire body."""
+    from zara.runtime.commands import ConversationPinReceipt
+
+    if not isinstance(receipt, ConversationPinReceipt):
+        raise RuntimeCodecError("conversation.pin.fetch response requires a pin snapshot receipt")
+    return {
+        "conversation_id": _wire_tool_token("conversation id", receipt.conversation_id, max_bytes=128),
+        "provider": _wire_tool_token("provider", receipt.provider, max_bytes=64),
+        "model": _wire_provider_model(receipt.model),
+        "endpoint": _wire_pin_text(receipt.endpoint),
+        "key_source": _wire_pin_text(receipt.key_source),
+    }
+
+
+def conversation_pinned_from_wire(body: dict[str, Any], *, request_id: str = ""):
+    from zara.runtime.commands import PinConversationReceipt
+
+    try:
+        return PinConversationReceipt(
+            request_id=request_id,
+            conversation_id=body["conversation_id"],
+            provider=body["provider"],
+            model=body["model"],
+            endpoint=body["endpoint"],
+            key_source=body["key_source"],
+            applied=bool(body["applied"]),
+            error=body["error"],
+        )
+    except KeyError as error:
+        raise RuntimeCodecError(f"conversation.pinned body is missing {error}") from error
+    except (TypeError, ValueError) as error:
+        raise RuntimeCodecError(f"conversation.pinned body is invalid: {error}") from error
+
+
+def conversation_pin_from_wire(body: dict[str, Any], *, request_id: str = ""):
+    from zara.runtime.commands import ConversationPinReceipt
+
+    try:
+        return ConversationPinReceipt(
+            request_id=request_id,
+            conversation_id=body["conversation_id"],
+            provider=body["provider"],
+            model=body["model"],
+            endpoint=body["endpoint"],
+            key_source=body["key_source"],
+        )
+    except KeyError as error:
+        raise RuntimeCodecError(f"conversation.pin.snapshot body is missing {error}") from error
+    except (TypeError, ValueError) as error:
+        raise RuntimeCodecError(f"conversation.pin.snapshot body is invalid: {error}") from error
+
+
+def skills_receipt_body(receipt) -> dict[str, Any]:
+    """Serialize a ConversationSkillsReceipt into a bounded wire body."""
+    from zara.runtime.commands import ConversationSkillsReceipt
+
+    if not isinstance(receipt, ConversationSkillsReceipt):
+        raise RuntimeCodecError("conversation.skills response requires a skills receipt")
+    return {
+        "conversation_id": _wire_tool_token("conversation id", receipt.conversation_id, max_bytes=128),
+        "skills": [_wire_pin_text(name, max_bytes=128) for name in receipt.skills],
+        "applied": bool(receipt.applied),
+        "error": _wire_pin_text(receipt.error or "", max_bytes=256),
+    }
+
+
+def skills_receipt_from_wire(body: dict[str, Any], *, request_id: str = ""):
+    from zara.runtime.commands import ConversationSkillsReceipt
+
+    try:
+        raw_skills = body["skills"]
+        if not isinstance(raw_skills, list):
+            raise TypeError("skills must be a list")
+        return ConversationSkillsReceipt(
+            request_id=request_id,
+            conversation_id=body["conversation_id"],
+            skills=tuple(raw_skills),
+            applied=bool(body["applied"]),
+            error=body["error"],
+        )
+    except KeyError as error:
+        raise RuntimeCodecError(f"conversation.skills.accepted body is missing {error}") from error
+    except (TypeError, ValueError) as error:
+        raise RuntimeCodecError(f"conversation.skills.accepted body is invalid: {error}") from error
+
+
+def skill_catalog_body(receipt) -> dict[str, Any]:
+    """Serialize a SkillCatalogReceipt into a bounded wire body."""
+    from zara.runtime.commands import SkillCatalogEntry, SkillCatalogReceipt
+
+    if not isinstance(receipt, SkillCatalogReceipt):
+        raise RuntimeCodecError("skill.catalog response requires a catalog receipt")
+    skills: list[dict[str, Any]] = []
+    for entry in receipt.skills[:MAX_WIRE_CATALOG_ENTRIES]:
+        if not isinstance(entry, SkillCatalogEntry):
+            raise RuntimeCodecError("skill catalog entries must be catalog entries")
+        skills.append(
+            {
+                "name": _wire_pin_text(entry.name, max_bytes=128),
+                "description": _wire_pin_text(entry.description or "", max_bytes=256),
+            }
+        )
+    return {"skills": skills}
+
+
+def skill_catalog_from_wire(body: dict[str, Any], *, request_id: str = ""):
+    from zara.runtime.commands import SkillCatalogEntry, SkillCatalogReceipt
+
+    raw_entries = body.get("skills")
+    if not isinstance(raw_entries, list):
+        raise RuntimeCodecError("skill catalog response requires a skills list")
+    decoded: list[SkillCatalogEntry] = []
+    for raw in raw_entries[:MAX_WIRE_CATALOG_ENTRIES]:
+        if not isinstance(raw, dict):
+            raise RuntimeCodecError("skill catalog entry must be an object")
+        try:
+            decoded.append(
+                SkillCatalogEntry(
+                    name=_wire_pin_text(raw["name"], max_bytes=128),
+                    description=_wire_pin_text(raw["description"] or "", max_bytes=256),
+                )
+            )
+        except KeyError as error:
+            raise RuntimeCodecError(f"skill catalog entry is missing {error}") from error
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(f"skill catalog entry is invalid: {error}") from error
+    return SkillCatalogReceipt(request_id=request_id, skills=tuple(decoded))
+
 
 MAX_WIRE_CATALOG_ENTRIES = 256
 MAX_WIRE_CAPABILITIES = 32
@@ -463,6 +622,59 @@ def command_from_message(
             )
         except (TypeError, ValueError) as error:
             raise RuntimeCodecError(str(error)) from None
+
+    if message.type == "conversation.pin":
+        conversation_id = message.conversation_id
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise RuntimeCodecError("conversation.pin conversation_id must be a non-empty string")
+        body = _closed_body(
+            message,
+            allowed=frozenset({"model", "provider"}),
+            required=frozenset({"provider"}),
+        )
+        try:
+            return PinConversation(
+                request_id=message.id,
+                conversation_id=conversation_id,
+                provider=body["provider"],
+                model=body.get("model"),
+            )
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(str(error)) from None
+
+    if message.type == "conversation.pin.fetch":
+        conversation_id = message.conversation_id
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise RuntimeCodecError("conversation.pin.fetch conversation_id must be a non-empty string")
+        _closed_body(message, allowed=frozenset())
+        return RequestConversationPin(request_id=message.id, conversation_id=conversation_id)
+
+    if message.type == "conversation.skills":
+        conversation_id = message.conversation_id
+        if not isinstance(conversation_id, str) or not conversation_id.strip():
+            raise RuntimeCodecError("conversation.skills conversation_id must be a non-empty string")
+        body = _closed_body(message, allowed=frozenset({"skills"}))
+        raw_skills = body.get("skills")
+        if raw_skills is None:
+            skills = None
+        else:
+            if not isinstance(raw_skills, list) or not raw_skills:
+                raise RuntimeCodecError("conversation.skills skills must be a non-empty list or absent")
+            if not all(isinstance(name, str) for name in raw_skills):
+                raise RuntimeCodecError("conversation.skills entries must be strings")
+            skills = tuple(raw_skills)
+        try:
+            return SetConversationSkills(
+                request_id=message.id,
+                conversation_id=conversation_id,
+                skills=skills,
+            )
+        except (TypeError, ValueError) as error:
+            raise RuntimeCodecError(str(error)) from None
+
+    if message.type == "skill.catalog":
+        _closed_body(message, allowed=frozenset())
+        return RequestSkillCatalog(request_id=message.id)
 
     if message.type == "plugin.catalog":
         from zara.plugins.catalog import PluginCatalogHealth
@@ -1114,6 +1326,14 @@ __all__ = [
     "provider_catalog_body",
     "provider_catalog_entries_from_wire",
     "provider_selection_body",
+    "conversation_pinned_body",
+    "conversation_pinned_from_wire",
+    "conversation_pin_body",
+    "conversation_pin_from_wire",
+    "skills_receipt_body",
+    "skills_receipt_from_wire",
+    "skill_catalog_body",
+    "skill_catalog_from_wire",
     "project_import_result",
     "protocol_error_from_exception",
     "runtime_event_to_message",

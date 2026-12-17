@@ -54,6 +54,14 @@ from zara.protocol_runtime import (
     provider_catalog_body,
     provider_catalog_entries_from_wire,
     provider_selection_body,
+    conversation_pinned_body,
+    conversation_pinned_from_wire,
+    conversation_pin_body,
+    conversation_pin_from_wire,
+    skills_receipt_body,
+    skills_receipt_from_wire,
+    skill_catalog_body,
+    skill_catalog_from_wire,
     chat_list_body,
     chat_list_from_wire,
     chat_record_body,
@@ -99,6 +107,14 @@ from zara.runtime.commands import (
     PrologQueryReceipt,
     ProviderCatalogReceipt,
     ProviderSelectionReceipt,
+    ConversationPinReceipt,
+    ConversationSkillsReceipt,
+    PinConversation,
+    PinConversationReceipt,
+    RequestConversationPin,
+    RequestSkillCatalog,
+    SetConversationSkills,
+    SkillCatalogReceipt,
     ReadPeerChat,
     RejectTool,
     RequestPluginCatalog,
@@ -1536,6 +1552,10 @@ class ZaraZmqGateway:
                     SetContextAutoCompact: ContextAutoCompactReceipt,
                     SelectProvider: ProviderSelectionReceipt,
                     RequestProviderCatalog: ProviderCatalogReceipt,
+                    PinConversation: PinConversationReceipt,
+                    RequestConversationPin: ConversationPinReceipt,
+                    SetConversationSkills: ConversationSkillsReceipt,
+                    RequestSkillCatalog: SkillCatalogReceipt,
                 }
                 expected_receipt = receipt_types.get(type(command))
                 if expected_receipt is not None and not isinstance(receipt, expected_receipt):
@@ -1567,6 +1587,10 @@ class ZaraZmqGateway:
                     "import.forget": "import.forget.completed",
                     "provider.select": "provider.selected",
                     "provider.catalog": "provider.catalog.completed",
+                    "conversation.pin": "conversation.pinned",
+                    "conversation.pin.fetch": "conversation.pin.snapshot",
+                    "conversation.skills": "conversation.skills.accepted",
+                    "skill.catalog": "skill.catalog.completed",
                 }
                 response_body = None
                 if isinstance(command, AcquireTextContext):
@@ -1624,6 +1648,14 @@ class ZaraZmqGateway:
                     response_body = provider_selection_body(receipt)
                 if isinstance(receipt, ProviderCatalogReceipt):
                     response_body = provider_catalog_body(receipt)
+                if isinstance(receipt, PinConversationReceipt):
+                    response_body = conversation_pinned_body(receipt)
+                if isinstance(receipt, ConversationPinReceipt):
+                    response_body = conversation_pin_body(receipt)
+                if isinstance(receipt, ConversationSkillsReceipt):
+                    response_body = skills_receipt_body(receipt)
+                if isinstance(receipt, SkillCatalogReceipt):
+                    response_body = skill_catalog_body(receipt)
                 response = ProtocolMessage(
                     type=response_types[message.type],
                     id=_message_id(),
@@ -2556,6 +2588,10 @@ class ZmqZaraClient(ZaraClient):
                 "import.forget.completed",
                 "provider.selected",
                 "provider.catalog.completed",
+                "conversation.pinned",
+                "conversation.pin.snapshot",
+                "conversation.skills.accepted",
+                "skill.catalog.completed",
             }:
                 pending.future.set_exception(ProtocolValidationError("invalid command response"))
             else:
@@ -2841,6 +2877,28 @@ class ZmqZaraClient(ZaraClient):
                                 active_model=active_model,
                             )
                         )
+                elif message.type in (
+                    "conversation.pinned",
+                    "conversation.pin.snapshot",
+                    "conversation.skills.accepted",
+                    "skill.catalog.completed",
+                ):
+                    body = message.body or {}
+                    try:
+                        if message.type == "conversation.pinned":
+                            receipt = conversation_pinned_from_wire(body, request_id=message.reply_to or "")
+                        elif message.type == "conversation.pin.snapshot":
+                            receipt = conversation_pin_from_wire(body, request_id=message.reply_to or "")
+                        elif message.type == "conversation.skills.accepted":
+                            receipt = skills_receipt_from_wire(body, request_id=message.reply_to or "")
+                        else:
+                            receipt = skill_catalog_from_wire(body, request_id=message.reply_to or "")
+                    except (RuntimeCodecError, KeyError, TypeError, ValueError) as error:
+                        pending.future.set_exception(
+                            ProtocolValidationError(f"invalid conversation pin response: {error}")
+                        )
+                    else:
+                        pending.future.set_result(receipt)
                 elif message.type == "chats.list.completed":
                     try:
                         chats = chat_list_from_wire(message.body or {})
@@ -3378,6 +3436,49 @@ class ZmqZaraClient(ZaraClient):
         elif isinstance(command, RequestProviderCatalog):
             message = ProtocolMessage(
                 type="provider.catalog",
+                id=command.request_id,
+                session_id=self._session_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+            )
+        elif isinstance(command, PinConversation):
+            body: dict[str, object] = {"provider": command.provider}
+            if command.model is not None:
+                body["model"] = command.model
+            message = ProtocolMessage(
+                type="conversation.pin",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body=body,
+            )
+        elif isinstance(command, RequestConversationPin):
+            message = ProtocolMessage(
+                type="conversation.pin.fetch",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+            )
+        elif isinstance(command, SetConversationSkills):
+            body = {}
+            if command.skills is not None:
+                body["skills"] = list(command.skills)
+            message = ProtocolMessage(
+                type="conversation.skills",
+                id=command.request_id,
+                session_id=self._session_id,
+                conversation_id=command.conversation_id,
+                timestamp_ns=_now_ns(),
+                payload_count=0,
+                body=body,
+            )
+        elif isinstance(command, RequestSkillCatalog):
+            message = ProtocolMessage(
+                type="skill.catalog",
                 id=command.request_id,
                 session_id=self._session_id,
                 timestamp_ns=_now_ns(),

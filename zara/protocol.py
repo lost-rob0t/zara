@@ -92,6 +92,10 @@ CLIENT_MESSAGE_TYPES = frozenset(
         "context.compaction",
         "provider.catalog",
         "provider.select",
+        "conversation.pin",
+        "conversation.pin.fetch",
+        "conversation.skills",
+        "skill.catalog",
         "capability.snapshot",
         "device.action.accepted",
         "device.action.result",
@@ -129,6 +133,10 @@ SERVER_MESSAGE_TYPES = frozenset(
         "context.compaction.ok",
         "provider.catalog.completed",
         "provider.selected",
+        "conversation.pinned",
+        "conversation.pin.snapshot",
+        "conversation.skills.accepted",
+        "skill.catalog.completed",
         "tool.queued",
         "tool.waiting",
         "tool.started",
@@ -1442,6 +1450,128 @@ def _validate_provider_envelope(message: ProtocolMessage) -> None:
             _bounded_safe_text("provider catalog active model", active["model"], max_bytes=_PROVIDER_MODEL_MAX_BYTES)
 
 
+def _validate_conversation_command_envelope(message: ProtocolMessage) -> None:
+    _validate_tool_common(message)
+    if message.session_id is None or not message.conversation_id:
+        raise ProtocolValidationError(f"{message.type} requires session and conversation correlation")
+    if message.reply_to is not None or message.turn_id is not None or message.seq is not None:
+        raise ProtocolValidationError(f"{message.type} accepts only session correlation")
+
+
+def _validate_conversation_skills_body(body: dict[str, Any]) -> None:
+    if set(body) - {"skills"}:
+        raise ProtocolValidationError("conversation.skills body has invalid fields")
+    skills = body.get("skills")
+    if skills is None:
+        return
+    if not isinstance(skills, list) or not skills:
+        raise ProtocolValidationError("conversation.skills skills must be a non-empty list or absent")
+    if len(skills) > 64:
+        raise ProtocolValidationError("conversation.skills exceeds the entry limit")
+    for name in skills:
+        if not isinstance(name, str) or not name.strip():
+            raise ProtocolValidationError("conversation.skills entries must be non-empty strings")
+        _bounded_safe_text("conversation.skills entry", name, max_bytes=128)
+
+
+def _validate_conversation_pin_receipt_body(body: dict[str, Any], *, applied: bool) -> None:
+    required = {"conversation_id", "provider", "model", "endpoint", "key_source"}
+    expected = required | ({"applied", "error"} if applied else set())
+    if set(body) != expected:
+        raise ProtocolValidationError("conversation pin receipt body has invalid fields")
+    if not _is_bounded_conversation_id(body["conversation_id"]):
+        raise ProtocolValidationError("conversation pin receipt conversation_id is invalid")
+    for field in ("provider", "model", "endpoint", "key_source"):
+        _bounded_safe_text(f"conversation pin receipt {field}", body[field], max_bytes=256)
+    if applied:
+        if type(body["applied"]) is not bool:
+            raise ProtocolValidationError("conversation pin receipt applied must be boolean")
+        _bounded_safe_text("conversation pin receipt error", body["error"], max_bytes=256)
+
+
+def _validate_skill_catalog_entry(entry: Any) -> None:
+    if not isinstance(entry, dict) or set(entry) != {"name", "description"}:
+        raise ProtocolValidationError("skill catalog entry has invalid fields")
+    name = entry["name"]
+    if not isinstance(name, str) or not name.strip():
+        raise ProtocolValidationError("skill catalog entry name must be a non-empty string")
+    _bounded_safe_text("skill catalog entry name", name, max_bytes=128)
+    _bounded_safe_text("skill catalog entry description", entry["description"], max_bytes=256)
+
+
+def _validate_conversation_pin_envelope(message: ProtocolMessage) -> None:
+    if message.type in {"conversation.pin", "conversation.pin.fetch", "conversation.skills"}:
+        _validate_conversation_command_envelope(message)
+        body = dict(message.body or {})
+        if message.type == "conversation.pin":
+            if set(body) - {"provider", "model"} or "provider" not in body:
+                raise ProtocolValidationError("conversation.pin body has invalid fields")
+            if body["provider"] not in _PROVIDER_SUPPORTED_IDS:
+                raise ProtocolValidationError("conversation.pin provider is unsupported")
+            model = body.get("model")
+            if model is not None:
+                _bounded_safe_text("conversation.pin model", model, max_bytes=_PROVIDER_MODEL_MAX_BYTES)
+        elif message.type == "conversation.pin.fetch":
+            if set(body):
+                raise ProtocolValidationError("conversation.pin.fetch does not accept a body")
+        else:
+            _validate_conversation_skills_body(body)
+        return
+
+    if message.type == "skill.catalog":
+        if message.session_id is None:
+            raise ProtocolValidationError("skill.catalog requires session correlation")
+        _validate_session_only_envelope(message)
+        if dict(message.body or {}):
+            raise ProtocolValidationError("skill.catalog does not accept a body")
+        return
+
+    if message.type == "conversation.pinned":
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError("conversation.pinned requires reply and session correlation")
+        _validate_session_only_envelope(message)
+        _validate_conversation_pin_receipt_body(dict(message.body or {}), applied=True)
+        return
+
+    if message.type == "conversation.pin.snapshot":
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError("conversation.pin.snapshot requires reply and session correlation")
+        _validate_session_only_envelope(message)
+        _validate_conversation_pin_receipt_body(dict(message.body or {}), applied=False)
+        return
+
+    if message.type == "conversation.skills.accepted":
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError("conversation.skills.accepted requires reply and session correlation")
+        _validate_session_only_envelope(message)
+        body = dict(message.body or {})
+        if set(body) != {"conversation_id", "skills", "applied", "error"}:
+            raise ProtocolValidationError("conversation.skills.accepted body has invalid fields")
+        if not _is_bounded_conversation_id(body["conversation_id"]):
+            raise ProtocolValidationError("conversation.skills.accepted conversation_id is invalid")
+        if not isinstance(body["skills"], list) or any(
+            not isinstance(name, str) for name in body["skills"]
+        ):
+            raise ProtocolValidationError("conversation.skills.accepted skills are invalid")
+        if type(body["applied"]) is not bool:
+            raise ProtocolValidationError("conversation.skills.accepted applied must be boolean")
+        _bounded_safe_text("conversation.skills.accepted error", body["error"], max_bytes=256)
+        return
+
+    if message.type == "skill.catalog.completed":
+        if message.session_id is None or message.reply_to is None:
+            raise ProtocolValidationError("skill.catalog.completed requires reply and session correlation")
+        _validate_session_only_envelope(message)
+        body = dict(message.body or {})
+        if set(body) != {"skills"} or not isinstance(body["skills"], list):
+            raise ProtocolValidationError("skill.catalog.completed body has invalid fields")
+        if len(body["skills"]) > 256:
+            raise ProtocolValidationError("skill.catalog.completed exceeds the entry limit")
+        for entry in body["skills"]:
+            _validate_skill_catalog_entry(entry)
+        return
+
+
 _CHAT_ROLES = frozenset({"user", "assistant", "tool", "system"})
 _MAX_CHAT_SUMMARIES = 256
 _MAX_CHAT_MESSAGES = 500
@@ -1745,6 +1875,7 @@ def _message_from_mapping(data: Mapping[str, Any], limits: ProtocolLimits) -> Pr
     _validate_prolog_envelope(message)
     _validate_plugin_catalog_envelope(message)
     _validate_provider_envelope(message)
+    _validate_conversation_pin_envelope(message)
     _validate_chats_envelope(message)
     _validate_context_envelope(message)
     _validate_context_compaction_envelope(message)
