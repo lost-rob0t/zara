@@ -1118,3 +1118,91 @@ def test_tool_revoke_affordance_and_wire_pair_match_on_both_surfaces() -> None:
     assert "ApprovalAlwaysCleared(" in android_codec
     assert 'requireBoolean(body, "revoked")' in android_codec
     assert "ApprovalAlwaysCleared" in android_actor
+
+
+# --- per-chat model pin + skill selection parity (settings_providers_pages) ---
+
+PIN_SKILL_WIRE_TYPES = (
+    "conversation.pin",
+    "conversation.pin.fetch",
+    "conversation.pinned",
+    "conversation.pin.snapshot",
+    "conversation.skills",
+    "conversation.skills.accepted",
+    "skill.catalog",
+    "skill.catalog.completed",
+)
+
+ANDROID_HISTORY_STORE = (
+    ANDROID_APP_ROOT / "history" / "PortableConversationStore.kt"
+)
+
+
+def test_android_pin_and_skill_codec_mirrors_the_python_wire_schema() -> None:
+    python_codec = "\n".join(
+        (REPO_ROOT / "zara" / name).read_text(encoding="utf-8")
+        for name in ("protocol_runtime.py", "zmq_transport.py")
+    )
+    android_codec = _android_kotlin_source("runtime/ZaraTextCodec.kt")
+    android_actor = _android_kotlin_source("runtime/ZaraTextClientActor.kt")
+
+    for wire_type in PIN_SKILL_WIRE_TYPES:
+        assert f'"{wire_type}"' in python_codec, wire_type
+        assert f'"{wire_type}"' in android_codec, wire_type
+
+    # The typed receipt bodies must stay closed on both platforms.
+    for body_key in ("conversation_id", "endpoint", "key_source", "applied", "skills"):
+        assert body_key in python_codec, body_key
+        assert f'"{body_key}"' in android_codec, body_key
+
+    # The actor routes the receipts like the desktop bridge does.
+    for receipt in ("ConversationPin", "ConversationPinSnapshot", "ConversationSkills", "SkillCatalog"):
+        assert f"ApprovalReceipt.{receipt}(" in android_actor, receipt
+
+
+def test_android_pin_mirror_persists_the_shared_snapshot_columns() -> None:
+    schema = (REPO_ROOT / "zara" / "conversation_schema.sql").read_text(encoding="utf-8")
+    store = ANDROID_HISTORY_STORE.read_text(encoding="utf-8")
+
+    assert "schema v5" in schema
+    for column in ("provider_endpoint", "provider_key_source", "skills"):
+        assert column in schema, column
+        assert column in store, column
+
+    # Both platforms upgrade legacy v4 databases in place; neither drops rows.
+    assert "repairPinColumns" in store
+    assert "ALTER TABLE" in store
+    assert "DROP TABLE" not in store
+    assert "val providerEndpoint" in store
+    assert "fun recordPinSnapshot(" in store
+
+
+def test_android_chat_pin_ui_mirrors_the_desktop_providers_skills_pages() -> None:
+    desktop_providers = "\n".join(
+        (REPO_ROOT / "zara" / "desktop" / name).read_text(encoding="utf-8")
+        for name in ("windows/chat.py", "provider_actions.py")
+    )
+    android_activity = (
+        ANDROID_APP_ROOT / "MainActivity.kt"
+    ).read_text(encoding="utf-8")
+    android_ui = _android_kotlin_source("ui/ZaraApp.kt")
+
+    # Desktop: pin/skills commands are submitted and receipts consumed.
+    for marker in (
+        "PinConversation(",
+        "RequestConversationPin(",
+        "SetConversationSkills(",
+        "RequestSkillCatalog(",
+    ):
+        assert marker in desktop_providers, marker
+
+    # Android: same commands over the wire with the same inherit semantics.
+    for marker in (
+        "fun onChatModelPinned(",
+        "fun onChatSkillsSelected(",
+        "appSession.conversationPin(",
+        "appSession.conversationSkills(",
+    ):
+        assert marker in android_activity, marker
+    assert "Model for this chat" in android_ui
+    assert "Inherit default skills" in android_ui

@@ -70,6 +70,51 @@ A runtime switch always applies immediately for the session and persists;
 after a restart, environment overrides win again — the gadget reflects
 whatever is actually active via the catalog.
 
+* Per-chat model pinning (settings_providers_pages)
+
+Pinning goes one level deeper than =provider.select=: =PinConversation=
+freezes a resolved snapshot — provider, model, resolved endpoint, and key
+source — onto one conversation only.
+
+- Default-selection changes (the gadget, =provider.select=, config) never
+  retarget an existing pinned conversation.
+- A turn already in flight keeps the client it was handed; the next turn of
+  the same conversation reuses the frozen snapshot's client, so identical
+  snapshots share one client.
+- New chats without a pin keep inheriting the current default lazily at
+  first capture.
+
+Wire surface (mirrored on desktop and Android):
+
+- =conversation.pin= / =conversation.pinned= — body ={provider, model?}=
+  with the target chat in the envelope =conversation_id=; the reply carries
+  ={conversation_id, provider, model, endpoint, key_source, applied,
+  error}=, so the UI can show exactly which credentials a chat uses.
+- =conversation.pin.fetch= / =conversation.pin.snapshot= — read-only
+  snapshot for the open chat.
+- =conversation.skills= / =conversation.skills.accepted= — scope the chat's
+  loaded skills; =skills= absent means inherit the default discovered set,
+  a non-empty name list pins it.
+- =skill.catalog= / =skill.catalog.completed= — read-only discovered-skill
+  entries (=name=, =description=) for the picker.
+
+All four command types share the =tool.approve= capability. The shared
+conversation database (schema v5) carries =provider_endpoint=,
+=provider_key_source=, and =skills= per conversation, so a pin made on one
+surface reads back on the other.
+
+* Android per-chat pickers
+
+Android mirrors the desktop pickers with two composer chips:
+=ChatModelChip= (tag =zara.composer.chatModel=) lists the daemon catalog's
+provider → model tree and pins the choice onto the open chat, showing the
+resolved provider/model/endpoint/key source in its accessibility summary;
+=ChatSkillsChip= (tag =zara.composer.chatSkills=) lists the daemon's
+discovered skills plus an =Inherit default skills= entry that clears the
+per-chat selection. Both ride the =conversation.*= / =skill.catalog= wire
+commands on the same authority-command path as approvals, with optimistic
+rollback on failure receipts.
+
 * Android behavior
 
 Remote mode (daemon connected) enables the chip against the daemon's

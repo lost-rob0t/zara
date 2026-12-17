@@ -22,6 +22,33 @@ backend = "langgraph"
 - =[agent].backend= names a backend in the canonical agent-loop registry. =langgraph= remains the built-in default.
 - Unknown backend names fail explicitly; Zara does not silently fall back to another implementation after an explicit invalid selection.
 
+* LLM provider profiles
+
+Beyond the flat =[llm]= section (which stays the implicit default profile),
+named provider profiles live under =[[llm.profiles]]=:
+
+#+begin_src toml
+[[llm.profiles]]
+name = "work"
+provider = "anthropic"
+model = "claude-sonnet-4-20250514"
+endpoint = ""        # optional override; provider default when empty
+api_key = ""         # optional; env fallback exactly as with [llm]
+
+[[llm.profiles]]
+name = "free"
+provider = "openrouter"
+model = "openrouter/free"
+#+end_src
+
+- Resolution precedence per field: profile → legacy flat =[llm]= keys →
+  provider defaults.
+- Validation fails closed at config load with the offending profile name
+  and field; unknown provider kinds are rejected.
+- Settings → Providers edits these tables; a per-chat pin freezes the
+  resolved snapshot (see the provider gadget page), so later config edits
+  never retarget pinned chats.
+
 * Local Prolog-RLM runtime
 
 The built-in =prolog_rlm= selection uses a separately started Prolog-RLM
