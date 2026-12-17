@@ -15,7 +15,20 @@ from zara.desktop.chat_widgets import MessageWidget
 from zara.desktop.conversation import ConversationService, ConversationStore, MessageRole, MessageStatus
 from zara.desktop.windows import FullChatWindow
 from zara.runtime import events
-from zara.runtime.commands import CancelTurn, CommandReceipt, SubmitTurn
+from zara.runtime.commands import (
+    CancelTurn,
+    CommandReceipt,
+    RequestConversationPin,
+    RequestSkillCatalog,
+    SubmitTurn,
+)
+
+
+def action_commands(bridge):
+    """Ambient per-chat pin/skill-catalog refreshes ride every conversation
+    activation (settings_providers_pages); tests assert on action commands."""
+    ambient = (RequestConversationPin, RequestSkillCatalog)
+    return [command for command in bridge.commands if not isinstance(command, ambient)]
 
 
 class FakeBridge(QObject):
@@ -72,8 +85,9 @@ def test_enter_submits_shift_enter_adds_newline_and_stop_cancels(tmp_path):
         QTest.keyClick(window.composer, Qt.Key.Key_Return)
         qt_app.processEvents()
 
-        assert len(bridge.commands) == 1
-        submit = bridge.commands[0]
+        commands = action_commands(bridge)
+        assert len(commands) == 1
+        submit = commands[0]
         assert isinstance(submit, SubmitTurn)
         assert submit.text == "hello"
         assert submit.conversation_id == window.current_conversation_id
@@ -90,9 +104,10 @@ def test_enter_submits_shift_enter_adds_newline_and_stop_cancels(tmp_path):
 
         window.action_button.click()
         qt_app.processEvents()
-        assert len(bridge.commands) == 2
-        assert isinstance(bridge.commands[1], CancelTurn)
-        assert bridge.commands[1].turn_id == "turn-qt"
+        commands = action_commands(bridge)
+        assert len(commands) == 2
+        assert isinstance(commands[1], CancelTurn)
+        assert commands[1].turn_id == "turn-qt"
 
         emit(
             bridge,
@@ -115,7 +130,7 @@ def test_enter_submits_shift_enter_adds_newline_and_stop_cancels(tmp_path):
         )
         qt_app.processEvents()
         assert window.composer.toPlainText() == "line one\n"
-        assert len(bridge.commands) == 2
+        assert len(action_commands(bridge)) == 2
     finally:
         dispose(window)
 
@@ -180,7 +195,7 @@ def test_fake_streaming_updates_one_message_widget_and_code_copy(tmp_path):
         conversation_id = window.current_conversation_id
         window.composer.setPlainText("show code")
         window.submit_current_text()
-        submit = bridge.commands[0]
+        submit = action_commands(bridge)[0]
         bridge.command_completed.emit(
             CommandReceipt(request_id=submit.request_id, turn_id="turn-stream")
         )

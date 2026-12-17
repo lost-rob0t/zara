@@ -8,6 +8,7 @@ attributes every window already owns.
 
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from zara.runtime.commands import (
@@ -20,6 +21,8 @@ from zara.runtime.commands import (
     RequestProviderCatalog,
     SelectProvider,
 )
+
+LOG = logging.getLogger(__name__)
 
 
 class ProviderSelectionSupport:
@@ -34,12 +37,22 @@ class ProviderSelectionSupport:
         self._active_provider: Optional[str] = None
         self._active_model: Optional[str] = None
 
+    def _submit_ambient(self, command) -> None:
+        """Submit an ambient refresh; degrade instead of crashing when the
+        runtime is not ready (the gadget stays honest and a later activation
+        refreshes again)."""
+        try:
+            self.bridge.submit(command)
+        except Exception as error:
+            LOG.warning("[ProviderActions] ambient refresh degraded: %s: %s",
+                        type(error).__name__, error)
+
     def refresh_provider_catalog(self) -> None:
         if self._catalog_request_id is not None or self._catalog_supported is False:
             return
         command = RequestProviderCatalog()
         self._catalog_request_id = command.request_id
-        self.bridge.submit(command)
+        self._submit_ambient(command)
 
     def select_provider(self, provider: str, model: str) -> Optional[SelectProvider]:
         command = SelectProvider(provider=provider, model=model or None)
@@ -56,13 +69,13 @@ class ProviderSelectionSupport:
             conversation_id=str(conversation_id), provider=provider, model=model or None
         )
         self._pin_requests[command.request_id] = str(conversation_id)
-        self.bridge.submit(command)
+        self._submit_ambient(command)
         return command
 
     def refresh_conversation_pin(self, conversation_id: str) -> RequestConversationPin:
         command = RequestConversationPin(conversation_id=conversation_id)
         self._pin_requests[command.request_id] = conversation_id
-        self.bridge.submit(command)
+        self._submit_ambient(command)
         return command
 
     def _owned_pin_conversation(self, receipt_conversation_id: str) -> bool:

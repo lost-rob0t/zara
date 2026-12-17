@@ -328,7 +328,10 @@ def test_expansion_preserves_exact_shared_state_without_resubmit_or_duplication(
                 model="test-model",
             ),
         )
-        assert "openrouter" in quick.provider_label.text()
+        # Per-chat pinning (settings_providers_pages): ProviderChanged is a
+        # default-selection event and never retargets a chat, pinned or not;
+        # unpinned chats pick up the default at their next turn capture.
+        assert "openrouter" not in quick.provider_label.text()
 
         emit(
             bridge,

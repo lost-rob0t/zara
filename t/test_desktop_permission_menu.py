@@ -213,7 +213,14 @@ def test_full_chat_window_chip_hides_without_ports(tmp_path):
         command_failed = Signal(str, str)
 
         def submit(self, command):
-            raise AssertionError("no commands from a scope-less window")
+            # Ambient per-chat pin/skill-catalog refreshes ride conversation
+            # activation (settings_providers_pages); anything else means the
+            # window took an action without its permission ports.
+            from zara.runtime.commands import RequestConversationPin, RequestSkillCatalog
+
+            assert isinstance(command, (RequestConversationPin, RequestSkillCatalog)), (
+                "no action commands from a scope-less window"
+            )
 
     service = ConversationService(
         ConversationStore(DatabaseManager(tmp_path / "full-perm.db"))

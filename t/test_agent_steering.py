@@ -23,7 +23,20 @@ from zara.desktop.theme import desktop_stylesheet
 from zara.desktop.windows import CopilotWindow
 from zara.desktop.windows.chat import FullChatWindow
 from zara.runtime import events
-from zara.runtime.commands import CancelTurn, CommandReceipt, SubmitTurn
+from zara.runtime.commands import (
+    CancelTurn,
+    CommandReceipt,
+    RequestConversationPin,
+    RequestSkillCatalog,
+    SubmitTurn,
+)
+
+
+def action_commands(bridge):
+    """Ambient per-chat pin/skill-catalog refreshes ride every conversation
+    activation (settings_providers_pages); tests assert on action commands."""
+    ambient = (RequestConversationPin, RequestSkillCatalog)
+    return [command for command in bridge.commands if not isinstance(command, ambient)]
 
 
 def app() -> QApplication:
@@ -571,7 +584,7 @@ def test_full_chat_send_now_ignores_unknown_entry_id(tmp_path) -> None:
         window._send_steering_entry_now("missing")
         qt_app.processEvents()
 
-        assert bridge.commands == []
+        assert action_commands(bridge) == []
         assert service.steering_entries(conversation_id) == ()
     finally:
         dispose(window)

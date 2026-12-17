@@ -24,7 +24,19 @@ from zara.desktop.conversation import (
 )
 from zara.desktop.windows import FullChatWindow, QuickCopilotWindow
 from zara.runtime import events
-from zara.runtime.commands import CommandReceipt, SubmitTurn
+from zara.runtime.commands import (
+    CommandReceipt,
+    RequestConversationPin,
+    RequestSkillCatalog,
+    SubmitTurn,
+)
+
+
+def action_commands(bridge):
+    """Ambient per-chat pin/skill-catalog refreshes ride every conversation
+    activation (settings_providers_pages); tests assert on action commands."""
+    ambient = (RequestConversationPin, RequestSkillCatalog)
+    return [command for command in bridge.commands if not isinstance(command, ambient)]
 
 
 class FakeBridge(QObject):
@@ -461,7 +473,7 @@ def test_fork_with_unknown_message_is_a_no_op_at_window_level(tmp_path):
         window.fork_from_message("bogus-message-id")
         qt_app.processEvents()
         assert window.current_conversation_id == conversation_id
-        assert bridge.commands == []
+        assert action_commands(bridge) == []
     finally:
         dispose(window)
 
@@ -531,7 +543,7 @@ def test_full_chat_regenerate_resubmits_last_user_turn(tmp_path):
         window.composer.setPlainText("first question")
         window.submit_current_text()
         receipt = CommandReceipt(
-            request_id=bridge.commands[0].request_id, turn_id="turn-1"
+            request_id=action_commands(bridge)[0].request_id, turn_id="turn-1"
         )
         bridge.command_completed.emit(receipt)
         emit(
@@ -560,12 +572,12 @@ def test_full_chat_regenerate_resubmits_last_user_turn(tmp_path):
             for widget_id, widget in window.message_widgets.items()
             if widget.message.role is MessageRole.ASSISTANT
         )
-        commands_before = len(bridge.commands)
+        commands_before = len(action_commands(bridge))
         assistant.regenerate_button.click()
         qt_app.processEvents()
 
-        assert len(bridge.commands) == commands_before + 1
-        regenerate = bridge.commands[-1]
+        assert len(action_commands(bridge)) == commands_before + 1
+        regenerate = action_commands(bridge)[-1]
         assert isinstance(regenerate, SubmitTurn)
         assert regenerate.text == "first question"
         assert regenerate.conversation_id == window.current_conversation_id
@@ -586,7 +598,7 @@ def test_regenerate_is_ignored_while_a_turn_is_active(tmp_path):
         widget = next(iter(window.message_widgets.values()))
         widget.regenerate_button.click()
         qt_app.processEvents()
-        assert len(bridge.commands) == 1
+        assert len(action_commands(bridge)) == 1
     finally:
         dispose(window)
 
@@ -627,12 +639,12 @@ def test_quick_copilot_regenerate_resubmits_last_user_turn(tmp_path):
             for widget_id, widget in window.message_widgets.items()
             if widget.message.role is MessageRole.ASSISTANT
         )
-        commands_before = len(bridge.commands)
+        commands_before = len(action_commands(bridge))
         assistant.regenerate_button.click()
         qt_app.processEvents()
 
-        assert len(bridge.commands) == commands_before + 1
-        regenerate = bridge.commands[-1]
+        assert len(action_commands(bridge)) == commands_before + 1
+        regenerate = action_commands(bridge)[-1]
         assert isinstance(regenerate, SubmitTurn)
         assert regenerate.text == "quick question"
         assert regenerate.regenerate_of_turn == "turn-q"
@@ -689,7 +701,7 @@ def test_repeated_regenerates_keep_one_user_row_and_stable_submits(tmp_path):
         assert len(rows) == 1
         regenerate_ids = [
             command.regenerate_of_turn
-            for command in bridge.commands[1:]
+            for command in action_commands(bridge)[1:]
             if isinstance(command, SubmitTurn)
         ]
         assert regenerate_ids == ["turn-1", "turn-2"]
@@ -782,6 +794,6 @@ def test_regenerate_without_user_message_is_a_no_op(tmp_path):
         assistant = next(iter(window.message_widgets.values()))
         assistant.regenerate_button.click()
         qt_app.processEvents()
-        assert bridge.commands == []
+        assert action_commands(bridge) == []
     finally:
         dispose(window)

@@ -758,7 +758,7 @@ class FullChatWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupport)
             return
         command = RequestSkillCatalog()
         self._skill_catalog_request_id = command.request_id
-        self.bridge.submit(command)
+        self._submit_ambient(command)
 
     def build_skills_menu(self) -> QMenu:
         menu = QMenu(self)

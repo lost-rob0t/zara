@@ -86,6 +86,14 @@ run_phase() {
 
 # --- Python compile/import checks -----------------------------------------
 phase_python_compile() {
+  # Dev-shell hermeticity: the flake hook must have scrubbed the inherited
+  # LD_LIBRARY_PATH (a foreign desktop-session libasound otherwise preempts
+  # the shell's own alsa and breaks every audio import). Full gate:
+  # scripts/test-devshell-hermetic.sh
+  [ -z "${LD_LIBRARY_PATH:-}" ] || {
+    echo "FAIL: LD_LIBRARY_PATH leaked into the dev shell" >&2
+    return 1
+  }
   python -m compileall -q zara scripts
   python -c "import zara.wake; import zara.dictate; import zara.console; import zara.agent_cli; import zara.client; import zara.server; import zara.__main__"
   python -m zara --help >/dev/null 2>&1 || true

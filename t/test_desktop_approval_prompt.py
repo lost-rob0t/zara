@@ -373,12 +373,15 @@ def test_approval_bar_sits_right_of_attach_button_full_chat(tmp_path):
         attach_index = row.indexOf(window.attach_bar.attach_button)
         chip_index = row.indexOf(window.permission_chip)
         gadget_index = row.indexOf(window.provider_gadget)
+        skills_index = row.indexOf(window.skills_button)
         approval_index = row.indexOf(window.approval_bar)
         # One merged permission control right of the attach button, the
-        # provider gadget beside it (issue #619), then the card.
+        # provider gadget beside it (issue #619), the per-chat skills picker
+        # beside that (settings_providers_pages), then the card.
         assert chip_index == attach_index + 1
         assert gadget_index == chip_index + 1
-        assert approval_index == gadget_index + 1
+        assert skills_index == gadget_index + 1
+        assert approval_index == skills_index + 1
         # The bar is no longer a full-width strip in the outer layout.
         assert window.layout().indexOf(window.approval_bar) == -1
     finally:
