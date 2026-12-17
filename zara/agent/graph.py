@@ -24,6 +24,8 @@ from zara.error_text import bounded_error_text as _bounded_error_text
 from zara.error_text import redact_secrets as _redact_secrets
 from zara.provider_retry import (
     PROVIDER_RETRY_BUDGET_PER_TURN,
+    PROVIDER_STALL_TIMEOUT_SECONDS,
+    ProviderStallError,
     retry_provider_call,
 )
 
@@ -243,6 +245,7 @@ def _streamed_response(
     provider_label: str,
     turn_id: Optional[str],
     conversation_id: Optional[str],
+    stall_timeout: Optional[float] = None,
 ):
     """Consume ``astream`` chunks, publish typed events, return the exact aggregate.
 
@@ -250,6 +253,11 @@ def _streamed_response(
     enforce the chunker's max-wait budget with a queue wait timeout; a timed
     out ``wait_for`` around a generator's ``__anext__`` would cancel and kill
     the stream instead.
+
+    A stall watchdog bounds total provider silence (#656): the window resets
+    on every received chunk, so a turn that keeps producing is never killed,
+    while a hung stream ends in a typed ``ProviderStallError`` that the
+    transient-retry seam can safely retry once before failing loudly.
     """
     stream = llm_with_tools.astream(msgs)
     queue: asyncio.Queue = asyncio.Queue()
@@ -260,6 +268,13 @@ def _streamed_response(
     first_token_recorded = False
     first_sentence_recorded = False
     thought_open = False
+    stall_budget = (
+        PROVIDER_STALL_TIMEOUT_SECONDS
+        if stall_timeout is None
+        else max(0.001, float(stall_timeout))
+    )
+    loop = asyncio.get_running_loop()
+    stall_deadline = loop.time() + stall_budget
 
     async def pump() -> None:
         try:
@@ -295,12 +310,19 @@ def _streamed_response(
             publish(stream_events.ThoughtCompleted())
 
     async def consume():
-        nonlocal aggregated, first_token_recorded
+        nonlocal aggregated, first_token_recorded, stall_deadline
         while True:
-            try:
-                item = await asyncio.wait_for(
-                    queue.get(), timeout=chunker.wait_budget()
+            budget = chunker.wait_budget()
+            remaining = stall_deadline - loop.time()
+            if remaining <= 0:
+                raise ProviderStallError(
+                    f"provider stream stalled: no chunks for {stall_budget:.0f}s",
+                    stall_seconds=stall_budget,
                 )
+            if budget is None or budget > remaining:
+                budget = remaining
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=budget)
             except TimeoutError:
                 for piece in chunker.take_due():
                     publish(stream_events.SentenceReady(text=piece, is_final=False))
@@ -311,6 +333,7 @@ def _streamed_response(
             if isinstance(item, BaseException):
                 raise item
 
+            stall_deadline = loop.time() + stall_budget
             aggregated = item if aggregated is None else aggregated + item
 
             reasoning = _reasoning_text(item)
@@ -404,7 +427,13 @@ def _streamed_response(
     return run()
 
 
-def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_trace=None):
+def create_agent_node(
+    llm_client,
+    tool_registry,
+    stream_publisher=None,
+    latency_trace=None,
+    stall_timeout=None,
+):
     tools = tool_registry.to_langchain_tools()
     llm_with_tools = llm_client.bind_tools(tools) if tools else llm_client
     can_stream = callable(getattr(llm_with_tools, "astream", None))
@@ -537,6 +566,7 @@ def create_agent_node(llm_client, tool_registry, stream_publisher=None, latency_
                     provider_label=provider_label,
                     turn_id=turn_id,
                     conversation_id=conversation_id,
+                    stall_timeout=stall_timeout,
                 )
             response = await llm_with_tools.ainvoke(msgs)
             if stream_publisher is not None:
@@ -728,7 +758,40 @@ def _tool_failure_detail(tool_name: str, detail: Any) -> str:
     return _bounded_error_text(f"Tool {tool_name} failed: {detail}")
 
 
-def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
+BACKGROUND_OPTION_KEY = "zara_background"
+
+BACKGROUND_PLACEHOLDER_TEMPLATE = (
+    "[backgrounded] {tool_name} continues as background run {run_id}; "
+    "its result will be inserted into the conversation when it finishes."
+)
+
+
+def _strip_background_option(tool_call):
+    """Remove the reserved backgrounding option from one tool call's args.
+
+    The option is a tool-level request, never a provider schema field, so it
+    is consumed at the executor boundary and the tool never sees it.
+    """
+    if not isinstance(tool_call, dict):
+        return tool_call, False
+    args = tool_call.get("args")
+    if not isinstance(args, dict):
+        return tool_call, False
+    if BACKGROUND_OPTION_KEY not in args:
+        return tool_call, False
+    wants_background = bool(args.get(BACKGROUND_OPTION_KEY))
+    cleaned = {key: value for key, value in args.items() if key != BACKGROUND_OPTION_KEY}
+    return {**tool_call, "args": cleaned}, wants_background
+
+
+def create_tools_node(
+    tool_registry,
+    publisher=None,
+    stream_publisher=None,
+    background_runs=None,
+    notices=None,
+    active_turn_id=None,
+):
     tools = tool_registry.to_langchain_tools()
     tool_node = ToolNode(tools)
     bindings = {tool.name: tool for tool in tools}
@@ -779,6 +842,90 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
                 )
             )
             publish_tool_result(tool_name or "", tool_run_id)
+
+        def start_background_tool_run(
+            tool_name, tool_run_id, cleaned_call, *, turn_id, conversation_id,
+        ):
+            """Detach one approved, non-approval call onto the background seam.
+
+            The model receives an immediate bounded placeholder tool result so
+            the turn keeps moving; the live run settles later through
+            ``background_runs`` and its bounded result is delivered into the
+            conversation (including after this turn already ended). Returns
+            the placeholder ToolMessage, or None to fall back to inline
+            execution when the seam is unavailable or saturated.
+            """
+            single_call = AIMessage(content="", tool_calls=[cleaned_call])
+            publish(
+                events.ToolStarted(
+                    turn_id=turn_id,
+                    conversation_id=conversation_id,
+                    label=tool_name,
+                    tool_run_id=tool_run_id,
+                    tool_name=tool_name,
+                )
+            )
+
+            async def background_work() -> str:
+                output = await tool_node.ainvoke(
+                    {"messages": [single_call]},
+                    config,
+                )
+                tool_messages = output.get("messages", [])
+                if len(tool_messages) == 1 and isinstance(tool_messages[0], ToolMessage):
+                    result = tool_messages[0]
+                    text = (
+                        result.content
+                        if isinstance(result.content, str)
+                        else str(result.content)
+                    )
+                    if getattr(result, "status", "success") == "error":
+                        raise ToolException(text or f"Tool {tool_name} failed")
+                    return text
+                raise ToolException(f"Tool {tool_name} returned an invalid result.")
+
+            def deliver_outcome(outcome) -> None:
+                if notices is None:
+                    return
+                marker = " (turn already ended)" if outcome.stale_turn else ""
+                body = (
+                    outcome.result_text
+                    if outcome.status == "completed"
+                    else f"failed: {outcome.reason}"
+                )
+                notices(
+                    f"[background run {outcome.run_id}] {tool_name} "
+                    f"finished{marker}: {body}"
+                )
+
+            run_id = uuid.uuid4().hex[:12]
+            try:
+                background_runs.start(
+                    run_id=run_id,
+                    tool_name=tool_name,
+                    tool_run_id=tool_run_id,
+                    turn_id=turn_id,
+                    conversation_id=conversation_id,
+                    work=background_work,
+                    on_complete=deliver_outcome,
+                    active_turn_id=active_turn_id,
+                )
+            except Exception as error:
+                logger.warning(
+                    "[ToolsNode] backgrounding declined for %s (%s); running inline",
+                    tool_name,
+                    type(error).__name__,
+                )
+                return None
+            return ToolMessage(
+                content=_bounded_tool_result_text(
+                    BACKGROUND_PLACEHOLDER_TEMPLATE.format(
+                        tool_name=tool_name, run_id=run_id
+                    )
+                ),
+                name=tool_name,
+                tool_call_id=tool_run_id,
+            )
 
         for tool_call in assistant_message.tool_calls:
             tool_name = _tool_call_name(tool_call)
@@ -832,6 +979,28 @@ def create_tools_node(tool_registry, publisher=None, stream_publisher=None):
             if tool_registry.get_tool(tool_name) is not bindings.get(tool_name):
                 fail_tool(tool_name, tool_run_id, f"Tool {tool_name} is no longer available.")
                 continue
+
+            cleaned_call, wants_background = _strip_background_option(tool_call)
+            if (
+                wants_background
+                and background_runs is not None
+                and not tool_registry.requires_approval(
+                    tool_name,
+                    conversation_id=conversation_id,
+                    args=cleaned_call.get("args"),
+                )
+            ):
+                placeholder = start_background_tool_run(
+                    tool_name,
+                    tool_run_id,
+                    cleaned_call,
+                    turn_id=turn_id,
+                    conversation_id=conversation_id,
+                )
+                if placeholder is not None:
+                    results.append(placeholder)
+                    publish_tool_result(tool_name, tool_run_id)
+                    continue
 
             publish(
                 events.ToolStarted(
@@ -968,10 +1137,23 @@ def create_agent_graph(
     publisher=None,
     stream_publisher=None,
     latency_trace=None,
+    background_runs=None,
+    notices=None,
+    active_turn_id=None,
+    stall_timeout=None,
 ):
-    agent_node = create_agent_node(llm_client, tool_registry, stream_publisher, latency_trace)
+    agent_node = create_agent_node(
+        llm_client, tool_registry, stream_publisher, latency_trace, stall_timeout
+    )
     approval_node = create_approval_node(tool_registry)
-    tools_node = create_tools_node(tool_registry, publisher, stream_publisher)
+    tools_node = create_tools_node(
+        tool_registry,
+        publisher,
+        stream_publisher,
+        background_runs=background_runs,
+        notices=notices,
+        active_turn_id=active_turn_id,
+    )
 
     workflow = StateGraph(AgentState)
 
@@ -996,7 +1178,7 @@ def create_agent_graph(
     return workflow.compile(checkpointer=checkpointer)
 
 
-def _synthesize_budget_tool_results(messages, stream_publisher):
+def _synthesize_budget_tool_results(messages, stream_publisher) -> int:
     """Close unanswered tool calls left when the step budget ends the turn.
 
     Ending the turn on max_steps can leave the final AIMessage carrying
@@ -1004,10 +1186,14 @@ def _synthesize_budget_tool_results(messages, stream_publisher):
     an incomplete tool-call/result group and discards the whole turn. One
     error ToolMessage per pending call id completes the group so the turn
     commits and the graceful stuck-loop response stays reachable.
+
+    Returns the number of synthesized results so the caller can surface the
+    specific step-budget death reason (#656) instead of ending silently.
     """
     last = messages[-1]
     if not (isinstance(last, AIMessage) and getattr(last, "tool_calls", None)):
-        return
+        return 0
+    synthesized = 0
     for tool_call in last.tool_calls:
         call_id = _tool_call_id(tool_call)
         call_name = _tool_call_name(tool_call)
@@ -1023,6 +1209,8 @@ def _synthesize_budget_tool_results(messages, stream_publisher):
             stream_publisher(
                 stream_events.ToolResult(name=call_name or "", id=call_id or "")
             )
+        synthesized += 1
+    return synthesized
 
 
 async def run_conversation_loop(
@@ -1034,13 +1222,23 @@ async def run_conversation_loop(
     publisher=None,
     principal_id: str = "local",
     stream_publisher=None,
+    background_runs=None,
+    stall_timeout=None,
 ) -> Dict[str, Any]:
     """
     Execute the graph until a final answer is produced or max_steps is hit.
 
     Dynamic capability providers are prepared before the graph is compiled so
     their tools are bound exactly like native Zara tools for this turn.
+
+    ``background_runs`` is the shared detach seam (#654): when supplied, the
+    tools node can background tool calls carrying the reserved option, and
+    their results are delivered into the originating conversation context
+    owner even after this turn already ended.
     """
+    context_owner = state.get("_zara_context_owner")
+    notices = getattr(context_owner, "enqueue_background_notice", None)
+    turn_watcher = getattr(context_owner, "active_turn_id", None)
     context_prepared = state.get("_zara_context_prepared", False)
     prepare = None if context_prepared else getattr(tool_registry, "prepare_async", None)
     if prepare is not None:
@@ -1080,9 +1278,16 @@ async def run_conversation_loop(
         publisher=publisher,
         stream_publisher=stream_publisher,
         latency_trace=latency_trace,
+        background_runs=background_runs,
+        notices=notices if callable(notices) else None,
+        active_turn_id=turn_watcher if callable(turn_watcher) else None,
+        stall_timeout=stall_timeout,
     )
     turn_id = str(state.get("turn_id") or f"agent-{uuid.uuid4().hex}")
     conversation_id = state.get("conversation_id")
+    from .subagents import bind_parent_turn, reset_parent_turn
+
+    parent_turn_token = bind_parent_turn(turn_id)
     scope = hashlib.blake2s(principal_id.encode("utf-8"), digest_size=10).hexdigest()
     checkpoint_thread_id = f"zara:{scope}:{turn_id}"
     config = {"configurable": {"thread_id": checkpoint_thread_id}}
@@ -1112,6 +1317,7 @@ async def run_conversation_loop(
                 config,
             )
     finally:
+        reset_parent_turn(parent_turn_token)
         await saver.adelete_thread(checkpoint_thread_id)
 
     messages = result.get("messages", [])
@@ -1121,7 +1327,23 @@ async def run_conversation_loop(
         return result
 
     last = messages[-1]
-    _synthesize_budget_tool_results(messages, stream_publisher)
+    synthesized = _synthesize_budget_tool_results(messages, stream_publisher)
+    if synthesized:
+        # #656: the step budget ended the turn while the model still wanted
+        # tools — surface the specific death reason instead of stopping
+        # silently behind the graceful stuck-loop reply.
+        degraded_publisher = publisher or runtime_bridge.publish
+        degraded_publisher(
+            events.TurnDegraded(
+                reason=(
+                    f"step budget exhausted after {int(result.get('step_count', 0))} "
+                    f"steps ({synthesized} tool call(s) left unanswered)"
+                ),
+                label="agent",
+                turn_id=turn_id,
+                conversation_id=conversation_id,
+            )
+        )
 
     # Prefer a final AIMessage without tool_calls
     if isinstance(last, AIMessage) and not getattr(last, "tool_calls", None):

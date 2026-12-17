@@ -192,6 +192,10 @@ class AgentManager:
     def bind_event_publisher(self, publisher) -> None:
         self.approval_controller.bind_event_publisher(publisher)
 
+    def bind_background_runs(self, background_runs) -> None:
+        """Bind the shared background-run seam (#654) for this agent."""
+        self.background_runs = background_runs
+
     def replace_memory_manager(self, memory_manager) -> None:
         from .tools.memory_tools import (
             build_forget_tool, build_memory_list_tool, build_recall_tool, build_remember_tool,
@@ -521,6 +525,8 @@ class AgentManager:
         extra_system_context: Optional[str] = None,
         attachment_context: Optional[str] = None,
         regenerate_of_turn: Optional[str] = None,
+        tool_allowlist: Optional[tuple[str, ...]] = None,
+        background_runs=None,
     ) -> Dict[str, Any]:
         import logging
         logger = logging.getLogger(__name__)
@@ -554,6 +560,14 @@ class AgentManager:
         logger.info("[AgentManager] user_input_length=%d", len(user_input))
 
         self._ensure_context_runtime()
+        effective_registry = self.tool_registry
+        if tool_allowlist:
+            from .subagents import RestrictedToolRegistry, SubagentToolPolicy
+
+            policy = SubagentToolPolicy(tool_allowlist)
+            effective_registry = RestrictedToolRegistry(self.tool_registry, policy)
+        if background_runs is None:
+            background_runs = getattr(self, "background_runs", None)
         isolated = conversation_history is not None or extra_system_context is not None
         context_owner = self.context_manager
         if isolated:
@@ -584,10 +598,10 @@ class AgentManager:
         if attachment_context:
             state["_zara_context_transients"].append(TransientContext("attachment", attachment_context))
         try:
-            prepare = getattr(self.tool_registry, "prepare_async", None)
+            prepare = getattr(effective_registry, "prepare_async", None)
             if callable(prepare):
                 await prepare()
-            dynamic = getattr(self.tool_registry, "dynamic_system_context", None)
+            dynamic = getattr(effective_registry, "dynamic_system_context", None)
             dynamic_text = dynamic() if callable(dynamic) else None
             if dynamic_text:
                 state["_zara_context_transients"].append(TransientContext("mcp", dynamic_text))
@@ -606,12 +620,13 @@ class AgentManager:
                     result = await advice_registry.invoke(
                         backend.callback,
                         self.llm_client,
-                        self.tool_registry,
+                        effective_registry,
                         state,
                         approval_controller=self.approval_controller,
                         publisher=self.approval_controller.publisher,
                         principal_id=principal_id,
                         stream_publisher=stream_publisher,
+                        background_runs=background_runs,
                     )
             context_owner.commit_result(lease, result.get("messages", []))
         except BaseException as error:

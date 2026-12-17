@@ -523,6 +523,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         self._manager_factory = manager_factory
         self._manager = None
         self._publisher = None
+        self._background_runs = None
         self._router = router
         self._semantic_first = bool(semantic_first)
         self._fail_closed = bool(fail_closed)
@@ -674,6 +675,25 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             bind = getattr(self._manager, "bind_event_publisher", None)
             if bind is not None:
                 bind(publisher)
+
+    def bind_background_runs(self, background_runs) -> None:
+        """Bind the shared background-run seam (#654) onto the agent."""
+        self._background_runs = background_runs
+        if self._manager is not None:
+            setter = getattr(self._manager, "bind_background_runs", None)
+            if callable(setter):
+                setter(background_runs)
+
+    def enqueue_background_notice(self, text: str) -> bool:
+        """Queue one background-run result for the active conversation."""
+        manager = self._manager
+        if manager is None:
+            return False
+        owner = getattr(manager, "context_manager", None)
+        enqueue = getattr(owner, "enqueue_background_notice", None)
+        if not callable(enqueue):
+            return False
+        return bool(enqueue(text))
 
     def commit_turn_result(
         self,
@@ -904,6 +924,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         conversation_history: Optional[list] = None,
         latency_trace: Optional[LatencyTrace] = None,
         regenerate_of_turn: Optional[str] = None,
+        tool_allowlist: Optional[tuple[str, ...]] = None,
     ) -> RuntimeTurnResult:
         if self._manager is None:
             raise RuntimeError("runtime backend is not started")
@@ -927,6 +948,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 system_context=system_context, conversation_history=conversation_history,
                 latency_trace=latency_trace, attachment_context=attachment_context,
                 regenerate_of_turn=regenerate_of_turn,
+                tool_allowlist=tool_allowlist,
             )
         finally:
             if lease is not None:
@@ -943,6 +965,7 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         latency_trace: Optional[LatencyTrace] = None,
         attachment_context: Optional[str] = None,
         regenerate_of_turn: Optional[str] = None,
+        tool_allowlist: Optional[tuple[str, ...]] = None,
     ) -> RuntimeTurnResult:
         if self._manager is None:
             raise RuntimeError("runtime backend is not started")
@@ -1026,6 +1049,9 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 conversation_manager.conversation_history.clear()
 
         attachment_kwargs = {"attachment_context": attachment_context} if attachment_context else {}
+        allowlist_kwargs = (
+            {"tool_allowlist": tuple(tool_allowlist)} if tool_allowlist else {}
+        )
         result = await self._manager.process_async(
             text,
             turn_id=turn_id,
@@ -1035,6 +1061,8 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             conversation_history=conversation_history,
             extra_system_context=system_context,
             regenerate_of_turn=regenerate_of_turn,
+            background_runs=self._background_runs,
+            **allowlist_kwargs,
             **attachment_kwargs,
         )
         raw_tool_results = result.get("tool_results", [])

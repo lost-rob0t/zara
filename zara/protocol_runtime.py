@@ -561,6 +561,14 @@ def runtime_event_to_message(
         if carry_post_v2_vocabulary and event.reason:
             body["reason"] = event.reason
         message_type = "turn.completed"
+    elif type(event) is events.TurnDegraded:
+        # #656: turn.degraded is post-v2 vocabulary — a v2 floor peer's
+        # strict codec rejects unknown types, so it never leaves for them
+        # (the transport skips the encode error); v3 peers get the bounded
+        # {reason} body.
+        if not carry_post_v2_vocabulary:
+            raise RuntimeCodecError("turn.degraded requires protocol v3")
+        message_type, body = "turn.degraded", {"reason": event.reason}
     elif type(event) is events.AssistantStarted:
         message_type, body = "assistant.started", {}
     elif type(event) is events.AssistantDelta:

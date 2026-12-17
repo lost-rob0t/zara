@@ -75,6 +75,19 @@ class AgentFailed(RuntimeEvent):
     reason: str = ""
 
 
+@dataclass(frozen=True, kw_only=True)
+class TurnDegraded(RuntimeEvent):
+    """The turn ended without completing its goal, with a specific reason.
+
+    Surfaced for step/budget exhaustion and graceful provider degradation:
+    the turn still answers, but surfaces the stop reason in machine-readable
+    form (#656). Wire vocabulary: ``turn.degraded {reason}``, post-v2,
+    gated to protocol-v3 peers like ``assistant.thought``.
+    """
+
+    reason: str = ""
+
+
 # Assistant/model generation ----------------------------------------------
 
 @dataclass(frozen=True, kw_only=True)

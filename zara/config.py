@@ -1126,6 +1126,15 @@ class ZaraConfig:
             "step_log_chars": int(tasks_config.get("step_log_chars", 2000)),
         }
 
+    def get_subagents_config(self) -> Dict[str, Any]:
+        """Return validated bounded-subagent settings (#647)."""
+        subagents_config = self.get_section("subagents")
+        return {
+            "enabled": bool(subagents_config.get("enabled", False)),
+            "max_concurrent": int(subagents_config.get("max_concurrent", 2)),
+            "result_max_chars": int(subagents_config.get("result_max_chars", 4000)),
+        }
+
     def get_coding_agents_config(self) -> Dict[str, Any]:
         """Return validated coding-agent session settings."""
         coding_config = self.get_section("coding_agents")

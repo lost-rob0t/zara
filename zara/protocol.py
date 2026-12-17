@@ -18,8 +18,8 @@ from zara import debug_trace
 PROTOCOL_MARKER = b"ZARA/1"
 # ZARA/1 hello negotiation. v2 added turn_event_wait_ms; v3 added the
 # post-v0.5.3 unsolicited vocabulary (turn.completed reason, tool
-# result payloads). Vocabulary newer than a peer's negotiated version
-# must stay off the wire (#639).
+# result payloads, turn.degraded, assistant.thought). Vocabulary newer
+# than a peer's negotiated version must stay off the wire (#639).
 SUPPORTED_PROTOCOL_VERSIONS = (1, 2, 3)
 MAX_PROTOCOL_VERSION = 3
 POST_V2_PROTOCOL_VERSION = 3
@@ -111,6 +111,7 @@ SERVER_MESSAGE_TYPES = frozenset(
         "turn.started",
         "turn.completed",
         "turn.cancelled",
+        "turn.degraded",
         "tool.approve.accepted",
         "tool.reject.accepted",
         "approval.policy.accepted",
