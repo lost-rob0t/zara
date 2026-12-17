@@ -410,6 +410,41 @@ def test_assistant_thought_wire_body_is_bounded():
     assert len(message.body["text"]) == events.MAX_THOUGHT_CHARS
 
 
+def test_assistant_thought_wire_strips_dangerous_control_characters():
+    """A provider emitting e.g. \\x0b must not cost every peer the delta:
+    the wire codec strips dangerous control characters instead of raising,
+    while tab/LF/CR survive for verbatim reasoning display."""
+    message = runtime_event_to_message(
+        thought_envelope(
+            events.ReasoningDelta(
+                turn_id="turn-w",
+                text="step\x0btwo\x7fver" + "\t" + "here" + "\n" + "still" + "\r" + "end",
+            )
+        ),
+        message_id="msg-strip-1",
+        timestamp_ns=0,
+        negotiated_version=3,
+    )
+    assert message.body == {"text": "steptwover\there\nstill\rend"}
+
+
+def test_assistant_thought_wire_bounding_holds_after_stripping():
+    # The ReasoningDelta dataclass bounds the raw text first (control chars
+    # included), so stripping leaves exactly half of the raw characters.
+    noisy = "x\x0b" * events.MAX_THOUGHT_CHARS
+    message = runtime_event_to_message(
+        thought_envelope(events.ReasoningDelta(turn_id="turn-w", text=noisy)),
+        message_id="msg-strip-2",
+        timestamp_ns=0,
+        negotiated_version=3,
+    )
+    assert message.body["text"] == "x" * (events.MAX_THOUGHT_CHARS // 2)
+    assert all(
+        character in "\t\n\r" or (ord(character) >= 0x20 and ord(character) != 0x7F)
+        for character in message.body["text"]
+    )
+
+
 def test_desktop_client_decodes_assistant_thought_delta():
     context = zmq_context()
     client = ZmqZaraClient(
@@ -516,6 +551,75 @@ def test_reasoning_events_reduce_into_one_streaming_thought_row(tmp_path):
         ConversationStore(DatabaseManager(tmp_path / "reasoning.db"))
     ).get_state(conversation_id)
     assert thought_rows(reloaded)[0].content == "Thought: first second"
+
+
+def test_production_delivery_path_reduces_thoughts_into_durable_rows(tmp_path):
+    """Pin the production in-process delivery path — backend publisher →
+    QtRuntimeBridge envelope → ConversationService reduction — so a future
+    reroute through the wire codec cannot silently strand thought rows:
+    ReasoningStarted/Completed raise on encode and would never arrive."""
+    from PySide6.QtCore import QObject, Slot
+
+    from zara.desktop.qt_bridge import QtRuntimeBridge
+    from zara.runtime import bridge as runtime_bridge
+
+    service, state = make_service(tmp_path, name="delivery.db")
+    conversation_id = state.conversation.id
+    start_turn(service, state, conversation_id, request_id="req-live", turn_id="turn-live")
+
+    qt_app = app()
+    envelopes: list[EventEnvelope] = []
+
+    class EnvelopeSink(QObject):
+        @Slot(object)
+        def on_envelope(self, envelope) -> None:
+            envelopes.append(envelope)
+            service.apply_event(envelope.event)
+
+    class HostWithoutBus:
+        """The desktop host owns no bus of its own: the bridge subscribes to
+        the same global publisher the runtime backend publishes through."""
+
+    sink = EnvelopeSink()
+    bridge = QtRuntimeBridge(HostWithoutBus(), parent=qt_app, auto_start_timer=False)
+    bridge.runtime_event.connect(sink.on_envelope)
+    try:
+        runtime_bridge.publish(
+            events.ReasoningStarted(
+                conversation_id=conversation_id, turn_id="turn-live"
+            )
+        )
+        runtime_bridge.publish(
+            events.ReasoningDelta(
+                conversation_id=conversation_id,
+                turn_id="turn-live",
+                text="first second",
+            )
+        )
+        runtime_bridge.publish(
+            events.ReasoningCompleted(
+                conversation_id=conversation_id, turn_id="turn-live"
+            )
+        )
+        bridge.drain_events()
+
+        assert [type(envelope.event) for envelope in envelopes] == [
+            events.ReasoningStarted,
+            events.ReasoningDelta,
+            events.ReasoningCompleted,
+        ]
+        thought = thought_rows(state, turn_id="turn-live")[0]
+        assert thought.content == "Thought: first second"
+        assert thought.status is MessageStatus.COMPLETE
+
+        reloaded = ConversationService(
+            ConversationStore(DatabaseManager(tmp_path / "delivery.db"))
+        ).get_state(conversation_id)
+        assert thought_rows(reloaded, turn_id="turn-live")[0].content == (
+            "Thought: first second"
+        )
+    finally:
+        bridge.close()
 
 
 def test_thought_row_persists_and_reloads_before_the_assistant_leg(tmp_path):

@@ -1115,6 +1115,8 @@ def test_provider_reasoning_is_captured_and_wire_gated_on_both_surfaces() -> Non
     )
     zmq_transport = (REPO_ROOT / "zara" / "zmq_transport.py").read_text(encoding="utf-8")
     service = DESKTOP_CONVERSATION_SERVICE.read_text(encoding="utf-8")
+    android_codec = ANDROID_TEXT_CODEC.read_text(encoding="utf-8")
+    android_actor = ANDROID_TEXT_ACTOR.read_text(encoding="utf-8")
     android_tracker = ANDROID_TURN_ACTIVITY.read_text(encoding="utf-8")
 
     # Runtime: both provider reasoning shapes are captured instead of being
@@ -1146,6 +1148,18 @@ def test_provider_reasoning_is_captured_and_wire_gated_on_both_surfaces() -> Non
     assert "events.ReasoningCompleted" in service
     assert "MAX_THOUGHT_CHARS = 4_096" in android_tracker
     assert "data class Thought(val text: String) : Kind" in android_tracker
+
+    # Android parity remainder (#651/#643): the codec parses the bounded
+    # assistant.thought delta and the parsed deltas are wired into the
+    # TurnActivityTracker as Thought blocks (desktop mirror, not display
+    # model only).
+    assert '"assistant.thought"' in android_codec
+    assert "data class ThoughtDelta(" in android_codec
+    assert 'rejectUnknown(body, setOf("text"), "assistant.thought body")' in android_codec
+    assert "maxThoughtChars = 4096" in android_codec
+    assert "data class Thought(val text: String) : TurnActivityEvent" in android_tracker
+    assert "is TurnActivityEvent.Thought ->" in android_tracker
+    assert "TurnActivityEvent.Thought(event.text)" in android_actor
 
 
 def test_desktop_thinking_blocks_use_the_activity_expansion_layers() -> None:

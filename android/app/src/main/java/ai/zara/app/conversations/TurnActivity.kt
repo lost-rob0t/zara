@@ -2,8 +2,9 @@ package ai.zara.app.conversations
 
 /**
  * One expandable activity entry rendered under an assistant turn: either a
- * narration segment the model produced before a tool run ("thought") or one
- * server tool invocation ("command").
+ * reasoning segment (streamed `assistant.thought` deltas, or narration before
+ * a tool run from servers without reasoning capture) or one server tool
+ * invocation ("command").
  */
 data class TurnActivityBlock(
     val ordinal: Int,
@@ -26,6 +27,9 @@ data class TurnActivityBlock(
 /** Decoder-agnostic turn activity feed consumed by [TurnActivityTracker]. */
 sealed interface TurnActivityEvent {
     data class Delta(val text: String) : TurnActivityEvent
+
+    /** One bounded hidden-reasoning delta (desktop `ReasoningDelta` mirror). */
+    data class Thought(val text: String) : TurnActivityEvent
     data class ToolQueued(val toolRunId: String, val toolName: String) : TurnActivityEvent
     data class ToolStarted(val toolRunId: String, val toolName: String) : TurnActivityEvent
     data class ToolWaiting(val toolRunId: String, val toolName: String, val prompt: String) : TurnActivityEvent
@@ -39,14 +43,27 @@ class TurnActivityTracker {
     private val blocks = mutableListOf<TurnActivityBlock>()
     private val streaming = StringBuilder()
     private var openThought = StringBuilder()
+    private var reasoningSeen = false
 
     fun observe(event: TurnActivityEvent) {
         when (event) {
             is TurnActivityEvent.Delta -> {
+                if (reasoningSeen) {
+                    // Real reasoning owns the thought blocks: the first reply
+                    // delta closes the open reasoning thought (desktop leg
+                    // parity), and the narration stays reply text only.
+                    closeOpenThought()
+                } else {
+                    openThought.append(event.text)
+                    clamp(openThought, MAX_THOUGHT_CHARS)
+                }
                 streaming.append(event.text)
                 clamp(streaming, MAX_STREAMING_TEXT_CHARS)
+            }
+            is TurnActivityEvent.Thought -> {
                 openThought.append(event.text)
                 clamp(openThought, MAX_THOUGHT_CHARS)
+                reasoningSeen = true
             }
             is TurnActivityEvent.ToolQueued -> {
                 closeOpenThought()

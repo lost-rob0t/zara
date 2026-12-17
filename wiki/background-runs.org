@@ -1,0 +1,56 @@
+#+title: Backgroundable tool runs — the one detach seam
+
+Forgejo #654 (backgroundable tool runs) and #647 (bounded subagents) share
+exactly one background seam: `BackgroundRunManager` in
+`zara/agent/background_runs.py`. It never forks the conversational loop and
+never adds a second approval channel — backgrounded work is still ordinary
+tool invocation under the existing approval decisions, and cancellation uses
+the same cooperative machinery as inline runs.
+
+* The seam
+
+A running tool call can be backgrounded: the tools node (`zara/agent/graph.py`)
+hands the live invocation to the manager, answers the model immediately with a
+bounded placeholder (`[backgrounded] {tool_name} continues as background run
+{run_id}; ...`), and keeps the turn moving. When the run settles, its bounded
+result is delivered into the originating conversation — including after the
+turn already ended — and surfaced through the existing tool event lifecycle.
+
+* The reserved option
+
+A tool call requests backgrounding with the reserved `zara_background` option
+in its args. It is a tool-level request, never a provider schema field: the
+executor strips it at the boundary and the tool never sees it.
+
+* Bounded by construction
+
+| Bound | Value |
+|-------+-------|
+| Result text | 16,000 chars per run |
+| Active runs | 16 |
+| Run history | 64 entries |
+| Pending notices | 8 (drop-oldest), 16,000 chars each |
+
+Settled results reach the agent through a bounded notice queue
+(`enqueue_background_notice` in `zara/agent/context.py`, notices prefixed
+`[background`). The queue may drop under load by design; the run registry on
+the manager stays the complete record.
+
+* Subagents ride the same seam (#647)
+
+A subagent is a child conversation with a scoped task, executed through the
+same manager. Configuration lives in the `[subagents]` config section and is
+**off by default** (`enabled = false`): `max_concurrent` (default 2),
+`result_max_chars` (default 4000), and a 2000-char task bound. Tool policy is
+inherited but restricted — approval-requiring tools and the subagent tool
+family are dropped, so a subagent cannot require approval and cannot spawn
+further subagents. Failure and cancellation propagate to the parent as bounded
+results.
+
+* Mid-turn death reasons (#656)
+
+When the step budget ends a turn while the model still wanted tools, the
+runtime publishes `turn.degraded` with the specific reason instead of stopping
+silently behind the graceful stuck-loop reply. The event is post-v2 vocabulary
+like `assistant.thought`: v3-gated on the wire, bounded `{reason}` body, and
+its lifecycle stays in-process.

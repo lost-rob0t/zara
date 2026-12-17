@@ -116,18 +116,25 @@ def _wire_tool_result(value: Any) -> str:
 
 
 _THOUGHT_CONTROL_CHARS = frozenset(
-    {0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0B, 0x0C, 0x0E, 0x0F, 0x7F}
-    | set(range(0x10, 0x20))
+    (set(range(0x00, 0x20)) | {0x7F}) - {0x09, 0x0A, 0x0D}
 )
 
 
 def _wire_thought_text(name: str, value: Any) -> str:
-    """Bound one reasoning delta for the wire (#643: {text} delta, bounded)."""
+    """Bound and sanitize one reasoning delta for the wire (#643).
+
+    Dangerous control characters are stripped rather than rejected so one
+    provider quirk cannot cost every peer the delta; tab, LF and CR survive
+    for verbatim reasoning display. Bounding is unchanged.
+    """
     if not isinstance(value, str):
         raise RuntimeCodecError(f"wire thought event {name} must be a string")
-    if any(ord(character) in _THOUGHT_CONTROL_CHARS for character in value):
-        raise RuntimeCodecError(f"wire thought event {name} contains control characters")
-    return value[: events.MAX_THOUGHT_CHARS]
+    cleaned = "".join(
+        character
+        for character in value
+        if ord(character) not in _THOUGHT_CONTROL_CHARS
+    )
+    return cleaned[: events.MAX_THOUGHT_CHARS]
 
 
 def _closed_body(
