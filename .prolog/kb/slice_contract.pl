@@ -185,14 +185,14 @@ milestone_done(operator_batch_2026_12).
 % Milestone: issue #643 — chat surfaces: expandable tool calls (inputs above,
 % output below, themed diff for file edits) + expandable thinking blocks on
 % desktop and Android. Wire contract is additive per the #589/v3 precedent.
-milestone(643_expandable_activity, [slice(1), slice(2), slice(3)]).
+milestone('643_expandable_activity', [slice(1), slice(2), slice(3)]).
 slice(1, "wire contract: tool.started optional inputs, tool.completed optional diff, assistant.thought event").
 slice(2, "desktop: click-to-expand tool bubbles, inputs above output, themed diff, thinking chip").
 slice(3, "android: codec fields, expandable command rows with themed diff, expandable thoughts").
 task(w1_wire_inputs_diff_thought, 1, "tool.started optional bounded inputs, tool.completed optional bounded diff via _unified_diff, assistant.thought reasoning event, all additive with v2 floor intact",
     "nix develop -c pytest -q t/test_protocol_runtime.py t/test_desktop_mobile_parity.py").
 task(w2_desktop_expandable, 2, "desktop MessageWidget click-to-toggle, inputs above output, themed diff render, expandable thinking chip; parity test updated",
-    "nix develop -c pytest -q t/test_chat_widgets.py t/test_desktop_mobile_parity.py").
+    "nix develop -c pytest -q t/test_tool_activity_collapse.py t/test_desktop_turn_stream.py t/test_desktop_mobile_parity.py").
 task(w3_android_expandable, 3, "ZaraTextCodec parses inputs/diff/assistant.thought; TurnActivity command rows show inputs/output/diff themed; thoughts individually expandable; contract tests",
     "nix develop -c pytest -q t/test_desktop_mobile_parity.py && cd android && ./gradlew :app:testDebugUnitTest --tests '*TurnActivity*' --tests '*ZaraTextCodec*'").
 
