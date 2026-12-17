@@ -48,6 +48,8 @@ class ConversationRecord:
     updated_at: str
     provider: str = ""
     model: str = ""
+    provider_endpoint: str = ""
+    provider_key_source: str = ""
 
 
 @dataclass

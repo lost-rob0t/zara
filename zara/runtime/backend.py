@@ -660,6 +660,22 @@ class LangGraphRuntimeBackend(RuntimeBackend):
             raise RuntimeError("runtime backend is not started")
         return manager.select_provider(provider, model)
 
+    def pin_conversation_provider(
+        self,
+        conversation_id: str,
+        provider: str,
+        model: Optional[str] = None,
+    ) -> tuple[str, Optional[str]]:
+        manager = self._manager
+        if manager is None:
+            raise RuntimeError("runtime backend is not started")
+        pin = getattr(manager, "pin_conversation", None)
+        if pin is None:
+            raise UnsupportedRuntimeCommand(
+                "per-conversation provider pinning is not available in this backend"
+            )
+        return pin(conversation_id, provider, model)
+
     def provider_catalog(
         self,
     ) -> tuple[tuple[Any, ...], Optional[str], Optional[str]]:

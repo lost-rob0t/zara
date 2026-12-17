@@ -17,7 +17,9 @@ _CONVERSATION_SCHEMA_STATEMENTS = [
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         provider TEXT NOT NULL DEFAULT '',
-        model TEXT NOT NULL DEFAULT ''
+        model TEXT NOT NULL DEFAULT '',
+        provider_endpoint TEXT NOT NULL DEFAULT '',
+        provider_key_source TEXT NOT NULL DEFAULT ''
     )
     """,
     """

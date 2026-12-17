@@ -146,6 +146,8 @@ class ConversationStore(SymbolicProjectionMixin):
                 "updated_at": record.updated_at,
                 "provider": record.provider,
                 "model": record.model,
+                "provider_endpoint": record.provider_endpoint,
+                "provider_key_source": record.provider_key_source,
                 "principal_id": self._storage_principal_id,
             },
             messages=messages,
@@ -184,6 +186,18 @@ class ConversationStore(SymbolicProjectionMixin):
             self._repair_principal_column(conn, "desktop_messages")
             for statement in conversation_schema_statements():
                 conn.execute(statement)
+            self._repair_pin_columns(conn, "desktop_conversations")
+
+    @staticmethod
+    def _repair_pin_columns(conn, table: str) -> None:
+        columns = {
+            row["name"] for row in conn.execute(f"PRAGMA table_info({table})")
+        }
+        for column in ("provider_endpoint", "provider_key_source"):
+            if columns and column not in columns:
+                conn.execute(
+                    f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
+                )
 
     @staticmethod
     def _repair_principal_column(conn, table: str) -> None:
@@ -251,8 +265,9 @@ class ConversationStore(SymbolicProjectionMixin):
         self._db.execute(
             """
             INSERT INTO desktop_conversations
-                (id, title, created_at, updated_at, provider, model, principal_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (id, title, created_at, updated_at, provider, model,
+                 provider_endpoint, provider_key_source, principal_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record.id,
@@ -261,6 +276,8 @@ class ConversationStore(SymbolicProjectionMixin):
                 record.updated_at,
                 record.provider,
                 record.model,
+                record.provider_endpoint,
+                record.provider_key_source,
                 self._storage_principal_id,
             ),
         )
@@ -272,7 +289,8 @@ class ConversationStore(SymbolicProjectionMixin):
         cursor = self._db.execute(
             """
             UPDATE desktop_conversations
-            SET title = ?, updated_at = ?, provider = ?, model = ?
+            SET title = ?, updated_at = ?, provider = ?, model = ?,
+                provider_endpoint = ?, provider_key_source = ?
             WHERE id = ? AND principal_id = ?
             """,
             (
@@ -280,6 +298,8 @@ class ConversationStore(SymbolicProjectionMixin):
                 record.updated_at,
                 record.provider,
                 record.model,
+                record.provider_endpoint,
+                record.provider_key_source,
                 record.id,
                 self._storage_principal_id,
             ),
@@ -314,6 +334,8 @@ class ConversationStore(SymbolicProjectionMixin):
             updated_at=row["updated_at"],
             provider=row["provider"],
             model=row["model"],
+            provider_endpoint=row["provider_endpoint"],
+            provider_key_source=row["provider_key_source"],
         )
 
     def list_conversations(self, query: str = "", *, limit: int = 100) -> list[ConversationRecord]:
@@ -354,6 +376,8 @@ class ConversationStore(SymbolicProjectionMixin):
                 updated_at=row["updated_at"],
                 provider=row["provider"],
                 model=row["model"],
+                provider_endpoint=row["provider_endpoint"],
+                provider_key_source=row["provider_key_source"],
             )
             for row in rows
         ]

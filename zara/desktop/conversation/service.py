@@ -300,13 +300,10 @@ class ConversationService:
             conversation_id = event.conversation_id or self._last_active_conversation_id
 
             if isinstance(event, events.ProviderChanged):
-                if conversation_id is None:
-                    return None
-                state = self.get_state(conversation_id)
-                state.conversation.provider = event.provider
-                state.conversation.model = event.model
-                self.store.save_conversation(state.conversation)
-                return ConversationUpdate(conversation_id=conversation_id, metadata_changed=True)
+                # ProviderChanged carries a new default selection. Per-chat
+                # pins are immutable snapshots: no conversation is retargeted
+                # here, unpinned chats follow the default at turn start.
+                return None
 
             if conversation_id is None:
                 return None

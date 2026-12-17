@@ -57,8 +57,6 @@ from ..memory import build_memory_manager, format_memory_stamp, memory_entry_dat
 from ..latency import LatencyTrace
 
 
-_UNRESOLVED_MODEL_LIMIT = object()
-
 logger = logging.getLogger(__name__)
 
 
@@ -97,6 +95,8 @@ class AgentManager:
             llm_config.get("model") or None,
         )
         self._provider_store_instance = None
+        self._conversation_pins: Dict[str, tuple] = {}
+        self._turn_clients: Dict[tuple, Any] = {}
         self._restore_provider_selection()
 
         memory_config = self.config.get_section("memory")
@@ -432,12 +432,7 @@ class AgentManager:
                 + ". Use: "
                 + ", ".join(SUPPORTED_LLM_PROVIDERS)
             )
-        base = self.config.get_llm_config()
-        candidate = dict(base)
-        candidate["provider"] = provider
-        candidate["model"] = model or None
-        if provider != base.get("provider"):
-            candidate["endpoint"] = None
+        candidate = self._selection_snapshot(provider, model)
         self._require_provider_credentials(provider, candidate)
         try:
             new_client = self._create_llm_client(candidate)
@@ -482,6 +477,166 @@ class AgentManager:
     def provider_selection(self) -> tuple[str, str]:
         provider, model = self._provider_selection
         return provider, resolve_selection_model(provider, model)
+
+    def _pin_state(self) -> tuple[dict, dict]:
+        pins = self.__dict__.setdefault("_conversation_pins", {})
+        clients = self.__dict__.setdefault("_turn_clients", {})
+        return pins, clients
+
+    def _default_selection(self) -> tuple:
+        return getattr(self, "_provider_selection", None) or ("ollama", None)
+
+    def pin_conversation(
+        self,
+        conversation_id: str,
+        provider: str,
+        model: Optional[str] = None,
+    ) -> tuple[str, str]:
+        """Pin a resolved provider snapshot onto one conversation.
+
+        The pin never changes other conversations and a later default
+        selection change never rewrites it; the resolved client is built
+        eagerly so credential failures surface at pin time.
+        """
+        if not conversation_id:
+            raise ValueError("conversation_id is required")
+        candidate = self._selection_snapshot(provider, model)
+        self._require_provider_credentials(provider, candidate)
+        try:
+            client = self._create_llm_client(candidate)
+        except ProviderSelectionError:
+            raise
+        except Exception as error:
+            raise ProviderSelectionError(
+                f"cannot build the {provider} client: {error}"
+            ) from None
+        snapshot = self._snapshot_key(provider, candidate)
+        pins, clients = self._pin_state()
+        pins[conversation_id] = snapshot
+        clients[snapshot] = client
+        logger.info(
+            "[AgentManager] conversation pinned conversation_id=%s provider=%s model=%s",
+            conversation_id,
+            provider,
+            resolve_selection_model(provider, model),
+        )
+        return provider, resolve_selection_model(provider, model)
+
+    def conversation_selection(self, conversation_id: Optional[str]) -> tuple:
+        """Return the pinned (provider, model) for a chat, or the default."""
+        snapshot = self._pin_state()[0].get(conversation_id or "")
+        if snapshot is None:
+            return self._default_selection()
+        provider, model, _endpoint = snapshot
+        return provider, model
+
+    def conversation_snapshot(self, conversation_id: Optional[str]) -> Dict[str, Any]:
+        """Return the resolved pin snapshot (provider/model/endpoint/key_source)."""
+        provider, model = self.conversation_selection(conversation_id)
+        candidate = self._selection_snapshot(provider, model)
+        key_source = self._key_source(provider, candidate)
+        return {
+            "provider": provider,
+            "model": model,
+            "endpoint": candidate.get("endpoint"),
+            "key_source": key_source,
+        }
+
+    def client_for_turn(self, conversation_id: Optional[str]):
+        """Resolve the client for a turn, freezing the chat's pin.
+
+        An unpinned chat inherits the current default selection once, so a
+        later default change cannot move it. The client is cached per pin
+        snapshot and reused across turns of the same chat; a running turn
+        keeps the object it resolved, whatever selection changes follow.
+        """
+        selection = self._turn_selection(conversation_id)
+        clients = self._pin_state()[1]
+        if selection == self._default_snapshot():
+            live = getattr(self, "llm_client", None)
+            if live is not None and self._client_matches_snapshot(live, selection):
+                clients[selection] = live
+                return live
+        client = clients.get(selection)
+        if client is None:
+            candidate = self._snapshot_candidate(selection)
+            client = self._create_llm_client(candidate)
+            clients[selection] = client
+        return client
+
+    @staticmethod
+    def _client_matches_snapshot(client, snapshot: tuple) -> bool:
+        provider, model, endpoint = snapshot
+        if getattr(client, "provider", provider) != provider:
+            return False
+        client_model = getattr(client, "model", None)
+        if model and client_model and client_model != model:
+            return False
+        client_endpoint = getattr(client, "endpoint", None)
+        if endpoint and client_endpoint and client_endpoint != endpoint:
+            return False
+        return True
+
+    def _default_snapshot(self) -> tuple:
+        return self._snapshot_key(
+            self._default_selection()[0],
+            self._selection_snapshot(*self._default_selection()),
+        )
+
+    def _turn_selection(self, conversation_id: Optional[str]) -> tuple:
+        pins, _clients = self._pin_state()
+        default_snapshot = self._default_snapshot()
+        if conversation_id:
+            return pins.setdefault(conversation_id, default_snapshot)
+        return default_snapshot
+
+    def _base_llm_config(self) -> Dict[str, Any]:
+        getter = getattr(self.config, "get_llm_config", None)
+        if callable(getter):
+            return getter()
+        client = getattr(self, "llm_client", None)
+        return {
+            "provider": getattr(client, "provider", "ollama"),
+            "model": getattr(client, "model", None),
+            "endpoint": getattr(client, "endpoint", None),
+            "anthropic_api_key": getattr(client, "api_key", None),
+            "openai_api_key": getattr(client, "api_key", None),
+            "openrouter_api_key": getattr(client, "api_key", None),
+        }
+
+    def _selection_snapshot(
+        self, provider: str, model: Optional[str]
+    ) -> Dict[str, Any]:
+        base = self._base_llm_config()
+        candidate = dict(base)
+        candidate["provider"] = provider
+        candidate["model"] = model or None
+        if provider != base.get("provider"):
+            candidate["endpoint"] = None
+        return candidate
+
+    def _snapshot_candidate(self, snapshot: tuple) -> Dict[str, Any]:
+        provider, model, endpoint = snapshot
+        candidate = dict(self._base_llm_config())
+        candidate["provider"] = provider
+        candidate["model"] = model or None
+        candidate["endpoint"] = endpoint
+        return candidate
+
+    @staticmethod
+    def _snapshot_key(provider: str, candidate: Dict[str, Any]) -> tuple:
+        return (provider, candidate.get("model") or None, candidate.get("endpoint"))
+
+    @staticmethod
+    def _key_source(provider: str, candidate: Dict[str, Any]) -> str:
+        env_name = PROVIDER_KEY_ENV.get(provider)
+        if not env_name:
+            return "none"
+        key_name = f"{provider}_api_key"
+        if candidate.get(key_name):
+            return "config" if os.getenv(env_name) != candidate[key_name] else f"env:{env_name}"
+        return f"env:{env_name}"
+
 
     def provider_catalog(self) -> tuple[tuple[ProviderCatalogEntry, ...], str, str]:
         entries = tuple(
@@ -601,11 +756,13 @@ class AgentManager:
                        for item in advice_registry.diagnostics()):
                 raise ContextError("context assembly is disabled")
             principal_id = getattr(self.principal, "principal_id", "local")
+            turn_client = self.client_for_turn(conversation_id)
+            self._active_turn_client = turn_client
             with provider_context_scope(context_owner, lease):
                 with bind_file_access_scope(conversation_id):
                     result = await advice_registry.invoke(
                         backend.callback,
-                        self.llm_client,
+                        turn_client,
                         self.tool_registry,
                         state,
                         approval_controller=self.approval_controller,
@@ -637,12 +794,15 @@ class AgentManager:
         }
 
     def _model_context_limit(self) -> Optional[int]:
-        cache = self.__dict__.get("_model_context_limit_cache", _UNRESOLVED_MODEL_LIMIT)
-        if cache is not _UNRESOLVED_MODEL_LIMIT:
-            return cache
-        limit = resolve_model_context_limit(getattr(self, "llm_client", None))
-        self._model_context_limit_cache = limit
-        return limit
+        cache = self.__dict__.get("_model_context_limit_cache", {})
+        if not isinstance(cache, dict):
+            cache = {}
+        client = getattr(self, "_active_turn_client", None) or getattr(self, "llm_client", None)
+        key = id(client)
+        if key not in cache:
+            cache[key] = resolve_model_context_limit(client)
+            self.__dict__["_model_context_limit_cache"] = cache
+        return cache[key]
 
     def _new_context_manager(self) -> ContextManager:
         if not hasattr(self, "_context_summary_work"):
