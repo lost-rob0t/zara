@@ -1,0 +1,72 @@
+* RAGE — issue #643: expandable tool calls + thinking blocks (desktop & Android)
+:PROPERTIES:
+:START_COMMIT: fe9593929d149e95ac3c48e099aae54edd8c6af6
+:CONSUMED_ISSUE: 643
+:BRANCH: issues/643-expandable-activity
+:END:
+
+Consumed issue: Forgejo [[https://git.starintel.actor/nsaspy/zara/issues/643][#643]]
+"Chat surfaces: tool calls must expand on click (inputs above, output below,
+themed diff for file edits) + expandable thinking blocks (desktop & Android)".
+
+Operator goal (session directive): file the issue first, then solve with at
+most 2 workers; spawn a review agent after each worker; hold a final vote
+with a council of 3 fresh agents.
+
+** Iteration 1 — orchestration start
+
+Start commit: fe9593929 (ledger milestone 643_expandable_activity, three
+slices + three tasks with exact gate commands, git add -f).
+
+Research highlights (pre-worker):
+
+- Desktop tool messages: =MessageWidget= (zara/desktop/chat_widgets.py)
+  renders a chevron toggle for TOOL role; bubble click does nothing;
+  expanded shows only ="{name}: {result}"=; events bound at
+  =MAX_TOOL_RESULT_CHARS = 280=; inputs never transported.
+- Wire: =tool.started/completed= bodies carry no inputs; =#589/v3= precedent
+  =carry_post_v2_vocabulary= in zara/protocol_runtime.py is the additive
+  pattern to mirror for v4.
+- Reasoning: =zara/agent/graph.py::_content_text= drops provider reasoning
+  blocks (only text blocks surfaced) — neither surface can show thinking.
+- Android: =TurnActivityTracker= (android/.../conversations/TurnActivity.kt)
+  already models Thought/Command blocks; chip expands; individual rows do
+  not; no inputs/output/diff.
+- Diff facility exists: =_unified_diff= (difflib) in
+  zara/agent/tools/file_tools.py — single server-side producer, dumb themed
+  renderers on both platforms.
+- KB facts consulted (.prolog/kb/): turn-ordering invariant (#1396,
+  turn.accepted before turn-scoped events); edit_file atomic-write contract
+  (unique match); file-access audit stores no content — diff must not leak
+  into audit/logs.
+
+Design pinned in issue #643 and worker briefs:
+
+- Protocol v4 (SUPPORTED_PROTOCOL_VERSIONS (1,2,3,4)), =carry_post_v3_vocabulary=
+  gating; =tool.started= optional =inputs= (≤1 KiB); =tool.completed=
+  optional =diff= (≤4 KiB, write_file/edit_file only); new =assistant.thought=
+  delta event; v2/v3 floor peers keep today's shapes exactly.
+- Pinned Android codec strings (parity assertions): ="versions" to
+  listOf(1L, 2L, 3L, 4L)=, =optionalBoundedToolInputs=,
+  =optionalBoundedToolDiff=, =setOf("tool_run_id", "tool_name", "inputs")=,
+  =setOf("tool_run_id", "tool_name", "success", "result", "diff")=,
+  ="assistant.thought"=.
+
+Work split (strict file ownership, one writable file per agent):
+
+- Worker A (ses_d7e9dfd41ffe3c4gKx4Oyjqc5g): wire contract (zara/runtime,
+  protocol*, zmq_transport, agent) + desktop (zara/desktop) + Python tests
+  + CHANGELOG.md. Post-launch KB follow-up delivered (ordering invariant,
+  edit_file atomic write, audit no-content rule).
+- Worker B (ses_d7e9dfd38ffew0FKZt5eaZn773): android/** only (codec,
+  TurnActivity, TurnActivityBlocks, ZaraApp, gradle tests). Forbidden from
+  CHANGELOG.md, t/**, zara/**.
+
+Verification: prolog-verify initialized in the worktree (.prolog/facts.kb +
+verify.pl) with requirements w1/w2/w3, full_suite, android_unit_gate and
+invariant claims; gates will be observed via =prolog-verify observe= at the
+exact candidate head before any done/3 ledger append.
+
+Planned next steps: worker reports → review agent per worker → full gate at
+candidate head → ledger done/3 appends → council of 3 fresh agents votes on
+the final diff → integration (PR only if council approves).
