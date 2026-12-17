@@ -67,6 +67,7 @@ def test_settings_has_complete_navigation_and_many_real_controls(tmp_path):
             "Appearance",
             "Providers",
             "Behavior",
+            "Skills",
             "Connections",
             "Plugins",
             "Voice & Speech",

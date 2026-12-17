@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Protocol, Sequence
+from typing import Collection, Iterable, Protocol, Sequence
 
 import yaml
 
@@ -188,11 +188,15 @@ class SkillRegistry:
         source_paths: Sequence[str] = (),
         max_tokens: int = 6000,
         render_counter=None,
+        allowed: Collection[str] | None = None,
     ) -> SkillSelection:
         if max_tokens < 1:
             raise SkillBudgetError("skill selection budget must be positive")
+        allowed_set = set(allowed) if allowed is not None else None
         scores: dict[str, int] = {}
         for skill in self._skills.values():
+            if allowed_set is not None and skill.name not in allowed_set:
+                continue
             score = 1_000_000 if skill.always_on else 0
             for selector in self.selectors:
                 score += int(selector.score(skill, text, source_paths))
@@ -202,6 +206,8 @@ class SkillRegistry:
         candidate_names = set(scores)
         for name in tuple(candidate_names):
             self._add_dependencies(name, candidate_names)
+        if allowed_set is not None:
+            candidate_names &= allowed_set
 
         self._check_conflicts(candidate_names)
         ordered = sorted(

@@ -91,6 +91,7 @@ _CATEGORIES = (
     "Appearance",
     "Providers",
     "Behavior",
+    "Skills",
     "Connections",
     "Plugins",
     "Voice & Speech",
@@ -550,6 +551,18 @@ class FactEditorDialog(QDialog):
                     widget.setCurrentIndex(index)
 
 
+def default_skill_lister(config: ZaraConfig) -> tuple[Any, ...]:
+    """Discover skills over the configured roots; disabled means none."""
+    from zara.agent import AgentManager
+    from zara.agent.skills import SkillRegistry
+
+    skills_config = config.get_section("skills")
+    if not skills_config.get("enabled", True):
+        return ()
+    roots = AgentManager._skill_roots(None, skills_config)
+    return SkillRegistry(roots).discover()
+
+
 class SettingsWindow(QWidget):
     """One process-owned settings workspace for desktop and Prolog configuration."""
 
@@ -571,6 +584,7 @@ class SettingsWindow(QWidget):
         device_lister: Callable[[ZaraConfig], tuple[dict[str, object], ...]] = default_device_lister,
         device_renamer: Callable[[ZaraConfig, str, str], object] = default_device_renamer,
         catalog_provider: Callable[[], object] | None = None,
+        skill_lister: Callable[[ZaraConfig], Any] | None = None,
         parent: Optional[QWidget] = None,
     ) -> None:
         super().__init__(parent)
@@ -591,6 +605,7 @@ class SettingsWindow(QWidget):
         self._device_lister = device_lister
         self._device_renamer = device_renamer
         self._catalog_provider = catalog_provider
+        self._skill_lister = skill_lister or default_skill_lister
         self._plugin_entry_labels: list[QLabel] = []
         self._prolog_query_generation = 0
         self._console = QueryConsoleController(prolog_query, self)
@@ -620,6 +635,7 @@ class SettingsWindow(QWidget):
         self.stack.addWidget(self._appearance_page())
         self.stack.addWidget(self._providers_page())
         self.stack.addWidget(self._behavior_page())
+        self.stack.addWidget(self._skills_page())
         self.stack.addWidget(self._connections_page())
         self.stack.addWidget(self._plugins_page())
         self.stack.addWidget(self._voice_page())
@@ -890,6 +906,63 @@ class SettingsWindow(QWidget):
         prompt.setMaximumHeight(220)
         self._register(form, "agent.system_prompt", "System prompt", prompt)
         return page
+
+    def _skills_page(self) -> QWidget:
+        page, form = self._page(
+            "Skills",
+            "Skill discovery and per-chat skill selection.",
+        )
+        self._check_setting(form, "skills.enabled", "Skills enabled", True)
+        self._check_setting(form, "skills.prolog_enabled", "Prolog skills enabled", True)
+        self._roots_setting(form, "skills.search_paths", "Skill search paths")
+        self._roots_setting(form, "skills.prolog_search_paths", "Prolog skill search paths")
+
+        self.skills_status = QLabel()
+        self.skills_status.setObjectName("zaraSettingsHint")
+        self.skills_status.setWordWrap(True)
+        form.addRow("Discovery", self.skills_status)
+        discovered = QListWidget()
+        discovered.setObjectName("zaraDiscoveredSkills")
+        discovered.setAccessibleName("Discovered skills")
+        discovered.setMinimumHeight(160)
+        self.discovered_skills_list = discovered
+        form.addRow("Discovered skills", discovered)
+        hint = QLabel(
+            "A chat loads skills automatically unless you pin a selection on it "
+            "with the Skills button in the chat composer."
+        )
+        hint.setObjectName("zaraSettingsHint")
+        hint.setWordWrap(True)
+        form.addRow("", hint)
+        self.refresh_skills_page()
+        return page
+
+    def refresh_skills_page(self) -> None:
+        self.discovered_skills_list.clear()
+        enabled_widget = self.setting_widgets.get("skills.enabled")
+        enabled = enabled_widget.isChecked() if isinstance(enabled_widget, QCheckBox) else True
+        if not enabled:
+            self.skills_status.setText(
+                "Skills are disabled; chats render no skill context until re-enabled."
+            )
+            return
+        try:
+            entries = self._skill_lister(self.config)
+        except Exception as error:
+            LOG.warning("skills settings page discovery failed: %s: %s",
+                        type(error).__name__, error)
+            self.skills_status.setText(
+                f"Skill discovery failed: {type(error).__name__}: {error}"
+            )
+            return
+        self.skills_status.setText(f"{len(entries)} skill(s) discovered.")
+        for entry in entries:
+            name = str(getattr(entry, "name", "") or "").strip()
+            if not name:
+                continue
+            description = str(getattr(entry, "description", "") or "").strip()
+            label = f"{name} — {description}" if description else name
+            self.discovered_skills_list.addItem(label)
 
     def _connections_page(self) -> QWidget:
         page, form = self._page(

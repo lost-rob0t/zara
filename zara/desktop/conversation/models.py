@@ -50,6 +50,7 @@ class ConversationRecord:
     model: str = ""
     provider_endpoint: str = ""
     provider_key_source: str = ""
+    skills: Optional[list[str]] = None
 
 
 @dataclass

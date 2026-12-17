@@ -96,6 +96,7 @@ class AgentManager:
         )
         self._provider_store_instance = None
         self._conversation_pins: Dict[str, tuple] = {}
+        self._conversation_skills: Dict[str, frozenset] = {}
         self._turn_clients: Dict[tuple, Any] = {}
         self._restore_provider_selection()
 
@@ -530,6 +531,68 @@ class AgentManager:
         provider, model, _endpoint = snapshot
         return provider, model
 
+    def set_conversation_skills(
+        self,
+        conversation_id: str,
+        skills: Optional[Iterable[str]],
+    ) -> None:
+        """Scope one conversation to a skill selection; ``None`` inherits all.
+
+        Unknown or duplicate names fail closed before any state changes, so
+        a chat never silently runs with a half-applied selection.
+        """
+        if not conversation_id:
+            raise ValueError("conversation_id is required")
+        if self.skill_registry is None:
+            raise ValueError("skills are disabled; there is nothing to select from")
+        if skills is None:
+            self._conversation_skills.pop(conversation_id, None)
+            logger.info(
+                "[AgentManager] conversation skills reset conversation_id=%s",
+                conversation_id,
+            )
+            return
+        names = tuple(skills)
+        known = {entry.name for entry in self.skill_registry.browser_entries()}
+        for name in names:
+            if not isinstance(name, str) or not name:
+                raise ValueError("skill names must be non-empty strings")
+            if name not in known:
+                raise ValueError(f"unknown skill: {name}")
+        if len(set(names)) != len(names):
+            raise ValueError("skill selection must not contain duplicates")
+        self._conversation_skills[conversation_id] = frozenset(names)
+        logger.info(
+            "[AgentManager] conversation skills pinned conversation_id=%s skills=%s",
+            conversation_id,
+            ",".join(sorted(set(names))),
+        )
+
+    def conversation_skills(self, conversation_id: Optional[str]) -> Optional[frozenset]:
+        """Return the chat's pinned skill names, or ``None`` for inherit-all."""
+        return getattr(self, "_conversation_skills", {}).get(conversation_id or "")
+
+    def _skill_selection_for_turn(
+        self,
+        conversation_id: Optional[str],
+        user_input: str,
+        context_owner: Any = None,
+    ) -> Optional[object]:
+        """Run skill selection for one turn, scoped to the chat's selection."""
+        if self.skill_registry is None:
+            return None
+        owner = context_owner or getattr(getattr(self, "context_manager", None), "owner", None)
+        max_tokens = getattr(owner, "skill_max_tokens", 6000)
+        counter = getattr(owner, "_count", None)
+        return self.skill_registry.select(
+            user_input,
+            max_tokens=max_tokens,
+            render_counter=(
+                (lambda text: counter([SystemMessage(content=text)])) if counter else None
+            ),
+            allowed=self.conversation_skills(conversation_id),
+        )
+
     def conversation_snapshot(self, conversation_id: Optional[str]) -> Dict[str, Any]:
         """Return the resolved pin snapshot (provider/model/endpoint/key_source)."""
         provider, model = self.conversation_selection(conversation_id)
@@ -761,10 +824,7 @@ class AgentManager:
             if dynamic_text:
                 state["_zara_context_transients"].append(TransientContext("mcp", dynamic_text))
             if self.skill_registry is not None:
-                selection = self.skill_registry.select(
-                    user_input, max_tokens=context_owner.skill_max_tokens,
-                    render_counter=lambda text: context_owner._count([SystemMessage(content=text)]),
-                )
+                selection = self._skill_selection_for_turn(conversation_id, user_input, context_owner)
                 state["_zara_skill_context"] = self.skill_registry.render(selection)
             if not any(item.registration_id == self.context_assembly_hook_id and item.enabled
                        for item in advice_registry.diagnostics()):

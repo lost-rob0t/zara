@@ -19,7 +19,8 @@ _CONVERSATION_SCHEMA_STATEMENTS = [
         provider TEXT NOT NULL DEFAULT '',
         model TEXT NOT NULL DEFAULT '',
         provider_endpoint TEXT NOT NULL DEFAULT '',
-        provider_key_source TEXT NOT NULL DEFAULT ''
+        provider_key_source TEXT NOT NULL DEFAULT '',
+        skills TEXT
     )
     """,
     """

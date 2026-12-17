@@ -707,3 +707,68 @@ class ConversationPinReceipt(CommandReceipt):
     model: str = ""
     endpoint: str = ""
     key_source: str = ""
+
+
+MAX_SKILL_SELECTION = 64
+SKILL_NAME_MAX_BYTES = 128
+
+
+def _validate_skill_names(skills: Any) -> Optional[tuple[str, ...]]:
+    if skills is None:
+        return None
+    if not isinstance(skills, tuple):
+        raise ValueError("skills must be a tuple of names or None")
+    if len(skills) > MAX_SKILL_SELECTION:
+        raise ValueError(f"skills exceeds maximum count {MAX_SKILL_SELECTION}")
+    names: list[str] = []
+    for name in skills:
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("each skill name must be a non-empty string")
+        try:
+            encoded = name.encode("utf-8")
+        except UnicodeError:
+            raise ValueError("skill names must contain valid UTF-8") from None
+        if len(encoded) > SKILL_NAME_MAX_BYTES:
+            raise ValueError("skill name exceeds the byte limit")
+        if any(ord(character) < 0x20 or ord(character) == 0x7F for character in name):
+            raise ValueError("skill names must not contain control characters")
+        names.append(name)
+    if len(set(names)) != len(names):
+        raise ValueError("skill selection must not contain duplicates")
+    return tuple(names)
+
+
+@dataclass(frozen=True, kw_only=True)
+class SetConversationSkills(RuntimeCommand):
+    """Scope one conversation's loaded skills; ``None`` inherits the default."""
+
+    conversation_id: str
+    skills: Optional[tuple[str, ...]] = None
+
+    def __post_init__(self) -> None:
+        _validate_conversation_id(self.conversation_id)
+        object.__setattr__(self, "skills", _validate_skill_names(self.skills))
+
+
+@dataclass(frozen=True)
+class RequestSkillCatalog(RuntimeCommand):
+    """Read-only discovered-skill catalog request for the picker."""
+
+
+@dataclass(frozen=True)
+class SkillCatalogEntry:
+    name: str
+    description: str
+
+
+@dataclass(frozen=True)
+class ConversationSkillsReceipt(CommandReceipt):
+    conversation_id: str = ""
+    skills: tuple[str, ...] = ()
+    applied: bool = False
+    error: str = ""
+
+
+@dataclass(frozen=True)
+class SkillCatalogReceipt(CommandReceipt):
+    skills: tuple[SkillCatalogEntry, ...] = ()

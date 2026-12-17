@@ -73,6 +73,22 @@ class ConversationService:
             state.conversation.updated_at = record.updated_at
             return ConversationUpdate(conversation_id=conversation_id, metadata_changed=True)
 
+    def set_conversation_skills(
+        self,
+        conversation_id: str,
+        skills: Optional[list[str]],
+    ) -> ConversationUpdate:
+        """Persist one conversation's skill selection; ``None`` inherits all."""
+        with self._lock:
+            state = self.get_state(conversation_id)
+            record = self.store.get_conversation(conversation_id)
+            if record is None:
+                raise KeyError(conversation_id)
+            record.skills = None if skills is None else sorted(set(skills))
+            self.store.save_conversation(record)
+            state.conversation.skills = record.skills
+            return ConversationUpdate(conversation_id=conversation_id, metadata_changed=True)
+
     def add_user_message(
         self,
         conversation_id: str,

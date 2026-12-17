@@ -6,6 +6,7 @@ import dataclasses
 import logging
 import uuid
 from datetime import datetime, timezone
+import json
 from typing import Any, Optional, TYPE_CHECKING
 
 from zara.conversation_schema import (
@@ -38,6 +39,24 @@ _TERMINAL_MESSAGE_STATUSES = frozenset(
         MessageStatus.CANCELLED.value,
     }
 )
+
+
+def _skills_to_json(skills):
+    if skills is None:
+        return None
+    return json.dumps(sorted(set(skills)))
+
+
+def _skills_from_json(raw):
+    if raw is None:
+        return None
+    try:
+        names = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(names, list) or any(not isinstance(name, str) for name in names):
+        return None
+    return sorted(set(names))
 
 
 def _now_iso() -> str:
@@ -198,6 +217,8 @@ class ConversationStore(SymbolicProjectionMixin):
                 conn.execute(
                     f"ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
                 )
+        if columns and "skills" not in columns:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN skills TEXT")
 
     @staticmethod
     def _repair_principal_column(conn, table: str) -> None:
@@ -266,8 +287,8 @@ class ConversationStore(SymbolicProjectionMixin):
             """
             INSERT INTO desktop_conversations
                 (id, title, created_at, updated_at, provider, model,
-                 provider_endpoint, provider_key_source, principal_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 provider_endpoint, provider_key_source, skills, principal_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record.id,
@@ -278,6 +299,7 @@ class ConversationStore(SymbolicProjectionMixin):
                 record.model,
                 record.provider_endpoint,
                 record.provider_key_source,
+                _skills_to_json(record.skills),
                 self._storage_principal_id,
             ),
         )
@@ -290,7 +312,7 @@ class ConversationStore(SymbolicProjectionMixin):
             """
             UPDATE desktop_conversations
             SET title = ?, updated_at = ?, provider = ?, model = ?,
-                provider_endpoint = ?, provider_key_source = ?
+                provider_endpoint = ?, provider_key_source = ?, skills = ?
             WHERE id = ? AND principal_id = ?
             """,
             (
@@ -300,6 +322,7 @@ class ConversationStore(SymbolicProjectionMixin):
                 record.model,
                 record.provider_endpoint,
                 record.provider_key_source,
+                _skills_to_json(record.skills),
                 record.id,
                 self._storage_principal_id,
             ),
@@ -336,6 +359,7 @@ class ConversationStore(SymbolicProjectionMixin):
             model=row["model"],
             provider_endpoint=row["provider_endpoint"],
             provider_key_source=row["provider_key_source"],
+            skills=_skills_from_json(row["skills"]),
         )
 
     def list_conversations(self, query: str = "", *, limit: int = 100) -> list[ConversationRecord]:
@@ -378,6 +402,7 @@ class ConversationStore(SymbolicProjectionMixin):
                 model=row["model"],
                 provider_endpoint=row["provider_endpoint"],
                 provider_key_source=row["provider_key_source"],
+                skills=_skills_from_json(row["skills"]),
             )
             for row in rows
         ]

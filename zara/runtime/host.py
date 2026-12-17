@@ -72,6 +72,7 @@ from .commands import (
     PinConversation,
     PinConversationReceipt,
     ConversationPinReceipt,
+    ConversationSkillsReceipt,
     PrologQueryReceipt,
     ProviderCatalogReceipt,
     ProviderSelectionReceipt,
@@ -80,6 +81,10 @@ from .commands import (
     RequestConversationPin,
     RequestPluginCatalog,
     RequestProviderCatalog,
+    RequestSkillCatalog,
+    SetConversationSkills,
+    SkillCatalogEntry,
+    SkillCatalogReceipt,
     RevokeTextContext,
     RestartRuntime,
     RuntimeCommand,
@@ -1072,6 +1077,52 @@ class RuntimeHost:
             key_source=str(snapshot.get("key_source") or ""),
         )
 
+    def _set_conversation_skills(self, command: SetConversationSkills) -> ConversationSkillsReceipt:
+        backend = self._require_backend()
+        try:
+            skills = backend.set_conversation_skills(command.conversation_id, command.skills)
+        except (ValueError, RuntimeError) as error:
+            return ConversationSkillsReceipt(
+                request_id=command.request_id,
+                conversation_id=command.conversation_id,
+                skills=command.skills or (),
+                applied=False,
+                error=str(error)[:256],
+            )
+        except UnsupportedRuntimeCommand as error:
+            return ConversationSkillsReceipt(
+                request_id=command.request_id,
+                conversation_id=command.conversation_id,
+                skills=command.skills or (),
+                applied=False,
+                error=str(error)[:256],
+            )
+        return ConversationSkillsReceipt(
+            request_id=command.request_id,
+            detail="conversation skills applied",
+            conversation_id=command.conversation_id,
+            skills=skills or (),
+            applied=True,
+        )
+
+    def _skill_catalog(self, command: RequestSkillCatalog) -> SkillCatalogReceipt:
+        backend = self._require_backend()
+        try:
+            entries = backend.skill_catalog()
+        except UnsupportedRuntimeCommand:
+            return SkillCatalogReceipt(
+                request_id=command.request_id,
+                detail="skill catalog is not available in this runtime backend",
+            )
+        for entry in entries:
+            if not isinstance(entry, SkillCatalogEntry):
+                raise RuntimeHostError("runtime backend returned an invalid skill catalog")
+        return SkillCatalogReceipt(
+            request_id=command.request_id,
+            detail="skill catalog",
+            skills=tuple(entries),
+        )
+
     def _provider_catalog(self, command: RequestProviderCatalog) -> ProviderCatalogReceipt:
         try:
             entries, active_provider, active_model = self._require_backend().provider_catalog()
@@ -1228,6 +1279,10 @@ class RuntimeHost:
                 return self._pin_conversation(command)
             if isinstance(command, RequestConversationPin):
                 return self._conversation_pin(command)
+            if isinstance(command, SetConversationSkills):
+                return self._set_conversation_skills(command)
+            if isinstance(command, RequestSkillCatalog):
+                return self._skill_catalog(command)
             if isinstance(command, RequestProviderCatalog):
                 return self._provider_catalog(command)
             if isinstance(command, RunPrologQuery):
