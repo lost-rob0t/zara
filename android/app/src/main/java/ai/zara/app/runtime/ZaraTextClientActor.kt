@@ -1253,8 +1253,9 @@ class ZaraTextClientActor(
                         )
                         val existing = assistantCompletion
                         if (existing == null) {
-                            activityTracker.flushProviderThought()
-                            notifyTurnStream(activityTracker)
+                            if (activityTracker.flushProviderThought()) {
+                                notifyTurnStream(activityTracker)
+                            }
                             assistantCompletion = TextTurnResult(
                                 conversationId = event.conversationId,
                                 turnId = event.turnId,

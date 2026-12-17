@@ -2,6 +2,7 @@ package ai.zara.app.ui
 
 import ai.zara.app.conversations.TurnActivityBlock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -13,9 +14,35 @@ import ai.zara.ui.icon.PauseCircleIcon
 import ai.zara.ui.icon.ThoughtIcon
 import ai.zara.ui.icon.ToolIcon
 
+/** Collapsed thought rows truncate to this many characters before an ellipsis. */
+const val MAX_THOUGHT_PREVIEW_CHARS = 120
+
+/** Expanded diff renderings show at most this many lines; the wire bounds the text. */
+const val MAX_DIFF_RENDER_LINES = 200
+
+/** Which part of a unified diff a line is, mapped to theme tokens at render time. */
+enum class DiffLineRole { Addition, Deletion, Hunk, Meta, Context }
+
+fun diffLineRole(line: String): DiffLineRole = when {
+    line.startsWith("---") || line.startsWith("+++") -> DiffLineRole.Meta
+    line.startsWith("@@") -> DiffLineRole.Hunk
+    line.startsWith("+") -> DiffLineRole.Addition
+    line.startsWith("-") -> DiffLineRole.Deletion
+    else -> DiffLineRole.Context
+}
+
+fun TurnActivityBlock.Kind.Thought.preview(): String =
+    if (text.length <= MAX_THOUGHT_PREVIEW_CHARS) {
+        text
+    } else {
+        text.take(MAX_THOUGHT_PREVIEW_CHARS).trimEnd() + "…"
+    }
+
 /**
  * Presentation state for one turn's activity blocks: collapsed it shows only
- * the "n thoughts · m commands ran" chip; expanded it reveals every block.
+ * the "n thoughts · m commands ran" chip; expanded it reveals every block,
+ * each individually expandable (thoughts to their full text, commands to
+ * inputs above output below plus the themed diff when present).
  */
 class TurnActivityBlocksState(blocks: List<TurnActivityBlock>) {
 
@@ -28,11 +55,19 @@ class TurnActivityBlocksState(blocks: List<TurnActivityBlock>) {
     var expanded: Boolean by mutableStateOf(false)
         private set
 
+    private val expandedRows = mutableStateMapOf<Int, Boolean>()
+
     val visibleBlocks: List<TurnActivityBlock>
         get() = if (expanded) blocks else emptyList()
 
     fun toggle() {
         expanded = !expanded
+    }
+
+    fun isRowExpanded(block: TurnActivityBlock): Boolean = expandedRows[block.ordinal] == true
+
+    fun toggleRow(block: TurnActivityBlock) {
+        expandedRows[block.ordinal] = !(expandedRows[block.ordinal] ?: false)
     }
 }
 
