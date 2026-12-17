@@ -33,7 +33,7 @@ def test_canonical_schema_has_desktop_compatible_tables_and_columns(tmp_path):
     finally:
         conn.close()
 
-    assert CONVERSATION_SCHEMA_VERSION == 4
+    assert CONVERSATION_SCHEMA_VERSION == 5
     assert conversation_columns == {
         "id",
         "title",
@@ -41,6 +41,9 @@ def test_canonical_schema_has_desktop_compatible_tables_and_columns(tmp_path):
         "updated_at",
         "provider",
         "model",
+        "provider_endpoint",
+        "provider_key_source",
+        "skills",
         "principal_id",
     }
     assert message_columns == {

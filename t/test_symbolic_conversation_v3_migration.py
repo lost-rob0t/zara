@@ -94,7 +94,7 @@ def test_existing_v2_database_upgrades_to_v4_without_losing_history(tmp_path):
     path = tmp_path / "portable-v2.db"
     _create_v2_database(path)
 
-    assert CONVERSATION_SCHEMA_VERSION == 4
+    assert CONVERSATION_SCHEMA_VERSION == 5
 
     database = DatabaseManager(path)
     store = ConversationStore(database)
