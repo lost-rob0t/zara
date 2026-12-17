@@ -181,3 +181,18 @@ done(ob3_background_subagents, 'f6f0abed9', 'prolog-verify observe: 10-suite gat
 done(ob4_commands_goal_org, '771e59edc', 'prolog-verify observe: slash/goal/org gate 61->107->91->54 passed across d75c6eed7/e264260cc/771e59edc with plunit 23/24/25; review chain R4 FAIL -> 4ff70eac8 -> R4b PASS -> micros -> R4c/R4d PASS-WITH-NOTES with same-value atomicity closed').
 done(ob5_integration_battery, 'a39ebba35', 'full battery drift-reconciled vs origin/master at a39ebba35 (prolog-verify observe): phase 1 fails identically at master (portaudio/alsa GLIBC_2.43 store skew, #611-class); phases 2-6,8,9 PASS; phases 7,11,12,13 fail byte-identical at master; full pytest failure lists diffed — only divergences were the by-design open-ledger contract test, the runtime_host degraded-contract pin (updated baf7e253d), and the inherited knife-edge poll deadline (hardened e683732c0); CHANGELOG + rage/ log + parity surfaces landed; ledger closed pre-ship per the wf6/wf7 doctrine').
 milestone_done(operator_batch_2026_12).
+
+% Milestone: issue #643 — chat surfaces: expandable tool calls (inputs above,
+% output below, themed diff for file edits) + expandable thinking blocks on
+% desktop and Android. Wire contract is additive per the #589/v3 precedent.
+milestone(643_expandable_activity, [slice(1), slice(2), slice(3)]).
+slice(1, "wire contract: tool.started optional inputs, tool.completed optional diff, assistant.thought event").
+slice(2, "desktop: click-to-expand tool bubbles, inputs above output, themed diff, thinking chip").
+slice(3, "android: codec fields, expandable command rows with themed diff, expandable thoughts").
+task(w1_wire_inputs_diff_thought, 1, "tool.started optional bounded inputs, tool.completed optional bounded diff via _unified_diff, assistant.thought reasoning event, all additive with v2 floor intact",
+    "nix develop -c pytest -q t/test_protocol_runtime.py t/test_desktop_mobile_parity.py").
+task(w2_desktop_expandable, 2, "desktop MessageWidget click-to-toggle, inputs above output, themed diff render, expandable thinking chip; parity test updated",
+    "nix develop -c pytest -q t/test_chat_widgets.py t/test_desktop_mobile_parity.py").
+task(w3_android_expandable, 3, "ZaraTextCodec parses inputs/diff/assistant.thought; TurnActivity command rows show inputs/output/diff themed; thoughts individually expandable; contract tests",
+    "nix develop -c pytest -q t/test_desktop_mobile_parity.py && cd android && ./gradlew :app:testDebugUnitTest --tests '*TurnActivity*' --tests '*ZaraTextCodec*'").
+
