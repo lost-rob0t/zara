@@ -140,3 +140,6 @@ task(spp5_skills_page, 5, "Skills settings page + per-chat skill selection",
     "nix develop -c pytest -q t/test_desktop_settings_skills_page.py").
 task(spp6_parity_ship, 6, "Android parity, changelog, wiki, full battery green at head",
     "nix develop -c bash scripts/test-all.sh").
+
+% Completions — milestone settings_providers_pages (appended per slice).
+done(spp1_profiles, 'a65967069', 'prolog-verify observe: nix develop -c pytest -q t/test_llm_provider_profiles.py (RED first: ImportError PROVIDER_DEFAULT_ENDPOINTS, then 23 passed) + adjacent t/test_config.py t/test_llm.py t/test_provider_selection.py 109 passed').
