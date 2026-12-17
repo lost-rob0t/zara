@@ -82,12 +82,19 @@ def _reasoning_text(chunk: Any) -> str:
     content = getattr(chunk, "content", "")
     if isinstance(content, list):
         for block in content:
-            if not isinstance(block, dict) or block.get("type") != "thinking":
+            if not isinstance(block, dict):
                 continue
-            text = block.get("thinking")
+            block_type = block.get("type")
+            if block_type == "thinking":
+                text = block.get("thinking")
+            elif block_type == "reasoning":
+                text = block.get("reasoning")
+            else:
+                continue
             if isinstance(text, str) and text:
                 parts.append(text)
     return "".join(parts)
+
 
 # ----------------------------------------------------------------------
 # LangGraph message reducer (critical)
@@ -576,6 +583,13 @@ def create_agent_node(
                 )
             response = await llm_with_tools.ainvoke(msgs)
             if stream_publisher is not None:
+                # Buffered legs surface reasoning through the same stream
+                # vocabulary as streaming legs so the runtime lifecycle and
+                # the wire thought path stay single (#643).
+                buffered_reasoning = _reasoning_text(response)
+                if buffered_reasoning:
+                    guarded_publish(stream_events.ThoughtDelta(text=buffered_reasoning))
+                    guarded_publish(stream_events.ThoughtCompleted())
                 guarded_publish(
                     stream_events.Completed(full_text=_content_text(response.content))
                 )

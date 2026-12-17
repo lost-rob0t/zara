@@ -638,6 +638,79 @@ async def test_trace_bound_agent_node_records_boundaries_without_state_key():
 
 
 # ---------------------------------------------------------------------------
+# Provider hidden reasoning reaches the stream as ThoughtDelta events (#643),
+# sharing the single reasoning path the streaming leg uses.
+
+
+@pytest.mark.asyncio
+async def test_reasoning_content_blocks_publish_thought_deltas():
+    stream_recorder = RecordingPublisher()
+
+    class ReasoningLLM(FakeStreamingLLM):
+        async def astream(self, messages):
+            self.calls += 1
+            yield AIMessageChunk(
+                content=[
+                    {"type": "reasoning", "reasoning": "Plan first."},
+                    {"type": "text", "text": "Visible reply."},
+                ]
+            )
+
+    node = create_agent_node(
+        ReasoningLLM([]),
+        FakeRegistry(),
+        stream_publisher=stream_recorder,
+    )
+    await node(
+        {
+            "messages": [HumanMessage(content="hi")],
+            "step_count": 0,
+            "turn_id": "turn-reasoning",
+            "conversation_id": "conv-reasoning",
+        }
+    )
+
+    assert stream_recorder.texts(stream_events.ThoughtDelta) == ["Plan first."]
+    assert stream_recorder.texts(TextDelta) == ["Visible reply."]
+    assert len(stream_recorder.of(stream_events.ThoughtCompleted)) == 1
+
+
+@pytest.mark.asyncio
+async def test_buffered_response_thinking_blocks_emit_one_aggregated_thought():
+    stream_recorder = RecordingPublisher()
+
+    class BufferedThinkingLLM:
+        def bind_tools(self, tools):
+            return self
+
+        async def ainvoke(self, messages):
+            return AIMessage(
+                content=[
+                    {"type": "thinking", "thinking": "Buffered hidden reasoning."},
+                    {"type": "text", "text": "Buffered visible reply."},
+                ]
+            )
+
+    node = create_agent_node(
+        BufferedThinkingLLM(),
+        FakeRegistry(),
+        stream_publisher=stream_recorder,
+    )
+    await node(
+        {
+            "messages": [HumanMessage(content="hi")],
+            "step_count": 0,
+            "turn_id": "turn-buffered",
+            "conversation_id": "conv-buffered",
+        }
+    )
+
+    assert stream_recorder.texts(stream_events.ThoughtDelta) == ["Buffered hidden reasoning."]
+    assert len(stream_recorder.of(stream_events.ThoughtCompleted)) == 1
+    assert stream_recorder.texts(TextDelta) == []
+
+
+# ---------------------------------------------------------------------------
 # A8: LLMClient.stream_events_async against local fake servers
 
 
