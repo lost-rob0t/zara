@@ -104,6 +104,9 @@ def _wire_tool_text(name: str, value: Any) -> str:
         raise RuntimeCodecError(f"wire tool event {name} must be a string")
     if len(value.encode("utf-8")) > 256:
         raise RuntimeCodecError(f"wire tool event {name} exceeds byte limit")
+    # Tool text is semantic payload: reject rather than strip, so silent
+    # sanitization cannot corrupt data (thought deltas below strip instead —
+    # they are display-only and one provider quirk must not cost the delta).
     if any(ord(character) < 0x20 or ord(character) == 0x7F for character in value):
         raise RuntimeCodecError(f"wire tool event {name} contains control characters")
     return value
