@@ -576,3 +576,40 @@ def test_full_chat_renders_an_expandable_thinking_chip_per_turn(tmp_path):
         assert chips[0]._body.isVisibleTo(chips[0])
     finally:
         dispose(window)
+
+
+def test_quick_copilot_renders_the_thinking_chip_and_toggles_with_all(tmp_path):
+    qt_app, bridge, service, window = make_window(QuickCopilotWindow, tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        service.add_user_message(
+            conversation_id, "what changed?", request_id="req-q-thought"
+        )
+        service.apply_event(
+            events.TurnStarted(conversation_id=conversation_id, turn_id="turn-q-th")
+        )
+        service.apply_event(
+            events.AssistantThought(
+                conversation_id=conversation_id, turn_id="turn-q-th", text="Quick thinking."
+            )
+        )
+        service.apply_event(
+            events.ToolStarted(
+                conversation_id=conversation_id,
+                turn_id="turn-q-th",
+                tool_run_id="run-q-1",
+                tool_name="calc",
+            )
+        )
+        window.sync_from_shared_state()
+        qt_app.processEvents()
+
+        chips = thought_chip_segments(window)
+        assert len(chips) == 1
+        assert "Quick thinking." in chips[0].body_text
+
+        window.toggle_all_tool_activity()
+        qt_app.processEvents()
+        assert chips[0]._body.isVisibleTo(chips[0])
+    finally:
+        dispose(window)
