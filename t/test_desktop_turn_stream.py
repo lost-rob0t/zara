@@ -543,3 +543,179 @@ def test_submit_turn_rejects_blank_regenerate_turn_ids():
     command = SubmitTurn(text="ok", regenerate_of_turn="turn-9")
     assert command.regenerate_of_turn == "turn-9"
     assert SubmitTurn(text="ok").regenerate_of_turn is None
+
+
+# ---------------------------------------------------------------------------
+# #643: expandable tool activity + thinking blocks on desktop.
+
+
+def apply_tool(service, conversation_id, run_id, name, *, inputs="", diff="", result=""):
+    service.apply_event(
+        events.ToolStarted(
+            conversation_id=conversation_id,
+            turn_id="turn-643",
+            tool_run_id=run_id,
+            tool_name=name,
+            inputs=inputs,
+        )
+    )
+    service.apply_event(
+        events.ToolCompleted(
+            conversation_id=conversation_id,
+            turn_id="turn-643",
+            tool_run_id=run_id,
+            tool_name=name,
+            success=True,
+            result=result,
+            diff=diff,
+        )
+    )
+
+
+def test_tool_events_carry_inputs_and_diff_on_the_record(tmp_path):
+    service, state = make_service(tmp_path)
+    conversation_id = state.conversation.id
+    start_bound_turn(service, state, conversation_id, "write", "req-643", "turn-643")
+
+    apply_tool(
+        service,
+        conversation_id,
+        "run-1",
+        "edit_file",
+        inputs="path=notes.txt, old_text=bravo",
+        diff="-bravo\n+bravo-delta",
+        result="Edited notes.txt",
+    )
+
+    tool_record = next(
+        message for message in state.messages if message.role is MessageRole.TOOL
+    )
+    assert tool_record.tool_inputs == "path=notes.txt, old_text=bravo"
+    assert tool_record.tool_diff == "-bravo\n+bravo-delta"
+
+    reloaded = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "turn-stream.db"))
+    )
+    restored = reloaded.get_state(conversation_id)
+    restored_record = next(
+        message for message in restored.messages if message.role is MessageRole.TOOL
+    )
+    assert restored_record.content == tool_record.content
+    assert restored_record.tool_inputs == ""
+    assert restored_record.tool_diff == ""
+
+
+def test_thought_deltas_accumulate_into_per_turn_segments(tmp_path):
+    from zara.desktop.conversation.service import MAX_THOUGHT_SEGMENT_CHARS
+
+    service, state = make_service(tmp_path)
+    conversation_id = state.conversation.id
+    start_bound_turn(service, state, conversation_id, "think", "req-th", "turn-th")
+
+    update = service.apply_event(
+        events.AssistantThought(
+            conversation_id=conversation_id, turn_id="turn-th", text="First, "
+        )
+    )
+    assert update is not None and update.thoughts_changed
+    service.apply_event(
+        events.AssistantThought(
+            conversation_id=conversation_id, turn_id="turn-th", text="then the plan."
+        )
+    )
+
+    assert state.thought_segments.get("turn-th") == ()
+    assert state.open_thought["turn-th"] == "First, then the plan."
+    assert service.thoughts_for_turn(conversation_id, "turn-th") == (
+        "First, then the plan.",
+    )
+
+    service.apply_event(
+        events.ToolStarted(
+            conversation_id=conversation_id,
+            turn_id="turn-th",
+            tool_run_id="run-1",
+            tool_name="calc",
+        )
+    )
+    assert state.thought_segments["turn-th"] == ("First, then the plan.",)
+    assert "turn-th" not in state.open_thought
+
+    service.apply_event(
+        events.AssistantThought(
+            conversation_id=conversation_id, turn_id="turn-th", text="Second leg thinking."
+        )
+    )
+    assert service.thoughts_for_turn(conversation_id, "turn-th") == (
+        "First, then the plan.",
+        "Second leg thinking.",
+    )
+
+
+def test_thought_segments_stay_bounded(tmp_path):
+    from zara.desktop.conversation.service import MAX_THOUGHT_SEGMENTS, MAX_THOUGHT_SEGMENT_CHARS
+
+    service, state = make_service(tmp_path)
+    conversation_id = state.conversation.id
+    start_bound_turn(service, state, conversation_id, "flood", "req-fl", "turn-fl")
+
+    for index in range(MAX_THOUGHT_SEGMENTS + 4):
+        service.apply_event(
+            events.ToolStarted(
+                conversation_id=conversation_id,
+                turn_id="turn-fl",
+                tool_run_id=f"run-{index}",
+                tool_name="calc",
+            )
+        )
+        service.apply_event(
+            events.AssistantThought(
+                conversation_id=conversation_id,
+                turn_id="turn-fl",
+                text="y" * (MAX_THOUGHT_SEGMENT_CHARS + 10) + str(index),
+            )
+        )
+
+    assert len(state.thought_segments["turn-fl"]) == MAX_THOUGHT_SEGMENTS
+    segments = service.thoughts_for_turn(conversation_id, "turn-fl")
+    assert len(segments) <= MAX_THOUGHT_SEGMENTS + 1
+    assert all(len(segment) <= MAX_THOUGHT_SEGMENT_CHARS for segment in segments)
+
+
+def test_turn_terminal_closes_the_open_thought_segment(tmp_path):
+    service, state = make_service(tmp_path)
+    conversation_id = state.conversation.id
+    start_bound_turn(service, state, conversation_id, "tail", "req-tl", "turn-tl")
+
+    service.apply_event(
+        events.AssistantThought(
+            conversation_id=conversation_id, turn_id="turn-tl", text="Trailing reasoning."
+        )
+    )
+    assert state.thought_segments.get("turn-tl") == ()
+
+    service.apply_event(
+        events.AgentCompleted(conversation_id=conversation_id, turn_id="turn-tl", success=True)
+    )
+    assert state.thought_segments["turn-tl"] == ("Trailing reasoning.",)
+    assert "turn-tl" not in state.open_thought
+
+
+def test_thoughts_are_process_local_and_never_persisted(tmp_path):
+    service, state = make_service(tmp_path)
+    conversation_id = state.conversation.id
+    start_bound_turn(service, state, conversation_id, "volatile", "req-vl", "turn-vl")
+
+    service.apply_event(
+        events.AssistantThought(
+            conversation_id=conversation_id, turn_id="turn-vl", text="ephemeral"
+        )
+    )
+    assert service.thoughts_for_turn(conversation_id, "turn-vl") == ("ephemeral",)
+
+    reloaded = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "turn-stream.db"))
+    )
+    restored = reloaded.get_state(conversation_id)
+    assert restored.thought_segments.get("turn-vl") is None
+    assert restored.open_thought.get("turn-vl") is None

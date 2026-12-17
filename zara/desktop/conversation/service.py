@@ -715,6 +715,7 @@ class ConversationService:
         elif isinstance(event, events.ToolStarted):
             message.content = f"{name}: running"
             message.status = MessageStatus.STREAMING
+            message.tool_inputs = (getattr(event, "inputs", "") or "").strip()
         elif isinstance(event, events.ToolProgress):
             detail = event.message.strip()
             message.content = f"{name}: {detail}" if detail else f"{name}: running"
@@ -725,6 +726,7 @@ class ConversationService:
         elif isinstance(event, events.ToolCompleted):
             message.content = f"{name}: {result}" if result else f"{name}: completed"
             message.status = MessageStatus.COMPLETE if event.success else MessageStatus.ERROR
+            message.tool_diff = (getattr(event, "diff", "") or "").strip()
         elif isinstance(event, events.ToolFailed):
             message.content = f"{name}: {result}" if result else f"{name}: failed"
             message.status = MessageStatus.ERROR

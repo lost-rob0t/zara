@@ -358,3 +358,221 @@ def test_tool_card_renders_between_text_segments_at_the_call_position(tmp_path):
         ]
     finally:
         dispose(window)
+
+
+# ---------------------------------------------------------------------------
+# #643: click-to-expand, inputs above / output below, themed diff, thoughts.
+
+
+def click_widget(widget) -> None:
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+
+    press = QMouseEvent(
+        QEvent.Type.MouseButtonPress,
+        QPointF(6.0, 6.0),
+        QPointF(6.0, 6.0),
+        Qt.MouseButton.LeftButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
+    widget.mousePressEvent(press)
+    app().processEvents()
+
+
+def test_clicking_the_tool_bubble_toggles_expansion():
+    qt_app = app()
+    widget = MessageWidget(tool_record())
+    try:
+        assert not widget.content_widget.isVisibleTo(widget)
+        click_widget(widget)
+        assert widget.content_widget.isVisibleTo(widget)
+        click_widget(widget)
+        assert not widget.content_widget.isVisibleTo(widget)
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_clicking_user_and_assistant_bubbles_does_not_toggle():
+    qt_app = app()
+    user = MessageWidget(
+        tool_record(id="u1", role=MessageRole.USER, content="question", tool_run_id=None)
+    )
+    assistant = MessageWidget(
+        tool_record(id="a1", role=MessageRole.ASSISTANT, content="reply", tool_run_id=None)
+    )
+    try:
+        click_widget(user)
+        click_widget(assistant)
+        assert user.content_widget.isVisibleTo(user)
+        assert assistant.content_widget.isVisibleTo(assistant)
+    finally:
+        user.deleteLater()
+        assistant.deleteLater()
+        qt_app.processEvents()
+
+
+def iter_layout(layout):
+    index = 0
+    while layout.itemAt(index) is not None:
+        yield layout.itemAt(index)
+        index += 1
+
+
+def test_expanded_tool_activity_shows_inputs_above_output():
+    qt_app = app()
+    widget = MessageWidget(
+        tool_record(
+            status=MessageStatus.COMPLETE,
+            content="edit_file: Edited notes.txt",
+            tool_inputs="path=notes.txt, old_text=bravo",
+            tool_diff="--- a/notes.txt\n+++ b/notes.txt\n-bravo\n+bravo-delta",
+        )
+    )
+    try:
+        widget.set_expanded(True)
+        qt_app.processEvents()
+
+        sections = [
+            item.widget().objectName()
+            for item in iter_layout(widget.content_layout)
+            if item.widget() is not None
+        ]
+        assert "zaraToolInputs" in sections
+        assert "zaraMessageBody" in sections
+
+        inputs_index = sections.index("zaraToolInputs")
+        output_index = sections.index("zaraMessageBody")
+        assert inputs_index < output_index
+
+        inputs_body = next(
+            item.widget()
+            for item in iter_layout(widget.content_layout)
+            if item.widget() is not None
+            and item.widget().objectName() == "zaraToolInputs"
+        )
+        assert "path=notes.txt" in inputs_body.toPlainText()
+
+        diff_frames = [
+            item.widget()
+            for item in iter_layout(widget.content_layout)
+            if item.widget() is not None and item.widget().objectName() == "zaraCodeBlock"
+        ]
+        assert len(diff_frames) == 1
+        assert "+bravo-delta" in diff_frames[0].findChild(type(inputs_body)).toPlainText()
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_tool_diff_lines_get_themed_plus_minus_colors():
+    from zara.desktop.org_markup import highlight_diff
+    from zara.desktop.theme import resolve_theme
+
+    html_text = highlight_diff("--- a/f.txt\n+++ b/f.txt\n@@ -1 +1 @@\n-old\n+new\n ctx", "outrun")
+    theme = resolve_theme("outrun")
+    added_color = theme.colors["active"]
+    removed_color = theme.colors["danger"]
+    assert "+new" in html_text
+    assert added_color in html_text
+    assert "-old" in html_text
+    assert removed_color in html_text
+    assert "ctx" in html_text
+
+
+def test_tool_row_without_inputs_keeps_the_plain_output_layout():
+    qt_app = app()
+    widget = MessageWidget(
+        tool_record(
+            status=MessageStatus.COMPLETE,
+            content="calc: The answer is 4.",
+        )
+    )
+    try:
+        widget.set_expanded(True)
+        qt_app.processEvents()
+        sections = [
+            item.widget().objectName()
+            for item in iter_layout(widget.content_layout)
+            if item.widget() is not None
+        ]
+        assert "zaraToolInputs" not in sections
+        assert "zaraMessageBody" in sections
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def test_running_tool_with_inputs_stays_expandable_and_shows_the_preview():
+    qt_app = app()
+    widget = MessageWidget(
+        tool_record(
+            status=MessageStatus.STREAMING,
+            content="write_file: running",
+            tool_inputs="path=big.txt, content=hello",
+        )
+    )
+    try:
+        assert widget._content_available
+        widget.set_expanded(True)
+        qt_app.processEvents()
+        assert widget.content_widget.isVisibleTo(widget)
+        sections = [
+            item.widget().objectName()
+            for item in iter_layout(widget.content_layout)
+            if item.widget() is not None
+        ]
+        assert "zaraToolInputs" in sections
+    finally:
+        widget.deleteLater()
+        qt_app.processEvents()
+
+
+def thought_chip_segments(window):
+    from zara.desktop.chat_widgets import ThoughtChip
+
+    chips = window.findChildren(ThoughtChip)
+    return [chip for chip in chips if chip.isVisibleTo(window) or chip._segments]
+
+
+def test_full_chat_renders_an_expandable_thinking_chip_per_turn(tmp_path):
+    qt_app, bridge, service, window = make_window(FullChatWindow, tmp_path)
+    try:
+        conversation_id = window.current_conversation_id
+        service.add_user_message(
+            conversation_id, "what changed?", request_id="req-thought"
+        )
+        emit(bridge, events.TurnStarted(conversation_id=conversation_id, turn_id="turn-th"))
+        emit(
+            bridge,
+            events.AssistantThought(
+                conversation_id=conversation_id, turn_id="turn-th", text="Weighing it. "
+            ),
+        )
+        emit(
+            bridge,
+            events.AssistantThought(
+                conversation_id=conversation_id, turn_id="turn-th", text="Now sure."
+            ),
+        )
+        emit(
+            bridge,
+            events.ToolStarted(
+                conversation_id=conversation_id,
+                turn_id="turn-th",
+                tool_run_id="run-1",
+                tool_name="calc",
+            ),
+        )
+        qt_app.processEvents()
+
+        chips = thought_chip_segments(window)
+        assert len(chips) == 1
+        assert "Weighing it. Now sure." in chips[0]._body_text
+
+        chips[0]._toggle.click()
+        qt_app.processEvents()
+        assert chips[0]._body.isVisibleTo(chips[0])
+    finally:
+        dispose(window)

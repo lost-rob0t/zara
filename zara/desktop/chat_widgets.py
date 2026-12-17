@@ -41,7 +41,7 @@ from zara.desktop.conversation import (
 )
 from zara.desktop.file_access import FILE_ACCESS_MODE_ITEMS
 from zara.desktop.icons import icon, make_icon_button
-from zara.desktop.org_markup import detect_markup, highlight_code, org_to_html, split_org_blocks
+from zara.desktop.org_markup import detect_markup, highlight_code, highlight_diff, org_to_html, split_org_blocks
 from zara.desktop.permissions import APPROVAL_POLICY_DESCRIPTIONS, APPROVAL_POLICY_ITEMS
 from zara.desktop.theme import refresh_dynamic_style
 from zara.agent.context import ContextUsageSnapshot
@@ -104,6 +104,11 @@ def activity_summary_label(counts: TurnActivityCounts) -> str:
         if value:
             segments.append(f"{value} {singular if value == 1 else plural}")
     return ", ".join(segments) or "Activity"
+
+
+_BARE_TOOL_STATUS_TEXTS = frozenset(
+    {"queued", "running", "waiting for approval", "completed", "failed", "cancelled"}
+)
 
 
 class ContextMeter(QLabel):
@@ -1345,6 +1350,8 @@ class MessageWidget(QFrame):
         self.code_blocks: list[str] = []
         self.code_languages: list[str] = []
         self.code_bodies: list[_CodeBody] = []
+        self.diff_blocks: list[str] = []
+        self.diff_bodies: list[_CodeBody] = []
         self.body_text = ""
 
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -1462,7 +1469,12 @@ class MessageWidget(QFrame):
         # Status and error are tracked separately: a completion is often a
         # status-only transition on the same mutated record (a thought card
         # freezing its clock), which must still refresh the chrome.
-        signature = (message.role, message.content)
+        signature = (
+            message.role,
+            message.content,
+            message.tool_inputs,
+            message.tool_diff,
+        )
         content_unchanged = signature == self._rendered_signature
         visible_unchanged = (
             content_unchanged
@@ -1595,6 +1607,16 @@ class MessageWidget(QFrame):
         if self._message is not None:
             self._render_content(self._message, self.body_text)
 
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt API
+        if (
+            self._message.role is MessageRole.TOOL
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            self.set_expanded(not self._expanded)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
     def _apply_expansion(self) -> None:
         is_tool = self._message.role is MessageRole.TOOL
         self.expand_toggle.setVisible(is_tool)
@@ -1624,6 +1646,8 @@ class MessageWidget(QFrame):
             self.code_blocks, self.code_languages, self.code_bodies
         ):
             body.set_code_html(highlight_code(code, language, theme_key))
+        for diff_text, body in zip(self.diff_blocks, self.diff_bodies):
+            body.set_code_html(highlight_diff(diff_text, theme_key))
 
     def _copy_code_text(self, code: str) -> None:
         QApplication.clipboard().setText(code)
@@ -1652,20 +1676,17 @@ class MessageWidget(QFrame):
         self.code_blocks.clear()
         self.code_languages.clear()
         self.code_bodies.clear()
+        self.diff_blocks.clear()
+        self.diff_bodies.clear()
 
-        self._content_available = not (
-            message.role is MessageRole.TOOL
-            and content.lower() in {
-                "queued",
-                "running",
-                "waiting for approval",
-                "completed",
-                "failed",
-                "cancelled",
-            }
-        )
-        if not self._content_available:
+        if message.role is MessageRole.TOOL:
+            self._content_available = self._tool_content_available(message, content)
+            if not self._content_available:
+                return
+            self._render_tool_activity(message, content)
             return
+
+        self._content_available = True
 
         if message.role is MessageRole.ASSISTANT:
             self._render_reply_markup(content or "...")
@@ -1677,6 +1698,67 @@ class MessageWidget(QFrame):
         else:
             text.setMarkdown(content)
         self.content_layout.addWidget(text)
+
+    @staticmethod
+    def _tool_content_available(message: MessageRecord, content: str) -> bool:
+        bare_status = content.lower() in _BARE_TOOL_STATUS_TEXTS
+        if not bare_status:
+            return True
+        return bool(message.tool_inputs or message.tool_diff)
+
+    def _render_tool_activity(self, message: MessageRecord, content: str) -> None:
+        if message.tool_inputs:
+            self.content_layout.addWidget(self._section_label("Inputs"))
+            inputs_body = _CodeBody()
+            inputs_body.setObjectName("zaraToolInputs")
+            inputs_body.setPlainText(message.tool_inputs)
+            self.content_layout.addWidget(inputs_body)
+
+        if content.lower() not in _BARE_TOOL_STATUS_TEXTS:
+            if message.tool_inputs:
+                self.content_layout.addWidget(self._section_label("Output"))
+            text = _MessageBody()
+            text.setMarkdown(content)
+            self.content_layout.addWidget(text)
+
+        if message.tool_diff:
+            self.content_layout.addWidget(self._build_diff_block(message.tool_diff))
+
+    @staticmethod
+    def _section_label(title: str) -> QLabel:
+        label = QLabel(title)
+        label.setObjectName("zaraToolSection")
+        return label
+
+    def _build_diff_block(self, diff_text: str) -> QFrame:
+        container = QFrame()
+        container.setObjectName("zaraCodeBlock")
+        container.setFrameShape(QFrame.Shape.NoFrame)
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(11, 10, 11, 11)
+        layout.setSpacing(8)
+
+        header = QHBoxLayout()
+        header.addWidget(QLabel("diff"))
+        header.addStretch(1)
+        copy_button = QPushButton()
+        copy_button.setObjectName("zaraSecondaryAction")
+        copy_button.setAccessibleName("Copy diff")
+        copy_button.setToolTip("Copy diff")
+        make_icon_button(copy_button, "copy")
+        copy_button.clicked.connect(
+            lambda _checked=False, block=diff_text: self._copy_code_text(block)
+        )
+        header.addWidget(copy_button)
+
+        body = _CodeBody()
+        body.set_code_html(highlight_diff(diff_text, _active_theme_key()))
+        self.diff_blocks.append(diff_text)
+        self.diff_bodies.append(body)
+
+        layout.addLayout(header)
+        layout.addWidget(body)
+        return container
 
     def _render_reply_markup(self, content: str) -> None:
         """Render assistant content in Org mode or Markdown, per its markers."""
