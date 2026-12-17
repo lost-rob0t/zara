@@ -309,7 +309,7 @@ def test_floor_fixture_pins_the_reported_regression() -> None:
     assert entry["body_keys"] == ["success"]
 
 
-@pytest.mark.parametrize("bad_version", [0, 4, "2", None])
+@pytest.mark.parametrize("bad_version", [0, 5, "2", None])
 def test_unsupported_negotiated_version_is_rejected_loudly(bad_version) -> None:
     envelope = EventEnvelope(
         sequence=1,
