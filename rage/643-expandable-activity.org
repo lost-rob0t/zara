@@ -70,3 +70,44 @@ exact candidate head before any done/3 ledger append.
 Planned next steps: worker reports → review agent per worker → full gate at
 candidate head → ledger done/3 appends → council of 3 fresh agents votes on
 the final diff → integration (PR only if council approves).
+
+** Iteration 1 — workers, reviews, closure
+
+Worker A (wire + desktop), 13 commits dcff3f456..5fab037ac: protocol v4
+(=carry_post_v3_vocabulary= gating), =AssistantThought= event, single-producer
+diffs at the FileTooling seam via =pop_last_diff=/=zara_diff_source=, desktop
+click-to-expand + inputs/output/themed diff + thinking chips (both windows),
+parity v4 pins, changelog, wiki. Gates: focused suites green; full battery
+classified (every failure base-verified or environment-class; M2 stale pin
+fixed by 536468d3e).
+
+Worker B (Android), 6 commits 5a32e9e11..b4952c795: codec v4 ingest
+(inputs/diff/assistant.thought, byte-for-byte pinned strings), tracker
+ThoughtDelta + command inputs/output/diff, conversations store v4 (fixed a
+real v3-activity migration bug), expandable rows with ZaraTheme diff colors,
+a11y semantics, +7 test baseline 1306/0.
+
+Review agents (one per worker, adversarial, re-ran gates):
+
+- Android review: APPROVE. 65/65 re-run green; pinned strings byte-for-byte;
+  v3 store migration fix verified real; 3 minors fixed by Worker B
+  (797eddf3c v3 handshake pin, c93b6d1c6 mid-turn expansion memory,
+  b4952c795 diff-truncation disclosure).
+- Desktop/wire review: REQUEST-CHANGES → dispositioned. B1 (ledger atom
+  unquoted, neutered contract gate) + N6 (w2 gate paths) fixed by
+  orchestrator; M2 (wire-floor v4 stale pin → boundary 5) and M3 (Android
+  v3-handshake changelog bullet) fixed by Worker A; N4 filed as Forgejo
+  #646 (desktop cross-restart persistence parity, mirroring debt).
+  Leak-invariant narrowing verdict: spec-driven, not weakened (only
+  ToolStarted.inputs exempted; rejection/failure pins untouched). v4 floor:
+  correct, gating load-bearing, floor shapes still pinned. Diff seam: sound
+  (N5 cross-turn diff race noted as cosmetic hardening follow-up).
+
+Integration: ledger closed at c2332ba7d (done/3 ×3 with slice-commit
+provenance, milestone_done; pending=0, no violations/dupes/orphans; contract
+test 4/4 green). prolog-verify observations (w1/w2/w3, android_unit_gate,
+full battery) running at the closure head; check to follow.
+
+Council of 3 fresh agents: queued after observations, voting blind to the
+prior review verdicts on the branch diff vs master.
+
