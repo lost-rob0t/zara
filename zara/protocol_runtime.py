@@ -263,6 +263,9 @@ def _wire_tool_text(name: str, value: Any) -> str:
         raise RuntimeCodecError(f"wire tool event {name} must be a string")
     if len(value.encode("utf-8")) > 256:
         raise RuntimeCodecError(f"wire tool event {name} exceeds byte limit")
+    # Tool text is semantic payload: reject rather than strip, so silent
+    # sanitization cannot corrupt data (thought deltas below strip instead —
+    # they are display-only and one provider quirk must not cost the delta).
     if any(ord(character) < 0x20 or ord(character) == 0x7F for character in value):
         raise RuntimeCodecError(f"wire tool event {name} contains control characters")
     return value
@@ -272,6 +275,28 @@ def _wire_tool_result(value: Any) -> str:
     if not isinstance(value, str):
         return ""
     return value[: events.MAX_TOOL_RESULT_CHARS]
+
+
+_THOUGHT_CONTROL_CHARS = frozenset(
+    (set(range(0x00, 0x20)) | {0x7F}) - {0x09, 0x0A, 0x0D}
+)
+
+
+def _wire_thought_text(name: str, value: Any) -> str:
+    """Bound and sanitize one reasoning delta for the wire (#643).
+
+    Dangerous control characters are stripped rather than rejected so one
+    provider quirk cannot cost every peer the delta; tab, LF and CR survive
+    for verbatim reasoning display. Bounding is unchanged.
+    """
+    if not isinstance(value, str):
+        raise RuntimeCodecError(f"wire thought event {name} must be a string")
+    cleaned = "".join(
+        character
+        for character in value
+        if ord(character) not in _THOUGHT_CONTROL_CHARS
+    )
+    return cleaned[: events.MAX_THOUGHT_CHARS]
 
 
 def _closed_body(
@@ -758,10 +783,30 @@ def runtime_event_to_message(
         if carry_post_v2_vocabulary and event.reason:
             body["reason"] = event.reason
         message_type = "turn.completed"
+    elif type(event) is events.TurnDegraded:
+        # #656: turn.degraded is post-v2 vocabulary — a v2 floor peer's
+        # strict codec rejects unknown types, so it never leaves for them
+        # (the transport skips the encode error); v3 peers get the bounded
+        # {reason} body.
+        if not carry_post_v2_vocabulary:
+            raise RuntimeCodecError("turn.degraded requires protocol v3")
+        message_type, body = "turn.degraded", {"reason": event.reason}
     elif type(event) is events.AssistantStarted:
         message_type, body = "assistant.started", {}
     elif type(event) is events.AssistantDelta:
         message_type, body = "assistant.delta", {"text": event.text}
+    elif type(event) is events.ReasoningDelta:
+        # #643: assistant.thought is post-v2 vocabulary — a v2 floor peer's
+        # strict codec rejects unknown types, so it never leaves for them
+        # (the transport skips the encode error) and v3 peers get the
+        # bounded {text} delta.
+        if not carry_post_v2_vocabulary:
+            raise RuntimeCodecError("assistant.thought requires protocol v3")
+        message_type, body = "assistant.thought", {
+            "text": _wire_thought_text("text", event.text)
+        }
+    elif type(event) in {events.ReasoningStarted, events.ReasoningCompleted}:
+        raise RuntimeCodecError("reasoning lifecycle boundaries stay in process")
     elif type(event) is events.AssistantComplete:
         message_type, body = "assistant.completed", {
             "text": event.text,

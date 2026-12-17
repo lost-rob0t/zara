@@ -109,6 +109,16 @@ sealed interface TextServerMessage {
         val text: String,
     ) : TextServerMessage
 
+    /** One bounded hidden-reasoning delta (`assistant.thought`, v3 vocabulary). */
+    data class ThoughtDelta(
+        override val id: String,
+        override val sessionId: String,
+        val conversationId: String?,
+        val turnId: String,
+        val sequence: Long,
+        val text: String,
+    ) : TextServerMessage
+
     data class AssistantCompleted(
         override val id: String,
         override val sessionId: String,
@@ -363,6 +373,9 @@ object ZaraTextCodec {
     // they ride the wire; decode mirrors that bound (bytes allow UTF-8).
     private const val maxToolResultChars = 280
     private const val maxToolResultBytes = 280 * 4
+    // The daemon bounds reasoning deltas at MAX_THOUGHT_CHARS (4096) before
+    // they ride the wire; decode mirrors that bound (desktop client parity).
+    private const val maxThoughtChars = 4096
     private const val maxApprovalTextBytes = 256
     private const val maxApprovalInputsBytes = 1024
     private const val maxConversationIdBytes = 128
@@ -974,6 +987,17 @@ object ZaraTextCodec {
                     turnId = wireRequired(turnId, "assistant.delta requires turn_id"),
                     sequence = wireRequired(sequence, "assistant.delta requires seq"),
                     text = requireBoundedText(body, "text"),
+                )
+            }
+            "assistant.thought" -> {
+                rejectUnknown(body, setOf("text"), "assistant.thought body")
+                TextServerMessage.ThoughtDelta(
+                    id = id,
+                    sessionId = wireRequired(sessionId, "assistant.thought requires session_id"),
+                    conversationId = conversationId,
+                    turnId = wireRequired(turnId, "assistant.thought requires turn_id"),
+                    sequence = wireRequired(sequence, "assistant.thought requires seq"),
+                    text = requireBoundedThoughtText(body),
                 )
             }
             "assistant.completed" -> {
@@ -1696,6 +1720,12 @@ object ZaraTextCodec {
 
     private fun requireBoundedText(objectValue: Map<String, Any?>, key: String): String =
         requireString(objectValue, key, maxTextBytes)
+
+    private fun requireBoundedThoughtText(objectValue: Map<String, Any?>): String {
+        val text = requireBoundedText(objectValue, "text")
+        if (text.length > maxThoughtChars) throw ZaraWireException("text exceeds character limit")
+        return text
+    }
 
     private fun optionalBoundedToolResult(objectValue: Map<String, Any?>): String {
         val value = objectValue["result"] ?: return ""

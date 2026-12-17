@@ -48,6 +48,49 @@ class ZaraTextCodecTest {
         }
     }
 
+    @Test fun `assistant thought delta decodes into the reasoning display event`() {
+        val decoded = ZaraTextCodec.decode(
+            frames(
+                "{\"body\":{\"text\":\"thinking it through\"},\"conversation_id\":\"conversation-1\",\"id\":\"thought-1\",\"payload_count\":0,\"seq\":2,\"session_id\":\"session-1\",\"timestamp_ns\":6,\"turn_id\":\"turn-1\",\"type\":\"assistant.thought\"}"
+            )
+        )
+        val thought = decoded as TextServerMessage.ThoughtDelta
+        assertEquals("thought-1", thought.id)
+        assertEquals("session-1", thought.sessionId)
+        assertEquals("conversation-1", thought.conversationId)
+        assertEquals("turn-1", thought.turnId)
+        assertEquals(2L, thought.sequence)
+        assertEquals("thinking it through", thought.text)
+    }
+
+    @Test fun `assistant thought rejects unknown fields and missing correlation`() {
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames(
+                    "{\"body\":{\"text\":\"x\",\"junk\":\"y\"},\"id\":\"thought-2\",\"payload_count\":0,\"seq\":1,\"session_id\":\"session-1\",\"timestamp_ns\":6,\"turn_id\":\"turn-1\",\"type\":\"assistant.thought\"}"
+                )
+            )
+        }
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames(
+                    "{\"body\":{\"text\":\"x\"},\"id\":\"thought-3\",\"payload_count\":0,\"seq\":1,\"timestamp_ns\":6,\"turn_id\":\"turn-1\",\"type\":\"assistant.thought\"}"
+                )
+            )
+        }
+    }
+
+    @Test fun `assistant thought delta is bounded like the desktop wire codec`() {
+        val oversized = "x".repeat(4097)
+        assertThrows(ZaraWireException::class.java) {
+            ZaraTextCodec.decode(
+                frames(
+                    "{\"body\":{\"text\":\"$oversized\"},\"id\":\"thought-4\",\"payload_count\":0,\"seq\":1,\"session_id\":\"session-1\",\"timestamp_ns\":6,\"turn_id\":\"turn-1\",\"type\":\"assistant.thought\"}"
+                )
+            )
+        }
+    }
+
     @Test fun `capability snapshot is closed sorted and session bound`() {
         val frames = ZaraCapabilityCodec.encodeSnapshot(
             requestId = "caps-1",

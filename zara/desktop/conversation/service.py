@@ -26,6 +26,11 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).replace(tzinfo=None).isoformat(timespec="microseconds")
 
 
+_DELTA_SAVE_INTERVAL = 24
+
+_THOUGHT_PREFIX = "Thought: "
+
+
 @dataclass(frozen=True)
 class ConversationUpdate:
     conversation_id: str
@@ -45,6 +50,8 @@ class ConversationService:
         self._states: dict[str, ConversationState] = {}
         self._pending_requests: dict[str, tuple[str, str]] = {}
         self._last_active_conversation_id: Optional[str] = None
+        self._stream_dirty: dict[str, MessageRecord] = {}
+        self._stream_deltas_since_save = 0
 
     def create_conversation(self, title: str = "New chat") -> ConversationState:
         with self._lock:
@@ -311,6 +318,33 @@ class ConversationService:
                 active_turn_changed=True,
             )
 
+    def add_system_notice(
+        self,
+        conversation_id: str,
+        content: str,
+        error: str = "",
+    ) -> Optional[ConversationUpdate]:
+        """Append one one-line system row so non-turn command failures stay
+        visible in the transcript instead of being consumed silently."""
+
+        with self._lock:
+            try:
+                state = self.get_state(conversation_id)
+            except KeyError:
+                return None
+            notice = self._new_message(
+                state,
+                role=MessageRole.SYSTEM,
+                turn_id=None,
+                content=content,
+                status=MessageStatus.ERROR,
+                error=error or content,
+            )
+            return ConversationUpdate(
+                conversation_id=conversation_id,
+                message_ids=(notice.id,),
+            )
+
     def apply_event(self, event: events.RuntimeEvent) -> Optional[ConversationUpdate]:
         with self._lock:
             conversation_id = event.conversation_id or self._last_active_conversation_id
@@ -392,7 +426,7 @@ class ConversationService:
                 if event.text:
                     message.content += event.text
                 message.status = MessageStatus.STREAMING
-                self.store.save_message(message)
+                self._defer_stream_save(message)
                 if event.turn_id:
                     state.active_turn_id = event.turn_id
                 return ConversationUpdate(
@@ -446,6 +480,19 @@ class ConversationService:
                     message_ids=(message.id,),
                 )
 
+            if isinstance(event, (
+                events.ReasoningStarted,
+                events.ReasoningDelta,
+                events.ReasoningCompleted,
+            )):
+                if not event.turn_id:
+                    return None
+                message = self._reduce_reasoning_event(state, event)
+                return ConversationUpdate(
+                    conversation_id=conversation_id,
+                    message_ids=(message.id,),
+                )
+
             if isinstance(event, (events.AssistantFailed, events.AgentFailed, events.TurnFailed)):
                 message = self._ensure_assistant(state, event.turn_id)
                 reason = event.reason or "assistant failed"
@@ -454,12 +501,13 @@ class ConversationService:
                 if not message.content:
                     message.content = "Zara could not complete this response."
                 self.store.save_message(message)
+                closed_thoughts = self._close_open_thoughts(state, event.turn_id)
                 approvals_changed = self._clear_turn_approvals(state, event.turn_id)
                 if state.active_turn_id == event.turn_id:
                     state.active_turn_id = None
                 return ConversationUpdate(
                     conversation_id=conversation_id,
-                    message_ids=(message.id,),
+                    message_ids=(message.id,) + closed_thoughts,
                     active_turn_changed=True,
                     approvals_changed=approvals_changed,
                 )
@@ -531,6 +579,13 @@ class ConversationService:
                 events.ToolFailed,
                 events.ToolCancelled,
             )):
+                # Reasoning closes before tool activity begins; keep the
+                # rows in that order even when the runtime boundary was
+                # lost (mirrors Android's closeOpenThought).
+                if isinstance(
+                    event, (events.ToolQueued, events.ToolStarted, events.ToolWaitingForUser)
+                ):
+                    self._close_open_thoughts(state, event.turn_id)
                 message = self._reduce_tool_event(state, event)
                 return ConversationUpdate(
                     conversation_id=conversation_id,
@@ -553,6 +608,34 @@ class ConversationService:
                 )
 
             return None
+
+    def flush_streaming_saves(self) -> int:
+        """Persist deferred streaming legs now; returns the saved count.
+
+        Streaming deltas mutate their record in memory and defer the
+        durable write (issue #649): leg boundaries, terminal states, and
+        every non-delta event already save immediately, so this only
+        carries the still-streaming legs between bounded write bursts.
+        """
+        with self._lock:
+            if not self._stream_dirty:
+                return 0
+            dirty = [
+                message
+                for message in self._stream_dirty.values()
+                if message.status is MessageStatus.STREAMING
+            ]
+            self._stream_dirty.clear()
+            self._stream_deltas_since_save = 0
+            for message in dirty:
+                self.store.save_message(message)
+            return len(dirty)
+
+    def _defer_stream_save(self, message: MessageRecord) -> None:
+        self._stream_dirty[message.id] = message
+        self._stream_deltas_since_save += 1
+        if self._stream_deltas_since_save >= _DELTA_SAVE_INTERVAL:
+            self.flush_streaming_saves()
 
     def _track_approval_event(self, state: ConversationState, event: events.RuntimeEvent) -> bool:
         tool_run_id = getattr(event, "tool_run_id", None)
@@ -652,6 +735,74 @@ class ConversationService:
             message.error = event.reason
         self.store.save_message(message)
         return message
+
+    def _reduce_reasoning_event(
+        self, state: ConversationState, event: events.RuntimeEvent
+    ) -> MessageRecord:
+        message = self._open_thought(state, event.turn_id)
+        if isinstance(event, events.ReasoningStarted):
+            if message is not None:
+                message.status = MessageStatus.COMPLETE
+                self.store.save_message(message)
+            return self._new_message(
+                state,
+                role=MessageRole.TOOL,
+                turn_id=event.turn_id,
+                content=_THOUGHT_PREFIX,
+                status=MessageStatus.STREAMING,
+            )
+        if message is None:
+            message = self._new_message(
+                state,
+                role=MessageRole.TOOL,
+                turn_id=event.turn_id,
+                content=_THOUGHT_PREFIX,
+                status=MessageStatus.STREAMING,
+            )
+        if isinstance(event, events.ReasoningDelta):
+            if event.text:
+                message.content = (
+                    message.content + event.text
+                )[: len(_THOUGHT_PREFIX) + events.MAX_THOUGHT_CHARS]
+                message.status = MessageStatus.STREAMING
+                self._defer_stream_save(message)
+            return message
+        message.status = MessageStatus.COMPLETE
+        self.store.save_message(message)
+        return message
+
+    def _open_thought(
+        self, state: ConversationState, turn_id: Optional[str]
+    ) -> Optional[MessageRecord]:
+        if not turn_id:
+            return None
+        for candidate in reversed(state.messages):
+            if (
+                candidate.role is MessageRole.TOOL
+                and candidate.turn_id == turn_id
+                and candidate.status is MessageStatus.STREAMING
+                and candidate.content.startswith(_THOUGHT_PREFIX)
+            ):
+                return candidate
+        return None
+
+    def _close_open_thoughts(
+        self, state: ConversationState, turn_id: Optional[str]
+    ) -> tuple[str, ...]:
+        if not turn_id:
+            return ()
+        closed: list[str] = []
+        for candidate in state.messages:
+            if (
+                candidate.role is MessageRole.TOOL
+                and candidate.turn_id == turn_id
+                and candidate.status is MessageStatus.STREAMING
+                and candidate.content.startswith(_THOUGHT_PREFIX)
+            ):
+                candidate.status = MessageStatus.COMPLETE
+                self.store.save_message(candidate)
+                closed.append(candidate.id)
+        return tuple(closed)
 
     def _tool_follows(self, state: ConversationState, message: MessageRecord) -> bool:
         following = False

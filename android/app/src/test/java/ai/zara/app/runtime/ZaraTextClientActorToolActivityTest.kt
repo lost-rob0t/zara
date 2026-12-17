@@ -58,6 +58,48 @@ class ZaraTextClientActorToolActivityTest {
         client.close()
     }
 
+    @Test fun `assistant thought deltas stream into thought blocks and the final activity`() {
+        val dealer = ScriptedToolActivityDealer(
+            responses = listOf(
+                helloOk("hello-ok", "req-1", "session-1", 2),
+                capabilityAck("caps-ok", "req-caps", "session-1", 3),
+                server("{\"conversation_id\":\"conversation-1\",\"id\":\"accepted-1\",\"payload_count\":0,\"reply_to\":\"req-2\",\"session_id\":\"session-1\",\"timestamp_ns\":4,\"turn_id\":\"turn-1\",\"type\":\"turn.accepted\"}"),
+                server("{\"body\":{\"text\":\"weighing the options\"},\"conversation_id\":\"conversation-1\",\"id\":\"thought-1\",\"payload_count\":0,\"seq\":1,\"session_id\":\"session-1\",\"timestamp_ns\":5,\"turn_id\":\"turn-1\",\"type\":\"assistant.thought\"}"),
+                server("{\"body\":{\"text\":\"The answer is 4\"},\"conversation_id\":\"conversation-1\",\"id\":\"delta-1\",\"payload_count\":0,\"seq\":2,\"session_id\":\"session-1\",\"timestamp_ns\":6,\"turn_id\":\"turn-1\",\"type\":\"assistant.delta\"}"),
+                server("{\"body\":{\"success\":true,\"text\":\"The answer is 4\"},\"conversation_id\":\"conversation-1\",\"id\":\"done-1\",\"payload_count\":0,\"seq\":3,\"session_id\":\"session-1\",\"timestamp_ns\":7,\"turn_id\":\"turn-1\",\"type\":\"assistant.completed\"}"),
+                server("{\"body\":{\"success\":true},\"conversation_id\":\"conversation-1\",\"id\":\"turn-done-1\",\"payload_count\":0,\"seq\":4,\"session_id\":\"session-1\",\"timestamp_ns\":8,\"turn_id\":\"turn-1\",\"type\":\"turn.completed\"}"),
+            )
+        )
+        val client = ZaraTextClientActor(
+            dealerFactory = TextDealerFactory { dealer },
+            requestIds = sequenceOf("req-1", "req-caps", "req-2").iterator(),
+            timestamps = sequenceOf(1L, 2L, 9L).iterator(),
+        )
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), generation = 4).get()
+
+        val updates = mutableListOf<Pair<String, List<TurnActivityBlock>>>()
+        client.setTurnStreamListener { text, activity -> updates += text to activity }
+
+        val result = client.submitText(
+            generation = 4,
+            sessionId = "session-1",
+            conversationId = "conversation-1",
+            text = "hello",
+        ).get()
+
+        val thoughts = result.activity.filter { it.kind is TurnActivityBlock.Kind.Thought }
+        assertEquals(1, thoughts.size)
+        assertEquals(
+            TurnActivityBlock.Kind.Thought("weighing the options"),
+            thoughts.single().kind,
+        )
+        assertTrue(
+            updates.any { (_, activity) -> activity.any { it.kind is TurnActivityBlock.Kind.Thought } },
+        )
+        assertEquals("The answer is 4", updates.last().first)
+        client.close()
+    }
+
     @Test fun `tool events with stale correlation fail closed`() {
         val dealer = ScriptedToolActivityDealer(
             responses = listOf(

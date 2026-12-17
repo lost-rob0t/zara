@@ -36,7 +36,9 @@ swipl). CI fails while any task of an active milestone is open.
 * Honest data notes
 
 - "Thoughts" are the assistant's visible narration segments between tool
-  runs; hidden model reasoning is deliberately not on the wire.
+  runs; hidden model reasoning now streams as the bounded, v3-gated
+  =assistant.thought= ={text}= delta and renders in the same activity
+  layers — lifecycle boundaries stay in-process.
 - Remote assistant deltas previously dropped; they now stream live.
 - The unpaired pairing shell (dead code) was removed; QR pairing lives in
   Settings ▸ Connection.

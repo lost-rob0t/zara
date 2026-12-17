@@ -1,0 +1,319 @@
+#+TITLE: 2026-12-16 — operator desktop/runtime batch (#647-#658)
+#+STARTUP: showall
+
+* Iteration 1 — batch filing + 4-slice implementation
+** Start
+- Immutable RAGE start commit: 6c9bc7fdf (origin/master at worktree creation)
+- Ledger commit: 837d774c9 (milestone operator_batch_2026_12, 4 slices + integration)
+- Worktree: /home/unseen/git/worktrees/zarathushtra-operator-batch-desktop-ux-2026-12-16 (branch operator-batch/desktop-ux-2026-12-16)
+
+** Consumed issues (operator report, filed 2026-12-16)
+- NEW: #647 subagents epic, #648 Prolog slash commands, #649 desktop lag, #650 /goal + early stop,
+  #651 desktop streaming, #652 slash menu, #653 expansion layers, #654 backgroundable runs,
+  #655 context meter live update, #656 mid-turn deaths, #657 org ** discipline, #658 recycle icon.
+- NOT duplicated (comments instead): #471 (thought blocks — still observed; UX contracts pinned in
+  #643/#651/#653), #447 (history — extended with default-open + persisted state requirements).
+
+** Execution plan
+- 4 workers, sequential (single worktree, file-ownership discipline):
+  1. #649 #653 #655 #658 desktop transcript layer
+  2. #651 + #471-runtime streaming + reasoning/thought blocks (v3-gated assistant.thought)
+  3. #654 #647 #656 background runs + subagents + death reasons
+  4. #648 #652 #650 #657 commands + goal + org discipline
+- Review agent spawned per worker exit; 5-agent council vote before PR; merge-on-green after.
+
+** Evidence
+- Worker 1 (slice 1, #649 #653 #655 #658): commit 5d9ecd5c1. RED evidence captured
+  (ImportError ActivitySummaryRow / AttributeError _context_refresh_timer / icon ink assertion),
+  then GREEN. Integrator machine-observed via prolog-verify at 5d9ecd5c1:
+  - gate: nix develop -c pytest -q t/test_transcript_expansion.py t/test_context_meter_desktop.py
+    t/test_desktop_icon_chrome.py t/test_adaptive_copilot.py t/test_quick_copilot.py → 87 passed
+  - adjacent: t/test_desktop_turn_stream.py t/test_desktop_state.py → 16 passed
+  - worker-reported regression sweep: 273 tests across 22 desktop suites, parity unchanged.
+  - New surfaces: TranscriptRenderer (bubble-only top level + ActivitySummaryRow), coalesced
+    delta persistence (defer 24 + quiet-period flush), mid-turn meter refresh (1500ms single-shot),
+    recycle glyph. Reviewer 1 dispatched (commit-scoped, read-only) ses_d7e0c3260ffezErebrgBYJ1kcU.
+- Worker 2 (slice 2, #651 + #471-runtime): commit 274d6386d on 5d9ecd5c1. 13 files: thought stream
+  events, graph.py capture (both provider shapes) + bare-string _content_text fix, Reasoning*
+  events (4096 clamp), assistant.thought in SERVER_MESSAGE_TYPES, v3-gated wire emit (lifecycle
+  stays in-process), zmq client decode, desktop "Thought: " TOOL rows with live "Thought for Ns"
+  clock, all 5 Reviewer-1 follow-ups (shutdown flush + order spy test, expand-gap arrival sync,
+  SYSTEM rows top-level, a11y pluralization, dead API removed). RED evidence: no attribute
+  ReasoningStarted / flush-order / visibility assertions. Integrator machine-observed at
+  274d6386d: 138 passed (7-suite gate) + 107 passed (wire floor + parity + reasoning).
+- Reviewer 2 dispatched (commit-scoped 274d6386d, read-only) ses_d7df218cffferSGwz7167uJDZa —
+  wire-safety focus: v2-floor leak paths, bounded decode before allocation, in-process lifecycle.
+- Reviewer 2 verdict: PASS-WITH-NOTES on 274d6386d. Wire safety proven: v3 gate raise skips only
+  that frame per route (except-continue in both encode sites), held envelopes re-encode per route
+  version, 5MB ZMQ MAXMSGSIZE + 64KB envelope pre-parse bound the payload; capture state machine
+  per-leg local, idempotent close, no plain-text regression at any _content_text call site;
+  reduction clamped, restart-fenced, in-process reachability confirmed (QtRuntimeBridge drains
+  unfiltered). Findings queued for Worker 2 follow-up round (after Worker 3 exits to avoid
+  protocol_runtime.py write collision): [should-fix] wiki/android-ui-refresh.org:39 stale
+  "reasoning not on the wire" bullet; [note] _wire_thought_text should STRIP control chars
+  instead of raising (provider \x0b currently loses the delta on the wire); [note] add guard
+  test pinning in-process delivery path (publisher → bridge → service) against future wire reroute.
+- Worker 3 (slice 3, #654 #647 #656): commit 9686f16a5 on 274d6386d. New: background_runs.py
+  (BackgroundRunManager single detach seam, 16k-bounded, reconnect/shutdown records), subagents.py
+  (SubagentManager + SubagentToolPolicy + RestrictedToolRegistry, [subagents] default OFF,
+  max_concurrent 2), subagent_tools.py (spawn/status/cancel); graph.py zara_background reserved
+  option stripped pre-validation + stream-stall watchdog + TurnDegraded(reason) on budget
+  exhaustion; context.py bounded notice queue (cap 8, drop-oldest, drain-once next turn);
+  runtime/host.py outer turn guard (reasoned AgentFailed on unexpected death, reasoned internal
+  cancellation, #484 lesson); turn.degraded wire type v3-gated like assistant.thought;
+  ProviderStallError + one-safe-retry-then-loud. RED evidence: ModuleNotFoundError
+  background_runs / ProviderStallError. Integrator machine-observed at 9686f16a5: 55 passed
+  (3 new suites) + 96 passed (agent history, turn stream, reasoning, wire floor). Worker
+  sweep: 348 passed across 20 adjacent suites. Pre-existing env failure noted:
+  t/test_latency_metrics.py (portaudio/alsa GLIBC, unrelated).
+- Reviewer 3 dispatched (commit-scoped 9686f16a5, read-only) ses_d7daa7428ffenQ9YXEFAuOS3lU —
+  approval-bypass focus: zara_background stripped BEFORE approval, spawn tools default-off
+  enforced at registration, watchdog false-positive risk on long tools, cancel mislabeling.
+- Reviewer 3 verdict: FAIL on 9686f16a5 (blocker). [blocker] child escalation denial not enforced
+  on the production spawn path: default spawn (tools=None) → allowlist None → process_async skips
+  RestrictedToolRegistry → child gets the FULL parent registry incl. approval-requiring tools and
+  spawn family (recursion possible); SubagentToolPolicy.from_parent has zero production call sites;
+  escalation tests construct policies by hand (parallel-mock-universe failure). Fixes queued for a
+  Worker 3 follow-up round (after Worker 4 exits to avoid graph.py collision):
+  (a) manager derives child allowlist via from_parent (parent names + approval predicate injected
+  at construction), absent allowlist means restricted-inherited, fail closed for detached children;
+  (b) [should-fix] inline fallback at graph.py:1014 must use cleaned_call (un-stripped
+  zara_background reaches ToolNode on decline/fallback; approval preview shows it too);
+  (c) [should-fix] reconnect() dead + non-idempotent — remove (dead-code rule);
+  (d) [should-fix] SubagentManager never calls injected cancel_turn — coordinator-side child
+  turn cleanup gap vs task-runner pattern;
+  (e) [should-fix] approved-call+background branch untested (decision-gate test never reaches
+  the cleaned-args re-check);
+  [notes] reason_text_for at graph.py:600 (empty str(error) → generic floor); notice_text
+  clamps module constant not config; conversation-invalidation drops pending notices (deliberate
+  decision item); wire gating + one-seam + bounding + cancel-distinction all verified clean.
+- Worker 4 (slice 4, #648 #652 #650 #657): commit 45c99d86f on 9686f16a5. New:
+  modules/slash_commands.pl (canonical registry, /goal builtin same predicate, runtime-built-goal
+  autoloader guard vs infinite self-dispatch), modules/goal_store.pl (durable goals →
+  ~/.config/zarathushtra/goals.pl), scripts/test-prolog-slash-commands.sh + plunit 21 tests;
+  zara/slash_commands.py (fail-closed invoke gating via query_touches_effects/1); prompting.py
+  org discipline + goal context/continuation; graph.py _with_goal_continuation (view-only,
+  post-tool legs, never in history); reply_format.py sanitize_org_emphasis (bounded, code-block
+  safe); desktop SlashCommandMenu + SlashCommandController + goal banner across chat/quick/
+  copilot; wiki/slash-commands-and-goals.org. RED evidence: ModuleNotFoundError zara.slash_commands
+  / missing goal_context_text / missing sanitize_org_emphasis. Integrator machine-observed at
+  45c99d86f: 61 passed (primary gate), 127 passed (keep-green set), plunit 21/21.
+- Reviewer 4 dispatched (commit-scoped 45c99d86f, read-only) ses_d7d4aa403ffeIe5wurvZ3Ynrol —
+  injection focus: prolog_string_literal breakout, fail-closed invoke gating, view-only goal
+  injection never persisting, sanitizer code-block safety, submit interception double-send.
+- Reviewer 4 verdict: FAIL on 45c99d86f (two blockers). Sound: autoloader guard non-recursive,
+  no string-literal breakout (quote_string/prolog_string_literal verified), validator bounds,
+  goal store ~q serialization + per-conversation scoping, view-only continuation pinned, sanitizer
+  fail-safe on unterminated blocks, no forbidden files. BLOCKERS: (1) QuickComposer Escape-to-hide
+  dead — Escape only dismisses an open menu, else falls through to ChatComposer which never emits
+  escape_requested; existing t/test_quick_copilot.py:193 asserts hide and was NOT in the recorded
+  gate set. Fix: explicit branch (menu open → dismiss, else emit escape_requested) + run that suite.
+  (2) goal continuation appends SystemMessage after ToolMessage (graph.py:1136) → langchain-anthropic
+  rejects non-leading system messages → /goal turns die post-tool on anthropic; leg tests used a
+  duck-typed LLM so untested by construction. Fix: replace the LEADING system message's content
+  with continuation appended (keep marker, keep view-only) + leg test asserting no SystemMessage
+  at index > 0. SHOULD-FIX: (3) desktop invoke gate re-implements (and diverges from) the
+  fail-closed service gate and leans on the weak effect classifier (call(retractall,foo) classifies
+  pure; kb_config-mutating sample cemented ungated) — route through invoke_requires_approval
+  semantics + extend classifier (call/N subterms, effecting_tool names); (4) permission-contract
+  test now allows arbitrary RunPrologQuery from scope-less windows — narrow to the goal banner read;
+  (5) ChatComposer hard-requires slash_menu attr — default None in __init__. NOTES: dropped
+  concurrent submits, ignored invoke receipts, bare-/ usage text, non-atomic goals.pl write,
+  dead confirm_gated_invoke line, 4-star sanitizer residual, Android mirror declared remainder.
+- Reviewer 4 session note: ses_d7d4aa404ffeN3Qocbi6HrCctR errored ("Failed to execute statement"),
+  resumed, delivered this audit. Worker 3 fix round runs as ses_d7d4aa403ffeIe5wurvZ3Ynrol.
+- Worker 3 FIX ROUND dispatched (ses_d7d4aa403ffeIe5wurvZ3Ynrol) on top of 45c99d86f: blocker
+  (deny-by-default child policy via from_parent on the production spawn path, fail-closed
+  detached children, seam-level tests) + should-fixes (cleaned_call fallback + cleaned approval
+  preview, remove dead reconnect(), wire cancel_turn in child failure/cancel paths,
+  approved-call-refuses-backgrounding test) + cheap notes (reason_text_for graph.py:600,
+  config-aware notice clamp).
+- Worker 3 FIX ROUND landed: commit f6f0abed9 on 45c99d86f. All 7 reviewer-3 findings closed:
+  blocker enforced at the production spawn path (SubagentManager takes parent_tools +
+  approval_required at construction, derives child allowlist via from_parent inside spawn(),
+  model suggestion intersected-only, empty allowlist = deny-all via `is not None`, host fails
+  closed to deny-all on missing registry, latent RestrictedToolRegistry.prepare_async non-async
+  bug fixed); cleaned_call fallback + cleaned approval preview; dead reconnect() removed;
+  cancel_turn wired into child failure/cancel settlements; approved-call+background branch
+  tested; reason_text_for at graph.py:606 (moved to zara/error_text.py); config-aware notice
+  clamp. Seam-level RED→GREEN per finding (e.g. RED 'raw registry bound tools', TypeError
+  parent_tools, 'turn-sub-1' cancel spy). Integrator machine-observed at f6f0abed9: 222 passed
+  (10-suite gate). Worker full t/ battery: 6336 passed; 25F+35E verified pre-existing at
+  45c99d86f (identical list via throwaway checkout) or environmental (portaudio/ALSA GLIBC
+  store skew, 14 voice files, collection-level).
+- ESCALATION for W4 fix round: the 10 desktop-UI failures (reply_actions, full_chat,
+  composer_attachments, desktop_revoke_menu) fail at 45c99d86f — almost certainly worker-4
+  composer collateral (same smell as the R4 Escape blocker) — folded into the W4 fix round
+  with a breaking-commit determination requirement, no test weakening allowed.
+- Worker 4 FIX ROUND dispatched (session ses_d7daa741fffejotr1uCW9vH738) on f6f0abed9:
+  R4 blockers 1+2 (exact reviewer fixes), should-fixes 3+4+5, notes 6-9 cheap items, and the
+  10 desktop-UI regressions; gate now includes t/test_quick_copilot.py + the four regressed
+  suites explicitly.
+- Worker 4 FIX ROUND landed: commit 4ff70eac8 on f6f0abed9. Blocker 1 (Escape passthrough) fixed
+  to reviewer spec, RED captured at the real seam (the suite-only RED was masked by the window's
+  own keyPressEvent fallback). Blocker 2 (goal continuation) now merges into the LEADING
+  SystemMessage (id preserved, zara_goal_continuation marker in additional_kwargs, prepend-at-0
+  fallback), RED proven against the REAL langchain_anthropic._format_messages. Should-fixes:
+  shared fail-closed invoke_gate_from_solutions (missing classifier = gated, mixed-version
+  refused), command_loop.pl flags call/N subterms + effecting_tool functors (atom clause dropped
+  when it broke pinned pure contracts — declared), permission contract narrowed to
+  goal_store:active_goal reads only, slash_menu=None default, goal-banner RunPrologQuery
+  pollution root-caused as the 10-regression breaking commit (45c99d86f, fixtures clear
+  construction baseline — declared contract update, assertions verbatim). Notes: bare-/ usage
+  text, failed-invoke SYSTEM rows (add_system_notice), second-submit feedback, goals.pl
+  tmp+rename, dead test line removed. Integrator machine-observed at 4ff70eac8: 208 passed
+  (12-file gate incl. all regressed suites), 171 passed (7-file gate), plunit 22/22.
+  Session hit "Failed to execute statement" once mid-round; resumed with partial work kept.
+- Reviewer 3b verdict: PASS-WITH-NOTES on f6f0abed9. Blocker confirmed REALLY fixed: adversarial
+  trace of every spawn→registry input (tools=None/[]/unknown/all-approval/zero-tools/raising
+  approval_required) terminates restricted-inherited or deny-all; deny list enforced at three
+  layers (from_parent drop, permitted() refusal, process_async seam); hallucinated denied calls
+  cannot bind/execute. Findings: [should-fix] policy-denied child tool calls detour through the
+  shared approval interrupt (spurious operator prompt + unbounded wait; execution still
+  fail-closed — hardening not escalation) → queued to W3 session; [should-fix] CHANGELOG missing
+  for the whole batch → INTEGRATOR owns (deliberate: one writer, batch-level entry pre-merge);
+  [notes] tools=[] description ambiguity, parent_tools startup snapshot (over-restrictive,
+  fail-safe), RestrictedToolRegistry docstring inaccuracy, create_task handle discard, task
+  runner unrestricted registry pre-existing+config-gated (not a regression).
+- Reviewer 4b verdict: PASS-WITH-NOTES on 4ff70eac8. Blockers verified fixed: Escape wire has no
+  dead path (seam tests + existing assertions untouched); goal continuation merged into leading
+  SystemMessage with real _format_messages validation, marker runtime-inert; call(retractall,foo)
+  traced as GATED (call/N functor clause precedes bare-atom clause), fail-open intact
+  (verb_intent data stays pure); regression fixtures clear baseline with zero assertion changes
+  (diff-confirmed byte-identical downstream tests); DyingBridge degradation tested end-to-end.
+  Findings: [should-fix] permission narrowing is fixture-only + substring-based ("in command.goal"
+  admits embedding; no production gate) → fix with startswith("goal_store:active_goal(") — queued
+  to W4 micro-round; [should-fix] wiki/slash-commands-and-goals.org:69-71 stale appended-carrier
+  prose → INTEGRATOR (one-line wiki sync, done with CHANGELOG); [notes] _pending entry leak on
+  sync submit failure (cheap pop), _dispatch docstring says silent-but-actually-reports,
+  goals.pl.tmp failure-path cleanup, classifier KB-allowlist gap (maplist(retractall,..)/assertz —
+  operator-config trust boundary, KB row eventually), CHANGELOG owed (INTEGRATOR), red-first not
+  verifiable from objects (acknowledged, seams genuine), grep tripwire acceptable.
+- Reviewer 4b session: ses_d7ce2abb8ffe4TrKH2Y3JmnKkp. Reviewer 3b session: ses_d7ce2abb5ffejn2piQKkrL3aAf.
+  Worker 2 follow-up round still in flight: ses_d7ce2abb6ffew3JPgNyZ1B4Gku.
+- Worker 2 FOLLOW-UP ROUND landed: commit 9077eacb8 on 4ff70eac8. Wiki: android-ui-refresh.org
+  bullet amended + NEW wiki/background-runs.org (seam doc, bounds table, config-gated subagents,
+  v3 gating). Control chars STRIPPED not raised (frozenset precedence bug caught mid-flight;
+  RED = RuntimeCodecError → GREEN; bounding composition: clamp raw 4096 → strip → clean, worst
+  case 2048 delivered). In-process delivery guard test added (real QtRuntimeBridge → envelope →
+  service reduction → durable reload). ANDROID PARITY CLOSED: ZaraTextCodec parses
+  assistant.thought (closed body, session/turn/seq, 4096 bound), TurnActivityTracker accumulates
+  Thought events (clamped, first-reply-delta close, narration approximation preserved),
+  actor observes after verifyEvent+notify, voice ignores; 3+3+1 new Kotlin tests; parity test
+  pins codec parse AND tracker wiring. Worker ran FULL :app:testDebugUnitTest: 251 suites /
+  1279 tests / 0 failures / 3 pre-existing skips. Integrator machine-observed at 9077eacb8:
+  pytest gate 139 passed; gradle focused ZaraTextCodecTest + TurnActivityTrackerTest via
+  nix develop ./android (CI's invocation; note root-flake .#android shell lacks the NDK var —
+  android/flake.nix is the right entry) → BUILD SUCCESSFUL.
+- Reviewer 2b verdict: PASS-WITH-NOTES on 9077eacb8 ("ship it"). Verified: precedence fix real
+  and test-protected; strip/clamp composition bounded and correctly ordered (clamp→strip, else
+  unbounded strip processing); transport skip path intact, no test weakening; delivery guard
+  test hits the production path (HostWithoutBus → global publisher) and fails twice under a
+  wire reroute; Android codec strictness identical to assistant.delta sibling; tracker per-turn
+  local, no state leak, narration approximation preserved; actor arm shape-identical to
+  AssistantDelta, voice ignore is sealed-when-required; parity pins load-bearing (functional
+  Kotlin tests behind source strings); wiki claims match code exactly (all bounds verified
+  against source). Notes: C0/C1 display-fidelity divergence between desktop in-process (raw)
+  and wire/android (stripped) — flagged only; strip-vs-raise asymmetry vs _wire_tool_result
+  deserves a one-line comment → INTEGRATOR; rest documentation-grade.
+- Full pytest failure-list diff (HEAD 771e59edc+e264260cc/771e59edc vs origin/master, both
+  --continue-on-collection-errors, machine-captured): 63 vs 62 lines. Divergences adjudicated:
+  1. t/test_prolog_todo_contract.py (HEAD-only): BY DESIGN — open ledger milestone; turns green
+     when milestone_done lands (pre-ship contract satisfaction doctrine, wf6/wf7 precedent).
+  2. t/test_runtime_host.py::test_transient_rate_limit_exhausted_degrades_gracefully:
+     DETERMINISTIC at HEAD (3/3 standalone), passes at master — REAL contract collision:
+     W3's #656 designed behavior (TurnDegraded(reason) after exhausted transient retries,
+     host.py:1750) vs the old reason-less pinned sequence. W3 micro-round dispatched to pin
+     the new degraded-completion contract (host defect check first, declared contract update).
+  3. t/test_query_prolog_gate.py::test_effectful_query_waits_for_approval_then_runs:
+     INHERITED KNIFE-EDGE — standalone timing ~3.45s vs a 3.0s ToolWaitingForUser polling
+     deadline on BOTH heads (HEAD 6/6 standalone pass, master 3/3 pass, identical timing
+     distribution); full-suite failure was load-order luck. INTEGRATOR hardens the deadline
+     (test-only) in the integration commit.
+- Battery phase evidence (all machine-observed): phases 2-6,8,9 PASS at HEAD; phase 7 FAIL =
+  master-identical 5 voice_runtime_ingress drift; phases 11-13 FAIL = master-identical
+  (security failure lines byte-identical via sorted diff; latency same collection OSError
+  except timing string; packaging byte-identical 4 lines).
+- W3 MICRO-ROUND landed: commit aee7689bb on 9077eacb8. Policy-denied child tool calls answered
+  directly: requires_approval False for denied tools (unbound, executor's structured unknown-tool
+  failure, approval gate skips naturally), docstring aligned, parent semantics untouched, no
+  graph.py edits. Seam test RED (spy recorded the denied-call prompt) → GREEN (zero requests,
+  pending 0, bounded error result, degraded-not-hung). Two of worker's own prior assertions
+  updated to the new invariant — declared, fail-closed property re-asserted end-to-end.
+  Integrator machine-observed at aee7689bb: 162 passed (6-suite gate). Leftovers noted:
+  pre-existing timing flake in test_restart_cancels_pending_approval; denied+zara_background
+  double-hallucination detaches to a surfaced background failure (fail-closed, documented,
+  not fixed this round).
+- Reviewer 3c verdict: PASS-WITH-NOTES on aee7689bb — NO blockers, NO should-fixes. Flip traced
+  safe end-to-end: denied names absent from bindings/ToolNode (langgraph 1.0.1 validator answers
+  structured error, bounded 16k), approval gate skips interrupt entirely, spy sits at the true
+  operator seam, assertion flips strictly stronger (old True was the bug vector — it OPENED the
+  channel), parent paths byte-identical, prior fix-round properties intact. Notes: pending_count
+  assertion trivially true (requests==[] carries the property); denied+zara_background
+  placeholder text momentarily misleading in the pathological double-hallucination case
+  (cosmetic, documented); denial wording change is a documented consequence.
+- Reviewer 4c verdict: PASS-WITH-NOTES on d75c6eed7. Should-fixes: (1) fixture admits
+  prefix+SUFFIX conjunctions (docstring overclaims exactness; active_goal/2 is a pure read and
+  no production enforcement point exists, so not a blocker) → anchor to full template shape or
+  align docstring + trailing-conjunction negative; (2) set_conversation_goal/2 atomicity
+  incomplete for set-OVER-EXISTING: persist failure retracts the new fact but never reinstates
+  the old one → memory/file divergence contradicts the commit claim; capture prior fact and
+  restore in the failure branch. Notes: bare-run sandbox exposure class pre-existing;
+  clear_conversation_goal same divergence class (follow-up slice); everything else verified
+  clean (pop order, catch scope, wiki prose, RED reconstructible).
+- W4 FINAL MICRO-ROUND dispatched (ses_d7daa741fffejotr1uCW9vH738): the two R4c should-fixes.
+- FULL BATTERY at a39ebba35 + master-parity reconciliation (host drift doctrine, wf6 precedent):
+  * Phase 1 (compile/import): FAILS IDENTICALLY at origin/master — portaudio→alsa-lib 1.2.16.1
+    requires GLIBC_2.43, store has glibc-2.42-84 (#611-class). Master run observed in the
+    battery-baseline worktree (prolog-verify there), HEAD run observed at a39ebba35.
+  * Phases 2-6, 8, 9: PASS at HEAD (fixtures, prolog load, resolver corpus, capability plans,
+    api_service, runtime tool approvals, s1 normalizer).
+  * Phase 7 (ZARA/1 protocol+transport): FAIL 5 voice_runtime_ingress tests — IDENTICAL at
+    master (same test names, same count).
+  * Phase 11 (security scripts): FAIL — failure lines byte-identical HEAD↔master (diff empty).
+  * Phase 12 (latency): FAIL — collection OSError, same portaudio/GLIBC error both heads
+    (identical except timing line).
+  * Phase 13 (packaging): FAIL — failure/error lines byte-identical HEAD↔master (4 lines).
+  * Phase 10 (full pytest t/): pending — HEAD and master runs queued after the W4 same-value
+    micro lands; failure lists will be diffed.
+- R4d verdict: PASS-WITH-NOTES on e264260cc. Regex anchor verified adversarially (conjunction/
+  spaces/arity/projection variants all rejected; canonical accepted; drift tripwire documented).
+  Prolog restore verified memory-only, ground, single-reinstate; RED reconstructible.
+  [should-fix] Prior \== Text guard breaks SAME-VALUE overwrite atomicity (capture unconditional
+  instead) → W4 micro dispatched. Notes: trailing-newline $ nuance (semantically identical term),
+  quote-in-id ids fail closed (acceptable), duplicate-fact choice-point unreachable.
+- W4 MICRO-ROUND queued (session ses_d7daa741fffejotr1uCW9vH738, after W3 micro exits):
+  permission fixture prefix match (startswith goal_store:active_goal() not substring),
+  _pending pop on sync submit failure, goals.pl.tmp failure-path cleanup,
+  wiki/slash-commands-and-goals.org:69-71 carrier prose sync.
+- INTEGRATOR (pre-merge): CHANGELOG batch entry, done/3 ledger appends (evidence recorded),
+  rage/ work log, drift-reconciled full battery, then 5-agent council.
+- Android parity remainder (ZaraTextCodec assistant.thought decode + TurnActivityTracker wiring)
+  queued as a Worker 2 follow-up round after Reviewer 2 lands — no new worker spawn.
+- Reviewer 1 verdict: PASS-WITH-NOTES on 5d9ecd5c1. No test gaming; counting exact-membership
+  verified; renderer teardown clean; #655 timer cannot stack; scope compliant. Findings folded
+  into Worker 2's round (same file ownership, no second writer):
+  [should-fix] shutdown flush gap (quit mid-stream loses deferred deltas — flush before
+  _close_client); [should-fix] expansion desync (_attach setVisible(False) ignores row.expanded
+  on mid-turn arrivals); [product] SYSTEM error rows must stay top-level, not collapse into gaps;
+  [note] a11y "1 intermediate steps" pluralization; [note] has_streaming_saves dead API — remove.
+
+** Outcome
+- (final)
+** Review ledger (all verdicts)
+- R1 (5d9ecd5c1) PASS-WITH-NOTES → findings folded into W2. R2 (274d6386d) PASS-WITH-NOTES
+  → findings landed in W2 round 9077eacb8. R2b (9077eacb8) PASS-WITH-NOTES ("ship it").
+- R3 (9686f16a5) FAIL → fix f6f0abed9 → R3b PASS-WITH-NOTES → micro aee7689bb → R3c
+  PASS-WITH-NOTES (no blockers, no should-fixes).
+- R4 (45c99d86f) FAIL → fix 4ff70eac8 → R4b PASS-WITH-NOTES → micro d75c6eed7 → R4c
+  PASS-WITH-NOTES (2 hardening should-fixes) → final micros e264260cc + 771e59edc → R4d
+  PASS-WITH-NOTES (1 same-value atomicity should-fix → fixed in 771e59edc).
+- Every blocker and should-fix across all reviews is fixed and re-verified; remaining notes
+  are documented cosmetics or declared deferrals (Android #652 command sheet, voice/console
+  slash wiring, classifier KB allowlist row, goals.pl bare-run sandbox guard,
+  clear_conversation_goal divergence class — all queued as follow-up slices).
+- Battery: full scripts/test-all.sh drift-reconciled against origin/master (phases 1,7,11,12,13
+  fail IDENTICALLY at master — portaudio/alsa GLIBC store skew, #611-class); phases 2-6,8,9 PASS;
+  full pytest failure lists diffed: only divergences were the by-design open-ledger contract test
+  (green once milestone_done lands), the runtime_host degraded-contract pin (updated, baf7e253d),
+  and the inherited knife-edge polling deadline (hardened in integration).

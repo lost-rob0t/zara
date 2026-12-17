@@ -892,6 +892,7 @@ def test_android_tunnels_use_the_sanctioned_jsch_dependency() -> None:
 
 DESKTOP_CHAT_WIDGETS = REPO_ROOT / "zara" / "desktop" / "chat_widgets.py"
 DESKTOP_QUICK_WINDOW = REPO_ROOT / "zara" / "desktop" / "windows" / "quick.py"
+DESKTOP_CHAT_WINDOW = REPO_ROOT / "zara" / "desktop" / "windows" / "chat.py"
 ANDROID_ZARA_APP = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "ai" / "zara" / "app" / "ui" / "ZaraApp.kt"
 ANDROID_MAIN_ACTIVITY = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "ai" / "zara" / "app" / "MainActivity.kt"
 ANDROID_TEXT_CODEC = REPO_ROOT / "android" / "app" / "src" / "main" / "java" / "ai" / "zara" / "app" / "runtime" / "ZaraTextCodec.kt"
@@ -1080,6 +1081,95 @@ def test_wire_protocol_v3_negotiation_and_post_v2_vocabulary_match_on_both_surfa
     assert 'setOf("tool_run_id", "tool_name", "reason", "result")' in android_codec
 
 
+# --- provider reasoning + thinking blocks (#471/#643/#651): the daemon ---
+# --- captures hidden reasoning and streams it as the v3-gated ---
+# --- assistant.thought delta; desktop reduces it into the same ---
+# --- expandable activity layers as Android's TurnActivityBlock model ---
+
+DESKTOP_CONVERSATION_SERVICE = (
+    REPO_ROOT / "zara" / "desktop" / "conversation" / "service.py"
+)
+ANDROID_TURN_ACTIVITY = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "ai"
+    / "zara"
+    / "app"
+    / "conversations"
+    / "TurnActivity.kt"
+)
+
+
+def test_provider_reasoning_is_captured_and_wire_gated_on_both_surfaces() -> None:
+    graph = (REPO_ROOT / "zara" / "agent" / "graph.py").read_text(encoding="utf-8")
+    stream = (REPO_ROOT / "zara" / "agent" / "stream_events.py").read_text(
+        encoding="utf-8"
+    )
+    protocol_source = (REPO_ROOT / "zara" / "protocol.py").read_text(encoding="utf-8")
+    protocol_runtime = (REPO_ROOT / "zara" / "protocol_runtime.py").read_text(
+        encoding="utf-8"
+    )
+    zmq_transport = (REPO_ROOT / "zara" / "zmq_transport.py").read_text(encoding="utf-8")
+    service = DESKTOP_CONVERSATION_SERVICE.read_text(encoding="utf-8")
+    android_codec = ANDROID_TEXT_CODEC.read_text(encoding="utf-8")
+    android_actor = ANDROID_TEXT_ACTOR.read_text(encoding="utf-8")
+    android_tracker = ANDROID_TURN_ACTIVITY.read_text(encoding="utf-8")
+
+    # Runtime: both provider reasoning shapes are captured instead of being
+    # dropped by _content_text (Anthropic thinking blocks + DeepSeek-style
+    # reasoning_content kwargs).
+    assert "def _reasoning_text(chunk: Any) -> str:" in graph
+    assert 'kwargs.get("reasoning_content")' in graph
+    assert 'block.get("type") != "thinking"' in graph
+
+    # The typed stream event carries reasoning deltas; nothing
+    # provider-specific escapes the runtime contract.
+    assert "class ThoughtDelta(LLMStreamEvent):" in stream
+    assert "class ThoughtCompleted(LLMStreamEvent):" in stream
+
+    # Wire (#643): the pinned assistant.thought {text} delta, bounded and
+    # v3-gated — v2 floor peers never receive the unknown type.
+    assert '"assistant.thought"' in protocol_source
+    assert "assistant.thought requires protocol v3" in protocol_runtime
+    assert "_wire_thought_text" in protocol_runtime
+    assert "reasoning lifecycle boundaries stay in process" in protocol_runtime
+    assert '"assistant.thought"' in zmq_transport
+
+    # Desktop reduction mirrors Android's existing TurnActivityBlock.Kind.
+    # Thought model: bounded reasoning segments as expandable activity.
+    assert "MAX_THOUGHT_CHARS" in zmq_transport
+    assert '"Thought: "' in service
+    assert "events.ReasoningStarted" in service
+    assert "events.ReasoningDelta" in service
+    assert "events.ReasoningCompleted" in service
+    assert "MAX_THOUGHT_CHARS = 4_096" in android_tracker
+    assert "data class Thought(val text: String) : Kind" in android_tracker
+
+    # Android parity remainder (#651/#643): the codec parses the bounded
+    # assistant.thought delta and the parsed deltas are wired into the
+    # TurnActivityTracker as Thought blocks (desktop mirror, not display
+    # model only).
+    assert '"assistant.thought"' in android_codec
+    assert "data class ThoughtDelta(" in android_codec
+    assert 'rejectUnknown(body, setOf("text"), "assistant.thought body")' in android_codec
+    assert "maxThoughtChars = 4096" in android_codec
+    assert "data class Thought(val text: String) : TurnActivityEvent" in android_tracker
+    assert "is TurnActivityEvent.Thought ->" in android_tracker
+    assert "TurnActivityEvent.Thought(event.text)" in android_actor
+
+
+def test_desktop_thinking_blocks_use_the_activity_expansion_layers() -> None:
+    widgets = DESKTOP_CHAT_WIDGETS.read_text(encoding="utf-8")
+    assert 'THOUGHT_TOOL_NAMES = frozenset({"thought"})' in widgets
+    assert "def is_thought_record(record) -> bool:" in widgets
+    assert 'f"Thought for {seconds}s"' in widgets, "the header ticks live (#651)"
+    assert "_THOUGHT_CLOCK_INTERVAL_MS" in widgets
+
+
 # --- tool revoke affordance parity (#526 slice 3): desktop chips right-click ---
 # --- a previously-allowed tool row to revoke it; Android lands the wire codec ---
 # --- pair now and the mirror surface (its own revoke UI) with the UI slice ---
@@ -1206,3 +1296,60 @@ def test_android_chat_pin_ui_mirrors_the_desktop_providers_skills_pages() -> Non
         assert marker in android_activity, marker
     assert "Model for this chat" in android_ui
     assert "Inherit default skills" in android_ui
+
+
+def test_slash_command_menu_is_registry_driven_above_both_desktop_prompts() -> None:
+    """#652 contract: the composer slash menu reads the Prolog command
+    registry through the same runtime seam the submissions resolve against,
+    and it is wired above the composer shell on every desktop chat surface
+    (full chat, quick copilot, copilot).
+
+    Android remainder: the Compose command sheet reading the same registry
+    is tracked with #652 and lands as its own Android slice; this contract
+    pins the desktop projection it must mirror.
+    """
+    widgets = DESKTOP_CHAT_WIDGETS.read_text(encoding="utf-8")
+    quick = DESKTOP_QUICK_WINDOW.read_text(encoding="utf-8")
+    chat = DESKTOP_CHAT_WINDOW.read_text(encoding="utf-8")
+    copilot = (REPO_ROOT / "zara" / "desktop" / "windows" / "copilot.py").read_text(
+        encoding="utf-8"
+    )
+    support = (REPO_ROOT / "zara" / "desktop" / "slash_support.py").read_text(
+        encoding="utf-8"
+    )
+
+    # One shared menu widget and one shared resolution controller.
+    assert "class SlashCommandMenu(QFrame)" in widgets
+    assert 'setObjectName("zaraSlashMenu")' in widgets
+    assert "command_chosen = Signal(object)" in widgets
+    assert "class SlashCommandController(QObject)" in support
+    assert "slash_commands:resolve_slash_decision(" in support
+    assert "slash_commands:slash_command_summary(N, D, K, A)" in support
+    # Invoke actions never bypass the effect gate: classification happens in
+    # Prolog before execution, gated runs need explicit confirmation.
+    assert "command_loop:query_touches_effects(" in support
+    assert "def _confirm_invoke_dialog" in support
+
+    # Every desktop chat surface owns the menu directly above the composer:
+    # chat and quick construct it, the copilot inherits it and re-takes the
+    # widget into its adaptive chat column.
+    assert "self.slash_menu = SlashCommandMenu()" in chat
+    assert "self.slash_menu = SlashCommandMenu()" in quick
+    assert "self.slash_menu," in copilot
+    assert "SlashCommandController(" in chat
+    assert "SlashCommandController(" in quick
+    assert "addWidget(self.slash_menu)" in chat
+    assert "addWidget(self.slash_menu)" in quick
+    assert "chat_layout.addWidget(widget)" in copilot
+
+    # The composer routes slash keys to the menu: Enter completes or submits,
+    # arrows move the selection, Escape dismisses.
+    assert "menu.completion_text(active)" in widgets
+    assert "menu.move_selection(-1)" in widgets
+    assert "menu.move_selection(1)" in widgets
+    assert "menu.dismiss()" in widgets
+
+    # Submissions starting with '/' resolve through the registry first and
+    # are never sent to the model as turns.
+    assert "if self.slash_controller.handle_submission(text):" in chat
+    assert "if self.slash_controller.handle_submission(text):" in quick

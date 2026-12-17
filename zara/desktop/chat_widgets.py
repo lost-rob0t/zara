@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import math
 import re
+import time
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 from PySide6.QtCore import QObject, QPoint, QSize, QRect, Qt, QTimer, Signal
 from PySide6.QtGui import QFontDatabase, QFontMetrics, QKeyEvent, QResizeEvent
@@ -16,6 +18,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QListWidget,
+    QListWidgetItem,
     QMenu,
     QPlainTextEdit,
     QPushButton,
@@ -43,6 +47,63 @@ from zara.desktop.theme import refresh_dynamic_style
 from zara.agent.context import ContextUsageSnapshot
 
 _FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
+
+BASH_TOOL_NAMES = frozenset({"bash"})
+THOUGHT_TOOL_NAMES = frozenset({"thought"})
+_THOUGHT_CLOCK_INTERVAL_MS = 1000
+
+
+def _record_name(record) -> str:
+    return record.content.partition(":")[0].strip().lower()
+
+
+def is_thought_record(record) -> bool:
+    """A reasoning segment row (#471): the "Thought: " activity carrier."""
+    return record.role is MessageRole.TOOL and _record_name(record) in THOUGHT_TOOL_NAMES
+
+
+@dataclass(frozen=True)
+class TurnActivityCounts:
+    """One transcript gap's live activity tally."""
+
+    commands: int = 0
+    thoughts: int = 0
+    tool_calls: int = 0
+
+
+def turn_activity_counts(records) -> TurnActivityCounts:
+    """Count a gap's intermediate steps for its summary row.
+
+    Commands counts ``bash`` invocations only; thoughts count reasoning
+    segments (#471); tool calls counts every other tool invocation.
+    """
+    commands = 0
+    thoughts = 0
+    tool_calls = 0
+    for record in records:
+        if record.role is not MessageRole.TOOL:
+            continue
+        name = _record_name(record)
+        if name in THOUGHT_TOOL_NAMES:
+            thoughts += 1
+        elif name in BASH_TOOL_NAMES:
+            commands += 1
+        else:
+            tool_calls += 1
+    return TurnActivityCounts(commands=commands, thoughts=thoughts, tool_calls=tool_calls)
+
+
+def activity_summary_label(counts: TurnActivityCounts) -> str:
+    """Render counts as one inline summary, omitting zero segments."""
+    segments = []
+    for value, singular, plural in (
+        (counts.commands, "command", "commands"),
+        (counts.thoughts, "thought", "thoughts"),
+        (counts.tool_calls, "tool call", "tool calls"),
+    ):
+        if value:
+            segments.append(f"{value} {singular if value == 1 else plural}")
+    return ", ".join(segments) or "Activity"
 
 
 class ContextMeter(QLabel):
@@ -237,6 +298,139 @@ class BottomPinScroller(QObject):
         QTimer.singleShot(0, lambda: self._bar().setValue(self._bar().maximum()))
 
 
+class SlashCommandMenu(QFrame):
+    """Registry-driven command menu shown above the composer (#652).
+
+    The menu reads the same Prolog command registry the runtime resolves
+    against: user-config commands appear with zero UI changes. It lives in
+    the layout directly above the composer shell, so it grows and shrinks
+    with the filtered list without ever covering the transcript anchor.
+    """
+
+    command_chosen = Signal(object)
+
+    _ROW_HEIGHT = 30
+    _MENU_PADDING = 10
+    _MAX_VISIBLE_ROWS = 8
+
+    def __init__(self, parent: Optional[QWidget] = None) -> None:
+        super().__init__(parent)
+        self.setObjectName("zaraSlashMenu")
+        self._commands: list = []
+        self._filtered: list = []
+        self._active = 0
+        self.dismissed_callback: Optional[Callable[[], None]] = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        self._list = QListWidget(self)
+        self._list.setObjectName("zaraSlashMenuList")
+        self._list.setFrameShape(QFrame.Shape.NoFrame)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._list.itemClicked.connect(self._on_item_clicked)
+        layout.addWidget(self._list)
+        self.hide()
+
+    def set_commands(self, commands) -> None:
+        """Replace the registry projection and re-apply the live filter."""
+
+        self._commands = list(commands)
+        self._refilter()
+
+    def open_for(self, composer_text: str) -> bool:
+        """Open with the filter implied by one composer query; False closes."""
+
+        prefix = composer_text[1:] if composer_text.startswith("/") else None
+        if prefix is None or any(character.isspace() for character in prefix):
+            self.dismiss()
+            return False
+        self._filter_prefix = prefix.strip().lower()
+        self._refilter()
+        if not self._filtered:
+            self.hide()
+            return False
+        self.show()
+        return True
+
+    def dismiss(self) -> None:
+        self.hide()
+        self._list.clear()
+        callback = self.dismissed_callback
+        if callback is not None:
+            callback()
+
+    def is_open(self) -> bool:
+        return self.isVisible()
+
+    def row_count(self) -> int:
+        return self._list.count()
+
+    def command_name(self, row: int) -> str:
+        item = self._list.item(row)
+        return str(item.data(Qt.ItemDataRole.UserRole)) if item is not None else ""
+
+    def command_description(self, row: int) -> str:
+        item = self._list.item(row)
+        if item is None:
+            return ""
+        command = item.data(Qt.ItemDataRole.UserRole + 1)
+        return str(getattr(command, "description", ""))
+
+    def active_command(self):
+        if not self._filtered:
+            return None
+        index = min(max(self._active, 0), len(self._filtered) - 1)
+        return self._filtered[index]
+
+    def completion_text(self, command) -> str:
+        return f"/{getattr(command, 'name', '')}"
+
+    def move_selection(self, delta: int) -> None:
+        if not self._filtered:
+            return
+        count = len(self._filtered)
+        self._active = (self._active + delta) % count
+        self._list.setCurrentRow(self._active)
+
+    def choose_active(self) -> None:
+        command = self.active_command()
+        if command is None:
+            return
+        self.command_chosen.emit(command)
+
+    def _on_item_clicked(self, item) -> None:
+        name = str(item.data(Qt.ItemDataRole.UserRole))
+        for index, command in enumerate(self._filtered):
+            if getattr(command, "name", "") == name:
+                self._active = index
+                break
+        self.choose_active()
+
+    def _refilter(self) -> None:
+        prefix = getattr(self, "_filter_prefix", "")
+        self._filtered = [
+            command
+            for command in self._commands
+            if not prefix
+            or command.name.lower().startswith(prefix)
+            or prefix in getattr(command, "description", "").lower()
+        ]
+        self._filtered.sort(key=lambda command: str(command.name))
+        self._active = 0
+        self._list.clear()
+        for command in self._filtered:
+            kind = getattr(command, "kind", "")
+            label = f"/{command.name} — {getattr(command, 'description', '')} ({kind})"
+            item = QListWidgetItem(label)
+            item.setData(Qt.ItemDataRole.UserRole, str(command.name))
+            item.setData(Qt.ItemDataRole.UserRole + 1, command)
+            self._list.addItem(item)
+        if self._filtered:
+            self._list.setCurrentRow(0)
+        visible = min(len(self._filtered), self._MAX_VISIBLE_ROWS)
+        height = visible * self._ROW_HEIGHT + self._MENU_PADDING * 2
+        self.setFixedHeight(max(height, self._MENU_PADDING * 2))
+
+
 class ChatComposer(QPlainTextEdit):
     """Multiline composer: Enter submits, Shift+Enter inserts a newline."""
 
@@ -251,6 +445,7 @@ class ChatComposer(QPlainTextEdit):
         super().__init__(parent)
         self._preferred_height = minimum_height
         self._minimum_composer_height = minimum_height
+        self.slash_menu: Optional["SlashCommandMenu"] = None
         self.setMinimumHeight(minimum_height)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.document().documentLayout().documentSizeChanged.connect(self._fit_document)
@@ -268,6 +463,30 @@ class ChatComposer(QPlainTextEdit):
         return hint
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt API
+        menu = self.slash_menu
+        if menu is not None and menu.is_open():
+            if event.key() in {Qt.Key.Key_Return, Qt.Key.Key_Enter}:
+                active = menu.active_command()
+                typed = self.toPlainText()
+                if active is not None and typed == menu.completion_text(active):
+                    menu.dismiss()
+                    self.submit_requested.emit()
+                else:
+                    menu.choose_active()
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Up:
+                menu.move_selection(-1)
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Down:
+                menu.move_selection(1)
+                event.accept()
+                return
+            if event.key() == Qt.Key.Key_Escape:
+                menu.dismiss()
+                event.accept()
+                return
         if event.key() in {Qt.Key.Key_Return, Qt.Key.Key_Enter}:
             if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
                 super().keyPressEvent(event)
@@ -1115,8 +1334,13 @@ class MessageWidget(QFrame):
         self.setFrameShape(QFrame.Shape.NoFrame)
         self._message: Optional[MessageRecord] = None
         self._rendered_signature: Optional[tuple[MessageRole, str]] = None
+        self._rendered_status: Optional[MessageStatus] = None
+        self._rendered_error: Optional[str] = None
         self._expanded = False
         self._content_available = True
+        self._stream_render_timer: Optional[QTimer] = None
+        self._thought_clock: Optional[QTimer] = None
+        self._thought_started_monotonic: Optional[float] = None
         self.code_copy_buttons: list[QPushButton] = []
         self.code_blocks: list[str] = []
         self.code_languages: list[str] = []
@@ -1235,18 +1459,22 @@ class MessageWidget(QFrame):
     def set_message(self, message: MessageRecord) -> None:
         # ConversationState mutates MessageRecord instances in place, so
         # record equality cannot detect changes; compare immutable snapshots.
+        # Status and error are tracked separately: a completion is often a
+        # status-only transition on the same mutated record (a thought card
+        # freezing its clock), which must still refresh the chrome.
         signature = (message.role, message.content)
         content_unchanged = signature == self._rendered_signature
         visible_unchanged = (
             content_unchanged
-            and self._message is not None
-            and message.status == self._message.status
-            and message.error == self._message.error
+            and message.status is self._rendered_status
+            and message.error == self._rendered_error
         )
         self._message = message
         if visible_unchanged:
             return
         self._rendered_signature = signature
+        self._rendered_status = message.status
+        self._rendered_error = message.error
         policy = self._width_policy()
         self.setProperty("messageRole", message.role.value)
         message_kind = "activity" if message.role is MessageRole.TOOL else "chat"
@@ -1258,6 +1486,10 @@ class MessageWidget(QFrame):
         role_text, body_text = self._presentation_text(message)
         self.body_text = body_text
         self.role_label.setText(role_text)
+        if is_thought_record(message):
+            self._sync_thought_header(message)
+        else:
+            self._stop_thought_clock()
         self.role_label.setVisible(message.role is not MessageRole.USER)
         reply_role = message.role is MessageRole.ASSISTANT
         self.reply_actions.setVisible(reply_role)
@@ -1271,7 +1503,14 @@ class MessageWidget(QFrame):
         self.error_label.setText(message.error)
         self.error_label.setVisible(bool(message.error))
         if not content_unchanged:
-            self._render_content(message, body_text)
+            streaming_body = message.status is MessageStatus.STREAMING and (
+                message.role is MessageRole.ASSISTANT or is_thought_record(message)
+            )
+            if streaming_body:
+                self._schedule_stream_render()
+            else:
+                self._cancel_stream_render()
+                self._render_content(message, body_text)
         self._apply_expansion()
         self.setAccessibleName(f"{role_text or 'You'} message")
         if policy == "column":
@@ -1287,6 +1526,74 @@ class MessageWidget(QFrame):
         """Expand or collapse this message's detail body (tool activity)."""
         self._expanded = bool(expanded)
         self._apply_expansion()
+
+    def _schedule_stream_render(self) -> None:
+        """Coalesce streaming body re-renders into one pass per event batch.
+
+        Token deltas arrive in drain bursts (the bridge polls at 16ms and
+        emits each batch in one event-loop pass), so a zero-interval
+        single-shot collapses each burst to one markdown rebuild instead
+        of one rebuild per token (issue #649).
+        """
+        if self._stream_render_timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._render_stream_body)
+            self._stream_render_timer = timer
+        self._stream_render_timer.start(0)
+
+    def _cancel_stream_render(self) -> None:
+        if self._stream_render_timer is not None:
+            self._stream_render_timer.stop()
+
+    def _sync_thought_header(self, message: MessageRecord) -> None:
+        """Live "Thought for Ns" header (#651): ticks while reasoning streams,
+        freezes at the final duration, and drops the duration after reload
+        (the elapsed clock is presentation state, not history)."""
+        if message.status is MessageStatus.STREAMING:
+            if self._thought_started_monotonic is None:
+                self._thought_started_monotonic = time.monotonic()
+            self._tick_thought_clock()
+            self._ensure_thought_clock().start(_THOUGHT_CLOCK_INTERVAL_MS)
+            return
+        started = self._thought_started_monotonic
+        self._stop_thought_clock()
+        if started is not None:
+            seconds = max(1, int(time.monotonic() - started))
+            self.role_label.setText(f"Thought for {seconds}s")
+
+    def _ensure_thought_clock(self) -> QTimer:
+        if self._thought_clock is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._on_thought_clock_tick)
+            self._thought_clock = timer
+        return self._thought_clock
+
+    def _on_thought_clock_tick(self) -> None:
+        self._tick_thought_clock()
+        message = self._message
+        if (
+            message is not None
+            and message.status is MessageStatus.STREAMING
+            and is_thought_record(message)
+        ):
+            self._ensure_thought_clock().start(_THOUGHT_CLOCK_INTERVAL_MS)
+
+    def _tick_thought_clock(self) -> None:
+        started = self._thought_started_monotonic
+        if started is None:
+            return
+        seconds = max(1, int(time.monotonic() - started))
+        self.role_label.setText(f"Thought for {seconds}s")
+
+    def _stop_thought_clock(self) -> None:
+        if self._thought_clock is not None:
+            self._thought_clock.stop()
+
+    def _render_stream_body(self) -> None:
+        if self._message is not None:
+            self._render_content(self._message, self.body_text)
 
     def _apply_expansion(self) -> None:
         is_tool = self._message.role is MessageRole.TOOL
@@ -1529,13 +1836,294 @@ class MessageWidget(QFrame):
         }[status]
 
 
+def _steps_phrase(count: int) -> str:
+    noun = "step" if count == 1 else "steps"
+    return f"{count} intermediate {noun}"
+
+
+class ActivitySummaryRow(QPushButton):
+    """One collapsed inter-message gap in the transcript.
+
+    Shows the gap's live tally ("2 commands, 1 tool call") between two
+    chat bubbles; clicking reveals the intermediate step cards in order.
+    Collapsed by default — the top level of the transcript stays chat
+    bubbles only (issue #653).
+    """
+
+    expansion_changed = Signal(bool)
+
+    def __init__(
+        self,
+        records=(),
+        parent: Optional[QWidget] = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("zaraActivitySummary")
+        self.gap_key: Optional[str] = None
+        self._records: tuple[MessageRecord, ...] = ()
+        self._expanded = False
+        self.clicked.connect(self._toggle)
+        self.set_expanded(False)
+        self.set_records(records)
+
+    @property
+    def expanded(self) -> bool:
+        return self._expanded
+
+    @property
+    def records(self) -> tuple[MessageRecord, ...]:
+        return self._records
+
+    def set_expanded(self, expanded: bool) -> None:
+        self._expanded = bool(expanded)
+        self.setIcon(icon("chevron-up" if expanded else "chevron-down"))
+        count = len(self._records)
+        steps = _steps_phrase(count)
+        self.setAccessibleName(f"{self.text()}. {'Hide' if expanded else 'Show'} {steps}")
+        self.setToolTip(f"{'Hide' if expanded else 'Show'} the {steps}")
+        self.expansion_changed.emit(self._expanded)
+
+    def set_records(self, records) -> None:
+        self._records = tuple(records)
+        label = activity_summary_label(turn_activity_counts(self._records))
+        if label != self.text():
+            self.setText(label)
+        steps = _steps_phrase(len(self._records))
+        self.setAccessibleName(
+            f"{label}. {'Hide' if self._expanded else 'Show'} {steps}"
+        )
+        self.setToolTip(
+            f"{'Hide' if self._expanded else 'Show'} the {steps}"
+        )
+
+    def _toggle(self) -> None:
+        self.set_expanded(not self._expanded)
+
+
+_CHAT_ROLES = frozenset({MessageRole.USER, MessageRole.ASSISTANT})
+
+
+class TranscriptRenderer:
+    """Project one conversation's messages into a transcript layout.
+
+    Top level shows only user/assistant bubbles; each run of tool and
+    system rows collapses into one ActivitySummaryRow whose expansion
+    reveals the intermediate cards in order. Rows append and slide
+    incrementally so streaming turns reuse widgets instead of rebuilding
+    the layout (issue #649).
+    """
+
+    def __init__(
+        self,
+        layout: QVBoxLayout,
+        *,
+        widget_factory: Optional[Callable[[MessageRecord], MessageWidget]] = None,
+        empty_state: Optional[QWidget] = None,
+    ) -> None:
+        self._layout = layout
+        self._widget_factory = widget_factory or (
+            lambda message: MessageWidget(message)
+        )
+        self._empty_state = empty_state
+        self._widgets: dict[str, MessageWidget] = {}
+        self._gap_rows: dict[str, ActivitySummaryRow] = {}
+        self._gap_members: dict[str, list[str]] = {}
+        self._record_gap: dict[str, str] = {}
+        self._rendered_ids: Optional[tuple[str, ...]] = None
+        self._open_gap_key: Optional[str] = None
+
+    @property
+    def widgets(self) -> dict[str, MessageWidget]:
+        return dict(self._widgets)
+
+    @property
+    def rendered_ids(self) -> Optional[tuple[str, ...]]:
+        return self._rendered_ids
+
+    def activity_rows(self) -> tuple[ActivitySummaryRow, ...]:
+        return tuple(self._gap_rows.values())
+
+    def widget_for(self, message_id: str) -> Optional[MessageWidget]:
+        return self._widgets.get(message_id)
+
+    def reset(self) -> None:
+        self._rendered_ids = None
+
+    def render(self, messages) -> bool:
+        """Reconcile the layout with ``messages``; True when rows changed."""
+        ids = tuple(message.id for message in messages)
+        changed = False
+        previous = self._rendered_ids
+        if previous is None:
+            self._rebuild(messages)
+            changed = True
+        elif ids[: len(previous)] == previous:
+            if len(ids) > len(previous):
+                for message in messages[len(previous):]:
+                    self._attach(message)
+                changed = True
+        elif (
+            previous
+            and len(ids) == len(previous)
+            and ids[:-1] == previous[1:]
+        ):
+            self._detach_head(previous[0])
+            if messages:
+                self._attach(messages[-1])
+            changed = True
+        else:
+            self._rebuild(messages)
+            changed = True
+        self._rendered_ids = ids
+        for message in messages:
+            self._refresh_message(message)
+        self._sync_empty_state(messages)
+        return changed
+
+    def set_all_activity_expanded(self, expanded: bool) -> None:
+        for row in self._gap_rows.values():
+            row.set_expanded(expanded)
+        for widget in self._widgets.values():
+            if widget.message.role is MessageRole.TOOL:
+                widget.set_expanded(expanded)
+
+    def refresh_code_theme(self, theme_key: str) -> None:
+        for widget in self._widgets.values():
+            widget.refresh_code_theme(theme_key)
+
+    def _refresh_message(self, message: MessageRecord) -> None:
+        widget = self._widgets.get(message.id)
+        if widget is not None:
+            widget.set_message(message)
+        gap_key = self._record_gap.get(message.id)
+        if gap_key is not None:
+            self._refresh_gap(gap_key)
+
+    def _refresh_gap(self, gap_key: str) -> None:
+        row = self._gap_rows.get(gap_key)
+        if row is None:
+            return
+        row.set_records([
+            self._widgets[member_id].message
+            for member_id in self._gap_members.get(gap_key, ())
+            if member_id in self._widgets
+        ])
+
+    def _make_widget(self, message: MessageRecord) -> MessageWidget:
+        widget = self._widget_factory(message)
+        self._widgets[message.id] = widget
+        return widget
+
+    def _attach(self, message: MessageRecord) -> None:
+        widget = self._make_widget(message)
+        if message.role in _CHAT_ROLES or message.role is MessageRole.SYSTEM:
+            # Error notices are chat content, not activity: they stay at
+            # top level even when tool/thought runs collapse (#653).
+            self._open_gap_key = None
+            self._layout.addWidget(widget)
+            return
+        gap_key = self._open_gap_key
+        if gap_key not in self._gap_rows:
+            gap_key = None
+        if gap_key is None:
+            gap_key = message.id
+            row = ActivitySummaryRow()
+            row.gap_key = gap_key
+            row.expansion_changed.connect(
+                lambda expanded, row=row: self._set_gap_visible(row.gap_key, expanded)
+            )
+            self._gap_rows[gap_key] = row
+            self._gap_members[gap_key] = []
+            self._layout.addWidget(row)
+            self._open_gap_key = gap_key
+        self._gap_members[gap_key].append(message.id)
+        self._record_gap[message.id] = gap_key
+        # A card arriving mid-turn joins the gap's current expansion state;
+        # hiding it unconditionally desyncs an already-expanded row (#653).
+        widget.setVisible(self._gap_rows[gap_key].expanded)
+        self._layout.addWidget(widget)
+        self._refresh_gap(gap_key)
+
+    def _set_gap_visible(self, gap_key: str, expanded: bool) -> None:
+        for member_id in self._gap_members.get(gap_key, ()):
+            widget = self._widgets.get(member_id)
+            if widget is not None:
+                widget.setVisible(expanded)
+
+    def _discard_widget(self, widget: QWidget) -> None:
+        self._layout.removeWidget(widget)
+        widget.setParent(None)
+        widget.deleteLater()
+
+    def _detach_head(self, head_id: str) -> None:
+        widget = self._widgets.pop(head_id, None)
+        gap_key = self._record_gap.pop(head_id, None)
+        if gap_key is None:
+            if widget is not None:
+                self._discard_widget(widget)
+            return
+        members = self._gap_members.get(gap_key, [])
+        if head_id in members:
+            members.remove(head_id)
+        if widget is not None:
+            self._discard_widget(widget)
+        if not members:
+            row = self._gap_rows.pop(gap_key, None)
+            if row is not None:
+                self._discard_widget(row)
+            self._gap_members.pop(gap_key, None)
+            return
+        new_key = members[0]
+        row = self._gap_rows.pop(gap_key)
+        row.gap_key = new_key
+        self._gap_rows[new_key] = row
+        self._gap_members.pop(gap_key, None)
+        self._gap_members[new_key] = members
+        for member_id in members:
+            self._record_gap[member_id] = new_key
+        if self._open_gap_key == gap_key:
+            self._open_gap_key = new_key
+
+    def _rebuild(self, messages) -> None:
+        for widget in self._widgets.values():
+            self._discard_widget(widget)
+        self._widgets.clear()
+        for row in self._gap_rows.values():
+            self._discard_widget(row)
+        self._gap_rows.clear()
+        self._gap_members.clear()
+        self._record_gap.clear()
+        self._open_gap_key = None
+        for message in messages:
+            self._attach(message)
+
+    def _sync_empty_state(self, messages) -> None:
+        if self._empty_state is None:
+            return
+        if messages:
+            self._empty_state.hide()
+            return
+        self._empty_state.show()
+        if self._layout.indexOf(self._empty_state) < 0:
+            self._layout.addWidget(
+                self._empty_state, 1, Qt.AlignmentFlag.AlignCenter
+            )
+
+
 __all__ = [
+    "ActivitySummaryRow",
     "AttachmentBar",
     "BottomPinScroller",
     "ChatComposer",
     "ChipFlowLayout",
     "ComposerActionButton",
+    "ContextMeter",
     "MessageWidget",
     "ProviderMenuButton",
     "SteeringQueueBar",
+    "TranscriptRenderer",
+    "TurnActivityCounts",
+    "activity_summary_label",
+    "is_thought_record",
+    "turn_activity_counts",
 ]

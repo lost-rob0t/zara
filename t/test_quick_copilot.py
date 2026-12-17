@@ -567,3 +567,61 @@ def test_recover_quick_geometry_clamps_after_resolution_change():
     assert recovered.height() <= 600 - 24
     assert recovered.left() >= 12
     assert recovered.top() >= 12
+
+
+def test_quick_composer_escape_emits_escape_requested_with_menu_closed(tmp_path):
+    """The composer-level Escape wire (escape_requested -> window hide) must
+    fire whenever the slash menu is closed; the window's own keyPressEvent is
+    only a fallback, not the wire."""
+    qt_app, controller, _bridge, _tray, _service, _ = make_controller(tmp_path)
+    quick = controller.quick_window
+    assert quick is not None
+    try:
+        tray_requested = []
+        quick.composer.escape_requested.connect(
+            lambda: tray_requested.append(True)
+        )
+        assert not quick.composer.slash_menu.is_open()
+
+        QTest.keyClick(quick.composer, Qt.Key.Key_Escape)
+        qt_app.processEvents()
+
+        assert tray_requested == [True], (
+            "Escape with a closed menu must emit escape_requested"
+        )
+    finally:
+        dispose_controller(controller)
+
+
+def test_quick_composer_escape_dismisses_open_slash_menu_without_hiding(tmp_path):
+    qt_app, controller, _bridge, _tray, _service, _ = make_controller(tmp_path)
+    quick = controller.quick_window
+    assert quick is not None
+    try:
+        quick.show()
+        qt_app.processEvents()
+        from types import SimpleNamespace
+
+        menu = quick.composer.slash_menu
+        menu.set_commands([
+            SimpleNamespace(
+                name="goal",
+                description="Set or clear the active goal",
+                kind="builtin",
+                takes_args=True,
+            )
+        ])
+        quick.composer.setPlainText("/")
+        qt_app.processEvents()
+        assert menu.is_open()
+        hidden = []
+        quick.composer.escape_requested.connect(lambda: hidden.append(True))
+
+        QTest.keyClick(quick.composer, Qt.Key.Key_Escape)
+        qt_app.processEvents()
+
+        assert not menu.isVisible()
+        assert hidden == [], "Escape with an open menu must not reach the window"
+        assert quick.isVisible()
+    finally:
+        dispose_controller(controller)

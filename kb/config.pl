@@ -71,6 +71,7 @@
 :- dynamic provider_models_allowlist/2.
 :- dynamic provider_secret/2.
 :- dynamic reply_format/1.
+:- dynamic slash_command/3.
 :- dynamic file_repository/2.
 :- dynamic remote_request_timeout_ms/1.
 :- dynamic remote_turn_wait_ms/1.

@@ -149,6 +149,12 @@ write_default_config(Stream) :-
     writeln(Stream, ''),
     writeln(Stream, '% ---- OSINT/Security Shortcuts ----'),
     writeln(Stream, '% app_mapping(shodan, ["brave", "--new-window", "https://shodan.io"]).'),
+    writeln(Stream, ''),
+    writeln(Stream, '% ---- Slash Commands ----'),
+    writeln(Stream, '% Composer commands declared in Prolog; the desktop menu reads the same registry:'),
+    writeln(Stream, '% slash_command(review, "Review recent work",'),
+    writeln(Stream, '%               insert("Please review the changes in %s and report findings.", manual)).'),
+    writeln(Stream, '% slash_command(reload, "Reload runtime config", invoke("config_loader:reload_user_config")).'),
     writeln(Stream, '').
 
 %% load_user_config is det.
@@ -377,6 +383,10 @@ user_config_fact_kind(android_app_package, kb_android_control,
                       android_app_package, manual).
 user_config_fact_kind(android_vision_policy, kb_android_control,
                       android_vision_policy(observe_only), android_vision_policy, manual).
+user_config_fact_kind(slash_command, kb_config,
+                      slash_command(review, "Review recent work",
+                                    insert("Please review the changes in %s.", manual)),
+                      slash_command, manual).
 
 registry_sample_shape(Sample, Term) :-
     functor(Sample, Name, Arity),
@@ -451,6 +461,16 @@ registry_validates(android_app_package, Term) :-
 registry_validates(android_vision_policy, Term) :-
     arg(1, Term, Policy),
     kb_android_control:valid_android_vision_policy(Policy).
+registry_validates(slash_command, Term) :-
+    arg(1, Term, Name),
+    atom(Name),
+    atom_length(Name, NameLength),
+    NameLength > 0,
+    NameLength =< 32,
+    arg(2, Term, Description),
+    bounded_text(Description, 200),
+    arg(3, Term, Action),
+    slash_action_valid(Action).
 registry_validates(verb_intent, Term) :-
     arg(1, Term, Surface),
     atom(Surface),
@@ -458,6 +478,16 @@ registry_validates(verb_intent, Term) :-
     valid_intent(Intent),
     arg(3, Term, Arity),
     ( Arity == rest ; integer(Arity), Arity >= 0 ).
+
+%% Slash-command action shapes (#648): insert templates may carry %s slots
+%% and an explicit send flag; invoke actions carry one bounded goal template.
+slash_action_valid(insert(Template)) :-
+    bounded_text(Template, 2000).
+slash_action_valid(insert(Template, Send)) :-
+    bounded_text(Template, 2000),
+    memberchk(Send, [manual, auto]).
+slash_action_valid(invoke(Goal)) :-
+    bounded_text(Goal, 500).
 
 text_value(Value) :-
     atom(Value) ; string(Value).

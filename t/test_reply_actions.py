@@ -70,6 +70,9 @@ def make_window(window_class, tmp_path):
     window = window_class(bridge, service)  # type: ignore[arg-type]
     window.show()
     qt_app.processEvents()
+    # Conversation load submits one goal-banner read (#650); fixtures assert
+    # the stimulus under test, so the construction baseline is cleared.
+    bridge.commands.clear()
     return qt_app, bridge, service, window
 
 

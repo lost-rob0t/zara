@@ -5,7 +5,7 @@ from __future__ import annotations
 import concurrent.futures
 from typing import Callable, Optional
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtWidgets import QApplication
 
 from zara.client import ZaraClient
@@ -35,6 +35,7 @@ from zara.runtime.commands import (
 
 _PLUGIN_CATALOG_TIMEOUT_SECONDS = 5.0
 _REMOTE_CHATS_TIMEOUT_SECONDS = 5.0
+_STREAM_FLUSH_INTERVAL_MS = 500
 
 
 class DesktopController(QObject):
@@ -138,7 +139,17 @@ class DesktopController(QObject):
         self.bridge.command_failed.connect(self._on_command_failed)
         self.app.aboutToQuit.connect(self._about_to_quit)
 
+        self._stream_flush_timer = QTimer(self)
+        self._stream_flush_timer.setInterval(_STREAM_FLUSH_INTERVAL_MS)
+        self._stream_flush_timer.timeout.connect(self._flush_streaming_saves)
+        self._stream_flush_timer.start()
+
         self._set_status(INITIAL_STATUS)
+
+    def _flush_streaming_saves(self) -> None:
+        """Quiet-period durability flush for coalesced streaming legs (#649)."""
+        if self.conversation_service is not None:
+            self.conversation_service.flush_streaming_saves()
 
     def _desktop_fact_store(self):
         """Saved managed facts for the inspector; None when config is unavailable."""
@@ -487,6 +498,10 @@ class DesktopController(QObject):
         # Mark finalized before QApplication.quit() emits aboutToQuit, keeping
         # cleanup idempotent and preventing a second client close.
         self._finalized = True
+        # The runtime stream dies with the client: drain deferred streaming
+        # writes first or quitting mid-stream loses up to one flush interval
+        # of assistant text (#649 review follow-up).
+        self._flush_streaming_saves()
         try:
             self._close_client()
         finally:
@@ -498,6 +513,7 @@ class DesktopController(QObject):
         if self._finalized:
             return
         self._finalized = True
+        self._flush_streaming_saves()
         try:
             self._close_client()
         finally:

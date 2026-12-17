@@ -22,9 +22,22 @@ RETRY_BASE_DELAY_SECONDS = 0.5
 RETRY_MAX_DELAY_SECONDS = 8.0
 MAX_RETRY_AFTER_SECONDS = 30.0
 PROVIDER_RETRY_BUDGET_PER_TURN = 3
+# #656: a provider stream that produces no chunks for this long is considered
+# stalled. The stall is transient (one safe retry), and the watchdog window
+# measures silence only — a turn receiving any chunk keeps resetting it, so a
+# turn that is making progress is never killed.
+PROVIDER_STALL_TIMEOUT_SECONDS = 90.0
 
 RetrySleep = Callable[[float], Awaitable[None]]
 RetryObserver = Callable[[int, float, str], None]
+
+
+class ProviderStallError(Exception):
+    """The provider stream produced no output within the stall watchdog window."""
+
+    def __init__(self, message: str, *, stall_seconds: Optional[float] = None) -> None:
+        super().__init__(message)
+        self.stall_seconds = stall_seconds
 
 
 def is_transient_provider_error(error: BaseException) -> bool:
@@ -34,9 +47,12 @@ def is_transient_provider_error(error: BaseException) -> bool:
     HTTP status of 429 or 5xx — read from the exception or its response,
     since SDKs differ on where it lives — is transient; connection-level
     failures (provider connection errors or httpx transport errors, which
-    carry no HTTP status) are transient. Authentication, bad-request, and
-    unknown exceptions are hard failures.
+    carry no HTTP status) are transient; a detected provider-stream stall is
+    transient (#656: one safe retry, then fail loudly). Authentication,
+    bad-request, and unknown exceptions are hard failures.
     """
+    if isinstance(error, ProviderStallError):
+        return True
     status = getattr(error, "status_code", None)
     if not isinstance(status, int):
         status = getattr(getattr(error, "response", None), "status_code", None)

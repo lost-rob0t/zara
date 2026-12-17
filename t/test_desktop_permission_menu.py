@@ -201,6 +201,55 @@ def test_chip_follows_conversation_switch(tmp_path):
     close_window(window)
 
 
+def scopeless_window_permits(command) -> bool:
+    """The scope-less-window gate: a window with no approval scope may only
+    submit the goal-banner read, anchored to the exact production template
+    shape — a quoted conversation id followed by the `, T)` projection
+    variable and nothing else. A goal that starts with the predicate but
+    carries a trailing conjunction (e.g. a smuggled mutating call) or uses
+    a different projection is rejected."""
+
+    import re
+
+    from zara.runtime.commands import RunPrologQuery
+
+    return isinstance(command, RunPrologQuery) and bool(
+        re.match(r'^goal_store:active_goal\("[^"]*", T\)$', command.goal)
+    )
+
+
+def test_scopeless_bridge_gate_rejects_trailing_conjunction():
+    from zara.runtime.commands import RunPrologQuery
+
+    assert not scopeless_window_permits(
+        RunPrologQuery(
+            goal='goal_store:active_goal("c", T), '
+            'goal_store:set_conversation_goal("c", "x")',
+            max_solutions=1,
+        )
+    )
+    assert not scopeless_window_permits(
+        RunPrologQuery(goal='goal_store:active_goal("c", X)', max_solutions=1)
+    )
+
+
+def test_scopeless_bridge_gate_is_prefix_strict():
+    from zara.runtime.commands import RunPrologQuery, SubmitTurn
+
+    assert scopeless_window_permits(
+        RunPrologQuery(goal='goal_store:active_goal("conv", T)', max_solutions=1)
+    )
+    assert not scopeless_window_permits(
+        RunPrologQuery(goal="evil(X), goal_store:active_goal(y)", max_solutions=1)
+    )
+    assert not scopeless_window_permits(
+        RunPrologQuery(
+            goal="format('goal_store:active_goal(~w)', [X])", max_solutions=1
+        )
+    )
+    assert not scopeless_window_permits(SubmitTurn(text="hello"))
+
+
 def test_full_chat_window_chip_hides_without_ports(tmp_path):
     application = qt_app()
     from zara.desktop.conversation import ConversationService, ConversationStore
@@ -214,13 +263,17 @@ def test_full_chat_window_chip_hides_without_ports(tmp_path):
 
         def submit(self, command):
             # Ambient per-chat pin/skill-catalog refreshes ride conversation
-            # activation (settings_providers_pages); anything else means the
+            # activation (settings_providers_pages), and a scope-less window
+            # may only read the goal banner (#650); anything else means the
             # window took an action without its permission ports.
             from zara.runtime.commands import RequestConversationPin, RequestSkillCatalog
 
+            if scopeless_window_permits(command):
+                return None
             assert isinstance(command, (RequestConversationPin, RequestSkillCatalog)), (
-                "no action commands from a scope-less window"
+                f"unexpected command from a scope-less window: {command!r}"
             )
+            return None
 
     service = ConversationService(
         ConversationStore(DatabaseManager(tmp_path / "full-perm.db"))
