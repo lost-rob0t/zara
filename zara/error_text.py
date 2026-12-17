@@ -30,3 +30,16 @@ def bounded_error_text(text: Any) -> str:
     if len(redacted) > ERROR_TEXT_LIMIT:
         redacted = redacted[: ERROR_TEXT_LIMIT - 3] + "..."
     return redacted
+
+
+def reason_text_for(error: BaseException) -> str:
+    """A specific, non-empty reason for one turn-death error (#656).
+
+    ``str(error)`` alone can be empty or whitespace, which surfaces to
+    clients as the generic failure text; the exception type is always a
+    specific floor.
+    """
+    message = str(error).strip()
+    if message:
+        return bounded_error_text(message)
+    return type(error).__name__

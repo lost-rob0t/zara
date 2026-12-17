@@ -73,6 +73,7 @@ class SubagentResult:
     conversation_id: Optional[str] = None
     duration_ms: float = 0.0
     allowlist: tuple[str, ...] = ()
+    max_chars: int = SUBAGENT_RESULT_MAX_CHARS
 
     @property
     def notice_text(self) -> str:
@@ -85,8 +86,8 @@ class SubagentResult:
             f"{text}\n(spawned by turn {self.parent_turn_id}, "
             f"{self.duration_ms:.0f} ms)"
         )
-        if len(text) > SUBAGENT_RESULT_MAX_CHARS:
-            text = text[: SUBAGENT_RESULT_MAX_CHARS - 3] + "..."
+        if len(text) > self.max_chars:
+            text = text[: self.max_chars - 3] + "..."
         return text
 
 
@@ -158,9 +159,11 @@ class RestrictedToolRegistry:
             )
         )
 
-    def prepare_async(self):
+    async def prepare_async(self):
         prepare = getattr(self._parent, "prepare_async", None)
-        return prepare() if callable(prepare) else None
+        if callable(prepare):
+            await prepare()
+        return None
 
     def dynamic_system_context(self):
         dynamic = getattr(self._parent, "dynamic_system_context", None)
@@ -193,6 +196,8 @@ class SubagentManager:
         submit_turn: SubmitTurn,
         allocate_turn_id: AllocateTurnId,
         cancel_turn: CancelTurn,
+        parent_tools: Iterable[str],
+        approval_required: Callable[[str], bool],
         publisher: Optional[Callable[[events.RuntimeEvent], Any]] = None,
         background_runs: Optional[BackgroundRunManager] = None,
         notices: Optional[NoticeCallback] = None,
@@ -206,6 +211,8 @@ class SubagentManager:
         self._submit_turn = submit_turn
         self._allocate_turn_id = allocate_turn_id
         self._cancel_turn = cancel_turn
+        self._parent_tools = tuple(parent_tools)
+        self._approval_required = approval_required
         self._publisher = publisher
         self._notices = notices
         self._max_concurrent = max_concurrent
@@ -244,7 +251,21 @@ class SubagentManager:
             raise SubagentLimitError(
                 f"subagent concurrency limit reached ({self._max_concurrent} running)"
             )
-        allowed = tuple(allowlist) if allowlist is not None else ()
+        # The child policy is always derived from the parent's real tool
+        # surface, never taken from the model's suggestion: the suggestion is
+        # at most an intersection subset of the inherited restricted set.
+        policy = SubagentToolPolicy.from_parent(
+            self._parent_tools, approval_required=self._approval_required
+        )
+        if allowlist is None:
+            allowed = policy.allowlist
+        else:
+            suggested = []
+            for name in allowlist:
+                name = str(name).strip()
+                if name and name not in suggested and policy.permitted(name):
+                    suggested.append(name)
+            allowed = tuple(suggested)
         run_id = uuid.uuid4().hex[:12]
         loop = asyncio.get_running_loop()
         future: asyncio.Future = loop.create_future()
@@ -271,7 +292,7 @@ class SubagentManager:
                 tool_run_id=run_id,
                 turn_id=parent_turn_id,
                 conversation_id=conversation_id,
-                work=lambda: self._run_child(task, allowed),
+                work=lambda: self._run_child(run_id, task, allowed),
                 on_complete=lambda outcome: self._on_child_settled(outcome),
             )
         except Exception:
@@ -281,16 +302,20 @@ class SubagentManager:
         try:
             return await future
         except asyncio.CancelledError:
-            # The parent turn was cancelled: stop the child, deliver a
-            # structured cancelled result to the parent conversation, and let
-            # the cancellation keep propagating to the parent's own seam.
+            # The parent turn was cancelled: stop the child, cancel its
+            # coordinator-side turn, deliver a structured cancelled result to
+            # the parent conversation, and let the cancellation keep
+            # propagating to the parent's own seam.
             await self._runs.cancel_and_join(
                 run_id, reason="parent turn cancelled", timeout=5.0
             )
             raise
 
-    async def _run_child(self, task: str, allowed: tuple[str, ...]) -> str:
+    async def _run_child(self, run_id: str, task: str, allowed: tuple[str, ...]) -> str:
         turn_id = await self._allocate_turn_id()
+        pending = self._pending.get(run_id)
+        if pending is not None:
+            pending["child_turn_id"] = turn_id
         context = child_system_context(task, allowed)
         trace = LatencyTrace(trace_id=turn_id)
         result = await self._submit_turn(
@@ -302,7 +327,10 @@ class SubagentManager:
             conversation_id=None,
             system_context=context,
             latency_trace=trace,
-            tool_allowlist=allowed or None,
+            # Never None: an absent allowlist would hand the child the raw
+            # parent registry. The restricted set (possibly empty → deny-all)
+            # is the only thing a child turn may run against.
+            tool_allowlist=allowed,
         )
         return bounded_synthesis(getattr(result, "response", "") or "", self._result_max_chars)
 
@@ -323,6 +351,7 @@ class SubagentManager:
                 conversation_id=pending.get("conversation_id"),
                 duration_ms=duration_ms,
                 allowlist=tuple(pending.get("allowlist", ())),
+                max_chars=self._result_max_chars,
             )
         else:
             result = SubagentResult(
@@ -334,7 +363,13 @@ class SubagentManager:
                 conversation_id=pending.get("conversation_id"),
                 duration_ms=duration_ms,
                 allowlist=tuple(pending.get("allowlist", ())),
+                max_chars=self._result_max_chars,
             )
+            child_turn_id = str(pending.get("child_turn_id") or "")
+            if child_turn_id:
+                # A dead child leaves its coordinator-side turn behind; cancel
+                # it the same way the long-horizon task runner does.
+                self._cancel_child_turn(child_turn_id)
         future = self._waiters.pop(outcome.run_id, None)
         if future is not None and not future.done():
             future.set_result(result)
@@ -347,6 +382,24 @@ class SubagentManager:
                     outcome.run_id,
                     exc_info=True,
                 )
+
+    def _cancel_child_turn(self, turn_id: str) -> None:
+        async def cancel():
+            try:
+                await self._cancel_turn(turn_id)
+            except Exception:
+                logger.warning(
+                    "[Subagents] coordinator cancellation failed for child turn %s",
+                    turn_id,
+                    exc_info=True,
+                )
+
+        try:
+            asyncio.get_running_loop().create_task(cancel())
+        except RuntimeError:
+            logger.debug(
+                "[Subagents] no running loop to cancel child turn %s", turn_id
+            )
 
     # ------------------------------------------------------------------
     # Lifecycle

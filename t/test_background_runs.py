@@ -1,4 +1,4 @@
-"""Backgroundable tool runs (#654): detach, complete, insert, cancel, reconnect.
+"""Backgroundable tool runs (#654): detach, complete, insert, cancel.
 
 A running tool call can be backgrounded and keeps running without blocking
 the turn. When it finishes, its result is inserted into the conversation for
@@ -260,7 +260,7 @@ async def test_cancel_unknown_run_returns_false():
 
 
 # ---------------------------------------------------------------------------
-# Restart / reconnect with in-flight background work
+# Shutdown with in-flight background work
 
 
 @pytest.mark.asyncio
@@ -286,41 +286,6 @@ async def test_shutdown_cancels_inflight_runs_with_surfaced_reason():
     assert all(run.status != "running" for run in manager.snapshot())
     assert owner.notices, "shutdown cancellations are surfaced to the conversation seam"
     release.set()
-
-
-@pytest.mark.asyncio
-async def test_reconnect_records_inflight_work_from_a_dead_process():
-    manager, _ = run_manager()
-    owner = FakeContextOwner()
-    release = threading.Event()
-
-    doomed = manager.start(
-        tool_name="long_bash",
-        tool_run_id="run-7",
-        turn_id="turn-9",
-        conversation_id="conv-9",
-        work=make_work("unused", wait_on=release),
-    )
-    in_flight = [run for run in manager.snapshot() if run.status == "running"]
-    assert len(in_flight) == 1
-
-    fresh_owner = FakeContextOwner()
-    fresh_manager, fresh_publisher = run_manager()
-    adopted = fresh_manager.reconnect(
-        in_flight,
-        reason="runtime restarted",
-        on_complete=lambda outcome: fresh_owner.enqueue_background_notice(notice_text(outcome)),
-    )
-
-    assert len(adopted) == 1
-    assert adopted[0].status == "failed"
-    assert adopted[0].reason == "runtime restarted"
-    assert adopted[0].stale_turn is True
-    assert adopted[0].run_id == doomed.run_id
-    assert fresh_publisher.of(events.ToolFailed), "reconnect failures are published"
-    assert fresh_owner.notices and "runtime restarted" in fresh_owner.notices[0]
-    release.set()
-    await manager.shutdown(timeout=1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -407,6 +372,24 @@ def background_state(max_steps=4):
         "turn_id": "turn-bg",
         "conversation_id": "conv-bg",
     }
+
+
+def tool_node_config():
+    """Minimal pregel runtime config so direct tools-node calls execute tools."""
+    from unittest.mock import Mock
+    from langgraph.runtime import ExecutionInfo
+
+    runtime = Mock()
+    runtime.store = None
+    runtime.context = None
+    runtime.stream_writer = lambda *args, **kwargs: None
+    runtime.execution_info = ExecutionInfo(
+        checkpoint_id="test-cp",
+        checkpoint_ns="",
+        task_id="test-task",
+    )
+    runtime.server_info = None
+    return {"configurable": {"__pregel_runtime": runtime}}
 
 
 @pytest.mark.asyncio
@@ -533,6 +516,159 @@ async def test_tools_node_approval_required_calls_never_background():
     assert result["messages"][0].status == "error"
     assert "not approved" in result["messages"][0].content
     assert manager.snapshot() == ()
+
+
+@pytest.mark.asyncio
+async def test_tools_node_approved_call_with_background_option_stays_inline_with_stripped_args():
+    """An approved approval-required call re-checks cleaned args and stays inline.
+
+    The decision gate passing must not bypass the cleaned-args re-check: the
+    call executes inline with the reserved option stripped, and nothing ever
+    detaches onto the background seam.
+    """
+    manager, _ = run_manager()
+    owner = FakeContextOwner()
+
+    class ApprovalToolRegistry(SlowToolRegistry):
+        def requires_approval(self, name, conversation_id=None, args=None):
+            return True
+
+    registry = ApprovalToolRegistry()
+    registry.release.set()
+    node = create_tools_node(
+        registry,
+        RecordingPublisher(),
+        None,
+        background_runs=manager,
+        notices=owner.enqueue_background_notice,
+    )
+    state = {
+        "messages": [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "call-appr-bg",
+                        "name": "slow_tool",
+                        "args": {"query": "q", "zara_background": True},
+                    }
+                ],
+            )
+        ],
+        "tool_decisions": {"call-appr-bg": {"decision": "approve"}},
+        "turn_id": "turn-appr-bg",
+        "conversation_id": None,
+    }
+
+    result = await asyncio.wait_for(
+        node(state, tool_node_config()), timeout=2.0
+    )
+    assert registry.seen_args == ["q"], (
+        "the approved inline call runs with the reserved option stripped"
+    )
+    assert result["messages"][0].content == "slow finished"
+    assert manager.snapshot() == (), "approval-required calls never detach"
+
+
+@pytest.mark.asyncio
+async def test_tools_node_seam_fallback_runs_with_stripped_args():
+    """When the background seam declines the run, the inline fallback must use
+    the cleaned call: the tool never sees the reserved option."""
+    manager, _ = run_manager(max_active=1)
+    owner = FakeContextOwner()
+    registry = SlowToolRegistry()
+    registry.release.set()
+    holder = threading.Event()
+
+    manager.start(
+        tool_name="holder",
+        tool_run_id="run-holder",
+        turn_id="turn-fb",
+        conversation_id="conv-fb",
+        work=make_work("unused", wait_on=holder),
+    )
+
+    node = create_tools_node(
+        registry,
+        RecordingPublisher(),
+        None,
+        background_runs=manager,
+        notices=owner.enqueue_background_notice,
+    )
+    state = {
+        "messages": [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "call-fallback",
+                        "name": "slow_tool",
+                        "args": {"query": "q", "zara_background": True},
+                    }
+                ],
+            )
+        ],
+        "turn_id": "turn-fb",
+        "conversation_id": "conv-fb",
+    }
+
+    try:
+        result = await asyncio.wait_for(
+            node(state, tool_node_config()), timeout=2.0
+        )
+        assert registry.seen_args == ["q"], (
+            "the fallback path executes with the reserved option stripped"
+        )
+        assert result["messages"][0].content == "slow finished"
+        assert len(manager.snapshot()) == 1, (
+            "the saturated seam never gained a second run; the call stayed inline"
+        )
+    finally:
+        holder.set()
+        await manager.shutdown(timeout=1.0)
+
+
+def test_approval_preview_excludes_the_reserved_background_option(monkeypatch):
+    """The approval preview shows the cleaned args, never the tool-level
+    backgrounding request."""
+    from zara.agent.graph import create_approval_node
+
+    interrupted = []
+
+    def fake_interrupt(payload):
+        interrupted.append(payload)
+        return {"decision": "approve"}
+
+    monkeypatch.setattr("zara.agent.graph.interrupt", fake_interrupt)
+
+    class ApprovalToolRegistry(SlowToolRegistry):
+        def requires_approval(self, name, conversation_id=None, args=None):
+            return True
+
+    node = create_approval_node(ApprovalToolRegistry())
+    state = {
+        "messages": [
+            AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "call-preview",
+                        "name": "slow_tool",
+                        "args": {"query": "visible-q", "zara_background": True},
+                    }
+                ],
+            )
+        ],
+        "conversation_id": "conv-preview",
+    }
+
+    decisions = node(state)["tool_decisions"]
+    assert decisions == {"call-preview": {"decision": "approve"}}
+    assert len(interrupted) == 1
+    assert "zara_background" not in interrupted[0]["inputs"], (
+        "the reserved option never reaches the approval preview"
+    )
+    assert "visible-q" in interrupted[0]["inputs"]
 
 
 # ---------------------------------------------------------------------------

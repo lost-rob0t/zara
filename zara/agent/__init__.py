@@ -598,7 +598,9 @@ class AgentManager:
 
         self._ensure_context_runtime()
         effective_registry = self.tool_registry
-        if tool_allowlist:
+        if tool_allowlist is not None:
+            # A detached child turn always carries an explicit allowlist: an
+            # empty one is deny-all, never the raw registry.
             from .subagents import RestrictedToolRegistry, SubagentToolPolicy
 
             policy = SubagentToolPolicy(tool_allowlist)

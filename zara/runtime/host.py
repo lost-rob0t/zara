@@ -26,7 +26,7 @@ from zara.context import validate_context_reference
 from zara.plugins.api import RuntimeStatus
 from zara.plugins.manager import PluginDiagnostic, PluginManager, PluginState
 from zara.provider_retry import is_transient_provider_error
-from zara.error_text import bounded_error_text
+from zara.error_text import bounded_error_text, reason_text_for
 
 from zara.llm import ProviderCatalogEntry, ProviderSelectionError
 
@@ -104,19 +104,6 @@ PROVIDER_UNAVAILABLE_MESSAGE = (
 
 def _trace_reason_kind(reason: str) -> str:
     return reason.strip().lower().replace(" ", "_")
-
-
-def reason_text_for(error: BaseException) -> str:
-    """A specific, non-empty reason for one turn-death error (#656).
-
-    ``str(error)`` alone can be empty or whitespace, which surfaces to
-    clients as the generic failure text; the exception type is always a
-    specific floor.
-    """
-    message = str(error).strip()
-    if message:
-        return bounded_error_text(message)
-    return type(error).__name__
 
 
 class RuntimeHostError(RuntimeError):
@@ -708,17 +695,28 @@ class RuntimeHost:
         from zara.agent.subagents import SubagentManager
         from zara.agent.tools.builtin_tools import build_subagent_tools
 
+        backend = self._require_backend()
+        registry = getattr(backend, "tool_registry", None)
         manager = SubagentManager(
             submit_turn=self._task_submit_turn,
             allocate_turn_id=self._allocate_task_turn_id,
             cancel_turn=self._cancel_task_turn,
+            # Deny-by-default children: without a parent tool surface the
+            # derived child policy is empty (deny-all), never the raw registry.
+            parent_tools=(
+                tuple(registry.list_tools()) if registry is not None else ()
+            ),
+            approval_required=(
+                registry.requires_approval
+                if registry is not None
+                else (lambda _name: True)
+            ),
             publisher=self._publisher,
             background_runs=self._background_runs,
             notices=self._deliver_subagent_notice,
             max_concurrent=int(subagents_config.get("max_concurrent", 2)),
             result_max_chars=int(subagents_config.get("result_max_chars", 4000)),
         )
-        backend = self._require_backend()
         backend.register_tools(build_subagent_tools(manager))
         self._subagents = manager
         logger.info(

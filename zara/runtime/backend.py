@@ -558,6 +558,14 @@ class LangGraphRuntimeBackend(RuntimeBackend):
         return registry.file_access_policy
 
     @property
+    def tool_registry(self):
+        """The manager's tool registry when this backend owns one; else None."""
+        manager = self._manager
+        if manager is None:
+            return None
+        return getattr(manager, "tool_registry", None)
+
+    @property
     def approval_policy(self):
         manager = self._manager
         if manager is None:
@@ -1049,9 +1057,10 @@ class LangGraphRuntimeBackend(RuntimeBackend):
                 conversation_manager.conversation_history.clear()
 
         attachment_kwargs = {"attachment_context": attachment_context} if attachment_context else {}
-        allowlist_kwargs = (
-            {"tool_allowlist": tuple(tool_allowlist)} if tool_allowlist else {}
-        )
+        if tool_allowlist is not None:
+            allowlist_kwargs = {"tool_allowlist": tuple(tool_allowlist)}
+        else:
+            allowlist_kwargs = {}
         result = await self._manager.process_async(
             text,
             turn_id=turn_id,

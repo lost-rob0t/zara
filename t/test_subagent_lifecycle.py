@@ -69,15 +69,23 @@ def build_manager(submit=None, notices=None, **kwargs):
     submit = submit or FakeSubmit()
     publisher = RecordingPublisher()
     background_runs = BackgroundRunManager(publisher=publisher)
+    cancel_calls = []
+
+    async def recording_cancel_turn(turn_id):
+        cancel_calls.append(turn_id)
+
+    kwargs.setdefault("parent_tools", ("web_search", "calculator"))
+    kwargs.setdefault("approval_required", lambda _name: False)
     manager = SubagentManager(
         submit_turn=submit,
         allocate_turn_id=FakeTurnIds(),
-        cancel_turn=fake_cancel_turn,
+        cancel_turn=recording_cancel_turn,
         publisher=publisher,
         background_runs=background_runs,
         notices=notices,
         **kwargs,
     )
+    manager.cancel_calls = cancel_calls
     return manager, submit, publisher, background_runs
 
 
@@ -654,3 +662,334 @@ async def test_spawn_tool_reports_limit_denial_structured():
     release.set()
     await asyncio.wait_for(first, timeout=2)
     await manager.stop()
+
+
+# ---------------------------------------------------------------------------
+# Production seam: children ride the real AgentManager.process_async path
+
+
+class ParentPolicyRegistry:
+    """Parent-side registry double: a free tool and an approval-required tool."""
+
+    def __init__(self):
+        from langchain_core.tools import tool as lc_tool
+
+        @lc_tool
+        def web_search(query: str = "") -> str:
+            """Search the corpus."""
+            return "results"
+
+        @lc_tool
+        def shell(command: str = "") -> str:
+            """Run a shell command."""
+            return "output"
+
+        self.web_search = web_search
+        self.shell = shell
+        self.spawn_tools = []
+
+    def install_spawn_tools(self, subagents):
+        from zara.agent.tools.builtin_tools import build_subagent_tools
+
+        self.spawn_tools = list(build_subagent_tools(subagents))
+        return self.spawn_tools
+
+    def to_langchain_tools(self):
+        return [self.web_search, self.shell, *self.spawn_tools]
+
+    def list_tools(self):
+        return [getattr(tool_, "name", "") for tool_ in self.to_langchain_tools()]
+
+    def get_tool(self, name):
+        for tool_ in self.to_langchain_tools():
+            if getattr(tool_, "name", "") == name:
+                return tool_
+        return None
+
+    def requires_approval(self, name, conversation_id=None, args=None):
+        return name == "shell"
+
+
+class ChildProcessHarness:
+    """Drives child turns through the real AgentManager.process_async path.
+
+    The child submit seam calls the real ``process_async`` with the allowlist
+    the manager handed it, and the recording loop captures the effective tool
+    registry the child turn actually runs against.
+    """
+
+    def __init__(self, parent_registry):
+        self.parent_registry = parent_registry
+        self.registries = []
+        self.submit_calls = []
+        self.cancel_calls = []
+
+    def build_agent_manager(self):
+        from types import SimpleNamespace
+
+        from zara.agent import AgentManager
+        from zara.agent.conversation import ConversationManager
+        from zara.agent.hooks import AgentLoopAdviceRegistry
+        from zara.agent.loops import AgentLoopRegistry
+
+        harness = self
+        manager = AgentManager.__new__(AgentManager)
+        manager.config = MaxStepsStyleConfig()
+        manager.llm_client = _StaticLLM()
+        manager.tool_registry = self.parent_registry
+        manager.memory_manager = None
+        manager.memory_context_limit = 1200
+        manager.memory_top_k = 5
+        manager.conversation_manager = ConversationManager()
+        manager.principal = SimpleNamespace(principal_id="principal-children")
+        manager.approval_controller = SimpleNamespace(publisher=object())
+        manager.agent_loop_advice = AgentLoopAdviceRegistry(
+            enabled=True, allow_override=False
+        )
+        manager.agent_loop_registry = AgentLoopRegistry()
+
+        async def recording_loop(_llm, tool_registry, _state, **_kwargs):
+            harness.registries.append(tool_registry)
+            return {"messages": [], "response": "child ok", "tool_results": []}
+
+        manager.agent_loop_registry.register("langgraph", "test:child", recording_loop)
+        return manager
+
+    def build_subagent_manager(self, agent_manager, **overrides):
+        harness = self
+
+        async def child_submit(
+            text,
+            *,
+            turn_id,
+            conversation_id,
+            system_context,
+            latency_trace=None,
+            tool_allowlist=None,
+        ):
+            harness.submit_calls.append(
+                {
+                    "text": text,
+                    "turn_id": turn_id,
+                    "conversation_id": conversation_id,
+                    "system_context": system_context,
+                    "tool_allowlist": tool_allowlist,
+                }
+            )
+            await agent_manager.process_async(
+                text,
+                turn_id=turn_id,
+                conversation_id=None,
+                conversation_history=[],
+                extra_system_context=system_context,
+                tool_allowlist=tool_allowlist,
+            )
+            return type("TurnResult", (), {"response": "child ok"})()
+
+        async def spy_cancel_turn(turn_id):
+            harness.cancel_calls.append(turn_id)
+
+        overrides.setdefault(
+            "parent_tools", tuple(self.parent_registry.list_tools())
+        )
+        overrides.setdefault(
+            "approval_required", self.parent_registry.requires_approval
+        )
+        return SubagentManager(
+            submit_turn=child_submit,
+            allocate_turn_id=FakeTurnIds(),
+            cancel_turn=spy_cancel_turn,
+            background_runs=BackgroundRunManager(publisher=RecordingPublisher()),
+            **overrides,
+        )
+
+
+@pytest.mark.asyncio
+async def test_process_async_empty_allowlist_is_deny_all_never_raw_registry():
+    """An explicit empty allowlist means deny-all — never the raw registry."""
+    harness = ChildProcessHarness(ParentPolicyRegistry())
+    manager = harness.build_agent_manager()
+
+    await manager.process_async(
+        "child task", turn_id="turn-empty-allowlist", tool_allowlist=()
+    )
+
+    assert harness.registries, "the child turn ran through process_async"
+    child_registry = harness.registries[-1]
+    assert child_registry.to_langchain_tools() == [], "no tool is bound"
+    assert child_registry.get_tool("web_search") is None
+    assert child_registry.requires_approval("web_search") is True, (
+        "the deny-all child fails closed"
+    )
+
+
+@pytest.mark.asyncio
+async def test_production_spawn_without_tools_gets_restricted_inherited_registry():
+    from zara.agent.subagents import bind_parent_turn, reset_parent_turn
+    from zara.agent.tools.builtin_tools import build_subagent_tools
+
+    registry = ParentPolicyRegistry()
+    harness = ChildProcessHarness(registry)
+    agent_manager = harness.build_agent_manager()
+    subagents = harness.build_subagent_manager(agent_manager)
+    registry.install_spawn_tools(subagents)
+
+    tools = {tool.name: tool for tool in build_subagent_tools(subagents)}
+    token = bind_parent_turn("turn-parent-prod")
+    try:
+        await asyncio.wait_for(
+            tools["spawn_subagent"].ainvoke({"task": "Do the thing."}), timeout=3
+        )
+    finally:
+        reset_parent_turn(token)
+
+    assert harness.registries, "the child ran through the real process_async path"
+    child_registry = harness.registries[-1]
+    names = {tool.name for tool in child_registry.to_langchain_tools()}
+    assert names == {"web_search"}, "the child inherits only the safe tool"
+    assert child_registry.get_tool("shell") is None, (
+        "approval-requiring tools are denied on the production path"
+    )
+    assert child_registry.get_tool("spawn_subagent") is None, (
+        "recursion is impossible on the production path"
+    )
+    assert child_registry.requires_approval("spawn_subagent") is True, (
+        "a denied tool fails closed instead of becoming invocable"
+    )
+
+
+@pytest.mark.asyncio
+async def test_production_spawn_suggested_tools_are_intersected_with_parent_policy():
+    from zara.agent.subagents import bind_parent_turn, reset_parent_turn
+    from zara.agent.tools.builtin_tools import build_subagent_tools
+
+    registry = ParentPolicyRegistry()
+    harness = ChildProcessHarness(registry)
+    agent_manager = harness.build_agent_manager()
+    subagents = harness.build_subagent_manager(agent_manager)
+    registry.install_spawn_tools(subagents)
+
+    tools = {tool.name: tool for tool in build_subagent_tools(subagents)}
+    token = bind_parent_turn("turn-parent-prod")
+    try:
+        await asyncio.wait_for(
+            tools["spawn_subagent"].ainvoke(
+                {
+                    "task": "Escalate.",
+                    "tools": ["shell", "spawn_subagent", "web_search", "ghost_tool"],
+                }
+            ),
+            timeout=3,
+        )
+    finally:
+        reset_parent_turn(token)
+
+    child_registry = harness.registries[-1]
+    names = {tool.name for tool in child_registry.to_langchain_tools()}
+    assert names == {"web_search"}, (
+        "the model-suggested allowlist is only ever an intersection subset"
+    )
+    assert child_registry.get_tool("shell") is None
+    assert child_registry.get_tool("spawn_subagent") is None
+
+
+@pytest.mark.asyncio
+async def test_production_spawn_with_empty_parent_policy_grants_no_tools():
+    registry = ParentPolicyRegistry()
+    harness = ChildProcessHarness(registry)
+    agent_manager = harness.build_agent_manager()
+    subagents = harness.build_subagent_manager(
+        agent_manager,
+        parent_tools=(),
+        approval_required=lambda _name: True,
+    )
+
+    from zara.agent.subagents import bind_parent_turn, reset_parent_turn
+    from zara.agent.tools.builtin_tools import build_subagent_tools
+
+    tools = {tool.name: tool for tool in build_subagent_tools(subagents)}
+    token = bind_parent_turn("turn-parent-prod")
+    try:
+        await asyncio.wait_for(
+            tools["spawn_subagent"].ainvoke({"task": "Anything."}), timeout=3
+        )
+    finally:
+        reset_parent_turn(token)
+
+    child_registry = harness.registries[-1]
+    assert child_registry.to_langchain_tools() == [], (
+        "no parent policy means deny-all, never the raw registry"
+    )
+    assert child_registry.get_tool("web_search") is None
+
+
+# ---------------------------------------------------------------------------
+# Coordinator-side child turns are cancelled when children die
+
+
+@pytest.mark.asyncio
+async def test_child_failure_cancels_the_coordinator_child_turn():
+    class BrokenSubmit(FakeSubmit):
+        async def __call__(self, *args, **kwargs):
+            await super().__call__(*args, **kwargs)
+            raise RuntimeError("provider down")
+
+    manager, _, _, _ = build_manager(submit=BrokenSubmit())
+
+    result = await asyncio.wait_for(
+        manager.spawn("Doomed task.", parent_turn_id="turn-p"), timeout=2
+    )
+    assert result.status == "failed"
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    assert manager.cancel_calls == ["turn-sub-1"], (
+        "a failed child's coordinator-side turn is cancelled"
+    )
+
+
+@pytest.mark.asyncio
+async def test_parent_cancel_cancels_the_coordinator_child_turn():
+    started = asyncio.Event()
+
+    class SlowSubmit(FakeSubmit):
+        async def __call__(self, *args, **kwargs):
+            started.set()
+            await asyncio.sleep(10)
+            return await super().__call__(*args, **kwargs)
+
+    manager, _, _, _ = build_manager(submit=SlowSubmit())
+
+    task = asyncio.create_task(manager.spawn("Long task.", parent_turn_id="turn-p"))
+    await asyncio.wait_for(started.wait(), timeout=1)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(asyncio.shield(task), timeout=2)
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    assert manager.cancel_calls == ["turn-sub-1"], (
+        "a parent-cancelled child's coordinator-side turn is cancelled"
+    )
+    await manager.stop()
+
+
+# ---------------------------------------------------------------------------
+# Notice text honors the configured result bound
+
+
+@pytest.mark.asyncio
+async def test_notice_text_clamps_to_the_configured_result_limit():
+    delivered = []
+    manager, _, _, _ = build_manager(
+        submit=FakeSubmit(response="x" * 500),
+        result_max_chars=120,
+        notices=delivered.append,
+    )
+
+    result = await asyncio.wait_for(
+        manager.spawn("Summarize.", parent_turn_id="turn-p"), timeout=2
+    )
+
+    assert len(result.notice_text) <= 120
+    assert delivered and len(delivered[0].notice_text) <= 120

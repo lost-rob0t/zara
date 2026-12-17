@@ -640,3 +640,42 @@ def test_turn_degraded_round_trips_the_protocol_codec():
     assert decoded.message.type == "turn.degraded"
     assert decoded.message.body == {"reason": "rate limit hit"}
     assert decoded.message.turn_id == "turn-r"
+
+
+# ---------------------------------------------------------------------------
+# Death path: model failure with an empty message still surfaces a reason
+
+
+class SilentFailure(Exception):
+    """An exception whose str() is empty."""
+
+
+class SilentBoomLLM:
+    def bind_tools(self, _tools):
+        return self
+
+    async def ainvoke(self, messages):
+        raise SilentFailure()
+
+
+@pytest.mark.asyncio
+async def test_model_failure_with_empty_message_surfaces_the_exception_type():
+    from zara.runtime import bridge as runtime_bridge
+
+    assert str(SilentFailure()) == "", "the double must fail silently"
+
+    subscription = runtime_bridge.subscribe()
+    node = create_agent_node(SilentBoomLLM(), EchoToolRegistry())
+    state = dict(budget_state(turn_id="turn-silent-death"))
+
+    with pytest.raises(SilentFailure):
+        await node(state, {})
+
+    failed = [
+        event for event in drain_bus(subscription)
+        if isinstance(event, events.AssistantFailed)
+    ]
+    assert len(failed) == 1
+    assert failed[0].reason == "SilentFailure", (
+        "an empty str(error) must not fall back to the generic failure text"
+    )

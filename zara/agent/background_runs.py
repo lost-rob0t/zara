@@ -22,7 +22,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Iterable, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 from ..error_text import bounded_error_text
 from ..runtime import events
@@ -227,8 +227,8 @@ class BackgroundRunManager:
             finished_at=self._clock(),
         )
         with self._lock:
-            # One settlement wins: shutdown/reconnect may already have closed
-            # this run with its own surfaced reason.
+            # One settlement wins: shutdown may already have closed this run
+            # with its own surfaced reason.
             if self._runs.get(record.run_id) is not record:
                 return False
             self._runs[record.run_id] = settled
@@ -335,49 +335,6 @@ class BackgroundRunManager:
 
     def active(self) -> tuple[BackgroundRun, ...]:
         return tuple(run for run in self.snapshot() if not run.terminal)
-
-    def reconnect(
-        self,
-        in_flight: Iterable[BackgroundRun],
-        *,
-        reason: str = "runtime restarted",
-        on_complete: Optional[CompleteCallback] = None,
-    ) -> tuple[BackgroundRun, ...]:
-        """Adopt runs left in flight by a dead process.
-
-        In-memory work does not survive a restart; reconnect records every
-        adopted run as a surfaced structured failure instead of dropping it,
-        so the conversation learns what was lost and why.
-        """
-        adopted: list[BackgroundRun] = []
-        for record in in_flight:
-            if record.terminal:
-                with self._lock:
-                    self._runs[record.run_id] = record
-                    self._order.append(record.run_id)
-                    self._trim_history_locked()
-                continue
-            lost = BackgroundRun(
-                run_id=record.run_id,
-                tool_name=record.tool_name,
-                tool_run_id=record.tool_run_id,
-                turn_id=record.turn_id,
-                conversation_id=record.conversation_id,
-                status=FAILED,
-                reason=reason,
-                stale_turn=True,
-                started_at=record.started_at,
-                finished_at=self._clock(),
-            )
-            with self._lock:
-                self._runs[lost.run_id] = lost
-                self._order.append(lost.run_id)
-                self._trim_history_locked()
-            self._publish_terminal(lost)
-            if on_complete is not None:
-                self._deliver(lost, on_complete)
-            adopted.append(lost)
-        return tuple(adopted)
 
     async def shutdown(
         self,

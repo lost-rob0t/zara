@@ -21,6 +21,7 @@ from zara.runtime import events
 from zara import debug_trace
 from zara import provider_retry
 from zara.error_text import bounded_error_text as _bounded_error_text
+from zara.error_text import reason_text_for
 from zara.error_text import redact_secrets as _redact_secrets
 from zara.provider_retry import (
     PROVIDER_RETRY_BUDGET_PER_TURN,
@@ -602,7 +603,7 @@ def create_agent_node(
                     stream_events.Failed(error_type=type(error).__name__)
                 )
             runtime_bridge.model_failed(
-                reason=str(error),
+                reason=reason_text_for(error),
                 label="llm",
                 turn_id=turn_id,
                 conversation_id=conversation_id,
@@ -692,17 +693,18 @@ def create_approval_node(tool_registry):
                     seen_ids.add(tool_run_id)
                 continue
             seen_ids.add(tool_run_id)
+            preview_call, _ = _strip_background_option(tool_call)
             if not tool_name or not tool_registry.requires_approval(
                 tool_name,
                 conversation_id=conversation_id,
-                args=tool_call.get("args"),
+                args=preview_call.get("args"),
             ):
                 continue
             resolution = interrupt(
                 {
                     "tool_run_id": tool_run_id,
                     "tool_name": tool_name,
-                    "inputs": approval_inputs_preview(tool_call.get("args")),
+                    "inputs": approval_inputs_preview(preview_call.get("args")),
                 }
             )
             if not isinstance(resolution, dict):
@@ -1016,7 +1018,7 @@ def create_tools_node(
                     tool_name=tool_name,
                 )
             )
-            single_call = AIMessage(content="", tool_calls=[tool_call])
+            single_call = AIMessage(content="", tool_calls=[cleaned_call])
             try:
                 output = await tool_node.ainvoke(
                     {"messages": [single_call]},
