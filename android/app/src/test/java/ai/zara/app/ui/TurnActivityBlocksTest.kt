@@ -96,6 +96,60 @@ class TurnActivityBlocksTest {
         assertTrue(state.isRowExpanded(blocks[1]))
     }
 
+    @Test fun `recreated state with the same expansion memory keeps chip and row expansions`() {
+        val memory = TurnActivityExpansionMemory()
+        val blocks = listOf(
+            TurnActivityBlock(0, TurnActivityBlock.Kind.Thought("Looking")),
+            TurnActivityBlock(1, TurnActivityBlock.Kind.Command("run-1", "web_search", TurnActivityBlock.CommandState.Running)),
+        )
+        val state = TurnActivityBlocksState(blocks, memory)
+        state.toggle()
+        state.toggleRow(blocks[0])
+        state.toggleRow(blocks[1])
+
+        // Mid-turn stream events rebuild the state for every activity list;
+        // the recreated state must keep the chip and individually expanded rows.
+        val rebuilt = listOf(
+            TurnActivityBlock(0, TurnActivityBlock.Kind.Thought("Looking")),
+            TurnActivityBlock(1, TurnActivityBlock.Kind.Command("run-1", "web_search", TurnActivityBlock.CommandState.Succeeded)),
+            TurnActivityBlock(2, TurnActivityBlock.Kind.Thought("new burst")),
+        )
+        val recreated = TurnActivityBlocksState(rebuilt, memory)
+        assertTrue(recreated.expanded)
+        assertTrue(recreated.isRowExpanded(rebuilt[0]))
+        assertTrue(recreated.isRowExpanded(rebuilt[1]))
+        assertFalse(recreated.isRowExpanded(rebuilt[2]))
+    }
+
+    @Test fun `command row expansion identity is the tool run id`() {
+        val memory = TurnActivityExpansionMemory()
+        val before = listOf(
+            TurnActivityBlock(0, TurnActivityBlock.Kind.Command("run-1", "web_search", TurnActivityBlock.CommandState.Running)),
+        )
+        val state = TurnActivityBlocksState(before, memory)
+        state.toggleRow(before[0])
+        assertTrue(state.isRowExpanded(before[0]))
+
+        val after = listOf(
+            TurnActivityBlock(0, TurnActivityBlock.Kind.Command("run-1", "web_search", TurnActivityBlock.CommandState.Succeeded)),
+            TurnActivityBlock(1, TurnActivityBlock.Kind.Command("run-2", "run_shell", TurnActivityBlock.CommandState.Running)),
+        )
+        val recreated = TurnActivityBlocksState(after, memory)
+        assertTrue(recreated.isRowExpanded(after[0]))
+        assertFalse(recreated.isRowExpanded(after[1]))
+    }
+
+    @Test fun `states without a shared memory start collapsed`() {
+        val blocks = listOf(TurnActivityBlock(0, TurnActivityBlock.Kind.Thought("Looking")))
+        val state = TurnActivityBlocksState(blocks)
+        state.toggle()
+        state.toggleRow(blocks[0])
+
+        val recreated = TurnActivityBlocksState(blocks)
+        assertFalse(recreated.expanded)
+        assertFalse(recreated.isRowExpanded(blocks[0]))
+    }
+
     @Test fun `long thoughts collapse to a bounded preview and expand to full text`() {
         val text = "x".repeat(500)
         val thought = TurnActivityBlock.Kind.Thought(text)

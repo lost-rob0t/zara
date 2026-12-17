@@ -2599,7 +2599,8 @@ private fun AssistantMessage(
     onCopyCodeSnippet: (String) -> Boolean = { false },
 ) {
     val tokens = LocalZaraTokens.current
-    val blocksState = remember(activity) { TurnActivityBlocksState(activity) }
+    val activityExpansionMemory = remember { TurnActivityExpansionMemory() }
+    val blocksState = remember(activity) { TurnActivityBlocksState(activity, activityExpansionMemory) }
     val orgNodes = remember(text) { parseOrgDocument(text) }
     // Full-width column, no bubble wrapper (#444 parity): assistant output
     // spans the chat column like the desktop renderer; failures stay

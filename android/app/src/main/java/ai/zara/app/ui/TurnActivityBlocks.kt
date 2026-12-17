@@ -39,12 +39,34 @@ fun TurnActivityBlock.Kind.Thought.preview(): String =
     }
 
 /**
+ * Expansion memory hoisted outside the per-activity-list state recreation:
+ * mid-turn stream events rebuild [TurnActivityBlocksState] on every activity
+ * emission, and this holder keeps the chip and per-row expansions alive
+ * across rebuilds. Row identity is the command toolRunId and the thought
+ * ordinal (tracker ordinals are append-stable).
+ */
+class TurnActivityExpansionMemory {
+    var panelExpanded: Boolean by mutableStateOf(false)
+    val expandedRows = mutableStateMapOf<String, Boolean>()
+
+    fun rowKey(block: TurnActivityBlock): String = when (val kind = block.kind) {
+        is TurnActivityBlock.Kind.Command -> "command:${kind.toolRunId}"
+        is TurnActivityBlock.Kind.Thought -> "thought:${block.ordinal}"
+    }
+}
+
+/**
  * Presentation state for one turn's activity blocks: collapsed it shows only
  * the "n thoughts · m commands ran" chip; expanded it reveals every block,
  * each individually expandable (thoughts to their full text, commands to
- * inputs above output below plus the themed diff when present).
+ * inputs above output below plus the themed diff when present). Expansion
+ * state lives in the shared [TurnActivityExpansionMemory] so recreation of
+ * this state with a newer activity list does not collapse the panel.
  */
-class TurnActivityBlocksState(blocks: List<TurnActivityBlock>) {
+class TurnActivityBlocksState(
+    blocks: List<TurnActivityBlock>,
+    private val memory: TurnActivityExpansionMemory = TurnActivityExpansionMemory(),
+) {
 
     val blocks: List<TurnActivityBlock> = blocks.sortedBy { it.ordinal }
 
@@ -52,22 +74,25 @@ class TurnActivityBlocksState(blocks: List<TurnActivityBlock>) {
 
     val chipLabel: String? = TurnActivitySummary.label(this.blocks)
 
-    var expanded: Boolean by mutableStateOf(false)
-        private set
-
-    private val expandedRows = mutableStateMapOf<Int, Boolean>()
+    var expanded: Boolean
+        get() = memory.panelExpanded
+        private set(value) {
+            memory.panelExpanded = value
+        }
 
     val visibleBlocks: List<TurnActivityBlock>
         get() = if (expanded) blocks else emptyList()
 
     fun toggle() {
-        expanded = !expanded
+        memory.panelExpanded = !memory.panelExpanded
     }
 
-    fun isRowExpanded(block: TurnActivityBlock): Boolean = expandedRows[block.ordinal] == true
+    fun isRowExpanded(block: TurnActivityBlock): Boolean =
+        memory.expandedRows[memory.rowKey(block)] == true
 
     fun toggleRow(block: TurnActivityBlock) {
-        expandedRows[block.ordinal] = !(expandedRows[block.ordinal] ?: false)
+        val key = memory.rowKey(block)
+        memory.expandedRows[key] = !(memory.expandedRows[key] ?: false)
     }
 }
 

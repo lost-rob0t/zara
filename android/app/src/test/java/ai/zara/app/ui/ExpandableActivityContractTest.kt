@@ -26,6 +26,16 @@ class ExpandableActivityContractTest {
         assertTrue(activityRegion.contains("\"zara.activity.thought-row\""))
     }
 
+    @Test fun `expansion memory is hoisted outside the per-activity state recreation`() {
+        // Mid-turn stream events recreate TurnActivityBlocksState; the memory
+        // must be remembered independently so chip and row expansions survive.
+        assertTrue(zaraApp.contains("remember { TurnActivityExpansionMemory() }"))
+        assertTrue(zaraApp.contains("remember(activity) { TurnActivityBlocksState(activity, activityExpansionMemory) }"))
+        assertTrue(activityState.contains("class TurnActivityExpansionMemory"))
+        assertTrue(activityState.contains("\"command:${'$'}{kind.toolRunId}\""))
+        assertTrue(activityState.contains("\"thought:${'$'}{block.ordinal}\""))
+    }
+
     @Test fun `expanded command shows inputs above and output below`() {
         val detail = zaraApp.substringAfter("private fun ActivityBlockDetail(")
         val inputs = detail.indexOf("\"Inputs\"")
