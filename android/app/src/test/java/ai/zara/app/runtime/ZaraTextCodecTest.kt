@@ -27,6 +27,20 @@ class ZaraTextCodecTest {
         assertEquals(45_000, hello.turnEventWaitMillis)
     }
 
+    @Test fun `hello ok protocol three carries the negotiated version`() {
+        // Pins the #639 follow-up fix: the client advertises v3/v4, so a v3-negotiated
+        // hello.ok must decode. Reverting requireProtocolVersion to the v2-only check
+        // breaks every v3-era daemon handshake, so this assertion must stay red there.
+        val negotiated = ZaraTextCodec.decode(
+            frames(
+                "{\"body\":{\"max_payload_bytes\":4194304,\"max_payload_frame_bytes\":1048576,\"max_payload_frames\":16,\"turn_event_wait_ms\":45000,\"version\":3},\"id\":\"hello-ok\",\"payload_count\":0,\"reply_to\":\"hello-1\",\"session_id\":\"session-1\",\"timestamp_ns\":2,\"type\":\"hello.ok\"}"
+            )
+        )
+        val hello = negotiated as TextServerMessage.HelloOk
+        assertEquals(3, hello.version)
+        assertEquals(45_000, hello.turnEventWaitMillis)
+    }
+
     @Test fun `hello ok protocol two carries an optional turn event budget`() {
         val negotiated = ZaraTextCodec.decode(
             frames(
