@@ -1235,6 +1235,14 @@ def test_subagent_activity_parity_is_pinned_on_both_surfaces() -> None:
     assert '"Subagent cancelled"' in android_blocks
     assert "isSubagent -> subagentLabel()" in android_blocks
 
+    # Stale-running parity: cancellation settles in-flight rows on both
+    # surfaces (desktop TurnCancelled reduction; Android tracker settling).
+    service = DESKTOP_CONVERSATION_SERVICE.read_text(encoding="utf-8")
+    assert "message.status = MessageStatus.CANCELLED" in service
+    assert "fun cancelInFlight(reason: String)" in android_tracker
+    android_actor = ANDROID_TEXT_ACTOR.read_text(encoding="utf-8")
+    assert "activityTracker.cancelInFlight(" in android_actor
+
 
 # --- tool revoke affordance parity (#526 slice 3): desktop chips right-click ---
 # --- a previously-allowed tool row to revoke it; Android lands the wire codec ---

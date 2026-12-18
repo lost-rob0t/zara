@@ -168,9 +168,20 @@ exists at this HEAD; the repository gate is =scripts/test-all.sh=.
 * Iteration 1 — outcome
 
 - Full battery: =nix develop -c bash scripts/test-all.sh= at the candidate
-  head — see the gate line below (filled in after the run).
-- CHANGELOG.md Unreleased updated in the same change (user-visible behavior
-  on both surfaces).
+  worktree head (commit 1 =feat(desktop,android): subagent status/expansion=
+  checked out) → **13/13 phases passed, ALL PHASES PASSED** (python compile,
+  fixtures, prolog load, resolver corpus, capability plans, api_service,
+  ZARA/1 protocol, tool approvals, s1-mini normalizer, pytest suite,
+  security scripts, latency budgets — p95s all inside budget, packaging).
+  Commit 2 (Android cancel-settling) touches only Kotlin + this log — the
+  Python surface is byte-identical at the final head, so the battery
+  evidence carries; the parity-test additions were re-run green at the
+  final head (=t/test_desktop_mobile_parity.py t/test_subagent_activity_ui.py=:
+  55 passed).
+- Android at the final head: full =:app:testDebugUnitTest= → 1333 tests,
+  0 failures.
+- Classification: honest pass — every phase green on the machine, focused
+  suites green, Android module gate green; no phase skipped, no weaken.
 - Boundaries recorded: child-call counts are desktop-only (the phone's
   gateway never routes child-turn events — no client route exists for
   coordinator turns), and a subagent settling after its parent turn's route
