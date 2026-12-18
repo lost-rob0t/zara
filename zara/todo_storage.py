@@ -177,6 +177,7 @@ class TodoStore:
         tags: Patch[Iterable[str]] = PRESERVE,
         notes: Patch[Optional[str]] = PRESERVE,
     ) -> None:
+        _validate_todo_id(todo_id)
         row = self.get_todo(todo_id)
         if row is None:
             raise ValueError("Todo not found")
@@ -227,6 +228,7 @@ class TodoStore:
             self._replace_occurrences(conn, todo_id, occurrences)
 
     def delete_todo(self, todo_id: int) -> None:
+        _validate_todo_id(todo_id)
         with self._db.transaction() as conn:
             cursor = conn.execute("DELETE FROM todos WHERE id = ?", (todo_id,))
             if cursor.rowcount != 1:
@@ -508,6 +510,11 @@ def _clean_tags(tags: Iterable[str]) -> list[str]:
         if tag.strip():
             clean_tags.add(tag.strip())
     return sorted(clean_tags)
+
+
+def _validate_todo_id(todo_id: object) -> None:
+    if isinstance(todo_id, str) and not todo_id.strip().lstrip("#"):
+        raise ValueError("Todo id is empty")
 
 
 def _occurrences(scheduled_at: object, repeater: object, count: int = 5) -> list[str]:
