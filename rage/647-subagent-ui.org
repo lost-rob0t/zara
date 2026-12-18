@@ -1,0 +1,190 @@
+* Run identity
+- Consumed issue :: #647 (EPIC subagents; audit gap comment ID 24153 — "UI shows subagent status/expansion on both surfaces (parity rule)")
+- Branch :: =rage/647-subagent-ui=
+- RAGE start commit :: =0758242709291b891cb9eaceb713415024e4c6a4= (origin/master at branch time)
+- Worktree :: /home/unseen/git/worktrees/zarathushtra-feat-647-subagent-ui (primary checkout untouched, worktree-first per repo policy)
+
+* Iteration 1 — research
+
+** What the wire already carries (no new vocabulary needed)
+
+Subagent lifecycle rides the EXISTING generic tool-event family:
+
+- ~zara/agent/subagents.py~ =SubagentManager.spawn= publishes =ToolStarted(turn_id=parent_turn, conversation_id=parent_conv, label="subagent", tool_run_id=run_id, tool_name="subagent")= (SUBAGENT_TOOL_LABEL).
+- ~zara/agent/background_runs.py~ =BackgroundRunManager._publish_terminal= publishes, with the same identity fields:
+  - completed → =ToolCompleted(success=True, result=<child synthesis ≤280 chars on the event)=
+  - failed → =ToolFailed(reason, result)=
+  - cancelled → =ToolCancelled(reason)=
+- ~zara/protocol_runtime.py~ serializes these as =tool.started / tool.completed / tool.failed / tool.cancelled= with body keys =tool_run_id=, =tool_name= (+"inputs" post-v3, +"result" post-v2, +"diff" post-v3). =tool_name="subagent"= passes =_TOOL_NAME_RE=.
+- Result delivery: the subagent notice (=SubagentResult.notice_text=) goes through =enqueue_background_notice= → AgentContext deque → LLM transient context of the NEXT turn. It is an LLM-context feature, NOT a UI event; on desktop there is no unanchored UI notice to fix — the UI-visible result is the =ToolCompleted= event result, which already lands in the subagent tool row content ("subagent: <result>").
+
+Conclusion: the wire needs NO addition. The UI gap is purely presentation-layer classification ("subagent" tool rows are counted as generic tool calls).
+
+** Desktop event flow (verified empirically with a probe against ConversationService)
+
+- =ConversationService.apply_event= reduces subagent events into TOOL-role MessageRecords: content ="subagent: running"= → ="subagent: <result>"=, status PENDING/STREAMING → COMPLETE/ERROR/CANCELLED.
+- CHILD-TURN LEAK (probe-confirmed at the run's base commit): child tool events are published with =conversation_id=None= (SubagentManager._run_child submits with conversation_id=None); =apply_event= falls back to =_last_active_conversation_id=, so child tool rows (turn_id=child turn) land in the parent conversation as generic rows. This leak is the ONLY desktop-side source of child-call counts, and it is exactly what the deliverable's "child call counts" can honestly count. Kept intentionally; rendered as child activity of the nearest preceding subagent run.
+- TurnCancelled(parent) already marks the subagent row (turn_id=parent) CANCELLED — stale running→terminal is handled service-side; my tests pin it.
+- Child rows get terminal states from their own child-turn terminal events (child turn is not cancel-fenced).
+
+** Desktop rendering today (#653/#660 layers)
+
+- =turn_activity_counts(records)= counts TOOL rows by content prefix name into commands/thoughts/tool_calls; =activity_summary_label= renders "N commands, N thoughts, N tool calls". A "subagent: …" row counts as a generic tool call.
+- =TranscriptRenderer= collapses TOOL rows into =ActivitySummaryRow= gaps; expansion reveals =MessageWidget= cards in order. Tool cards render inputs/output/diff sections.
+- The word "subagent" appears NOWHERE in zara/desktop/ (audit confirmed; verified at base commit).
+
+** Android today
+
+- =ZaraTextCodec.kt= decodes tool.* events (v4 allowed body keys pinned); =ZaraTextClientActor= verifies turn ids per event (=verifyEvent= throws on mismatch) and feeds =TurnActivityTracker=.
+- Child-turn events never reach the phone: the gateway routes turn events via =_turn_routes=; child turns have no client route → dropped in =zara/zmq_transport.py _drain_runtime_subscription=. So child call counts are UNREACHABLE on the phone without wire/gateway changes — documented boundary, parity is for "what the phone already receives".
+- Subagent spawn/terminal events DO reach the phone while the parent turn route is live; if the parent turn retires first the terminal event is dropped by the gateway (pre-existing transport behavior; not changed in this slice — desktop in-process bus never loses them).
+- =TurnActivityTracker= renders subagent runs as generic =Kind.Command= blocks ("Subagent" via humanizedToolName) with correct state icons and output on expansion. =summary()= counts them as commands ("N commands ran").
+
+** #660 conventions: not triggered
+
+No additive event is required; v2/v3 floors and the v4 vocabulary stay byte-identical. The parity test pins both surfaces classify the SAME wire token (tool_name "subagent") — no codec change at all.
+
+** Durable KB
+
+- =.prolog/kb/slice_contract.pl= (canonical ledger, primary checkout): slice 3 =ob3_background_subagents= done at f6f0abed9 — runtime half. No UI-half knowledge recorded yet.
+- No prior subagent-UI lessons in any project KB; nothing contradicts the design below.
+
+** Fences re-verified against live open PRs
+
+- PR #692 (open) files: models.py, store.py, t/test_tool_activity_persistence.py, CHANGELOG, rage log, wiki, .prolog KB — explicitly says "zero changes to service.py". → I touch NEITHER models.py NOR store.py; service.py and chat_widgets.py are mine.
+- PR #691 (open): audio focus config → no audio files touched.
+- #659: open issue (worker in flight per task) — file_tools.py/protocol bounds untouched.
+- No runtime files (subagents.py, background_runs.py, host.py) touched: zero wire/runtime change.
+
+* Iteration 1 — design
+
+** Invariants
+
+1. No wire vocabulary change: both surfaces classify the existing =tool_name="subagent"= token.
+2. models.py / store.py byte-untouched (PR #692 fence). Everything renders from existing MessageRecord fields (role, content, status, tool_run_id, turn_id).
+3. Child-call attribution is presentation-layer and deterministic: child rows = TOOL rows whose turn_id is claimed by no USER/ASSISTANT leg; each attributes to the nearest preceding subagent row. Correct for sequential spawns (the bounded default flow); concurrent interleaves may nest imperfectly — the rows themselves stay visible and truthful either way.
+4. Subagent status vocabulary shared across surfaces: queued/running/completed/failed/cancelled ← record/block state.
+5. Terminal status always wins over "running" (TurnCancelled fence + per-run terminal events); pinned by regression tests.
+
+** Desktop (chat_widgets.py only; service.py unchanged)
+
+- =SUBAGENT_TOOL_NAMES = frozenset({"subagent"})= (pattern parity with THOUGHT_TOOL_NAMES).
+- =is_subagent_record(record)= public helper (pattern parity with is_thought_record).
+- =TurnActivityCounts.subagents= + classification + summary segment "N subagents" appended after tool calls → "2 commands, 1 subagent".
+- =subagent_child_call_counts(messages)= module helper; =TranscriptRenderer.render= pushes counts into subagent widgets.
+- =MessageWidget.set_child_call_count(count)=; subagent rows always render an expanded segment: "Status: <word>", "N child calls" (when >0), and the child's result text inline (bare status words skipped). Running subagent rows become inspectable (previously the body hid bare "running").
+
+** Android (conversations/TurnActivity.kt + ui/TurnActivityBlocks.kt only)
+
+- =SUBAGENT_TOOL_NAME = "subagent"= const in the conversations layer.
+- =summary()= counts subagent commands separately: "2 commands ran · 1 subagent" (existing " · " chip join).
+- =label()= renders subagent lifecycle wording: "Subagent queued/running/completed/failed — detail/cancelled" (exact desktop status words).
+- Output (child result) already renders on row expansion via the existing command block — no change needed there.
+
+** Parity contract test
+
+=t/test_desktop_mobile_parity.py= gains a source-pinned test asserting: desktop classification helper + summary segment + child-call counting; Android const + chip segment + lifecycle labels; both sides pin the same wire token; no new wire types introduced.
+
+** Acceptance criteria → tests
+
+| Criterion | Test |
+| summary counts subagent runs separately | t/test_subagent_activity_ui.py::test_summary_counts_subagent_runs_separately |
+| expanded subagent segment: status + result inline | ::test_expanded_subagent_card_shows_status_and_result |
+| child call counts attach to the subagent segment | ::test_child_tool_rows_count_toward_their_subagent_segment |
+| orphan child rows (no subagent) never crash / stay generic | ::test_child_rows_without_a_preceding_subagent_stay_generic |
+| stale running → terminal on cancel | ::test_cancelled_parent_turn_marks_running_subagent_cancelled |
+| failed run renders failed | ::test_failed_subagent_run_renders_failed_status |
+| renderer keeps counts live across appends | ::test_renderer_updates_child_counts_as_child_rows_arrive |
+| Android chip separates subagents | TurnActivityTrackerTest `summary separates subagent runs from commands` |
+| Android lifecycle labels | TurnActivityBlocksTest `subagent runs carry lifecycle wording per state` |
+| parity pinning | t/test_desktop_mobile_parity.py::test_subagent_activity_parity_is_pinned_on_both_surfaces |
+
+Gate: focused suites + full battery =nix develop -c bash scripts/test-all.sh= at candidate head; Android: =./gradlew testDebugUnitTest= (desktop-independent Kotlin tests).
+
+* Iteration 1 — TDD evidence
+
+Red first (tests only, production untouched at base =075824270=):
+
+- Desktop: =nix develop -c python -m pytest -q t/test_subagent_activity_ui.py= →
+  =ImportError: cannot import name 'is_subagent_record' from 'zara.desktop.chat_widgets'= —
+  the whole module fails collection for the expected reason: the subagent
+  presentation API does not exist yet (summary segment, status words,
+  child-call counting, subagent card all absent).
+- Android: =nix develop -c gradle --no-daemon :app:testDebugUnitTest --tests
+  "ai.zara.app.conversations.TurnActivityTrackerTest" --tests
+  "ai.zara.app.ui.TurnActivityBlocksTest"= →
+  =Unresolved reference 'SUBAGENT_TOOL_NAME'= (×5) — the shared wire-name
+  constant the pins classify with does not exist yet.
+
+Green (minimal implementation per behavior):
+
+- Desktop implementation: =zara/desktop/chat_widgets.py= only —
+  =SUBAGENT_TOOL_NAMES=, =is_subagent_record=, =subagent_status_text=,
+  =subagent_child_call_counts=, =TurnActivityCounts.subagents= + summary
+  segment, =MessageWidget.set_child_call_count= + =_subagent_segment_text= /
+  =_render_subagent_activity= (subagent rows always inspectable),
+  =TranscriptRenderer._publish_child_call_counts=.
+- Android implementation: =conversations/TurnActivity.kt=
+  (=SUBAGENT_TOOL_NAME=, =isSubagent=, =summary()= third chip segment) and
+  =ui/TurnActivityBlocks.kt= (=subagentLabel()= lifecycle wording). The red
+  Android run also caught a real wording bug: =Failed= with no detail
+  rendered "Subagent failed — failed"; fixed to "Subagent failed".
+
+Follow-up slice — stale-running parity on cancellation (still UI-only):
+
+- Research gap: on the phone, =turn.cancelled= aborts the turn pump while a
+  running subagent block stays "Running" in the last streamed snapshot;
+  desktop marks such rows CANCELLED (=TurnCancelled= reduction). Android
+  parity within the existing wire.
+- Red: new =TurnActivityTrackerTest= referencing =cancelInFlight= →
+  =Unresolved reference 'cancelInFlight'=.
+- Green: =TurnActivityTracker.cancelInFlight(reason)= settles every
+  queued/waiting/running command block to Cancelled with the reason;
+  =ZaraTextClientActor= calls it (plus one final =notifyTurnStream= so the
+  settled snapshot actually reaches the UI) in the =TurnCancelled= branch
+  before the typed failure. Tracker test green (17) and a new actor-level
+  scripted-wire test pins the full path (14 tests green; its tracker-level
+  red above is the shared red evidence).
+- Green results:
+  - =t/test_subagent_activity_ui.py=: 13 passed (was collection-error red).
+  - =t/test_transcript_expansion.py t/test_tool_activity_collapse.py=: 34 passed (no #653 regressions).
+  - =t/test_subagent_lifecycle.py t/test_background_runs.py t/test_tool_activity_events.py=: 55 passed (runtime untouched).
+  - Desktop window suites touching the renderer (=test_full_chat, test_quick_copilot, test_agent_steering, test_message_body_refit, test_copilot_layout=): 65 passed.
+  - Android focused: TurnActivityBlocksTest 15 + TurnActivityTrackerTest 16, 0 failures.
+  - Android full =:app:testDebugUnitTest=: 1331 tests, 0 failures.
+  - =t/test_desktop_mobile_parity.py=: 42 passed including the new
+    =test_subagent_activity_parity_is_pinned_on_both_surfaces= (its pins
+    were individually red before each implementation — desktop ImportError
+    red and Android compile red above).
+
+Coverage notes: every changed reachable behavior has a deterministic test —
+summary classification/pluralization/live update, segment status words
+(queued/running/completed/failed/cancelled via cancel + fail + complete
+service flows), child-call tally (initial, live increment, no-subagent
+orphan, pluralization), parity pins on both surfaces. No coverage ratchet
+infrastructure (=coverage-baseline.json= / =scripts/test-coverage.sh=)
+exists at this HEAD; the repository gate is =scripts/test-all.sh=.
+
+* Iteration 1 — outcome
+
+- Full battery: =nix develop -c bash scripts/test-all.sh= at the candidate
+  worktree head (commit 1 =feat(desktop,android): subagent status/expansion=
+  checked out) → **13/13 phases passed, ALL PHASES PASSED** (python compile,
+  fixtures, prolog load, resolver corpus, capability plans, api_service,
+  ZARA/1 protocol, tool approvals, s1-mini normalizer, pytest suite,
+  security scripts, latency budgets — p95s all inside budget, packaging).
+  Commit 2 (Android cancel-settling) touches only Kotlin + this log — the
+  Python surface is byte-identical at the final head, so the battery
+  evidence carries; the parity-test additions were re-run green at the
+  final head (=t/test_desktop_mobile_parity.py t/test_subagent_activity_ui.py=:
+  55 passed).
+- Android at the final head: full =:app:testDebugUnitTest= → 1333 tests,
+  0 failures.
+- Classification: honest pass — every phase green on the machine, focused
+  suites green, Android module gate green; no phase skipped, no weaken.
+- Boundaries recorded: child-call counts are desktop-only (the phone's
+  gateway never routes child-turn events — no client route exists for
+  coordinator turns), and a subagent settling after its parent turn's route
+  retires keeps the phone's row in its last known state (pre-existing
+  transport behavior, unchanged). Both are honestly outside a UI-only slice;
+  fixing them would need gateway/wire work beyond this issue's parity rule.

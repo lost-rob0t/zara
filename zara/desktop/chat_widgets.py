@@ -50,6 +50,10 @@ _FENCE_RE = re.compile(r"```([^\n`]*)\n(.*?)```", re.DOTALL)
 
 BASH_TOOL_NAMES = frozenset({"bash"})
 THOUGHT_TOOL_NAMES = frozenset({"thought"})
+# Subagent runs (#647): the runtime publishes their lifecycle on the generic
+# tool-event family with tool_name "subagent"; rows carry content
+# "subagent: <status-or-result>".
+SUBAGENT_TOOL_NAMES = frozenset({"subagent"})
 _THOUGHT_CLOCK_INTERVAL_MS = 1000
 
 
@@ -62,6 +66,57 @@ def is_thought_record(record) -> bool:
     return record.role is MessageRole.TOOL and _record_name(record) in THOUGHT_TOOL_NAMES
 
 
+def is_subagent_record(record) -> bool:
+    """One subagent run row (#647): the "subagent: " activity carrier."""
+    return record.role is MessageRole.TOOL and _record_name(record) in SUBAGENT_TOOL_NAMES
+
+
+_SUBAGENT_STATUS_WORDS = {
+    MessageStatus.PENDING: "queued",
+    MessageStatus.STREAMING: "running",
+    MessageStatus.COMPLETE: "completed",
+    MessageStatus.ERROR: "failed",
+    MessageStatus.CANCELLED: "cancelled",
+}
+
+
+def subagent_status_text(status: MessageStatus) -> str:
+    """The lifecycle word for one subagent run row (shared UI vocabulary)."""
+    return _SUBAGENT_STATUS_WORDS[status]
+
+
+def subagent_child_call_counts(messages) -> dict[str, int]:
+    """Map each subagent run row id to its child tool-call count.
+
+    Child turns run under their own coordinator turn ids with no
+    conversation binding (#647), so their tool rows carry turn ids no
+    user/assistant leg claims. Each child row attributes to the nearest
+    preceding subagent row, which is exact for sequential spawns (the
+    bounded default flow); concurrent spawns keep every row visible and
+    truthful even if the nesting attribution is approximate.
+    """
+    chat_turn_ids = {
+        message.turn_id
+        for message in messages
+        if message.role in _CHAT_ROLES and message.turn_id
+    }
+    counts: dict[str, int] = {}
+    current: Optional[str] = None
+    for message in messages:
+        if message.role is not MessageRole.TOOL:
+            continue
+        if is_subagent_record(message):
+            current = message.id
+            counts[current] = counts.get(current, 0)
+        elif (
+            current is not None
+            and message.turn_id
+            and message.turn_id not in chat_turn_ids
+        ):
+            counts[current] += 1
+    return counts
+
+
 @dataclass(frozen=True)
 class TurnActivityCounts:
     """One transcript gap's live activity tally."""
@@ -69,17 +124,20 @@ class TurnActivityCounts:
     commands: int = 0
     thoughts: int = 0
     tool_calls: int = 0
+    subagents: int = 0
 
 
 def turn_activity_counts(records) -> TurnActivityCounts:
     """Count a gap's intermediate steps for its summary row.
 
     Commands counts ``bash`` invocations only; thoughts count reasoning
-    segments (#471); tool calls counts every other tool invocation.
+    segments (#471); subagents count bounded subagent runs (#647); tool
+    calls counts every other tool invocation.
     """
     commands = 0
     thoughts = 0
     tool_calls = 0
+    subagents = 0
     for record in records:
         if record.role is not MessageRole.TOOL:
             continue
@@ -88,9 +146,13 @@ def turn_activity_counts(records) -> TurnActivityCounts:
             thoughts += 1
         elif name in BASH_TOOL_NAMES:
             commands += 1
+        elif name in SUBAGENT_TOOL_NAMES:
+            subagents += 1
         else:
             tool_calls += 1
-    return TurnActivityCounts(commands=commands, thoughts=thoughts, tool_calls=tool_calls)
+    return TurnActivityCounts(
+        commands=commands, thoughts=thoughts, tool_calls=tool_calls, subagents=subagents
+    )
 
 
 def activity_summary_label(counts: TurnActivityCounts) -> str:
@@ -100,6 +162,7 @@ def activity_summary_label(counts: TurnActivityCounts) -> str:
         (counts.commands, "command", "commands"),
         (counts.thoughts, "thought", "thoughts"),
         (counts.tool_calls, "tool call", "tool calls"),
+        (counts.subagents, "subagent", "subagents"),
     ):
         if value:
             segments.append(f"{value} {singular if value == 1 else plural}")
@@ -1360,6 +1423,7 @@ class MessageWidget(QFrame):
         self._rendered_signature: Optional[tuple[MessageRole, str]] = None
         self._rendered_status: Optional[MessageStatus] = None
         self._rendered_error: Optional[str] = None
+        self._child_call_count = 0
         self._expanded = False
         self._content_available = True
         self._stream_render_timer: Optional[QTimer] = None
@@ -1493,6 +1557,7 @@ class MessageWidget(QFrame):
             message.content,
             message.tool_inputs,
             message.tool_diff,
+            self._child_call_count,
         )
         content_unchanged = signature == self._rendered_signature
         visible_unchanged = (
@@ -1515,6 +1580,8 @@ class MessageWidget(QFrame):
         self.bubble.setProperty("bubblePolicy", policy)
         self.status_label.setProperty("messageStatus", message.status.value)
         role_text, body_text = self._presentation_text(message)
+        if is_subagent_record(message):
+            body_text = self._subagent_segment_text(message, body_text)
         self.body_text = body_text
         self.role_label.setText(role_text)
         if is_thought_record(message):
@@ -1557,6 +1624,16 @@ class MessageWidget(QFrame):
         """Expand or collapse this message's detail body (tool activity)."""
         self._expanded = bool(expanded)
         self._apply_expansion()
+
+    def set_child_call_count(self, count: int) -> None:
+        """Publish one subagent run's child tool-call tally (#647)."""
+        count = max(0, int(count))
+        if count == self._child_call_count:
+            return
+        self._child_call_count = count
+        if self._message is not None and is_subagent_record(self._message):
+            self._rendered_signature = None
+            self.set_message(self._message)
 
     def _schedule_stream_render(self) -> None:
         """Coalesce streaming body re-renders into one pass per event batch.
@@ -1699,6 +1776,9 @@ class MessageWidget(QFrame):
         self.diff_bodies.clear()
 
         if message.role is MessageRole.TOOL:
+            if is_subagent_record(message):
+                self._render_subagent_activity(message, content)
+                return
             self._content_available = self._tool_content_available(message, content)
             if not self._content_available:
                 return
@@ -1724,6 +1804,40 @@ class MessageWidget(QFrame):
         if not bare_status:
             return True
         return bool(message.tool_inputs or message.tool_diff)
+
+    def _subagent_segment_text(
+        self, message: MessageRecord, detail: str
+    ) -> str:
+        """One inspectable subagent segment's text: status, tally, result."""
+        parts = [f"Status: {subagent_status_text(message.status)}"]
+        if self._child_call_count:
+            noun = "call" if self._child_call_count == 1 else "calls"
+            parts.append(f"{self._child_call_count} child {noun}")
+        if detail and detail.lower() not in _BARE_TOOL_STATUS_TEXTS:
+            parts.append(detail)
+        return "\n".join(parts)
+
+    def _render_subagent_activity(self, message: MessageRecord, content: str) -> None:
+        """The inspectable subagent segment (#647).
+
+        Status word, child tool-call tally, and the child's synthesized
+        result inline — the segment is always available, so a running
+        subagent is inspectable instead of hiding behind a bare status.
+        """
+        self._content_available = True
+        self.content_layout.addWidget(
+            self._section_label(f"Status: {subagent_status_text(message.status)}")
+        )
+        if self._child_call_count:
+            noun = "call" if self._child_call_count == 1 else "calls"
+            self.content_layout.addWidget(
+                self._section_label(f"{self._child_call_count} child {noun}")
+            )
+        result = content.partition(":")[2].strip()
+        if result and result.lower() not in _BARE_TOOL_STATUS_TEXTS:
+            body = _MessageBody()
+            body.setMarkdown(result)
+            self.content_layout.addWidget(body)
 
     def _render_tool_activity(self, message: MessageRecord, content: str) -> None:
         if message.tool_inputs:
@@ -2078,6 +2192,7 @@ class TranscriptRenderer:
         self._rendered_ids = ids
         for message in messages:
             self._refresh_message(message)
+        self._publish_child_call_counts(messages)
         self._sync_empty_state(messages)
         return changed
 
@@ -2109,6 +2224,16 @@ class TranscriptRenderer:
             for member_id in self._gap_members.get(gap_key, ())
             if member_id in self._widgets
         ])
+
+    def _publish_child_call_counts(self, messages) -> None:
+        """Keep each subagent card's child-call tally live (#647)."""
+        counts = subagent_child_call_counts(messages)
+        for message in messages:
+            if not is_subagent_record(message):
+                continue
+            widget = self._widgets.get(message.id)
+            if widget is not None:
+                widget.set_child_call_count(counts.get(message.id, 0))
 
     def _make_widget(self, message: MessageRecord) -> MessageWidget:
         widget = self._widget_factory(message)
@@ -2225,6 +2350,9 @@ __all__ = [
     "TranscriptRenderer",
     "TurnActivityCounts",
     "activity_summary_label",
+    "is_subagent_record",
     "is_thought_record",
+    "subagent_child_call_counts",
+    "subagent_status_text",
     "turn_activity_counts",
 ]

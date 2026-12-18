@@ -193,4 +193,64 @@ class TurnActivityTrackerTest {
 
     private fun commandBlock() =
         TurnActivityBlock(0, TurnActivityBlock.Kind.Command("run-1", "web_search", TurnActivityBlock.CommandState.Succeeded))
+
+    private fun subagentBlock(ordinal: Int = 0) = TurnActivityBlock(
+        ordinal,
+        TurnActivityBlock.Kind.Command("run-sub-$ordinal", TurnActivityTracker.SUBAGENT_TOOL_NAME, TurnActivityBlock.CommandState.Succeeded),
+    )
+
+    @Test fun `summary separates subagent runs from commands`() {
+        assertEquals("1 subagent", TurnActivityTracker.summary(listOf(subagentBlock())))
+        assertEquals(
+            "2 subagents",
+            TurnActivityTracker.summary(listOf(subagentBlock(0), subagentBlock(1))),
+        )
+        assertEquals(
+            "2 commands ran · 1 subagent",
+            TurnActivityTracker.summary(listOf(commandBlock(), commandBlock(), subagentBlock())),
+        )
+        assertEquals(
+            "1 thought · 1 command ran · 1 subagent",
+            TurnActivityTracker.summary(
+                listOf(thoughtBlock("a"), commandBlock(), subagentBlock()),
+            ),
+        )
+    }
+
+    @Test fun `subagent runs ride the generic command lifecycle with output`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.ToolStarted("sub-1", TurnActivityTracker.SUBAGENT_TOOL_NAME))
+        tracker.observe(TurnActivityEvent.ToolCompleted("sub-1", TurnActivityTracker.SUBAGENT_TOOL_NAME, success = true, result = "child synthesis"))
+        val command = tracker.blocks().single().kind as TurnActivityBlock.Kind.Command
+        assertEquals("subagent", command.toolName)
+        assertEquals(TurnActivityBlock.CommandState.Succeeded, command.state)
+        assertEquals("child synthesis", command.output)
+
+        val cancelled = TurnActivityTracker()
+        cancelled.observe(TurnActivityEvent.ToolStarted("sub-2", TurnActivityTracker.SUBAGENT_TOOL_NAME))
+        cancelled.observe(TurnActivityEvent.ToolCancelled("sub-2", TurnActivityTracker.SUBAGENT_TOOL_NAME, "parent turn cancelled"))
+        val stopped = cancelled.blocks().single().kind as TurnActivityBlock.Kind.Command
+        assertEquals(TurnActivityBlock.CommandState.Cancelled, stopped.state)
+        assertEquals("parent turn cancelled", stopped.detail)
+    }
+
+    @Test fun `turn cancellation settles in-flight blocks so nothing renders stale running`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.ToolStarted("sub-1", TurnActivityTracker.SUBAGENT_TOOL_NAME))
+        tracker.observe(TurnActivityEvent.ToolStarted("run-2", "web_search"))
+        tracker.observe(TurnActivityEvent.ToolCompleted("run-2", "web_search", success = true, result = "hits"))
+
+        tracker.cancelInFlight("turn cancelled")
+
+        val states = tracker.blocks().associate { block ->
+            val command = block.kind as TurnActivityBlock.Kind.Command
+            command.toolRunId to command.state
+        }
+        assertEquals(TurnActivityBlock.CommandState.Cancelled, states["sub-1"])
+        assertEquals(TurnActivityBlock.CommandState.Succeeded, states["run-2"])
+        val settled = tracker.blocks().first { block ->
+            (block.kind as TurnActivityBlock.Kind.Command).toolRunId == "sub-1"
+        }
+        assertEquals("turn cancelled", (settled.kind as TurnActivityBlock.Kind.Command).detail)
+    }
 }

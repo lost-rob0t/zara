@@ -1333,6 +1333,8 @@ class ZaraTextClientActor(
                             event.conversationId,
                             accepted.conversationId,
                         )
+                        activityTracker.cancelInFlight("turn cancelled: ${event.reason}")
+                        notifyTurnStream(activityTracker)
                         throw ZaraWireException(
                             "turn cancelled: ${event.reason}",
                             code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_TURN_CANCELLED,
