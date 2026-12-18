@@ -76,6 +76,20 @@ class TurnActivityBlocksTest {
         assertEquals("Zara Interpret — failed", failed.label())
     }
 
+    @Test fun `subagent runs carry lifecycle wording per state`() {
+        fun subagent(
+            state: TurnActivityBlock.CommandState,
+            detail: String? = null,
+        ) = TurnActivityBlock.Kind.Command("run-sub", "subagent", state, detail)
+
+        assertEquals("Subagent queued", subagent(TurnActivityBlock.CommandState.Queued).label())
+        assertEquals("Subagent running", subagent(TurnActivityBlock.CommandState.Running).label())
+        assertEquals("Subagent completed", subagent(TurnActivityBlock.CommandState.Succeeded).label())
+        assertEquals("Subagent failed — boom", subagent(TurnActivityBlock.CommandState.Failed, "boom").label())
+        assertEquals("Subagent failed", subagent(TurnActivityBlock.CommandState.Failed).label())
+        assertEquals("Subagent cancelled", subagent(TurnActivityBlock.CommandState.Cancelled).label())
+    }
+
     @Test fun `rows expand and collapse independently`() {
         val blocks = listOf(
             TurnActivityBlock(0, TurnActivityBlock.Kind.Thought("Looking")),

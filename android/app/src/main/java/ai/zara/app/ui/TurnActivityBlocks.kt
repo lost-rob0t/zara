@@ -1,6 +1,7 @@
 package ai.zara.app.ui
 
 import ai.zara.app.conversations.TurnActivityBlock
+import ai.zara.app.conversations.isSubagent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -124,13 +125,16 @@ fun TurnActivityBlock.CommandState.icon(): ImageVector = when (this) {
 
 fun TurnActivityBlock.Kind.label(): String = when (this) {
     is TurnActivityBlock.Kind.Thought -> text
-    is TurnActivityBlock.Kind.Command -> when (state) {
-        TurnActivityBlock.CommandState.Queued -> humanizedToolName
-        TurnActivityBlock.CommandState.Waiting -> "$humanizedToolName — waiting for approval"
-        TurnActivityBlock.CommandState.Running -> humanizedToolName
-        TurnActivityBlock.CommandState.Succeeded -> humanizedToolName
-        TurnActivityBlock.CommandState.Failed -> "$humanizedToolName — ${detail ?: "failed"}"
-        TurnActivityBlock.CommandState.Cancelled -> "$humanizedToolName — cancelled"
+    is TurnActivityBlock.Kind.Command -> when {
+        isSubagent -> subagentLabel()
+        else -> when (state) {
+            TurnActivityBlock.CommandState.Queued -> humanizedToolName
+            TurnActivityBlock.CommandState.Waiting -> "$humanizedToolName — waiting for approval"
+            TurnActivityBlock.CommandState.Running -> humanizedToolName
+            TurnActivityBlock.CommandState.Succeeded -> humanizedToolName
+            TurnActivityBlock.CommandState.Failed -> "$humanizedToolName — ${detail ?: "failed"}"
+            TurnActivityBlock.CommandState.Cancelled -> "$humanizedToolName — cancelled"
+        }
     }
 }
 
@@ -140,3 +144,17 @@ val TurnActivityBlock.Kind.Command.humanizedToolName: String
         .filter { it.isNotBlank() }
         .joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
         .ifBlank { toolName }
+
+/**
+ * Lifecycle wording for one subagent run (#647): the same status words the
+ * desktop segment renders (queued/running/completed/failed/cancelled).
+ */
+fun TurnActivityBlock.Kind.Command.subagentLabel(): String = when (state) {
+    TurnActivityBlock.CommandState.Queued -> "Subagent queued"
+    TurnActivityBlock.CommandState.Running -> "Subagent running"
+    TurnActivityBlock.CommandState.Succeeded -> "Subagent completed"
+    TurnActivityBlock.CommandState.Failed ->
+        if (detail.isNullOrBlank()) "Subagent failed" else "Subagent failed — $detail"
+    TurnActivityBlock.CommandState.Cancelled -> "Subagent cancelled"
+    TurnActivityBlock.CommandState.Waiting -> "Subagent — waiting for approval"
+}

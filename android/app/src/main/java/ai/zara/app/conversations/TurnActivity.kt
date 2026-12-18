@@ -27,6 +27,10 @@ data class TurnActivityBlock(
     enum class CommandState { Queued, Waiting, Running, Succeeded, Failed, Cancelled }
 }
 
+/** True for bounded subagent runs (#647): the wire tool name both surfaces classify. */
+val TurnActivityBlock.Kind.Command.isSubagent: Boolean
+    get() = toolName == TurnActivityTracker.SUBAGENT_TOOL_NAME
+
 /** Decoder-agnostic turn activity feed consumed by [TurnActivityTracker]. */
 sealed interface TurnActivityEvent {
     data class Delta(val text: String) : TurnActivityEvent
@@ -191,9 +195,20 @@ class TurnActivityTracker {
         const val MAX_COMMAND_DIFF_CHARS = 4_096
         const val MAX_STREAMING_TEXT_CHARS = 65_536
 
+        /** Subagent runs (#647) ride the generic command lifecycle with this
+         * wire tool name; desktop classifies the same token. */
+        const val SUBAGENT_TOOL_NAME = "subagent"
+
         fun summary(blocks: List<TurnActivityBlock>): String? {
             val thoughts = blocks.count { it.kind is TurnActivityBlock.Kind.Thought }
-            val commands = blocks.count { it.kind is TurnActivityBlock.Kind.Command }
+            val commands = blocks.count {
+                val kind = it.kind as? TurnActivityBlock.Kind.Command
+                kind != null && !kind.isSubagent
+            }
+            val subagents = blocks.count {
+                val kind = it.kind as? TurnActivityBlock.Kind.Command
+                kind != null && kind.isSubagent
+            }
             val thoughtText = when (thoughts) {
                 0 -> null
                 1 -> "1 thought"
@@ -204,12 +219,14 @@ class TurnActivityTracker {
                 1 -> "1 command ran"
                 else -> "$commands commands ran"
             }
-            return when {
-                thoughtText == null && commandText == null -> null
-                thoughtText == null -> commandText
-                commandText == null -> thoughtText
-                else -> "$thoughtText · $commandText"
+            val subagentText = when (subagents) {
+                0 -> null
+                1 -> "1 subagent"
+                else -> "$subagents subagents"
             }
+            return listOfNotNull(thoughtText, commandText, subagentText)
+                .takeIf { it.isNotEmpty() }
+                ?.joinToString(" · ")
         }
     }
 }

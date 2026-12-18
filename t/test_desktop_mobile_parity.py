@@ -1188,6 +1188,54 @@ def test_desktop_thinking_blocks_use_the_activity_expansion_layers() -> None:
     assert "_THOUGHT_CLOCK_INTERVAL_MS" in widgets
 
 
+# --- subagent activity parity (#647): both surfaces classify the existing ---
+# --- tool_name "subagent" token — no new wire vocabulary; the #653 summary ---
+# --- and the expanded layers distinguish subagent runs on both surfaces ---
+
+ANDROID_TURN_ACTIVITY_BLOCKS = (
+    REPO_ROOT
+    / "android"
+    / "app"
+    / "src"
+    / "main"
+    / "java"
+    / "ai"
+    / "zara"
+    / "app"
+    / "ui"
+    / "TurnActivityBlocks.kt"
+)
+
+
+def test_subagent_activity_parity_is_pinned_on_both_surfaces() -> None:
+    widgets = DESKTOP_CHAT_WIDGETS.read_text(encoding="utf-8")
+    android_tracker = ANDROID_TURN_ACTIVITY.read_text(encoding="utf-8")
+    android_blocks = ANDROID_TURN_ACTIVITY_BLOCKS.read_text(encoding="utf-8")
+
+    # Both surfaces classify the SAME existing wire token; the wire family
+    # (tool.started/completed/failed/cancelled) is unchanged.
+    assert 'SUBAGENT_TOOL_NAMES = frozenset({"subagent"})' in widgets
+    assert 'SUBAGENT_TOOL_NAME = "subagent"' in android_tracker
+
+    # Desktop: summary row segment (#653 layer) + inspectable segment.
+    assert "def is_subagent_record(record) -> bool:" in widgets
+    assert "def subagent_child_call_counts(messages)" in widgets
+    assert '(counts.subagents, "subagent", "subagents"),' in widgets
+    assert "def subagent_status_text(status: MessageStatus) -> str:" in widgets
+    assert '"Status: {subagent_status_text(message.status)}"' in widgets
+    assert "child {noun}" in widgets
+
+    # Android: chip segment + lifecycle wording with the same status words.
+    assert "val TurnActivityBlock.Kind.Command.isSubagent: Boolean" in android_tracker
+    assert '"1 subagent"' in android_tracker
+    assert '"$subagents subagents"' in android_tracker
+    assert '"Subagent running"' in android_blocks
+    assert '"Subagent completed"' in android_blocks
+    assert '"Subagent failed' in android_blocks
+    assert '"Subagent cancelled"' in android_blocks
+    assert "isSubagent -> subagentLabel()" in android_blocks
+
+
 # --- tool revoke affordance parity (#526 slice 3): desktop chips right-click ---
 # --- a previously-allowed tool row to revoke it; Android lands the wire codec ---
 # --- pair now and the mirror surface (its own revoke UI) with the UI slice ---
