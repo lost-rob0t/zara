@@ -178,3 +178,129 @@ ThoughtChip.segments, thought-bound unit consistency, remaining nits).
 
 PR: opened at the exact voted code state ec6ce6fea plus this evidence
 commit (append-only rage bookkeeping, no code change).
+
+** Iteration 2 — rebase onto master 24161628b (PR #660 mergeability)
+
+Operator continuation directive (auto-RAGE): origin/master moved (PR #661
+operator batch + PR #662 settings/providers merged); rebase
+issues/643-expandable-activity onto 24161628b, reconcile the semantic
+conflicts deliberately, re-verify at the exact post-rebase head, force-push
+the PR branch. Merge itself stays with the operator.
+
+Rebase: 27 commits replayed; `git merge-tree` pre-enumerated 15 conflicted
+paths; 9 conflict sessions materialized during replay, all resolved at the
+commit where they appeared:
+
+- .prolog/kb/slice_contract.pl (fe9593929, c2332ba7d, 3b09bd3ce)
+- android TurnActivity.kt / ZaraTextClientActor.kt / ZaraTextCodec.kt +
+  TurnActivityTrackerTest.kt / ZaraTextClientActorToolActivityTest.kt
+  (5a32e9e11, da5fc5028)
+- zara/protocol.py, zara/protocol_runtime.py, zara/zmq_transport.py
+  (dcff3f456)
+- zara/agent/graph.py (3d1db9c02)
+- zara/desktop/chat_widgets.py, conversation/service.py,
+  windows/chat.py, windows/quick.py (fee5f64b0, 3b09bd3ce)
+- t/test_desktop_mobile_parity.py (6212304d4)
+
+Semantic decisions (auto-RAGE, recorded here):
+
+1. ONE assistant.thought path = master's (#651/#661). Master ships
+   =events.ReasoningDelta= → =assistant.thought= gated on negotiated v3
+   (=carry_post_v2_vocabulary=), lenient =_wire_thought_text= (dangerous
+   control chars stripped, \t\n\r kept, truncated to
+   =events.MAX_THOUGHT_CHARS=4096=; decode truncates likewise). The
+   branch's parallel machinery is absorbed: =events.AssistantThought=,
+   =MAX_THOUGHT_TEXT_CHARS=, the strict =_validate_assistant_thought_envelope=
+   (which rejected \t\n\r and would have rejected master-encoded
+   newline-bearing thoughts — a real interop break, not a style
+   difference), and the v4 gate on thought. Equivalence check: both paths
+   surface provider hidden reasoning as bounded {text} deltas rendered as
+   expandable thought UI; master's is strictly more available (v3 peers
+   included) and its strip-don't-reject policy is a deliberate #651
+   design note in-tree. No user-visible behavior beyond #643's scope
+   changes — the STOP condition was not triggered.
+2. v4 delta = tool activity only. =SUPPORTED_PROTOCOL_VERSIONS=(1,2,3,4)=,
+   =MAX_PROTOCOL_VERSION=4=, =POST_V3_PROTOCOL_VERSION=4=,
+   =carry_post_v3_vocabulary= gates =tool.started.inputs= (≤1024 chars,
+   control-char-stripped) and =tool.completed.diff= (≤4096 chars) exactly
+   as the branch designed; desktop hello advertises [1,2,3,4] and Android
+   =(1,2,3,4)=. v2/v3 floor shapes byte-identical (pinned by
+   t/test_wire_floor.py floor fixture + parity).
+3. Branch capabilities absent from master are preserved, ported onto the
+   unified architecture (red/green):
+   - reasoning-type content blocks ({"type": "reasoning"}) now captured
+     by =_reasoning_text= alongside Anthropic thinking blocks and
+     DeepSeek reasoning_content kwargs (t/test_llm_streaming.py::
+     test_reasoning_content_blocks_publish_thought_deltas, RED first).
+   - buffered (ainvoke) legs surface reasoning through the same
+     =stream_events.ThoughtDelta/ThoughtCompleted= vocabulary
+     (test_buffered_response_thinking_blocks_emit_one_aggregated_thought,
+     RED first).
+   - Android trailing-reasoning flush: =TurnActivityTracker.flushOpenThought=
+     closes an open reasoning burst at assistant/turn completion (the
+     branch's behavior) but only when real reasoning was seen
+     (reasoningSeen) — narration-only turns keep master's pinned
+     activity=[] shape (caught live by master's actor tests, then fixed).
+4. Android stores stay two-format, no v6 needed. The branch's "conversations
+   v4" is the in-app binary archive (ConversationStore.kt
+   ZARA-CONVERSATIONS/4, inputs/output/diff bounded 1024/280/4096) which
+   master never touched; master's #662 v5 is the SQLite
+   PortableConversationStore/shared conversation_schema.sql (pin/skills
+   columns). The branch never added activity columns to the SQLite schema,
+   so both formats are independent supersets already. Pre-upgrade load
+   paths pinned: gradle "v4 upgrade path is additive and non destructive"
+   + ConversationPinMirrorContractTest (SQLite) and "v3 archives with
+   activity still load without the new command fields" (binary);
+   t/test_conversation_schema_portable.py + t/test_chat_model_pinning.py
+   green on the Python side of the shared schema.
+5. Desktop: master's #653 expansion layers + #651 thought rows win; the
+   branch's ThoughtChip + thought_segments state is removed as a
+   duplicate thinking display (master renders reasoning as persisted
+   "Thought: " records inside the expansion layers — strictly richer than
+   the branch's ephemeral chips). The branch's tool-activity expansion
+   (click-to-toggle, Inputs/Output sections, themed diff via
+   org_markup.highlight_diff) merges into MessageWidget and nests inside
+   the new expansion layers; chat.py/quick.py end up byte-identical to
+   master because #653's TranscriptRenderer already routed global
+   expansion through the widget factory.
+6. Ledger union append-only: master's wire_floor_0_5_4,
+   settings_providers_pages, operator_batch_2026_12 (all milestone_done)
+   + branch's closed 643_expandable_activity; contract test green
+   (4 closed milestones, no open tasks).
+7. Docs truth: wiki/android.org v4-hello paragraph corrected (inputs/diff
+   are the v4 delta; assistant.thought stays v3-gated); CHANGELOG #643
+   entry de-chipped (desktop thinking display is #651's cards, already
+   changelogged; Android expandable thought blocks + archive persistence
+   called out explicitly).
+
+Test reconciliation (behavior changed → tests follow, no gaming):
+
+- t/test_protocol.py: strict-thought fail-closed parametrization replaced
+  by a pin that protocol decode accepts verbatim reasoning text
+  (newline/tab/CR) — the interop property behind decision 1.
+- t/test_protocol_runtime.py: thought pins moved to the unified
+  semantics (carried at v3 AND v4, dropped at the v2 floor, lenient
+  bound).
+- t/test_zmq_tool_result_payload.py: decode expects events.ReasoningDelta.
+- t/test_desktop_turn_stream.py / t/test_tool_activity_collapse.py: the
+  four branch thought-segment tests and two ThoughtChip tests pinned the
+  removed machinery; each pinned behavior has a master equivalent in
+  t/test_reasoning_stream.py (accumulate/bound/terminal-close/reload +
+  collapsed-by-default/streaming-when-expanded) — replaced with record-
+  based equivalents for full chat and quick copilot so the surfaces stay
+  directly pinned in these files too.
+- Android codec tests: AssistantThought → ThoughtDelta renames; tracker
+  test pins the new flushOpenThought (true once, false after, narration
+  never flushes).
+
+Gates at the exact candidate head (recorded with exit codes in the run
+ledger; see .prolog/runs/run-rebase-643-ontomaster.pl):
+
+- Full battery: nix develop -c bash scripts/test-all.sh → exit 0, 13/13 phases PASS at candidate tree 0ae27d004 + docs edits (pytest main suite 6768 passed / 25 skipped / 0 failed in 18m36s — fully green, no #611-class drift this run; protocol/transport 20, approvals 51, security 53, latency + packaging 11/7 green). Docs-only delta afterwards (CHANGELOG/wiki/rage) verified by the docs-truth tests at the exact final head.
+- Focused battery (pre-battery run at ec7ec7b25): 505 passed.
+- Android: gradle :app:testDebugUnitTest (full module) → 1326 tests,
+  0 failures/errors.
+- Store/pin Python suites: 25 passed.
+
+PR #660: force-pushed with --force-with-lease at (final head SHA after
+evidence commit); mergeability confirmed via tea before reporting.
