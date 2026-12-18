@@ -6,7 +6,12 @@ from datetime import datetime
 from typing import Any, Iterable, List, Optional, Union
 
 from .config import get_config
-from .org_todos import ORG_STATUSES, OrgTodoStore, resolve_org_todo_root
+from .org_todos import (
+    AmbiguousTodoId,
+    ORG_STATUSES,
+    OrgTodoStore,
+    resolve_org_todo_root,
+)
 from .todo_storage import (
     DEFAULT_DURATION_MINUTES,
     DEFAULT_STATUSES,
@@ -38,12 +43,15 @@ def edit_todo(args: List[Any]) -> str:
     if len(args) < 2:
         return "Provide todo id and update text."
     store = _todo_store()
-    todo_id = _parse_store_id(store, args[0])
-    if todo_id is None:
+    try:
+        todo_id = _parse_store_id(store, args[0])
+    except ValueError:
         return "Invalid todo id."
     new_title = _join_args(args[1:])
     try:
         store.update_todo(todo_id, title=new_title)
+    except AmbiguousTodoId as error:
+        return _ambiguous_todo_message(error)
     except ValueError:
         return "Todo not found."
     return "Todo updated."
@@ -61,11 +69,14 @@ def delete_todo(args: List[Any]) -> str:
     if not args:
         return "Provide todo id."
     store = _todo_store()
-    todo_id = _parse_store_id(store, args[0])
-    if todo_id is None:
+    try:
+        todo_id = _parse_store_id(store, args[0])
+    except ValueError:
         return "Invalid todo id."
     try:
         store.delete_todo(todo_id)
+    except AmbiguousTodoId as error:
+        return _ambiguous_todo_message(error)
     except ValueError:
         return "Todo not found."
     return "Todo deleted."
@@ -84,8 +95,9 @@ def schedule_todo(args: List[Any]) -> str:
     if len(args) < 2:
         return "Provide todo id and schedule time."
     store = _todo_store()
-    todo_id = _parse_store_id(store, args[0])
-    if todo_id is None:
+    try:
+        todo_id = _parse_store_id(store, args[0])
+    except ValueError:
         return "Invalid todo id."
     schedule_text = _join_args(args[1:])
     if not schedule_text:
@@ -131,7 +143,10 @@ def open_org_todos(args: List[Any]) -> str:
         return "Org todo backend is disabled. Set todo backend to org."
     root = store.root
     if args:
-        todo_id = _parse_store_id(store, args[0])
+        try:
+            todo_id = _parse_store_id(store, args[0])
+        except ValueError:
+            todo_id = None
         if todo_id is not None:
             todo = store.get_todo(todo_id)
             if todo is not None:
@@ -266,27 +281,35 @@ def _default_export_format(args: List[Any]) -> str:
     return "org"
 
 
-def _parse_store_id(store: TodoStoreLike, value: Any) -> Optional[Union[int, str]]:
+def _parse_store_id(store: TodoStoreLike, value: Any) -> Union[int, str]:
     try:
         cleaned = str(value).strip()
     except Exception:
-        return None
-    if not cleaned:
-        return None
+        raise ValueError("Invalid todo id") from None
     cleaned = cleaned.lstrip("#")
     if cleaned.lower().startswith("id "):
         cleaned = cleaned[3:].strip()
+    if not cleaned:
+        raise ValueError("Todo id is empty")
     if isinstance(store, TodoStore):
         try:
             return int(cleaned)
         except ValueError:
-            return None
+            raise ValueError("Invalid todo id") from None
     return cleaned
 
 
 def _display_id(value: Any) -> str:
     text = str(value)
     return text[:8] if len(text) > 8 else text
+
+
+def _ambiguous_todo_message(error: AmbiguousTodoId) -> str:
+    candidates = ", ".join(f"#{_display_id(cid)}" for cid in error.candidates)
+    return (
+        f"Ambiguous todo id '{_display_id(error.needle)}' matches multiple "
+        f"todos: {candidates}."
+    )
 
 
 def _parse_time(text: str) -> Optional[str]:
@@ -303,11 +326,14 @@ def _set_todo_status(args: List[Any], status: str, success: str) -> str:
     if not args:
         return "Provide todo id."
     store = _todo_store()
-    todo_id = _parse_store_id(store, args[0])
-    if todo_id is None:
+    try:
+        todo_id = _parse_store_id(store, args[0])
+    except ValueError:
         return "Invalid todo id."
     try:
         store.update_todo(todo_id, status=status)
+    except AmbiguousTodoId as error:
+        return _ambiguous_todo_message(error)
     except ValueError:
         return "Todo not found."
     return success

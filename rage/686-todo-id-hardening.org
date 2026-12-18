@@ -1,0 +1,91 @@
+* Run identity
+- Consumed issue :: #686
+- Branch :: =rage/686-todo-id-hardening=
+- RAGE start commit :: =65c12469219aa6d527d80090cf58e106ab92b701=
+
+* Iteration 1
+
+** Research
+- Issue #686 is a follow-up from the PR #682 review (#680 delete verb). The
+  seam moved since the issue was filed (delete verb landed at
+  =zara/todo_skills.py:60=); findings re-verified against master =65c124692=:
+  =_parse_store_id= (todo_skills.py:269) checks emptiness BEFORE
+  =lstrip("#")=, so =##= / =#= / ="# "= strip to =""= and
+  =OrgTodoStore._find_task("")= (org_todos.py:326) prefix-matches every task.
+- Live repro at =65c124692= (single-todo Org agenda):
+  =get_todo("##")= returns the lone record; =delete_todo(["##"])= returns
+  ="Todo deleted."= and empties the file. With ≥2 todos the same call fails
+  with the misleading ="Todo not found."= because =_find_task= collapses
+  ambiguous prefixes to =None=.
+- SQLite =TodoStore= uses exact =WHERE id = ?= lookups on an INTEGER key, so
+  empty-after-strip ids already cannot mutate there, but the error is an
+  accidental ="Todo not found"= from a rowcount check instead of an explicit
+  empty-id rejection.
+- =PythonSkillRegistry.execute= calls skill functions with no exception
+  boundary, and AGENTS.md requires tool failures not to crash the LLM
+  response — so verbs keep returning strings while the ValueError loudness
+  contract lives at =_parse_store_id= (before any store access) and at the
+  store API.
+- Design: =AmbiguousTodoId(ValueError)= raised by =_find_task= with needle +
+  candidate ids; =get_todo=/=tags_for= keep their Optional contract by
+  mapping ValueError → None; mutating verbs surface an
+  ="Ambiguous todo id '<needle>' matches multiple todos: #<id>, #<id>."=
+  message consistent with the existing ="Todo not found."= style.
+  Rejected: raising from =get_todo= (would change the read API contract used
+  by =schedule_todo=/=open_org_todos= without need).
+
+** TDD red evidence (before production changes)
+- =nix develop -c pytest -q t/test_todo_delete.py= → collection ImportError:
+  =cannot import name 'AmbiguousTodoId' from 'zara.org_todos'=.
+- After adding only the =AmbiguousTodoId= class (API surface, no behavior
+  change), same command: =17 failed, 16 passed=. Exact failures:
+  - =test_org_store_rejects_empty_ids_before_any_mutation[#|##|# |##-spaced|'']=
+    — =update_todo=/=delete_todo= did not raise; =get_todo("##")= returned
+    the lone record.
+  - =test_sqlite_store_rejects_empty_ids[#|##|# ]= — =Expected regex:
+    'empty'= / =Actual message: 'Todo not found'=.
+  - =test_org_skills_reject_empty_ids_without_mutation[#|##|# |id ]= —
+    =assert 'Todo deleted.' == 'Invalid todo id.'= (lone todo destroyed).
+  - =test_org_skill_{delete,complete,edit}_ambiguous_prefix_lists_candidates=
+    — =assert 'Todo not found.' == 'Ambiguous todo id ...'=.
+  - =test_org_skill_schedule_and_open_reject_empty_ids=.
+- Live repro transcript captured in session log (delete of lone todo via
+  =##=).
+
+** Implementation (minimal, seam-only)
+- =zara/org_todos.py=: =AmbiguousTodoId(ValueError)= carrying needle +
+  candidates; =_find_task= raises =ValueError("Todo id is empty")= before
+  scanning (no file read) and =AmbiguousTodoId= when >1 prefix candidates;
+  =get_todo=/=tags_for= map ValueError → None/[] to keep their Optional
+  read contracts (schedule/open paths unchanged).
+- =zara/todo_storage.py=: =_validate_todo_id= guard on the mutating
+  =update_todo=/=delete_todo= (explicit =ValueError("Todo id is empty")=
+  before any DB work); =get_todo= stays a non-raising read (None), matching
+  the Org read contract.
+- =zara/todo_skills.py=: =_parse_store_id= now raises =ValueError= on
+  empty-after-strip (=#, ##, "# ", ""=) and on unparseable SQLite ids,
+  checked AFTER =lstrip("#")=/="id "= handling; all five call sites catch
+  → existing strings ("Invalid todo id."); delete/edit/status verbs add
+  =except AmbiguousTodoId= →
+  ="Ambiguous todo id '<needle>' matches multiple todos: #<id>, #<id>."=
+- Test corrections made during green: ="id "= parametrization dropped
+  (outer =strip()= already removes the trailing space, so it parses to the
+  unknown id ="id"= → ="Todo not found."= — unchanged pre-existing
+  behavior, not an empty id); SQLite =get_todo= read contract kept as None
+  (guard belongs on mutations); ambiguity status assertion compares
+  before/after (fixture carries a STRT row).
+
+** TDD green evidence (after fix, same commands)
+- =nix develop -c pytest -q t/test_todo_delete.py= → =32 passed=.
+- Focused battery: =nix develop -c pytest -q t/test_todo_delete.py
+  t/test_todo_tool_gating.py t/test_todos.py t/test_org_todos.py
+  t/test_todo_surface_toggle.py t/test_org_todo_recursive_roots.py
+  t/test_org_todo_subtrees.py= → =71 passed=.
+- =nix develop -c pytest -q t/test_kb_tool_effects.py= → =14 passed=.
+- =nix develop -c bash scripts/test-todos.sh= → =19 passed=.
+- Note: AGENTS.md names a coverage ratchet
+  (=scripts/test-coverage.sh=, =coverage-baseline.json=) that does not
+  exist at this master; no coverage tooling to run. All reachable changed
+  branches carry tests (empty raise in both stores, ambiguous raise, read
+  contract None/[], parse raise paths, ambiguity messages on all four
+  verbs, unique-prefix and full-id green paths).

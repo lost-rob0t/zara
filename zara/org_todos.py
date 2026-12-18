@@ -59,6 +59,16 @@ TodoId = Union[int, str]
 PatchValue = Union[Any, PatchMode]
 
 
+class AmbiguousTodoId(ValueError):
+    """A todo id prefix matched more than one todo."""
+
+    def __init__(self, needle: str, candidates: Sequence[TodoId]) -> None:
+        self.needle = needle
+        self.candidates = list(candidates)
+        listed = ", ".join(str(candidate) for candidate in self.candidates)
+        super().__init__(f"Ambiguous todo id {needle!r}: {listed}")
+
+
 @dataclass(frozen=True)
 class _OrgTask:
     path: Path
@@ -219,7 +229,10 @@ class OrgTodoStore:
         _atomic_write(task.path, "".join(lines))
 
     def get_todo(self, todo_id: TodoId) -> Optional[TodoRecord]:
-        task = self._find_task(todo_id)
+        try:
+            task = self._find_task(todo_id)
+        except ValueError:
+            return None
         return task.record if task is not None else None
 
     def list_todos(
@@ -254,7 +267,10 @@ class OrgTodoStore:
         return results
 
     def tags_for(self, todo_id: TodoId) -> list[str]:
-        task = self._find_task(todo_id)
+        try:
+            task = self._find_task(todo_id)
+        except ValueError:
+            return []
         if task is None:
             return []
         return sorted(task.tags)
@@ -325,6 +341,8 @@ class OrgTodoStore:
 
     def _find_task(self, todo_id: TodoId) -> Optional[_OrgTask]:
         needle = str(todo_id).strip().lstrip("#")
+        if not needle:
+            raise ValueError("Todo id is empty")
         exact: Optional[_OrgTask] = None
         prefix: list[_OrgTask] = []
         for task in self._all_tasks():
@@ -338,6 +356,8 @@ class OrgTodoStore:
             return exact
         if len(prefix) == 1:
             return prefix[0]
+        if len(prefix) > 1:
+            raise AmbiguousTodoId(needle, [task.record.id for task in prefix])
         return None
 
 
