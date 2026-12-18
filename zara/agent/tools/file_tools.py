@@ -153,8 +153,8 @@ class FileTooling:
         """Return and clear the last successful file-write unified diff (#643).
 
         The diff is computed from the before/after content already in hand at
-        the write seam and is bounded to MAX_TOOL_DIFF_CHARS; failed or
-        read-only operations capture nothing.
+        the write seam and is bounded to MAX_TOOL_DIFF_CHARS; failed,
+        read-only, or outside-readable-roots targets (#659) capture nothing.
         """
         diff = self._last_diff
         self._last_diff = ""
@@ -190,6 +190,11 @@ class FileTooling:
         if provider is not None:
             return parse_file_access_mode(provider())
         return self._static_mode
+
+    def _target_is_readable(self, target: Path) -> bool:
+        if self._mode() is FileAccessMode.FULL:
+            return True
+        return any(self._is_within(target, root) for root in self.readable_roots)
 
     def _resolve_path(self, path: str, roots: tuple[Path, ...]) -> Path:
         if not isinstance(path, str) or not path or "\x00" in path:
@@ -286,10 +291,11 @@ class FileTooling:
                     raise FilePolicyError("path is not a regular file")
                 if not allow_overwrite:
                     raise FilePolicyError("file exists; allow_overwrite is required")
-                try:
-                    before_content = self._read_text(target)
-                except FilePolicyError:
-                    before_content = None
+                if self._target_is_readable(target):
+                    try:
+                        before_content = self._read_text(target)
+                    except (FilePolicyError, OSError):
+                        before_content = None
 
             descriptor, temporary_name = tempfile.mkstemp(prefix=".zara-write-", dir=parent)
             temporary = Path(temporary_name)
@@ -370,7 +376,8 @@ class FileTooling:
                 os.fsync(file_handle.fileno())
             os.replace(temporary, target)
             temporary = None
-            self._record_diff(current, updated, target)
+            if self._target_is_readable(target):
+                self._record_diff(current, updated, target)
             return f"Edited {self._display_path(target)}"
         except OSError:
             return "Error: atomic edit failed"

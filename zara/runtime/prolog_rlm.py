@@ -766,13 +766,19 @@ class PrologRLMRuntimeBackend(RuntimeBackend):
         )
 
     def approval_inputs(self, tool_run_id: str) -> tuple[str, str]:
-        from ..agent.approval import ToolApprovalError, approval_inputs_preview
+        from ..agent.approval import (
+            MAX_APPROVAL_INPUTS_BYTES,
+            ToolApprovalError,
+            approval_inputs_preview,
+        )
 
         pending = self._pending_approvals.get(tool_run_id)
         if pending is None:
             raise ToolApprovalError("tool approval is not pending")
         approval = pending["approval"]
-        return approval.get("name", ""), approval_inputs_preview(approval.get("args"))
+        return approval.get("name", ""), approval_inputs_preview(
+            approval.get("args"), max_bytes=MAX_APPROVAL_INPUTS_BYTES
+        )
 
     async def _decide_tool(self, tool_run_id: str, decision: str) -> None:
         pending = self._pending_approvals.get(tool_run_id)

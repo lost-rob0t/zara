@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from zara.agent.tools.file_tools import (
+    MAX_TOOL_DIFF_CHARS,
     FileTooling,
     FileToolingConfig,
     build_file_tools,
@@ -531,3 +532,91 @@ def test_overwriting_an_oversized_file_still_succeeds_without_a_diff(tmp_path):
     assert result == "Wrote huge.txt"
     assert (root / "huge.txt").read_text() == "small"
     assert tooling.pop_last_diff() == ""
+
+
+def build_split_tooling(base: Path, readable: Path, writable: Path) -> FileTooling:
+    return FileTooling(
+        FileToolingConfig(
+            base_dir=base,
+            readable_roots=(readable,),
+            writable_roots=(writable,),
+        )
+    )
+
+
+def test_writable_only_overwrite_succeeds_without_a_diff(tmp_path):
+    base = tmp_path / "base"
+    readable = tmp_path / "readable"
+    writable = tmp_path / "writable"
+    base.mkdir()
+    readable.mkdir()
+    writable.mkdir()
+    (readable / "read.txt").write_text("readable")
+    (writable / "secret.txt").write_text("prior content")
+    tooling = build_split_tooling(base, readable, writable)
+
+    result = tooling.write_file(str(writable / "secret.txt"), "replaced", allow_overwrite=True)
+
+    assert result == "Wrote secret.txt"
+    assert (writable / "secret.txt").read_text() == "replaced"
+    assert tooling.pop_last_diff() == ""
+
+
+def test_writable_only_edit_succeeds_without_a_diff(tmp_path):
+    base = tmp_path / "base"
+    readable = tmp_path / "readable"
+    writable = tmp_path / "writable"
+    base.mkdir()
+    readable.mkdir()
+    writable.mkdir()
+    (writable / "notes.txt").write_text("alpha\nbravo\n")
+    tooling = build_split_tooling(base, readable, writable)
+
+    result = tooling.edit_file(str(writable / "notes.txt"), "bravo", "bravo-delta")
+
+    assert result == "Edited notes.txt"
+    assert "bravo-delta" in (writable / "notes.txt").read_text()
+    assert tooling.pop_last_diff() == ""
+
+
+def test_read_protected_overwrite_succeeds_without_a_diff(tmp_path):
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        pytest.skip("read protection does not bind for root")
+
+    root = tmp_path / "root"
+    root.mkdir()
+    target = root / "locked.txt"
+    target.write_text("keep")
+    target.chmod(0o000)
+    tooling = build_tooling(root)
+    try:
+        result = tooling.write_file("locked.txt", "changed", allow_overwrite=True)
+    finally:
+        target.chmod(0o644)
+
+    assert result == "Wrote locked.txt"
+    assert target.read_text() == "changed"
+    assert tooling.pop_last_diff() == ""
+
+
+def test_full_mode_overwrite_keeps_diff_capture(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "note.txt").write_text("old")
+    tooling = build_tooling(root, mode="full")
+
+    result = tooling.write_file(str(outside / "note.txt"), "new", allow_overwrite=True)
+
+    assert result.startswith("Wrote ")
+    diff = tooling.pop_last_diff()
+    assert "-old" in diff
+    assert "+new" in diff
+
+
+def test_tool_diff_char_bound_is_one_constant_across_copies():
+    from zara.protocol import MAX_TOOL_DIFF_CHARS as PROTOCOL_DIFF_CHARS
+    from zara.runtime.events import MAX_TOOL_DIFF_CHARS as EVENT_DIFF_CHARS
+
+    assert MAX_TOOL_DIFF_CHARS == PROTOCOL_DIFF_CHARS == EVENT_DIFF_CHARS

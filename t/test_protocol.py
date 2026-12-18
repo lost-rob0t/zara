@@ -437,6 +437,7 @@ def test_protocol_v4_constants_are_pinned():
     assert zara_protocol.POST_V2_PROTOCOL_VERSION == 3
     assert zara_protocol.POST_V3_PROTOCOL_VERSION == 4
     assert zara_protocol.MAX_TOOL_INPUTS_CHARS == 1024
+    assert zara_protocol.MAX_TOOL_INPUTS_BYTES == 4096
     assert zara_protocol.MAX_TOOL_DIFF_CHARS == 4096
 
 
@@ -456,6 +457,18 @@ def test_tool_started_inputs_round_trips_at_the_bound():
         "tool_run_id": "tool-call-1",
         "tool_name": "write_file",
         "inputs": "path=notes.txt, content=first line",
+    }
+    encoded = encode_message(_tool_event_message("tool.started", body))
+    decoded = decode_message(encoded)
+
+    assert decoded.message.body == body
+
+
+def test_tool_started_inputs_round_trip_multibyte_at_the_char_bound():
+    body = {
+        "tool_run_id": "tool-call-1",
+        "tool_name": "write_file",
+        "inputs": "界" * 1024,
     }
     encoded = encode_message(_tool_event_message("tool.started", body))
     decoded = decode_message(encoded)

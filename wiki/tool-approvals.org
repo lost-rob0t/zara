@@ -110,10 +110,16 @@ Pending approvals render as an =ApprovalBar= card in the composer
 row, right of the attach button: a shield glyph, the tool name in
 mono, the prompt beneath it, an expand toggle revealing the tool's
 inputs fetched on demand (=FetchApprovalInputs= → bounded
-=ApprovalInputsReceipt=; arguments never ride events), and two
-decisions — **Allow once** (=ApproveTool=) and **Always allow**
-(=AllowToolAlways=, which registers the per-chat memory and approves
-the pending run through the canonical approve path). The merged
+=ApprovalInputsReceipt=), and two decisions — **Allow once**
+(=ApproveTool=) and **Always allow** (=AllowToolAlways=, which
+registers the per-chat memory and approves the pending run through
+the canonical approve path). Since #643 tool arguments do ride
+events: every protocol-v4 client receives the bounded =tool.started=
+=inputs= preview (rendered tool arguments, *not* secret-redacted),
+and it persists in the Android conversation store with the rest of
+the turn activity; captured write diffs are truncated to 4096
+characters at the source, and approval-inputs receipts are bounded
+at 1024 UTF-8 bytes so multi-byte previews reach every peer (#659). The merged
 lock+person permission chip sits directly right of the attach button,
 so every approval surface lives on the same side of the composer.
 There is no deny button; the watchdog timeout still bounds neglected

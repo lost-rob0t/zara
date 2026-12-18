@@ -599,6 +599,130 @@ def test_tool_started_inputs_and_completed_diff_are_bounded_by_the_events():
     assert oversized_diff.diff == "-" + "x" * (events.MAX_TOOL_DIFF_CHARS - 1)
 
 
+def _wire_round_trip(message):
+    encoded = encode_message(message)
+    decoded = decode_message(encoded)
+    return decoded.message
+
+
+def test_tool_started_cjk_inputs_reach_v4_peers_at_the_issue_repro():
+    event = events.ToolStarted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="write_file",
+        inputs="界" * 400,
+    )
+    message = dataclasses.replace(
+        _v4_tool_event_message(event),
+        session_id="session-1",
+        conversation_id="conversation-1",
+        turn_id="turn-1",
+        seq=12,
+    )
+
+    assert message.body["inputs"] == "界" * 400
+    assert _wire_round_trip(message).body["inputs"] == "界" * 400
+
+
+def test_tool_started_cjk_inputs_at_the_producer_clamp_reach_v4_peers():
+    event = events.ToolStarted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="write_file",
+        inputs="界" * events.MAX_TOOL_INPUTS_CHARS,
+    )
+    message = dataclasses.replace(
+        _v4_tool_event_message(event),
+        session_id="session-1",
+        conversation_id="conversation-1",
+        turn_id="turn-1",
+        seq=12,
+    )
+
+    assert message.body["inputs"] == "界" * events.MAX_TOOL_INPUTS_CHARS
+    assert _wire_round_trip(message).body["inputs"] == "界" * events.MAX_TOOL_INPUTS_CHARS
+
+
+def test_tool_started_inputs_one_char_past_the_clamp_are_clamped_not_dropped():
+    event = events.ToolStarted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="write_file",
+        inputs="界" * (events.MAX_TOOL_INPUTS_CHARS + 1),
+    )
+    message = dataclasses.replace(
+        _v4_tool_event_message(event),
+        session_id="session-1",
+        conversation_id="conversation-1",
+        turn_id="turn-1",
+        seq=12,
+    )
+
+    assert message.body["inputs"] == "界" * events.MAX_TOOL_INPUTS_CHARS
+    assert _wire_round_trip(message).body["inputs"] == "界" * events.MAX_TOOL_INPUTS_CHARS
+
+
+def test_assistant_thought_multibyte_delta_at_the_clamp_reaches_v4_peers():
+    event = events.ReasoningDelta(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        text="思" * events.MAX_THOUGHT_CHARS,
+    )
+    message = _v4_tool_event_message(event)
+
+    assert message.body["text"] == "思" * events.MAX_THOUGHT_CHARS
+    assert _wire_round_trip(message).body["text"] == "思" * events.MAX_THOUGHT_CHARS
+
+
+def test_assistant_thought_one_char_past_the_clamp_is_clamped_not_dropped():
+    event = events.ReasoningDelta(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        text="思" * (events.MAX_THOUGHT_CHARS + 1),
+    )
+    message = _v4_tool_event_message(event)
+
+    assert message.body["text"] == "思" * events.MAX_THOUGHT_CHARS
+
+
+def test_tool_completed_multibyte_diff_at_the_clamp_reaches_v4_peers():
+    event = events.ToolCompleted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="edit_file",
+        success=True,
+        diff="-" + "界" * (events.MAX_TOOL_DIFF_CHARS - 1),
+    )
+    message = dataclasses.replace(
+        _v4_tool_event_message(event),
+        session_id="session-1",
+        conversation_id="conversation-1",
+        turn_id="turn-1",
+        seq=12,
+    )
+
+    assert message.body["diff"] == "-" + "界" * (events.MAX_TOOL_DIFF_CHARS - 1)
+    assert _wire_round_trip(message).body["diff"] == "-" + "界" * (events.MAX_TOOL_DIFF_CHARS - 1)
+
+
+def test_wire_tool_diff_strips_control_characters_but_keeps_diff_whitespace():
+    event = events.ToolCompleted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="edit_file",
+        success=True,
+        diff="-a\x0bb\nc\td",
+    )
+    message = _v4_tool_event_message(event)
+
+    assert message.body["diff"] == "-ab\nc\td"
+
+
 @pytest.mark.parametrize(
     "event",
     [
