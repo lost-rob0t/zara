@@ -96,5 +96,9 @@ def reduce_runtime_event(
         return DesktopStatus(DesktopRuntimeState.READY, "Response ready")
     if isinstance(event, events.TurnCancelled):
         return DesktopStatus(DesktopRuntimeState.IDLE, "Cancelled")
+    if isinstance(event, events.ToolCancelled):
+        # A rejected/denied or timed-out tool ends its ask; without this
+        # the lamp would stay NEEDS_INPUT until an unrelated event.
+        return DesktopStatus(DesktopRuntimeState.IDLE, event.reason or "Cancelled")
 
     return current

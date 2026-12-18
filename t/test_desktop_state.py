@@ -53,6 +53,17 @@ def test_agent_tool_and_output_states_are_explicit():
     assert reduce(events.TurnCancelled()).state is DesktopRuntimeState.IDLE
 
 
+def test_tool_cancelled_releases_the_needs_input_lamp():
+    # A deny/timeout cancels the tool while the lamp shows NEEDS_INPUT;
+    # the operator must not be left with a stale ask-me state.
+    waiting = reduce(events.ToolWaitingForUser(prompt="Approve command?"))
+    assert reduce(events.ToolCancelled(reason="tool rejected"), waiting) == DesktopStatus(
+        DesktopRuntimeState.IDLE,
+        "tool rejected",
+    )
+    assert reduce(events.ToolCancelled(reason=""), waiting).state is DesktopRuntimeState.IDLE
+
+
 def test_failures_are_not_collapsed_into_idle():
     failures = [
         events.RuntimeError(reason="runtime"),
