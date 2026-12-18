@@ -130,4 +130,24 @@ Files changed:
 - =t/test_todo_tool_gating.py= — DESTRUCTIVE set += delete_todo.
 - =CHANGELOG.md=, =wiki/org-todos.org= — user-facing docs.
 
+* Iteration 1 — outcome
+- Full battery at candidate head =32facd09a=
+  (=nix develop -c bash scripts/test-all.sh=, run once): =ALL PHASES PASSED=,
+  13/13 phases, exit 0. The pre-push hook re-ran and passed at push time.
+- Battery classification: clean pass — no branch-caused failures, no #611-class
+  master drift encountered in this run.
+- Kiban state untouched; =t/test_kiban_board.py= not applicable.
+- Push: =origin/rage/680-todo-delete-verb= at =32facd09a=
+  (branch cut from master =24161628b=).
+- PR: https://git.starintel.actor/nsaspy/zara/pulls/682
+  "feat(todos): delete verb for the todo toolkit (#680)", body starts with
+  =Closes #680= for Forgejo auto-close on merge.
+- Mergeability verified via =tea pulls ls=: #682 open, =mergeable ✔= against
+  master. Cross-PR overlap check: diffed every open PR head (#660 #628 #622
+  #612) against origin/master — none touch any of this branch's files
+  (todo tooling seams, CHANGELOG, wiki/org-todos.org). #660/#622/#612 show
+  =mergeable ✖= against master itself; predates and is unrelated to this work.
+- Status: merged → pending operator review; issue #680 auto-closes on merge.
+
+
 
