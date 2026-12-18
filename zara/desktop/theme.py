@@ -1010,6 +1010,32 @@ QPushButton#zaraApprovalDeny:disabled {{
     color: {colors["text_muted"]};
 }}
 
+QFrame#zaraApprovalHistoryBar {{
+    background: {colors["panel_deep"]};
+    border: 1px solid {colors["line"]};
+    border-radius: 10px;
+}}
+
+QLabel#zaraApprovalHistoryHeader {{ color: {colors["text_muted"]}; font-size: 11px; }}
+
+QLabel#zaraApprovalHistoryBody {{
+    color: {colors["text_muted"]};
+    font-family: "Adwaita Mono", monospace;
+    font-size: 11px;
+    padding-left: 8px;
+    border-left: 1px solid {colors["line"]};
+}}
+
+QPushButton#zaraApprovalHistoryToggle {{
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    min-width: 20px;
+    max-width: 20px;
+    min-height: 20px;
+    max-height: 20px;
+}}
+
 QPushButton#zaraPermissionChip {{
     background: transparent;
     border: none;

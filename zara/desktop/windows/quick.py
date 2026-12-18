@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from zara.desktop.approval_actions import ApprovalDecisionSupport
+from zara.desktop.approval_history import ApprovalHistoryBar
 from zara.desktop.provider_actions import ProviderSelectionSupport
 from zara.desktop.chat_widgets import (
     ApprovalBar,
@@ -297,6 +298,7 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
         self.steering_bar.send_now_requested.connect(self._send_steering_entry_now)
         self.approval_bar = ApprovalBar()
         self.approval_bar.approval_decided.connect(self._decide_approval)
+        self.approval_history_bar = ApprovalHistoryBar()
         self.permission_chip = PermissionMenuButton()
         self.permission_chip.approval_policy_selected.connect(self.set_approval_policy)
         self.permission_chip.file_mode_selected.connect(self.set_file_mode)
@@ -357,6 +359,7 @@ class QuickCopilotWindow(QWidget, ApprovalDecisionSupport, ProviderSelectionSupp
         layout.addWidget(self.message_scroll, 1)
         layout.addWidget(self.steering_bar)
         layout.addWidget(self.slash_menu)
+        layout.addWidget(self.approval_history_bar)
         layout.addWidget(self.composer_shell)
 
         self.composer.submit_requested.connect(self.submit_current_text)
