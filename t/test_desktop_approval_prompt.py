@@ -13,10 +13,10 @@ from PySide6.QtWidgets import QApplication, QLayout, QWidget
 from zara.desktop.chat_widgets import ApprovalBar
 from zara.desktop.conversation import ConversationService, ConversationStore
 from zara.desktop.conversation.models import ApprovalRequest
-from zara.desktop.windows import CopilotWindow, FullChatWindow
+from zara.desktop.windows import CopilotWindow, FullChatWindow, QuickCopilotWindow
 from zara.database import DatabaseManager
 from zara.runtime import events
-from zara.runtime.commands import AllowToolAlways, ApproveTool, CommandReceipt
+from zara.runtime.commands import AllowToolAlways, ApproveTool, CommandReceipt, RejectTool
 
 
 class FakeBridge(QObject):
@@ -204,6 +204,24 @@ def test_approval_bar_renders_rows_and_emits_decisions():
     assert decisions == [("call-1", "once"), ("call-1", "always")]
 
 
+def test_approval_bar_renders_deny_and_emits_reject_decision():
+    application = qt_app()
+    bar = ApprovalBar()
+    bar.set_requests((ApprovalRequest("call-1", "bash", "Approve bash?"),))
+    application.processEvents()
+
+    deny = bar.deny_button("call-1")
+    assert deny.objectName() == "zaraApprovalDeny"
+    assert deny.accessibleName() == "Deny bash"
+
+    decisions: list[tuple[str, str]] = []
+    bar.approval_decided.connect(lambda run_id, decision: decisions.append((run_id, decision)))
+    deny.click()
+    # The first decision disables the row; a second click emits nothing.
+    assert decisions == [("call-1", "reject")]
+    assert not deny.isEnabled()
+
+
 def test_approval_bar_hides_without_requests():
     application = qt_app()
     bar = ApprovalBar()
@@ -349,6 +367,122 @@ def test_window_surfaces_failed_decision_and_reenables(tmp_path):
     assert "approval no longer pending" in window.command_error_label.text()
     assert window.approval_bar.allow_button("call-1").isEnabled()
     close_window(window)
+
+
+def test_window_submits_reject_tool_on_deny(tmp_path):
+    application, service, bridge, window = make_window(tmp_path)
+    conversation_id = window.current_conversation_id
+    window.apply_conversation_update(
+        service.apply_event(waiting_event(conversation_id=conversation_id))
+    )
+    window.approval_bar.deny_button("call-1").click()
+    application.processEvents()
+
+    command = next(c for c in bridge.submitted if isinstance(c, RejectTool))
+    assert command.tool_run_id == "call-1"
+    assert command.reason == ""
+    assert window._approval_requests[command.request_id] == "call-1"
+    close_window(window)
+
+
+def test_window_surfaces_failed_deny_and_reenables(tmp_path):
+    application, service, bridge, window = make_window(tmp_path)
+    conversation_id = window.current_conversation_id
+    window.apply_conversation_update(
+        service.apply_event(waiting_event(conversation_id=conversation_id))
+    )
+    window.approval_bar.deny_button("call-1").click()
+    application.processEvents()
+    command = next(c for c in bridge.submitted if isinstance(c, RejectTool))
+
+    bridge.command_failed.emit(command.request_id, "approval no longer pending")
+    application.processEvents()
+
+    assert window.command_error_label.isVisible()
+    assert "approval no longer pending" in window.command_error_label.text()
+    assert window.approval_bar.deny_button("call-1").isEnabled()
+    close_window(window)
+
+
+def test_window_decisions_record_recent_history(tmp_path):
+    application, service, bridge, window = make_window(tmp_path)
+    conversation_id = window.current_conversation_id
+    window.apply_conversation_update(
+        service.apply_event(waiting_event(conversation_id=conversation_id))
+    )
+    window.approval_bar.allow_button("call-1").click()
+    application.processEvents()
+    window.apply_conversation_update(
+        service.apply_event(waiting_event(tool_run_id="call-2", conversation_id=conversation_id))
+    )
+    window.approval_bar.always_button("call-2").click()
+    application.processEvents()
+    window.apply_conversation_update(
+        service.apply_event(waiting_event(tool_run_id="call-3", conversation_id=conversation_id))
+    )
+    window.approval_bar.deny_button("call-3").click()
+    application.processEvents()
+
+    history = window.approval_history_bar
+    assert not history.isHidden()
+    assert [(entry.tool_name, entry.decision, entry.tool_run_id) for entry in history.entries()] == [
+        ("bash", "allow", "call-1"),
+        ("bash", "always", "call-2"),
+        ("bash", "deny", "call-3"),
+    ]
+    close_window(window)
+
+
+def test_window_approval_bar_resolves_on_reject_while_history_remains(tmp_path):
+    application, service, bridge, window = make_window(tmp_path)
+    conversation_id = window.current_conversation_id
+    window.apply_conversation_update(
+        service.apply_event(waiting_event(conversation_id=conversation_id))
+    )
+    window.approval_bar.deny_button("call-1").click()
+    application.processEvents()
+    assert not window.approval_bar.isHidden()
+
+    window.apply_conversation_update(
+        service.apply_event(
+            events.ToolCancelled(
+                turn_id="turn-1",
+                tool_run_id="call-1",
+                conversation_id=conversation_id,
+                reason="tool rejected",
+            )
+        )
+    )
+    application.processEvents()
+
+    # The decision resolved the approval card; the recent-decisions strip
+    # keeps its record independently of the pending-approval state.
+    assert window.approval_bar.isHidden()
+    assert not window.approval_history_bar.isHidden()
+    assert window.approval_history_bar.entries()[0].decision == "deny"
+    close_window(window)
+
+
+def test_copilot_deny_submits_reject_and_records_history(tmp_path):
+    application = qt_app()
+    service = make_service(tmp_path)
+    bridge = FakeBridge()
+    window = QuickCopilotWindow(bridge, service)
+    window.show()
+    application.processEvents()
+    conversation_id = window.current_conversation_id
+    try:
+        service.apply_event(waiting_event(conversation_id=conversation_id))
+        window.sync_from_shared_state()
+        application.processEvents()
+        window.approval_bar.deny_button("call-1").click()
+        application.processEvents()
+
+        command = next(c for c in bridge.submitted if isinstance(c, RejectTool))
+        assert command.tool_run_id == "call-1"
+        assert window.approval_history_bar.entries()[0].decision == "deny"
+    finally:
+        close_window(window)
 
 
 # Composer-row placement -------------------------------------------------------

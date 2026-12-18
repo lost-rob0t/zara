@@ -16,7 +16,10 @@ from zara.runtime.commands import (
     ClearToolAlways,
     FetchApprovalInputs,
     FileAccessReceipt,
+    RejectTool,
 )
+
+_DECISION_HISTORY_TOKENS = {"once": "allow", "always": "always", "reject": "deny"}
 
 
 class ApprovalDecisionSupport:
@@ -65,10 +68,17 @@ class ApprovalDecisionSupport:
                 tool_name=request.tool_name,
                 tool_run_id=tool_run_id,
             )
+        elif decision == "reject":
+            command = RejectTool(tool_run_id=tool_run_id)
         else:
             command = ApproveTool(tool_run_id=tool_run_id)
         self._approval_requests[command.request_id] = tool_run_id
         self.bridge.submit(command)
+        history_bar = getattr(self, "approval_history_bar", None)
+        if history_bar is not None:
+            history_bar.record_decision(
+                request.tool_name, _DECISION_HISTORY_TOKENS[decision], tool_run_id
+            )
 
     def _fetch_approval_inputs(self, tool_run_id: str) -> None:
         if tool_run_id in self._fetched_inputs:

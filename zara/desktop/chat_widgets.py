@@ -807,10 +807,9 @@ class ApprovalBar(QFrame):
     The bar lives in the composer row, right of the attach button, so the
     decision sits where the operator's hands already are. Each request
     renders one row: a shield glyph, the tool name in mono, the prompt on
-    its own line, an expandable on-demand inputs section, and the two
-    operator decisions. There is no deny action; the watchdog timeout
-    still bounds neglected requests. The bar hides itself while nothing
-    is pending so the composer keeps its space.
+    its own line, an expandable on-demand inputs section, and the three
+    operator decisions (allow once, always allow, deny). The bar hides
+    itself while nothing is pending so the composer keeps its space.
     """
 
     approval_decided = Signal(str, str)
@@ -825,6 +824,7 @@ class ApprovalBar(QFrame):
         self._prompt_labels: dict[str, QLabel] = {}
         self._allow_buttons: dict[str, QPushButton] = {}
         self._always_buttons: dict[str, QPushButton] = {}
+        self._deny_buttons: dict[str, QPushButton] = {}
         self._expand_buttons: dict[str, QPushButton] = {}
         self._inputs_bodies: dict[str, QLabel] = {}
         self._inputs: dict[str, str] = {}
@@ -846,6 +846,9 @@ class ApprovalBar(QFrame):
 
     def always_button(self, tool_run_id: str) -> QPushButton:
         return self._always_buttons[tool_run_id]
+
+    def deny_button(self, tool_run_id: str) -> QPushButton:
+        return self._deny_buttons[tool_run_id]
 
     def expand_button(self, tool_run_id: str) -> QPushButton:
         return self._expand_buttons[tool_run_id]
@@ -883,6 +886,8 @@ class ApprovalBar(QFrame):
             button.deleteLater()
         for button in self._always_buttons.values():
             button.deleteLater()
+        for button in self._deny_buttons.values():
+            button.deleteLater()
         for button in self._expand_buttons.values():
             button.deleteLater()
         for label in self._inputs_bodies.values():
@@ -901,6 +906,7 @@ class ApprovalBar(QFrame):
         self._prompt_labels.clear()
         self._allow_buttons.clear()
         self._always_buttons.clear()
+        self._deny_buttons.clear()
         self._expand_buttons.clear()
         self._inputs_bodies.clear()
         for request in self._requests:
@@ -963,6 +969,16 @@ class ApprovalBar(QFrame):
         self._always_buttons[request.tool_run_id] = always
         top.addWidget(always)
 
+        deny = QPushButton("Deny")
+        deny.setObjectName("zaraApprovalDeny")
+        deny.setAccessibleName(f"Deny {request.tool_name}")
+        deny.setToolTip(f"Refuse to run {request.tool_name}")
+        deny.clicked.connect(
+            lambda _checked=False, run_id=request.tool_run_id: self._decide(run_id, "reject")
+        )
+        self._deny_buttons[request.tool_run_id] = deny
+        top.addWidget(deny)
+
         prompt_text = request.prompt or "Approve this tool?"
         prompt = QLabel(prompt_text)
         prompt.setObjectName("zaraApprovalPrompt")
@@ -994,10 +1010,13 @@ class ApprovalBar(QFrame):
     def _decide(self, tool_run_id: str, decision: str) -> None:
         allow = self._allow_buttons.get(tool_run_id)
         always = self._always_buttons.get(tool_run_id)
+        deny = self._deny_buttons.get(tool_run_id)
         if allow is not None:
             allow.setEnabled(False)
         if always is not None:
             always.setEnabled(False)
+        if deny is not None:
+            deny.setEnabled(False)
         self.approval_decided.emit(tool_run_id, decision)
 
     def _toggle_expand(self, tool_run_id: str) -> None:
