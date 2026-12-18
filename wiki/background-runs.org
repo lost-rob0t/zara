@@ -47,6 +47,31 @@ family are dropped, so a subagent cannot require approval and cannot spawn
 further subagents. Failure and cancellation propagate to the parent as bounded
 results.
 
+* Subagent status in the chat surfaces (#647)
+
+Both chat surfaces classify the subagent lifecycle from the existing
+generic tool events — the wire token is =tool_name="subagent"= on
+=tool.started= / =tool.completed= / =tool.failed= / =tool.cancelled=; no
+new wire vocabulary exists.
+
+Desktop renders subagent runs in the #653 expansion layers
+(=zara/desktop/chat_widgets.py=): the collapsed activity summary counts
+them as their own segment ("2 commands, 1 subagent"), and an expanded run
+shows an inspectable segment — status word (queued / running / completed /
+failed / cancelled), a live child tool-call tally, and the child's
+synthesized result inline. Child tool calls arrive as rows bound to their
+own coordinator turn ids (conversation-unbound), and the presentation
+attributes each to the nearest preceding subagent run — exact for
+sequential spawns, approximate when concurrent children interleave.
+
+Android renders them in the turn-activity layers
+(=android/.../conversations/TurnActivity.kt= and
+=ui/TurnActivityBlocks.kt=): the chip counts subagents separately from
+commands ("2 commands ran · 1 subagent") and each row carries the same
+lifecycle wording per state. The phone receives spawn and terminal events
+only while the parent turn's route is live; child-turn events are never
+routed to clients, so the child-call tally is a desktop-only signal.
+
 * Mid-turn death reasons (#656)
 
 When the step budget ends a turn while the model still wanted tools, the
