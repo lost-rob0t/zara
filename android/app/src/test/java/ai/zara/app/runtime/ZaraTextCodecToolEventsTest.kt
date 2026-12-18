@@ -201,14 +201,14 @@ class ZaraTextCodecToolEventsTest {
         }
     }
 
-    @Test fun `v4 assistant thought deltas decode with correlation`() {
+    @Test fun `assistant thought deltas decode with correlation (v3 vocabulary)`() {
         val message = ZaraTextCodec.decode(
             frames(
                 "{\"body\":{\"text\":\"considering tool options\"},\"conversation_id\":\"conversation-1\",\"id\":\"thought-1\",\"payload_count\":0,\"seq\":2,\"session_id\":\"session-1\",\"timestamp_ns\":10,\"turn_id\":\"turn-1\",\"type\":\"assistant.thought\"}"
             )
         )
         assertEquals(
-            TextServerMessage.AssistantThought(
+            TextServerMessage.ThoughtDelta(
                 id = "thought-1",
                 sessionId = "session-1",
                 conversationId = "conversation-1",
@@ -220,7 +220,7 @@ class ZaraTextCodecToolEventsTest {
         )
     }
 
-    @Test fun `v4 assistant thought rejects malformed bodies`() {
+    @Test fun `assistant thought rejects malformed bodies`() {
         assertThrows(ZaraWireException::class.java) {
             ZaraTextCodec.decode(
                 frames("{\"body\":{},\"id\":\"thought-1\",\"payload_count\":0,\"seq\":1,\"session_id\":\"session-1\",\"timestamp_ns\":10,\"turn_id\":\"turn-1\",\"type\":\"assistant.thought\"}")

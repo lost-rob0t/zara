@@ -117,6 +117,17 @@ class TurnActivityTracker {
 
     fun streamingText(): String = streaming.toString()
 
+    /** Closes an open reasoning burst; true when a thought block was appended.
+     *
+     * Narration-only buffers never flush: without provider reasoning the
+     * narration stays reply text (desktop leg parity, master behavior). */
+    fun flushOpenThought(): Boolean {
+        if (!reasoningSeen) return false
+        val before = blocks.size
+        closeOpenThought()
+        return blocks.size > before
+    }
+
     private fun closeOpenThought() {
         val text = openThought.toString().trim()
         openThought = StringBuilder()

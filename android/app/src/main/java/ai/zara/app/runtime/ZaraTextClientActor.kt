@@ -1253,7 +1253,7 @@ class ZaraTextClientActor(
                         )
                         val existing = assistantCompletion
                         if (existing == null) {
-                            if (activityTracker.flushProviderThought()) {
+                            if (activityTracker.flushOpenThought()) {
                                 notifyTurnStream(activityTracker)
                             }
                             assistantCompletion = TextTurnResult(
@@ -1285,7 +1285,7 @@ class ZaraTextClientActor(
                         if (completion != null && event.success != completion.success) {
                             throw ZaraWireException("turn completion success mismatch")
                         }
-                        activityTracker.flushProviderThought()
+                        activityTracker.flushOpenThought()
                         return TextTurnResult(
                             conversationId = completion?.conversationId ?: accepted.conversationId,
                             turnId = accepted.turnId,

@@ -1,6 +1,7 @@
 package ai.zara.app.conversations
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -125,6 +126,18 @@ class TurnActivityTrackerTest {
         tracker.observe(TurnActivityEvent.ToolStarted("run-1", "web_search"))
         val thought = tracker.blocks().first().kind as TurnActivityBlock.Kind.Thought
         assertEquals(TurnActivityTracker.MAX_THOUGHT_CHARS, thought.text.length)
+    }
+
+    @Test fun `trailing reasoning flushes into a thought block at completion`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.Thought("trailing reasoning with no tool run"))
+
+        val flushed = tracker.flushOpenThought()
+        assertTrue(flushed)
+        val thought = tracker.blocks().single().kind as TurnActivityBlock.Kind.Thought
+        assertEquals("trailing reasoning with no tool run", thought.text)
+        assertFalse(tracker.flushOpenThought())
+        assertEquals(1, tracker.blocks().size)
     }
 
     @Test fun `command inputs arrive with started and output with completed`() {
