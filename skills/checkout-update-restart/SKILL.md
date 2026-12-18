@@ -7,13 +7,13 @@ description: Update this repository's primary checkout to master, hand the stack
 
 The operator runs the Zara dev stack — `zara.server` (listening on `tcp://0.0.0.0:6060`) and the desktop app — directly from this repository's primary checkout at `/home/unseen/Documents/Projects/Zarathushtra`. Whenever the checkout moves to new master commits, the stack must be restarted from the updated tree so the running processes match `master`. Updating without restarting leaves a stale stack; restarting without updating pairs surfaces against the wrong code.
 
-The machine also has an installed mode: Home Manager systemd user units (`zara-server.service`, `zara-pair.service`, `zara-desktop.service`, `zara-wake.service`) built from the dotfiles flake's pinned zara input, usually older master. Installed services and the dev stack must never run simultaneously for the same surface. The operator's untracked `scripts/zara-dev-stack.sh` automates server → pair → desktop idempotently and never kills anything, but its `server_running()` uses `pgrep -f "python -m zara.server"`, which false-positives on unrelated gate-fixture servers from other worktrees; the correct check is port-based: `ss -tln | grep ":6060 "`.
+The machine also has an installed mode: Home Manager systemd user units (`zara-server.service`, `zara-pair.service`, `zara-desktop.service`, `zara-wake.service`) built from the dotfiles flake's pinned zara input, usually older master. Installed services and the dev stack must never run simultaneously for the same surface. The tracked `scripts/zara-dev-stack.sh` automates the dev stack: `server` and `desktop` are the everyday idempotent start commands, `restart`/`stop` take an optional surface, and every start runs `zara-dev off` first and refuses to continue while an installed unit is still active. It checks surfaces port- and cwd-based (`ss -tln | grep ":6060 "` plus `/proc/<pid>/cwd`), never by bare pgrep.
 
 ## 1. Update the checkout
 
 1. `git fetch origin master`
 2. Prefer `git pull --ff-only origin master`. The primary checkout often carries one local commit on top of master (for example `chore(prolog): untrack operator-private KB state`); when it does, ff-only is impossible — use `git rebase --autostash origin/master` instead. Never merge in the primary checkout.
-3. Untracked `rage/`, `.prolog/`, `scripts/zara-dev-stack.sh`, and `.opencode/` are local state; never clean or commit them.
+3. Untracked `rage/`, `.prolog/`, and `.opencode/` are local state; never clean or commit them.
 4. Record the resulting HEAD and report it.
 
 ## 2. Hand over from installed mode
