@@ -284,6 +284,33 @@ class ZaraTextClientActorTest {
         client.close()
     }
 
+    @Test fun `turn cancellation settles in-flight subagent blocks in the final stream snapshot`() {
+        val dealer = ScriptedTextDealer(
+            responses = listOf(
+                helloOk("hello-ok", "req-1", "session-1", 2),
+                capabilityAck("caps-ok", "req-caps", "session-1", 3),
+                turnAccepted("accepted-1", "req-2", "conversation-1", "turn-1"),
+                turnFrame("tool.started", "tool-1", "conversation-1", "turn-1", 1, "{\"tool_name\":\"subagent\",\"tool_run_id\":\"sub-1\"}"),
+                turnFrame("turn.cancelled", "cancel-1", "conversation-1", "turn-1", 2, "{\"reason\":\"operator stop\"}"),
+            )
+        )
+        val client = clientOver(dealer, "req-1", "req-caps", "req-2")
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), generation = 4).get()
+
+        var streamedActivity: List<TurnActivityBlock> = emptyList()
+        client.setTurnStreamListener { _, activity -> streamedActivity = activity }
+
+        val future = client.submitText(4, "session-1", "conversation-1", "hello")
+        val error = assertThrows(java.util.concurrent.ExecutionException::class.java) { future.get() }
+        assertTrue(error.cause is ZaraWireException)
+
+        val subagent = streamedActivity.single().kind as TurnActivityBlock.Kind.Command
+        assertEquals("subagent", subagent.toolName)
+        assertEquals(TurnActivityBlock.CommandState.Cancelled, subagent.state)
+        assertEquals("turn cancelled: operator stop", subagent.detail)
+        client.close()
+    }
+
     @Test fun `multi-leg completions accumulate per-leg text like the desktop transcript`() {
         val dealer = ScriptedTextDealer(
             responses = listOf(

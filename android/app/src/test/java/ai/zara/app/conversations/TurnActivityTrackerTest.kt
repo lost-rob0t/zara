@@ -233,4 +233,24 @@ class TurnActivityTrackerTest {
         assertEquals(TurnActivityBlock.CommandState.Cancelled, stopped.state)
         assertEquals("parent turn cancelled", stopped.detail)
     }
+
+    @Test fun `turn cancellation settles in-flight blocks so nothing renders stale running`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.ToolStarted("sub-1", TurnActivityTracker.SUBAGENT_TOOL_NAME))
+        tracker.observe(TurnActivityEvent.ToolStarted("run-2", "web_search"))
+        tracker.observe(TurnActivityEvent.ToolCompleted("run-2", "web_search", success = true, result = "hits"))
+
+        tracker.cancelInFlight("turn cancelled")
+
+        val states = tracker.blocks().associate { block ->
+            val command = block.kind as TurnActivityBlock.Kind.Command
+            command.toolRunId to command.state
+        }
+        assertEquals(TurnActivityBlock.CommandState.Cancelled, states["sub-1"])
+        assertEquals(TurnActivityBlock.CommandState.Succeeded, states["run-2"])
+        val settled = tracker.blocks().first { block ->
+            (block.kind as TurnActivityBlock.Kind.Command).toolRunId == "sub-1"
+        }
+        assertEquals("turn cancelled", (settled.kind as TurnActivityBlock.Kind.Command).detail)
+    }
 }

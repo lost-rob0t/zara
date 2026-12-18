@@ -119,6 +119,24 @@ class TurnActivityTracker {
 
     fun blocks(): List<TurnActivityBlock> = blocks.toList()
 
+    /**
+     * Settles every in-flight command block (queued/waiting/running) to
+     * Cancelled with a surfaced reason: a cancelled turn must never render
+     * a stale running row (desktop TurnCancelled mirror, #647).
+     */
+    fun cancelInFlight(reason: String) {
+        for (index in blocks.indices) {
+            val kind = blocks[index].kind as? TurnActivityBlock.Kind.Command
+            if (kind == null || kind.state !in IN_FLIGHT_STATES) continue
+            blocks[index] = blocks[index].copy(
+                kind = kind.copy(
+                    state = TurnActivityBlock.CommandState.Cancelled,
+                    detail = reason.take(MAX_COMMAND_DETAIL_CHARS).ifBlank { "cancelled" },
+                ),
+            )
+        }
+    }
+
     fun streamingText(): String = streaming.toString()
 
     /** Closes an open reasoning burst; true when a thought block was appended.
@@ -198,6 +216,12 @@ class TurnActivityTracker {
         /** Subagent runs (#647) ride the generic command lifecycle with this
          * wire tool name; desktop classifies the same token. */
         const val SUBAGENT_TOOL_NAME = "subagent"
+
+        private val IN_FLIGHT_STATES = setOf(
+            TurnActivityBlock.CommandState.Queued,
+            TurnActivityBlock.CommandState.Waiting,
+            TurnActivityBlock.CommandState.Running,
+        )
 
         fun summary(blocks: List<TurnActivityBlock>): String? {
             val thoughts = blocks.count { it.kind is TurnActivityBlock.Kind.Thought }

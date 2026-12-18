@@ -129,6 +129,22 @@ Green (minimal implementation per behavior):
   =ui/TurnActivityBlocks.kt= (=subagentLabel()= lifecycle wording). The red
   Android run also caught a real wording bug: =Failed= with no detail
   rendered "Subagent failed — failed"; fixed to "Subagent failed".
+
+Follow-up slice — stale-running parity on cancellation (still UI-only):
+
+- Research gap: on the phone, =turn.cancelled= aborts the turn pump while a
+  running subagent block stays "Running" in the last streamed snapshot;
+  desktop marks such rows CANCELLED (=TurnCancelled= reduction). Android
+  parity within the existing wire.
+- Red: new =TurnActivityTrackerTest= referencing =cancelInFlight= →
+  =Unresolved reference 'cancelInFlight'=.
+- Green: =TurnActivityTracker.cancelInFlight(reason)= settles every
+  queued/waiting/running command block to Cancelled with the reason;
+  =ZaraTextClientActor= calls it (plus one final =notifyTurnStream= so the
+  settled snapshot actually reaches the UI) in the =TurnCancelled= branch
+  before the typed failure. Tracker test green (17) and a new actor-level
+  scripted-wire test pins the full path (14 tests green; its tracker-level
+  red above is the shared red evidence).
 - Green results:
   - =t/test_subagent_activity_ui.py=: 13 passed (was collection-error red).
   - =t/test_transcript_expansion.py t/test_tool_activity_collapse.py=: 34 passed (no #653 regressions).
