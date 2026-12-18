@@ -200,3 +200,12 @@ done(w1_wire_inputs_diff_thought, 'dcff3f456', 'worker gates at dcff3f456: proto
 done(w2_desktop_expandable, 'b936f765e', 'worker gates at b936f765e: desktop suites 123, turn_stream 32, collapse green; integration observe at closure head recorded in .prolog/runs').
 done(w3_android_expandable, 'b4952c795', 'worker gates at b4952c795: gradle :app:testDebugUnitTest 1306/0, parity 36/36, review fixes 797eddf3c/c93b6d1c6/b4952c795 green; integration observe at closure head recorded in .prolog/runs').
 milestone_done('643_expandable_activity').
+
+% Issue #512 desktop approval delta — RAGE iteration 2 on rage/512-approval-card
+% (worktree zarathushtra-feat-512-approval-card; rebase target 2924d67a6).
+milestone('512_approval_deny_history', [slice(1)]).
+
+slice(1, "desktop approval card Deny control + bounded recent-decision history + ToolCancelled lamp fix").
+
+task(apd1_deny_history, 1, "ApprovalBar Deny button submits RejectTool through _decide_approval's shared receipt/failure path (reason left optional); bounded in-memory ApprovalHistory + collapsible ApprovalHistoryBar strip above the composer in both chat windows; ToolCancelled clears the NEEDS_INPUT lamp; CHANGELOG Unreleased + rage/512-approval-card.org updated",
+    "nix develop -c pytest -q t/test_desktop_approval_prompt.py t/test_desktop_approval_history.py t/test_desktop_state.py").
