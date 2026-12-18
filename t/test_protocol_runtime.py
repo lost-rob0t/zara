@@ -407,6 +407,198 @@ def test_tool_events_have_closed_wire_mapping(event, expected_type, expected_bod
     assert "arguments" not in repr(message)
 
 
+def _v4_tool_event_message(event, *, sequence: int = 12) -> ProtocolMessage:
+    return runtime_event_to_message(
+        envelope(event, sequence=sequence),
+        message_id="tool-event",
+        timestamp_ns=1001,
+        negotiated_version=4,
+    )
+
+
+def test_tool_started_inputs_are_v4_only_and_bounded():
+    event = events.ToolStarted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="write_file",
+        inputs="path=notes.txt, content=hello",
+    )
+    message = _v4_tool_event_message(event)
+
+    assert message.type == "tool.started"
+    assert message.body == {
+        "tool_run_id": "tool-call-1",
+        "tool_name": "write_file",
+        "inputs": "path=notes.txt, content=hello",
+    }
+
+
+def test_tool_started_without_inputs_keeps_the_closed_shape_on_v4():
+    event = events.ToolStarted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="web_search",
+    )
+    message = _v4_tool_event_message(event)
+
+    assert message.body == {
+        "tool_run_id": "tool-call-1",
+        "tool_name": "web_search",
+    }
+
+
+def test_tool_started_inputs_never_reach_v3_floor_peers():
+    event = events.ToolStarted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="write_file",
+        inputs="path=notes.txt",
+    )
+    message = runtime_event_to_message(
+        envelope(event),
+        message_id="tool-event",
+        timestamp_ns=1001,
+        negotiated_version=3,
+    )
+
+    assert message.body == {
+        "tool_run_id": "tool-call-1",
+        "tool_name": "write_file",
+    }
+
+
+def test_tool_completed_diff_is_v4_only_multiline_and_bounded():
+    diff_text = "\n".join(
+        ["--- a/notes.txt", "+++ b/notes.txt", "@@ -1,1 +1,1 @@", "-old", "+new"]
+    )
+    event = events.ToolCompleted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="edit_file",
+        success=True,
+        result="Edited notes.txt",
+        diff=diff_text,
+    )
+    message = _v4_tool_event_message(event)
+
+    assert message.type == "tool.completed"
+    assert message.body["diff"] == diff_text
+
+
+def test_tool_completed_without_diff_keeps_the_closed_shape_on_v4():
+    event = events.ToolCompleted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="web_search",
+        success=True,
+        result="42",
+    )
+    message = _v4_tool_event_message(event)
+
+    assert "diff" not in message.body
+
+
+def test_tool_completed_diff_never_reaches_v3_floor_peers():
+    event = events.ToolCompleted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="edit_file",
+        success=True,
+        diff="-old\n+new",
+    )
+    message = runtime_event_to_message(
+        envelope(event),
+        message_id="tool-event",
+        timestamp_ns=1001,
+        negotiated_version=3,
+    )
+
+    assert "diff" not in message.body
+
+
+def test_assistant_thought_maps_to_a_v4_turn_scoped_delta():
+    event = events.ReasoningDelta(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        text="Weighing the file layout first.",
+    )
+    message = runtime_event_to_message(
+        envelope(event, sequence=14),
+        message_id="thought-1",
+        timestamp_ns=1002,
+        negotiated_version=4,
+    )
+
+    assert message.type == "assistant.thought"
+    assert message.turn_id == "turn-1"
+    assert message.conversation_id == "conversation-1"
+    assert message.seq == 14
+    assert message.body == {"text": "Weighing the file layout first."}
+
+
+def test_assistant_thought_is_carried_for_v3_peers_and_dropped_at_the_v2_floor():
+    event = events.ReasoningDelta(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        text="hidden reasoning",
+    )
+
+    v3_message = runtime_event_to_message(
+        envelope(event),
+        message_id="thought-1",
+        timestamp_ns=1002,
+        negotiated_version=3,
+    )
+    assert v3_message.type == "assistant.thought"
+
+    with pytest.raises(RuntimeCodecError):
+        runtime_event_to_message(
+            envelope(event),
+            message_id="thought-1",
+            timestamp_ns=1002,
+            negotiated_version=2,
+        )
+
+
+def test_assistant_thought_delta_is_bounded_and_lenient():
+    event = events.ReasoningDelta(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        text="x" * (events.MAX_THOUGHT_CHARS + 500),
+    )
+    message = _v4_tool_event_message(event)
+
+    assert event.text == "x" * events.MAX_THOUGHT_CHARS
+    assert message.body["text"] == "x" * events.MAX_THOUGHT_CHARS
+
+
+def test_tool_started_inputs_and_completed_diff_are_bounded_by_the_events():
+    oversized_inputs = events.ToolStarted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="write_file",
+        inputs="x" * (events.MAX_TOOL_INPUTS_CHARS + 500),
+    )
+    oversized_diff = events.ToolCompleted(
+        turn_id="turn-1",
+        conversation_id="conversation-1",
+        tool_run_id="tool-call-1",
+        tool_name="edit_file",
+        success=True,
+        diff="-" + "x" * (events.MAX_TOOL_DIFF_CHARS + 500),
+    )
+
+    assert oversized_inputs.inputs == "x" * events.MAX_TOOL_INPUTS_CHARS
+    assert oversized_diff.diff == "-" + "x" * (events.MAX_TOOL_DIFF_CHARS - 1)
+
+
 @pytest.mark.parametrize(
     "event",
     [

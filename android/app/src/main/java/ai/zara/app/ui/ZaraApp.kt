@@ -2599,7 +2599,8 @@ private fun AssistantMessage(
     onCopyCodeSnippet: (String) -> Boolean = { false },
 ) {
     val tokens = LocalZaraTokens.current
-    val blocksState = remember(activity) { TurnActivityBlocksState(activity) }
+    val activityExpansionMemory = remember { TurnActivityExpansionMemory() }
+    val blocksState = remember(activity) { TurnActivityBlocksState(activity, activityExpansionMemory) }
     val orgNodes = remember(text) { parseOrgDocument(text) }
     // Full-width column, no bubble wrapper (#444 parity): assistant output
     // spans the chat column like the desktop renderer; failures stay
@@ -2674,39 +2675,147 @@ private fun ActivityBlocks(state: TurnActivityBlocksState, modifier: Modifier = 
         if (state.expanded) {
             state.visibleBlocks.forEach { block ->
                 val kind = block.kind
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    Icon(
-                        kind.icon(),
-                        contentDescription = null,
-                        tint = when (kind) {
-                            is TurnActivityBlock.Kind.Thought -> tokens.accentMagenta
-                            is TurnActivityBlock.Kind.Command -> when (kind.state) {
-                                TurnActivityBlock.CommandState.Succeeded -> tokens.success
-                                TurnActivityBlock.CommandState.Failed -> tokens.error
-                                TurnActivityBlock.CommandState.Cancelled -> tokens.warning
-                                else -> tokens.accentCyan
-                            }
-                        },
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Text(
-                        kind.label(),
+                val expanded = state.isRowExpanded(block)
+                val command = kind as? TurnActivityBlock.Kind.Command
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
                         modifier = Modifier
-                            .padding(start = 8.dp)
-                            .semantics {
-                                val command = kind as? TurnActivityBlock.Kind.Command
-                                if (command != null) {
-                                    contentDescription = "Command ${command.toolName} ${command.state.name.lowercase()}"
+                            .fillMaxWidth()
+                            .clip(MaterialTheme.shapes.small)
+                            .clickable(
+                                onClickLabel = if (expanded) "collapse" else "expand",
+                                onClick = { state.toggleRow(block) },
+                            )
+                            .padding(vertical = 4.dp)
+                            .testTag(
+                                if (command != null) "zara.activity.command-row" else "zara.activity.thought-row"
+                            ),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        Icon(
+                            kind.icon(),
+                            contentDescription = null,
+                            tint = when (kind) {
+                                is TurnActivityBlock.Kind.Thought -> tokens.accentMagenta
+                                is TurnActivityBlock.Kind.Command -> when (kind.state) {
+                                    TurnActivityBlock.CommandState.Succeeded -> tokens.success
+                                    TurnActivityBlock.CommandState.Failed -> tokens.error
+                                    TurnActivityBlock.CommandState.Cancelled -> tokens.warning
+                                    else -> tokens.accentCyan
                                 }
                             },
-                        color = if (kind is TurnActivityBlock.Kind.Thought) tokens.textMuted else tokens.text,
+                            modifier = Modifier.size(15.dp),
+                        )
+                        Text(
+                            if (kind is TurnActivityBlock.Kind.Thought && !expanded) kind.preview() else kind.label(),
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .semantics {
+                                    if (command != null) {
+                                        contentDescription =
+                                            "Command ${command.toolName} ${command.state.name.lowercase()}" +
+                                                if (expanded) ", collapse" else ", expand"
+                                    }
+                                },
+                            color = if (kind is TurnActivityBlock.Kind.Thought) tokens.textMuted else tokens.text,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                        )
+                    }
+                    if (expanded) {
+                        ActivityBlockDetail(
+                            kind,
+                            modifier = Modifier.padding(start = 23.dp, top = 2.dp, bottom = 4.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActivityBlockDetail(kind: TurnActivityBlock.Kind, modifier: Modifier = Modifier) {
+    val tokens = LocalZaraTokens.current
+    when (kind) {
+        is TurnActivityBlock.Kind.Thought -> ActivityDetailText(
+            kind.text,
+            color = tokens.textMuted,
+            modifier = modifier.testTag("zara.activity.thought-detail"),
+        )
+        is TurnActivityBlock.Kind.Command -> Column(modifier = modifier.testTag("zara.activity.command-detail")) {
+            kind.inputs?.let { ActivityDetailSection("Inputs", it) }
+            kind.output?.let { ActivityDetailSection("Output", it, Modifier.padding(top = 4.dp)) }
+            kind.diff?.let { ActivityDiff(it, Modifier.padding(top = 4.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun ActivityDetailSection(label: String, text: String, modifier: Modifier = Modifier) {
+    val tokens = LocalZaraTokens.current
+    Column(modifier = modifier) {
+        Text(
+            label,
+            color = tokens.textMuted,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 9.sp,
+            letterSpacing = 0.8.sp,
+        )
+        ActivityDetailText(text, color = tokens.text)
+    }
+}
+
+@Composable
+private fun ActivityDetailText(text: String, color: Color, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier = modifier,
+        color = color,
+        fontFamily = FontFamily.Monospace,
+        fontSize = 11.sp,
+    )
+}
+
+@Composable
+private fun ActivityDiff(diff: String, modifier: Modifier = Modifier) {
+    val tokens = LocalZaraTokens.current
+    Column(modifier = modifier.testTag("zara.activity.diff")) {
+        Text(
+            "Diff",
+            color = tokens.textMuted,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 9.sp,
+            letterSpacing = 0.8.sp,
+        )
+        Surface(
+            color = tokens.surfaceElevated,
+            border = BorderStroke(1.dp, tokens.border),
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.padding(top = 4.dp),
+        ) {
+            Column(Modifier.padding(8.dp)) {
+                val (rendered, withheld) = diffRenderSlice(diff)
+                rendered.forEach { line ->
+                    Text(
+                        line.ifEmpty { " " },
+                        color = when (diffLineRole(line)) {
+                            DiffLineRole.Addition -> tokens.success
+                            DiffLineRole.Deletion -> tokens.error
+                            DiffLineRole.Hunk -> tokens.warning
+                            DiffLineRole.Meta -> tokens.textMuted
+                            DiffLineRole.Context -> tokens.text
+                        },
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
+                    )
+                }
+                withheld?.let { remaining ->
+                    Text(
+                        "… $remaining more lines",
+                        color = tokens.textMuted,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.sp,
                     )
                 }
             }

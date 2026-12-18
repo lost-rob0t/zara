@@ -66,6 +66,10 @@ class MessageRecord:
     turn_id: Optional[str] = None
     error: str = ""
     tool_run_id: Optional[str] = None
+    # Process-local tool-activity detail (#643); never persisted, so stored
+    # history from before the feature keeps rendering with empty previews.
+    tool_inputs: str = ""
+    tool_diff: str = ""
 
 
 @dataclass

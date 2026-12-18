@@ -244,6 +244,8 @@ class PrologQueryCompleted(RuntimeEvent):
 # Tool execution -----------------------------------------------------------
 
 MAX_TOOL_RESULT_CHARS = 280
+MAX_TOOL_INPUTS_CHARS = 1024
+MAX_TOOL_DIFF_CHARS = 4096
 
 @dataclass(frozen=True, kw_only=True)
 class ToolQueued(RuntimeEvent):
@@ -255,6 +257,11 @@ class ToolQueued(RuntimeEvent):
 class ToolStarted(RuntimeEvent):
     tool_run_id: Optional[str] = None
     tool_name: Optional[str] = None
+    inputs: str = ""
+
+    def __post_init__(self) -> None:
+        if len(self.inputs) > MAX_TOOL_INPUTS_CHARS:
+            object.__setattr__(self, "inputs", self.inputs[:MAX_TOOL_INPUTS_CHARS])
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -283,10 +290,13 @@ class ToolCompleted(RuntimeEvent):
     tool_name: Optional[str] = None
     success: bool = True
     result: str = ""
+    diff: str = ""
 
     def __post_init__(self) -> None:
         if len(self.result) > MAX_TOOL_RESULT_CHARS:
             object.__setattr__(self, "result", self.result[:MAX_TOOL_RESULT_CHARS])
+        if len(self.diff) > MAX_TOOL_DIFF_CHARS:
+            object.__setattr__(self, "diff", self.diff[:MAX_TOOL_DIFF_CHARS])
 
 
 @dataclass(frozen=True, kw_only=True)

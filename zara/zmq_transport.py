@@ -2346,7 +2346,7 @@ class ZmqZaraClient(ZaraClient):
                         timestamp_ns=_now_ns(),
                         payload_count=0,
                         body={
-                            "versions": [1, 2, 3],
+                            "versions": [1, 2, 3, 4],
                             "audio_output_formats": [
                                 dict(format_spec) for format_spec in self._audio_output_formats
                             ],
@@ -3070,6 +3070,8 @@ class ZmqZaraClient(ZaraClient):
                 "tool_run_id": body["tool_run_id"],
                 "tool_name": body["tool_name"],
             }
+            wire_inputs = body.get("inputs")
+            wire_diff = body.get("diff")
             if message.type == "tool.queued":
                 event = events.ToolQueued(**tool, **common)
             elif message.type == "tool.waiting":
@@ -3080,12 +3082,17 @@ class ZmqZaraClient(ZaraClient):
                     **common,
                 )
             elif message.type == "tool.started":
-                event = events.ToolStarted(**tool, **common)
+                event = events.ToolStarted(
+                    inputs=wire_inputs if isinstance(wire_inputs, str) else "",
+                    **tool,
+                    **common,
+                )
             elif message.type == "tool.completed":
                 wire_result = body.get("result")
                 event = events.ToolCompleted(
                     success=body["success"],
                     result=wire_result if isinstance(wire_result, str) else "",
+                    diff=wire_diff if isinstance(wire_diff, str) else "",
                     **tool,
                     **common,
                 )

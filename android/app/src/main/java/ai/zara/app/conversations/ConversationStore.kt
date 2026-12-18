@@ -14,7 +14,8 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-private const val CONVERSATION_STORE_MAGIC = "ZARA-CONVERSATIONS/3"
+private const val CONVERSATION_STORE_MAGIC = "ZARA-CONVERSATIONS/4"
+private const val V3_CONVERSATION_STORE_MAGIC = "ZARA-CONVERSATIONS/3"
 private const val LEGACY_CONVERSATION_STORE_MAGIC = "ZARA-CONVERSATIONS/2"
 private const val OLDEST_CONVERSATION_STORE_MAGIC = "ZARA-CONVERSATIONS/1"
 private const val MAX_CONVERSATION_STORE_BYTES = 4 * 1024 * 1024
@@ -30,6 +31,9 @@ private const val MAX_ACTIVITY_THOUGHT_CHARS = 4_096
 private const val MAX_ACTIVITY_ID_CHARS = 256
 private const val MAX_ACTIVITY_NAME_CHARS = 128
 private const val MAX_ACTIVITY_DETAIL_CHARS = 512
+private const val MAX_ACTIVITY_INPUTS_CHARS = 1_024
+private const val MAX_ACTIVITY_OUTPUT_CHARS = 280
+private const val MAX_ACTIVITY_DIFF_CHARS = 4_096
 private const val DEFAULT_TITLE = "New chat"
 private const val INTERRUPTED_MESSAGE = "Interrupted before completion."
 
@@ -366,6 +370,7 @@ class ConversationStore(
                 val format = input.readUTF()
                 require(
                     format == CONVERSATION_STORE_MAGIC ||
+                        format == V3_CONVERSATION_STORE_MAGIC ||
                         format == LEGACY_CONVERSATION_STORE_MAGIC ||
                         format == OLDEST_CONVERSATION_STORE_MAGIC
                 )
@@ -376,7 +381,11 @@ class ConversationStore(
                 var recoveredRunningTurn = false
                 val conversations = buildList(count) {
                     repeat(count) {
-                        val conversation = input.readConversation(format != OLDEST_CONVERSATION_STORE_MAGIC, format == CONVERSATION_STORE_MAGIC)
+                        val conversation = input.readConversation(
+                            format != OLDEST_CONVERSATION_STORE_MAGIC,
+                            format == V3_CONVERSATION_STORE_MAGIC || format == CONVERSATION_STORE_MAGIC,
+                            format == CONVERSATION_STORE_MAGIC,
+                        )
                         if (conversation.status == ConversationStatus.Running) {
                             recoveredRunningTurn = true
                         }
@@ -399,7 +408,11 @@ class ConversationStore(
         }
     }
 
-    private fun DataInputStream.readConversation(hasErrorDetails: Boolean, hasActivity: Boolean): ConversationRecord {
+    private fun DataInputStream.readConversation(
+        hasErrorDetails: Boolean,
+        hasActivity: Boolean,
+        hasCommandDetail: Boolean,
+    ): ConversationRecord {
         val id = normalizeId(readBoundedString(MAX_CONVERSATION_ID_CHARS))
         val title = normalizeTitle(readBoundedString(MAX_TITLE_CHARS))
         val pinned = readBoolean()
@@ -438,7 +451,7 @@ class ConversationStore(
                 require((success == null) == (assistantText == null))
                 val details = if (hasErrorDetails && readBoolean()) readBoundedString(ChatErrorDetails.MAX_BYTES) else null
                 require(details == null || (success == false && details.toByteArray(StandardCharsets.UTF_8).size in 1..ChatErrorDetails.MAX_BYTES))
-                val activity = if (hasActivity) readActivity() else emptyList()
+                val activity = if (hasActivity) readActivity(hasCommandDetail) else emptyList()
                 add(ConversationTurn(userText, assistantText, success, details, activity))
             }
         }
@@ -455,7 +468,7 @@ class ConversationStore(
         )
     }
 
-    private fun DataInputStream.readActivity(): List<TurnActivityBlock> {
+    private fun DataInputStream.readActivity(hasCommandDetail: Boolean): List<TurnActivityBlock> {
         val count = readInt()
         require(count in 0..MAX_ACTIVITY_BLOCKS)
         return buildList(count) {
@@ -479,7 +492,27 @@ class ConversationStore(
                         } else {
                             null
                         }
-                        add(TurnActivityBlock(ordinal, TurnActivityBlock.Kind.Command(toolRunId, toolName, state, detail)))
+                        val inputs = if (hasCommandDetail && readBoolean()) {
+                            readBoundedString(MAX_ACTIVITY_INPUTS_CHARS).ifBlank { null }
+                        } else {
+                            null
+                        }
+                        val output = if (hasCommandDetail && readBoolean()) {
+                            readBoundedString(MAX_ACTIVITY_OUTPUT_CHARS).ifBlank { null }
+                        } else {
+                            null
+                        }
+                        val diff = if (hasCommandDetail && readBoolean()) {
+                            readBoundedString(MAX_ACTIVITY_DIFF_CHARS).ifBlank { null }
+                        } else {
+                            null
+                        }
+                        add(
+                            TurnActivityBlock(
+                                ordinal,
+                                TurnActivityBlock.Kind.Command(toolRunId, toolName, state, detail, inputs, output, diff),
+                            )
+                        )
                     }
                     else -> throw IllegalStateException("Unknown turn activity block kind")
                 }
@@ -504,9 +537,26 @@ class ConversationStore(
                     kind.detail?.let {
                         require(it.length <= MAX_ACTIVITY_DETAIL_CHARS) { "Turn activity detail is too long" }
                     }
+                    kind.inputs?.let {
+                        require(it.length <= MAX_ACTIVITY_INPUTS_CHARS) { "Turn activity inputs are too long" }
+                    }
+                    kind.output?.let {
+                        require(it.length <= MAX_ACTIVITY_OUTPUT_CHARS) { "Turn activity output is too long" }
+                    }
+                    kind.diff?.let {
+                        require(it.length <= MAX_ACTIVITY_DIFF_CHARS) { "Turn activity diff is too long" }
+                    }
                     TurnActivityBlock(
                         ordinal,
-                        TurnActivityBlock.Kind.Command(toolRunId, kind.toolName, kind.state, kind.detail?.ifBlank { null }),
+                        TurnActivityBlock.Kind.Command(
+                            toolRunId,
+                            kind.toolName,
+                            kind.state,
+                            kind.detail?.ifBlank { null },
+                            kind.inputs?.ifBlank { null },
+                            kind.output?.ifBlank { null },
+                            kind.diff?.ifBlank { null },
+                        ),
                     )
                 }
             }
@@ -587,6 +637,12 @@ class ConversationStore(
                         writeBoundedString(kind.state.name, 16)
                         writeBoolean(kind.detail != null)
                         kind.detail?.let { writeBoundedString(it, MAX_ACTIVITY_DETAIL_CHARS) }
+                        writeBoolean(kind.inputs != null)
+                        kind.inputs?.let { writeBoundedString(it, MAX_ACTIVITY_INPUTS_CHARS) }
+                        writeBoolean(kind.output != null)
+                        kind.output?.let { writeBoundedString(it, MAX_ACTIVITY_OUTPUT_CHARS) }
+                        writeBoolean(kind.diff != null)
+                        kind.diff?.let { writeBoundedString(it, MAX_ACTIVITY_DIFF_CHARS) }
                     }
                 }
             }

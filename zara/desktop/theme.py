@@ -850,12 +850,19 @@ QFrame#zaraCodeBlock {{
     border-radius: 10px;
 }}
 
-QPlainTextEdit#zaraCodeEditor {{
+QPlainTextEdit#zaraCodeEditor, QPlainTextEdit#zaraToolInputs {{
     background: {colors["ground"]};
     border: none;
     border-radius: 7px;
     color: {colors["text"]};
     font-family: "Hack Nerd Font Mono";
+}}
+
+QLabel#zaraToolSection {{
+    color: {colors["text_muted"]};
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
 }}
 
 QFrame#zaraComposerShell {{

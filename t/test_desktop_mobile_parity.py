@@ -1050,34 +1050,51 @@ def test_turn_failure_reason_is_carried_on_both_surfaces() -> None:
     assert "(bytes[limit].toInt() and 0xC0) == 0x80" in android_actor
 
 
-def test_wire_protocol_v3_negotiation_and_post_v2_vocabulary_match_on_both_surfaces() -> None:
-    """#639: both surfaces advertise v3; post-v2 vocabulary is gated at the
-    daemon encoder and mirrored by the Android codec (optional bounded
-    tool results), while the floor (v2 peers) keeps pre-#589 shapes."""
+def test_wire_protocol_v4_negotiation_and_post_v3_vocabulary_match_on_both_surfaces() -> None:
+    """#643 (on the #639/v3 precedent): both surfaces advertise v4; the
+    post-v3 expandable-activity vocabulary (bounded tool inputs/diff
+    previews) is gated at the daemon encoder and mirrored by the Android
+    codec, while assistant.thought stays v3-gated (#651) and v2/v3 floor
+    peers keep exactly today's shapes."""
     zmq_transport = (REPO_ROOT / "zara" / "zmq_transport.py").read_text(encoding="utf-8")
     protocol_runtime = (REPO_ROOT / "zara" / "protocol_runtime.py").read_text(encoding="utf-8")
     protocol_source = (REPO_ROOT / "zara" / "protocol.py").read_text(encoding="utf-8")
     android_codec = ANDROID_TEXT_CODEC.read_text(encoding="utf-8")
 
-    # Both surfaces advertise protocol v3 in their hello.
-    assert '"versions": [1, 2, 3]' in zmq_transport
-    assert '"versions" to listOf(1L, 2L, 3L)' in android_codec
+    # Both surfaces advertise protocol v4 in their hello.
+    assert '"versions": [1, 2, 3, 4]' in zmq_transport
+    assert '"versions" to listOf(1L, 2L, 3L, 4L)' in android_codec
 
     # The daemon negotiates the highest mutually supported version.
-    assert "SUPPORTED_PROTOCOL_VERSIONS = (1, 2, 3)" in protocol_source
+    assert "SUPPORTED_PROTOCOL_VERSIONS = (1, 2, 3, 4)" in protocol_source
     assert (
         "version for version in SUPPORTED_PROTOCOL_VERSIONS if version in versions" in zmq_transport
     )
 
-    # Post-v2 unsolicited vocabulary is gated on the negotiated version.
+    # Post-v2 unsolicited vocabulary stays gated on the negotiated version
+    # (the v2/v3 floor keeps pre-#589 shapes).
     assert "carry_post_v2_vocabulary" in protocol_runtime
     assert "if carry_post_v2_vocabulary and event.reason:" in protocol_runtime
     assert "if carry_post_v2_vocabulary:\n                body[\"result\"]" in protocol_runtime
 
-    # Android mirrors the v3 tool-result shape (optional, bounded) and the
-    # desktop client still decodes reason/result leniently.
+    # Post-v3 expandable-activity vocabulary is gated on negotiated v4 with
+    # named bounded constants (#643).
+    assert "carry_post_v3_vocabulary" in protocol_runtime
+    assert "if carry_post_v3_vocabulary and event.inputs:" in protocol_runtime
+    assert "if carry_post_v3_vocabulary and event.diff:" in protocol_runtime
+    assert "MAX_TOOL_INPUTS_CHARS = 1024" in protocol_source
+    assert "MAX_TOOL_DIFF_CHARS = 4096" in protocol_source
+    assert '"assistant.thought"' in protocol_source
+    assert '"assistant.thought"' in zmq_transport
+    assert '"assistant.thought"' in android_codec
+
+    # The desktop client still decodes the new fields leniently and the
+    # Android codec mirrors the v4 optional bounded previews.
     assert "optionalBoundedToolResult" in android_codec
-    assert 'setOf("tool_run_id", "tool_name", "success", "result")' in android_codec
+    assert "optionalBoundedToolInputs" in android_codec
+    assert "optionalBoundedToolDiff" in android_codec
+    assert 'setOf("tool_run_id", "tool_name", "inputs")' in android_codec
+    assert 'setOf("tool_run_id", "tool_name", "success", "result", "diff")' in android_codec
     assert 'setOf("tool_run_id", "tool_name", "reason", "result")' in android_codec
 
 
@@ -1119,12 +1136,13 @@ def test_provider_reasoning_is_captured_and_wire_gated_on_both_surfaces() -> Non
     android_actor = ANDROID_TEXT_ACTOR.read_text(encoding="utf-8")
     android_tracker = ANDROID_TURN_ACTIVITY.read_text(encoding="utf-8")
 
-    # Runtime: both provider reasoning shapes are captured instead of being
-    # dropped by _content_text (Anthropic thinking blocks + DeepSeek-style
-    # reasoning_content kwargs).
+    # Runtime: all provider reasoning shapes are captured instead of being
+    # dropped by _content_text (Anthropic thinking blocks, DeepSeek-style
+    # reasoning_content kwargs, and generic reasoning content blocks).
     assert "def _reasoning_text(chunk: Any) -> str:" in graph
     assert 'kwargs.get("reasoning_content")' in graph
-    assert 'block.get("type") != "thinking"' in graph
+    assert 'block_type == "thinking"' in graph
+    assert 'block_type == "reasoning"' in graph
 
     # The typed stream event carries reasoning deltas; nothing
     # provider-specific escapes the runtime contract.

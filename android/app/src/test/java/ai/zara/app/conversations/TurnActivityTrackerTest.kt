@@ -1,7 +1,9 @@
 package ai.zara.app.conversations
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class TurnActivityTrackerTest {
@@ -124,6 +126,67 @@ class TurnActivityTrackerTest {
         tracker.observe(TurnActivityEvent.ToolStarted("run-1", "web_search"))
         val thought = tracker.blocks().first().kind as TurnActivityBlock.Kind.Thought
         assertEquals(TurnActivityTracker.MAX_THOUGHT_CHARS, thought.text.length)
+    }
+
+    @Test fun `trailing reasoning flushes into a thought block at completion`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.Thought("trailing reasoning with no tool run"))
+
+        val flushed = tracker.flushOpenThought()
+        assertTrue(flushed)
+        val thought = tracker.blocks().single().kind as TurnActivityBlock.Kind.Thought
+        assertEquals("trailing reasoning with no tool run", thought.text)
+        assertFalse(tracker.flushOpenThought())
+        assertEquals(1, tracker.blocks().size)
+    }
+
+    @Test fun `command inputs arrive with started and output with completed`() {
+        val tracker = TurnActivityTracker()
+        val diff = "--- a/notes.org\n+++ b/notes.org\n@@ -1 +1 @@\n-old\n+new"
+        tracker.observe(TurnActivityEvent.ToolStarted("run-1", "edit_file", inputs = "path=notes.org"))
+        tracker.observe(TurnActivityEvent.ToolCompleted("run-1", "edit_file", success = true, result = "saved", diff = diff))
+
+        val command = tracker.blocks().single().kind as TurnActivityBlock.Kind.Command
+        assertEquals("path=notes.org", command.inputs)
+        assertEquals("saved", command.output)
+        assertEquals(diff, command.diff)
+        assertEquals(TurnActivityBlock.CommandState.Succeeded, command.state)
+    }
+
+    @Test fun `completion without output preserves started inputs`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(TurnActivityEvent.ToolStarted("run-1", "web_search", inputs = "query=weather"))
+        tracker.observe(TurnActivityEvent.ToolCompleted("run-1", "web_search", success = true))
+
+        val command = tracker.blocks().single().kind as TurnActivityBlock.Kind.Command
+        assertEquals("query=weather", command.inputs)
+        assertNull(command.output)
+        assertNull(command.diff)
+    }
+
+    @Test fun `command inputs output and diff are clamped to their bounds`() {
+        val tracker = TurnActivityTracker()
+        tracker.observe(
+            TurnActivityEvent.ToolStarted(
+                "run-1",
+                "web_search",
+                inputs = "x".repeat(TurnActivityTracker.MAX_COMMAND_INPUTS_CHARS + 10),
+            )
+        )
+        tracker.observe(
+            TurnActivityEvent.ToolCompleted(
+                "run-1",
+                "web_search",
+                success = true,
+                result = "y".repeat(TurnActivityTracker.MAX_COMMAND_OUTPUT_CHARS + 10),
+                diff = "z".repeat(TurnActivityTracker.MAX_COMMAND_DIFF_CHARS + 10),
+            )
+        )
+
+        val command = tracker.blocks().single().kind as TurnActivityBlock.Kind.Command
+        assertEquals(TurnActivityTracker.MAX_COMMAND_INPUTS_CHARS, command.inputs!!.length)
+        assertEquals(TurnActivityTracker.MAX_COMMAND_OUTPUT_CHARS, command.output!!.length)
+        assertEquals(TurnActivityTracker.MAX_COMMAND_DIFF_CHARS, command.diff!!.length)
     }
 
     private fun thoughtBlock(text: String) = TurnActivityBlock(0, TurnActivityBlock.Kind.Thought(text))

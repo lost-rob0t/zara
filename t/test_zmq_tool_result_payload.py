@@ -106,6 +106,118 @@ def test_result_payload_decode_carries_bounded_content(message_type, extra_body,
         context.term()
 
 
+def test_inputs_preview_decode_carries_the_tool_started_preview():
+    context = zmq.Context()
+    zmq_client = ZmqZaraClient(
+        "inproc://tool-result-client-test",
+        context=context,
+        config=TransportConfig(linger_ms=0, request_timeout=0.1),
+    )
+    try:
+        event = published_event(
+            zmq_client,
+            ProtocolMessage(
+                type="tool.started",
+                id="event-2",
+                timestamp_ns=1,
+                payload_count=0,
+                session_id=SESSION_ID,
+                turn_id=TURN_ID,
+                conversation_id=CONVERSATION_ID,
+                seq=10,
+                body={
+                    "tool_run_id": TOOL_RUN_ID,
+                    "tool_name": TOOL_NAME,
+                    "inputs": "path=notes.txt, content=hello",
+                },
+            ),
+        )
+        assert event == events.ToolStarted(
+            turn_id=TURN_ID,
+            conversation_id=CONVERSATION_ID,
+            tool_run_id=TOOL_RUN_ID,
+            tool_name=TOOL_NAME,
+            inputs="path=notes.txt, content=hello",
+        )
+    finally:
+        zmq_client.close(timeout=0.1)
+        context.term()
+
+
+def test_diff_decode_carries_the_tool_completed_diff():
+    context = zmq.Context()
+    zmq_client = ZmqZaraClient(
+        "inproc://tool-result-client-test",
+        context=context,
+        config=TransportConfig(linger_ms=0, request_timeout=0.1),
+    )
+    try:
+        event = published_event(
+            zmq_client,
+            ProtocolMessage(
+                type="tool.completed",
+                id="event-3",
+                timestamp_ns=1,
+                payload_count=0,
+                session_id=SESSION_ID,
+                turn_id=TURN_ID,
+                conversation_id=CONVERSATION_ID,
+                seq=11,
+                body={
+                    "tool_run_id": TOOL_RUN_ID,
+                    "tool_name": TOOL_NAME,
+                    "success": True,
+                    "result": "Edited notes.txt",
+                    "diff": "-old\n+new",
+                },
+            ),
+        )
+        assert event == events.ToolCompleted(
+            turn_id=TURN_ID,
+            conversation_id=CONVERSATION_ID,
+            tool_run_id=TOOL_RUN_ID,
+            tool_name=TOOL_NAME,
+            success=True,
+            result="Edited notes.txt",
+            diff="-old\n+new",
+        )
+    finally:
+        zmq_client.close(timeout=0.1)
+        context.term()
+
+
+def test_assistant_thought_decode_carries_the_reasoning_delta():
+    context = zmq.Context()
+    zmq_client = ZmqZaraClient(
+        "inproc://tool-result-client-test",
+        context=context,
+        config=TransportConfig(linger_ms=0, request_timeout=0.1),
+    )
+    try:
+        event = published_event(
+            zmq_client,
+            ProtocolMessage(
+                type="assistant.thought",
+                id="event-4",
+                timestamp_ns=1,
+                payload_count=0,
+                session_id=SESSION_ID,
+                turn_id=TURN_ID,
+                conversation_id=CONVERSATION_ID,
+                seq=12,
+                body={"text": "Considering the layout first."},
+            ),
+        )
+        assert event == events.ReasoningDelta(
+            turn_id=TURN_ID,
+            conversation_id=CONVERSATION_ID,
+            text="Considering the layout first.",
+        )
+    finally:
+        zmq_client.close(timeout=0.1)
+        context.term()
+
+
 @pytest.mark.parametrize(
     "result_value",
     [

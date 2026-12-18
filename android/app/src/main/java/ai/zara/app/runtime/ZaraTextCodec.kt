@@ -71,17 +71,20 @@ sealed interface TextServerMessage {
                 override val wireType: String = "tool.queued"
             }
 
-            data object Started : Kind {
-                override val wireType: String = "tool.started"
-            }
-
             data class WaitingForUser(val kind: String, val prompt: String) : Kind {
                 override val wireType: String = "tool.waiting"
+            }
+
+            data class Started(
+                val inputs: String = "",
+            ) : Kind {
+                override val wireType: String = "tool.started"
             }
 
             data class Completed(
                 val success: Boolean,
                 val result: String = "",
+                val diff: String = "",
             ) : Kind {
                 override val wireType: String = "tool.completed"
             }
@@ -376,6 +379,13 @@ object ZaraTextCodec {
     // The daemon bounds reasoning deltas at MAX_THOUGHT_CHARS (4096) before
     // they ride the wire; decode mirrors that bound (desktop client parity).
     private const val maxThoughtChars = 4096
+    // Protocol v4 (issue #643): the daemon bounds tool.started inputs at
+    // MAX_TOOL_INPUTS_CHARS (1024) and tool.completed diffs at
+    // MAX_TOOL_DIFF_CHARS (4096); decode mirrors both bounds (bytes allow UTF-8).
+    private const val maxToolInputsChars = 1024
+    private const val maxToolInputsBytes = 1024 * 4
+    private const val maxToolDiffChars = 4096
+    private const val maxToolDiffBytes = 4096 * 4
     private const val maxApprovalTextBytes = 256
     private const val maxApprovalInputsBytes = 1024
     private const val maxConversationIdBytes = 128
@@ -397,7 +407,7 @@ object ZaraTextCodec {
             linkedMapOf(
                 "body" to linkedMapOf(
                     "turn_event_wait_ms" to turnEventWaitMillis.toLong(),
-                    "versions" to listOf(1L, 2L, 3L),
+                    "versions" to listOf(1L, 2L, 3L, 4L),
                 ),
                 "id" to id,
                 "payload_count" to 0L,
@@ -1433,8 +1443,10 @@ object ZaraTextCodec {
                 TextServerMessage.ToolEvent.Kind.Queued
             }
             "tool.started" -> {
-                rejectUnknown(body, setOf("tool_run_id", "tool_name"), "tool.started body")
-                TextServerMessage.ToolEvent.Kind.Started
+                rejectUnknown(body, setOf("tool_run_id", "tool_name", "inputs"), "tool.started body")
+                TextServerMessage.ToolEvent.Kind.Started(
+                    inputs = optionalBoundedToolInputs(body),
+                )
             }
             "tool.waiting" -> {
                 rejectUnknown(body, setOf("tool_run_id", "tool_name", "kind", "prompt"), "tool.waiting body")
@@ -1446,10 +1458,11 @@ object ZaraTextCodec {
                 )
             }
             "tool.completed" -> {
-                rejectUnknown(body, setOf("tool_run_id", "tool_name", "success", "result"), "tool.completed body")
+                rejectUnknown(body, setOf("tool_run_id", "tool_name", "success", "result", "diff"), "tool.completed body")
                 TextServerMessage.ToolEvent.Kind.Completed(
                     success = requireBoolean(body, "success"),
                     result = optionalBoundedToolResult(body),
+                    diff = optionalBoundedToolDiff(body),
                 )
             }
             "tool.failed" -> {
@@ -1559,7 +1572,7 @@ object ZaraTextCodec {
     private fun requireProtocolVersion(body: Map<String, Any?>): Int {
         val raw = body["version"] as? Long
             ?: throw ZaraWireException("version must be integer", code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_VERSION_MISMATCH)
-        if (raw != 1L && raw != 2L) {
+        if (raw != 1L && raw != 2L && raw != 3L && raw != 4L) {
             throw ZaraWireException(
                 "server protocol version $raw is not supported",
                 code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_VERSION_MISMATCH,
@@ -1732,6 +1745,22 @@ object ZaraTextCodec {
         if (value !is String) throw ZaraWireException("result must be a string")
         if (value.length > maxToolResultChars) throw ZaraWireException("result exceeds character limit")
         if (value.encodeToByteArray().size > maxToolResultBytes) throw ZaraWireException("result exceeds byte limit")
+        return value
+    }
+
+    private fun optionalBoundedToolInputs(objectValue: Map<String, Any?>): String {
+        val value = objectValue["inputs"] ?: return ""
+        if (value !is String) throw ZaraWireException("inputs must be a string")
+        if (value.length > maxToolInputsChars) throw ZaraWireException("inputs exceeds character limit")
+        if (value.encodeToByteArray().size > maxToolInputsBytes) throw ZaraWireException("inputs exceeds byte limit")
+        return value
+    }
+
+    private fun optionalBoundedToolDiff(objectValue: Map<String, Any?>): String {
+        val value = objectValue["diff"] ?: return ""
+        if (value !is String) throw ZaraWireException("diff must be a string")
+        if (value.length > maxToolDiffChars) throw ZaraWireException("diff exceeds character limit")
+        if (value.encodeToByteArray().size > maxToolDiffBytes) throw ZaraWireException("diff exceeds byte limit")
         return value
     }
 

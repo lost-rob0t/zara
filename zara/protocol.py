@@ -18,11 +18,14 @@ from zara import debug_trace
 PROTOCOL_MARKER = b"ZARA/1"
 # ZARA/1 hello negotiation. v2 added turn_event_wait_ms; v3 added the
 # post-v0.5.3 unsolicited vocabulary (turn.completed reason, tool
-# result payloads, turn.degraded, assistant.thought). Vocabulary newer
-# than a peer's negotiated version must stay off the wire (#639).
-SUPPORTED_PROTOCOL_VERSIONS = (1, 2, 3)
-MAX_PROTOCOL_VERSION = 3
+# result payloads, turn.degraded, assistant.thought); v4 added the
+# expandable-activity vocabulary (tool inputs/diff previews, #643).
+# Vocabulary newer than a peer's negotiated version must stay off
+# the wire (#639).
+SUPPORTED_PROTOCOL_VERSIONS = (1, 2, 3, 4)
+MAX_PROTOCOL_VERSION = 4
 POST_V2_PROTOCOL_VERSION = 3
+POST_V3_PROTOCOL_VERSION = 4
 AUDIO_INPUT_CONTENT_TYPE = "audio/pcm;codec=pcm_s16le"
 AUDIO_INPUT_CODEC = "pcm_s16le"
 AUDIO_INPUT_SAMPLE_RATE = 16000
@@ -33,6 +36,8 @@ AUDIO_OUTPUT_CONTENT_TYPE = "audio/pcm;codec=pcm_s16le"
 AUDIO_OUTPUT_CODEC = "pcm_s16le"
 MAX_CONTEXT_WIRE_TEXT_BYTES = 8192
 MAX_TOOL_RESULT_CHARS = 280
+MAX_TOOL_INPUTS_CHARS = 1024
+MAX_TOOL_DIFF_CHARS = 4096
 IMPORT_UPLOAD_ID_MAX_BYTES = 64
 IMPORT_NAME_MAX_BYTES = 256
 IMPORT_SHA256_HEX_LENGTH = 64
@@ -227,7 +232,8 @@ _TOOL_EVENT_BODY_FIELDS = {
     "tool.cancelled": frozenset({"tool_run_id", "tool_name", "reason"}),
 }
 _TOOL_EVENT_OPTIONAL_BODY_FIELDS = {
-    "tool.completed": frozenset({"result"}),
+    "tool.started": frozenset({"inputs"}),
+    "tool.completed": frozenset({"result", "diff"}),
     "tool.failed": frozenset({"result"}),
 }
 _TOOL_NAME_RE = re.compile(r"^[A-Za-z0-9_.:-]+$")
@@ -611,6 +617,18 @@ def _validate_tool_result(value: Any) -> str:
     return value
 
 
+def _validate_tool_inputs(value: Any) -> str:
+    return _bounded_safe_text("tool inputs preview", value, max_bytes=MAX_TOOL_INPUTS_CHARS)
+
+
+def _validate_tool_diff(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ProtocolValidationError("tool diff must be a string")
+    if len(value) > MAX_TOOL_DIFF_CHARS:
+        raise ProtocolValidationError("tool diff exceeds character limit")
+    return value
+
+
 def _validate_tool_common(message: ProtocolMessage) -> None:
     if message.payload_count != 0:
         raise ProtocolValidationError(f"{message.type} does not accept payload frames")
@@ -823,6 +841,10 @@ def _validate_tool_envelope(message: ProtocolMessage) -> None:
     _validate_tool_name(body["tool_name"])
     if "result" in body:
         _validate_tool_result(body["result"])
+    if "inputs" in body:
+        _validate_tool_inputs(body["inputs"])
+    if "diff" in body:
+        _validate_tool_diff(body["diff"])
     if message.type == "tool.waiting":
         if body["kind"] != "approval":
             raise ProtocolValidationError("tool.waiting kind must be approval")
@@ -2045,6 +2067,8 @@ __all__ = [
     "IMPORT_UPLOAD_ID_MAX_BYTES",
     "KNOWN_MESSAGE_TYPES",
     "MAX_IMPORT_RESULT_JSON_BYTES",
+    "MAX_TOOL_DIFF_CHARS",
+    "MAX_TOOL_INPUTS_CHARS",
     "MAX_TOOL_RESULT_CHARS",
     "PROTOCOL_MARKER",
     "ProtocolLimits",

@@ -125,6 +125,38 @@ def org_to_html(text: str) -> str:
     return "\n".join(parts)
 
 
+_DIFF_LINE_ROLES = (
+    ("+++", "text_muted"),
+    ("---", "text_muted"),
+    ("@@", "primary"),
+    ("+", "active"),
+    ("-", "danger"),
+)
+
+
+def highlight_diff(diff_text: str, theme_key: str = "outrun") -> str:
+    """Render a unified diff as themed HTML with +/- line coloring (#643).
+
+    Line colors reuse the same resolved theme roles the code-token machinery
+    uses: added lines take the ``active`` role, removed lines ``danger``,
+    hunk markers ``primary``, file headers stay muted, and context lines
+    keep the plain text color.
+    """
+
+    colors = resolve_theme(theme_key).colors
+    rendered = []
+    for line in (diff_text or "").splitlines() or [""]:
+        color = colors["text"]
+        for prefix, role in _DIFF_LINE_ROLES:
+            if line.startswith(prefix):
+                color = colors[role]
+                break
+        rendered.append(
+            f'<span style="color:{color};">{html.escape(line, quote=True)}</span>'
+        )
+    return "<pre>" + "<br>".join(rendered) + "</pre>"
+
+
 def highlight_code(code: str, language: str, theme_key: str = "outrun") -> str:
     """Render code as Pygments HTML tinted for one desktop theme.
 

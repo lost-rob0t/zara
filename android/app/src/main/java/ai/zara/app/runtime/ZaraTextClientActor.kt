@@ -1253,6 +1253,9 @@ class ZaraTextClientActor(
                         )
                         val existing = assistantCompletion
                         if (existing == null) {
+                            if (activityTracker.flushOpenThought()) {
+                                notifyTurnStream(activityTracker)
+                            }
                             assistantCompletion = TextTurnResult(
                                 conversationId = event.conversationId,
                                 turnId = event.turnId,
@@ -1282,6 +1285,7 @@ class ZaraTextClientActor(
                         if (completion != null && event.success != completion.success) {
                             throw ZaraWireException("turn completion success mismatch")
                         }
+                        activityTracker.flushOpenThought()
                         return TextTurnResult(
                             conversationId = completion?.conversationId ?: accepted.conversationId,
                             turnId = accepted.turnId,
@@ -1403,11 +1407,12 @@ class ZaraTextClientActor(
 
     private fun TextServerMessage.ToolEvent.toActivityEvent(): TurnActivityEvent = when (val detail = kind) {
         is TextServerMessage.ToolEvent.Kind.Queued -> TurnActivityEvent.ToolQueued(toolRunId, toolName)
-        is TextServerMessage.ToolEvent.Kind.Started -> TurnActivityEvent.ToolStarted(toolRunId, toolName)
+        is TextServerMessage.ToolEvent.Kind.Started ->
+            TurnActivityEvent.ToolStarted(toolRunId, toolName, detail.inputs)
         is TextServerMessage.ToolEvent.Kind.WaitingForUser ->
             TurnActivityEvent.ToolWaiting(toolRunId, toolName, detail.prompt)
         is TextServerMessage.ToolEvent.Kind.Completed ->
-            TurnActivityEvent.ToolCompleted(toolRunId, toolName, detail.success)
+            TurnActivityEvent.ToolCompleted(toolRunId, toolName, detail.success, detail.result, detail.diff)
         is TextServerMessage.ToolEvent.Kind.Failed ->
             TurnActivityEvent.ToolFailed(toolRunId, toolName, detail.reason)
         is TextServerMessage.ToolEvent.Kind.Cancelled ->

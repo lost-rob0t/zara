@@ -100,6 +100,48 @@ class ZaraTextClientActorToolActivityTest {
         client.close()
     }
 
+    @Test fun `v4 tool details and thought deltas stream into the activity`() {
+        val dealer = ScriptedToolActivityDealer(
+            responses = listOf(
+                helloOk("hello-ok", "req-1", "session-1", 2),
+                capabilityAck("caps-ok", "req-caps", "session-1", 3),
+                server("{\"conversation_id\":\"conversation-1\",\"id\":\"accepted-1\",\"payload_count\":0,\"reply_to\":\"req-2\",\"session_id\":\"session-1\",\"timestamp_ns\":4,\"turn_id\":\"turn-1\",\"type\":\"turn.accepted\"}"),
+                server("{\"body\":{\"text\":\"weighing options\"},\"conversation_id\":\"conversation-1\",\"id\":\"thought-1\",\"payload_count\":0,\"seq\":1,\"session_id\":\"session-1\",\"timestamp_ns\":5,\"turn_id\":\"turn-1\",\"type\":\"assistant.thought\"}"),
+                server("{\"body\":{\"inputs\":\"path=notes.org\",\"tool_run_id\":\"run-1\",\"tool_name\":\"edit_file\"},\"conversation_id\":\"conversation-1\",\"id\":\"tool-1\",\"payload_count\":0,\"seq\":2,\"session_id\":\"session-1\",\"timestamp_ns\":6,\"turn_id\":\"turn-1\",\"type\":\"tool.started\"}"),
+                server("{\"body\":{\"diff\":\"--- a/n\\n+++ b/n\\n@@ -1 +1 @@\\n-old\\n+new\",\"result\":\"notes.org saved\",\"success\":true,\"tool_run_id\":\"run-1\",\"tool_name\":\"edit_file\"},\"conversation_id\":\"conversation-1\",\"id\":\"tool-2\",\"payload_count\":0,\"seq\":3,\"session_id\":\"session-1\",\"timestamp_ns\":7,\"turn_id\":\"turn-1\",\"type\":\"tool.completed\"}"),
+                server("{\"body\":{\"success\":true,\"text\":\"Done\"},\"conversation_id\":\"conversation-1\",\"id\":\"done-1\",\"payload_count\":0,\"seq\":4,\"session_id\":\"session-1\",\"timestamp_ns\":8,\"turn_id\":\"turn-1\",\"type\":\"assistant.completed\"}"),
+                server("{\"body\":{\"success\":true},\"conversation_id\":\"conversation-1\",\"id\":\"turn-done-1\",\"payload_count\":0,\"seq\":5,\"session_id\":\"session-1\",\"timestamp_ns\":9,\"turn_id\":\"turn-1\",\"type\":\"turn.completed\"}"),
+            )
+        )
+        val client = ZaraTextClientActor(
+            dealerFactory = TextDealerFactory { dealer },
+            requestIds = sequenceOf("req-1", "req-caps", "req-2").iterator(),
+            timestamps = sequenceOf(1L, 2L, 9L).iterator(),
+        )
+        client.connect(ServerProfile.create("tcp://zara.example:7731"), generation = 4).get()
+
+        val updates = mutableListOf<Pair<String, List<TurnActivityBlock>>>()
+        client.setTurnStreamListener { text, activity -> updates += text to activity }
+
+        val result = client.submitText(
+            generation = 4,
+            sessionId = "session-1",
+            conversationId = "conversation-1",
+            text = "edit the notes",
+        ).get()
+
+        // Provider reasoning never enters the streamed reply text.
+        assertTrue(updates.all { it.first.isEmpty() })
+        val thought = result.activity.first().kind as TurnActivityBlock.Kind.Thought
+        assertEquals("weighing options", thought.text)
+        val command = result.activity.last().kind as TurnActivityBlock.Kind.Command
+        assertEquals("path=notes.org", command.inputs)
+        assertEquals("notes.org saved", command.output)
+        assertEquals("--- a/n\n+++ b/n\n@@ -1 +1 @@\n-old\n+new", command.diff)
+        assertEquals(TurnActivityBlock.CommandState.Succeeded, command.state)
+        client.close()
+    }
+
     @Test fun `tool events with stale correlation fail closed`() {
         val dealer = ScriptedToolActivityDealer(
             responses = listOf(

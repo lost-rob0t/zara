@@ -543,3 +543,63 @@ def test_submit_turn_rejects_blank_regenerate_turn_ids():
     command = SubmitTurn(text="ok", regenerate_of_turn="turn-9")
     assert command.regenerate_of_turn == "turn-9"
     assert SubmitTurn(text="ok").regenerate_of_turn is None
+
+
+# ---------------------------------------------------------------------------
+# #643: expandable tool activity + thinking blocks on desktop.
+
+
+def apply_tool(service, conversation_id, run_id, name, *, inputs="", diff="", result=""):
+    service.apply_event(
+        events.ToolStarted(
+            conversation_id=conversation_id,
+            turn_id="turn-643",
+            tool_run_id=run_id,
+            tool_name=name,
+            inputs=inputs,
+        )
+    )
+    service.apply_event(
+        events.ToolCompleted(
+            conversation_id=conversation_id,
+            turn_id="turn-643",
+            tool_run_id=run_id,
+            tool_name=name,
+            success=True,
+            result=result,
+            diff=diff,
+        )
+    )
+
+
+def test_tool_events_carry_inputs_and_diff_on_the_record(tmp_path):
+    service, state = make_service(tmp_path)
+    conversation_id = state.conversation.id
+    start_bound_turn(service, state, conversation_id, "write", "req-643", "turn-643")
+
+    apply_tool(
+        service,
+        conversation_id,
+        "run-1",
+        "edit_file",
+        inputs="path=notes.txt, old_text=bravo",
+        diff="-bravo\n+bravo-delta",
+        result="Edited notes.txt",
+    )
+
+    tool_record = next(
+        message for message in state.messages if message.role is MessageRole.TOOL
+    )
+    assert tool_record.tool_inputs == "path=notes.txt, old_text=bravo"
+    assert tool_record.tool_diff == "-bravo\n+bravo-delta"
+
+    reloaded = ConversationService(
+        ConversationStore(DatabaseManager(tmp_path / "turn-stream.db"))
+    )
+    restored = reloaded.get_state(conversation_id)
+    restored_record = next(
+        message for message in restored.messages if message.role is MessageRole.TOOL
+    )
+    assert restored_record.content == tool_record.content
+    assert restored_record.tool_inputs == ""
+    assert restored_record.tool_diff == ""
