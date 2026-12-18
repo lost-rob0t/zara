@@ -209,3 +209,7 @@ slice(1, "desktop approval card Deny control + bounded recent-decision history +
 
 task(apd1_deny_history, 1, "ApprovalBar Deny button submits RejectTool through _decide_approval's shared receipt/failure path (reason left optional); bounded in-memory ApprovalHistory + collapsible ApprovalHistoryBar strip above the composer in both chat windows; ToolCancelled clears the NEEDS_INPUT lamp; CHANGELOG Unreleased + rage/512-approval-card.org updated",
     "nix develop -c pytest -q t/test_desktop_approval_prompt.py t/test_desktop_approval_history.py t/test_desktop_state.py").
+
+% Completions — issue #512 milestone 512_approval_deny_history.
+done(apd1_deny_history, '65c6b7e6e', 'prolog-verify observe at 65c6b7e6e: t/test_desktop_approval_prompt.py 23, t/test_desktop_approval_history.py 6, t/test_desktop_state.py 6, t/test_tool_activity_collapse.py+t/test_transcript_expansion.py 34, t/test_runtime_tool_approval.py 42 — all exit(0); full battery scripts/test-all.sh phases 1-10 green except the single by-design contract-test failure (this then-open task gate: t/test_prolog_todo_contract.py, 6791 passed / 25 skipped); phases 11-13 observed green at the same head (test-security-scripts.sh, test-latency-metrics.sh, test-packaging.sh all exit 0). Contract gate green at the ledger commit that closes this milestone').
+milestone_done('512_approval_deny_history').

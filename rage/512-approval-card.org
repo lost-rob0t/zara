@@ -223,3 +223,51 @@ t/test_desktop_approval_history.py + t/test_desktop_state.py +
 t/test_tool_activity_collapse.py + t/test_transcript_expansion.py +
 t/test_runtime_tool_approval.py → 111 passed. Full battery once at the
 final head — see the Outcome below.
+
+** Outcome — LANDED (PR pending)
+
+- Commits (branch =rage/512-approval-card=):
+  - =41dbc57e6= feat(desktop): approval card Deny control submits
+    RejectTool (#512)
+  - =5f4cfa1a5= feat(desktop): bounded recent-decision history beside the
+    approval card (#512)
+  - =057c6ac66= fix(desktop): ToolCancelled clears the NEEDS_INPUT lamp
+    (#512)
+  - =44bf7252b= docs(changelog): Unreleased entry
+  - =65c6b7e6e= docs(kb): open =512_approval_deny_history= milestone
+    (candidate head for the gates below)
+  - ledger closure commit (this one) — KB/rage-only on top of the
+    candidate head.
+- Machine-observed gates at =65c6b7e6e= (journal:
+  =.prolog/runs/=, task =512-approval-deny=):
+  - Focused suites: 23 + 6 + 6 + 34 + 42 = 111 passed, all exit 0.
+  - Full battery =scripts/test-all.sh= (one run): phases 1–10 executed;
+    phase 10 pytest =1 failed, 6791 passed, 25 skipped=. The single
+    failure is =t/test_prolog_todo_contract.py::
+    test_contract_structure_and_completion= — by design: the milestone
+    opened in =65c6b7e6e= still had this task open at that head
+    (identical to the spp6/wf6 precedent). Phases 11–13, skipped by the
+    fail-fast stop, were observed separately at the same head:
+    =test-security-scripts.sh=, =test-latency-metrics.sh=,
+    =test-packaging.sh= — all exit 0.
+  - At this closure commit the contract gate is re-observed green (the
+    milestone is closed by the =done/3= above); the code is byte-identical
+    to =65c6b7e6e= — the only diff is this ledger append and this log.
+- Coverage: every new behavior is pinned red-first (5 cycles, evidence
+  above); the unpinned auto-dismiss surface needed no new service
+  assertions — the existing 17 approval-prompt tests plus the deny/history
+  tests exercise the decision → bar-resolution path end to end
+  (=test_window_approval_bar_resolves_on_reject_while_history_remains=).
+- History persistence judgment: NOT needed for this issue. In-memory only
+  (empty after restart) per dispatch; durable history should ride the
+  conversation store's own migration path owned by #646's store models —
+  building an ad-hoc persistence file here would fork the store seam.
+- Fences respected: ApprovalBar not moved (composer row untouched;
+  #666), Always-allow semantics untouched (#668), no
+  =conversation/models*.py= or =store.py= edits (#646), no android/,
+  no wire changes (RejectTool already plumbed end to end), no new deps.
+- PR: =feat(desktop): approval card Deny control + bounded decision
+  history (#512)= with =Closes #512= and the #664 duplicate-closure note.
+  Conflict scan at candidate head: #628 clean; #622 conflicts only in
+  files this branch does not touch; #612 conflicts only in CHANGELOG
+  (adjacent entry, resolved on rebase) and #612's own icons files.
