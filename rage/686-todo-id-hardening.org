@@ -89,3 +89,16 @@
   branches carry tests (empty raise in both stores, ambiguous raise, read
   contract None/[], parse raise paths, ambiguity messages on all four
   verbs, unique-prefix and full-id green paths).
+
+** Gate at candidate head
+- Full battery =nix develop -c bash scripts/test-all.sh= at =8d5e9a6bd=
+  (implementation commit): =Phases run: 13, Phases passed: 13, Phases
+  failed: 0 — ALL PHASES PASSED=. The =kb/intents.pl= discontiguous-clause
+  warnings are pre-existing master noise (file untouched by this change).
+
+** Outcome
+- Implementation commit :: =8d5e9a6bd= (battery green at this exact head)
+- PR :: opened on Forgejo (git.starintel.actor/nsaspy/zara) titled
+  =fix(todos): fail loud on empty store-ids, name ambiguous candidates
+  (#686)= with =Closes #686=; conflict check vs open PRs #660/#628 clean
+  (no todo/CHANGELOG overlap; merge-tree 0 conflicts).
