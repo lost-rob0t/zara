@@ -211,11 +211,13 @@ t/test_daemon_tts_output.py t/test_desktop_mobile_parity.py= →
   underrun/distortion acceptance ("clean at all volumes across a
   representative device set") remains an operator device-validation step,
   as the structural fixes here cannot exercise a real speaker.
-- PR :: Forgejo =git.starintel.actor/nsaspy/zara=, branch
-  =rage/674-android-tts-distortion=, single commit on top of
+- PR :: https://git.starintel.actor/nsaspy/zara/pulls/683 — Forgejo
+  =git.starintel.actor/nsaspy/zara=, branch =rage/674-android-tts-distortion=,
+  head =4d046ed7d=, single implementation commit =f9d64eead= on top of
   =origin/master= =24161628b= (merge-base verified), titled
   =fix(android): undistorted TTS playback, no whole-turn audio ducking
-  (#674)= with =Closes #674=.
+  (#674)=, body carries =Closes #674= for auto-close; =tea= confirms the
+  PR is open and mergeable (No Conflicts with master).
 - Residual risks / follow-ups :: (1) distortion root cause is fixed
   structurally (underrun margin + no empty-buffer start); device-specific
   causes (Bluetooth codec, DSP) cannot be excluded remotely — if the
