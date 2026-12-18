@@ -57,6 +57,20 @@ def reopen_todo(args: List[Any]) -> str:
     return _set_todo_status(args, "TODO", "Todo reopened.")
 
 
+def delete_todo(args: List[Any]) -> str:
+    if not args:
+        return "Provide todo id."
+    store = _todo_store()
+    todo_id = _parse_store_id(store, args[0])
+    if todo_id is None:
+        return "Invalid todo id."
+    try:
+        store.delete_todo(todo_id)
+    except ValueError:
+        return "Todo not found."
+    return "Todo deleted."
+
+
 def search_todos(args: List[Any]) -> str:
     query = _join_args(args)
     if not query:

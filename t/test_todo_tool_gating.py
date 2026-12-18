@@ -3,7 +3,7 @@
 from zara.agent.tools.registry import ToolRegistry
 from zara.agent.tools.todo_tools import build_todo_tools
 
-DESTRUCTIVE = {"edit_todo", "export_todos", "open_org_todos"}
+DESTRUCTIVE = {"edit_todo", "export_todos", "open_org_todos", "delete_todo"}
 BENIGN_MUTATIONS = {"add_todo", "complete_todo", "reopen_todo", "schedule_todo"}
 READS = {"list_todos", "search_todos", "todo_brief"}
 

@@ -30,6 +30,7 @@ TODO_TOOL_NAMES = frozenset(
         "edit_todo",
         "complete_todo",
         "reopen_todo",
+        "delete_todo",
         "search_todos",
         "schedule_todo",
         "export_todos",

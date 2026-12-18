@@ -15,6 +15,7 @@ from .noaa import get_noaa_weather
 from .todo_skills import (
     capture_todo,
     complete_todo,
+    delete_todo,
     edit_todo,
     export_todos,
     list_todos,
@@ -30,6 +31,7 @@ TODO_SKILLS = frozenset(
     {
         "capture_todo",
         "complete_todo",
+        "delete_todo",
         "list_todos",
         "reopen_todo",
         "edit_todo",
@@ -81,6 +83,7 @@ class PythonSkillRegistry:
             "set_normal_mode": set_normal_mode,
             "capture_todo": capture_todo,
             "complete_todo": complete_todo,
+            "delete_todo": delete_todo,
             "list_todos": list_todos,
             "reopen_todo": reopen_todo,
             "edit_todo": edit_todo,

@@ -1,0 +1,153 @@
+* Run identity
+- Consumed issue :: #680
+- Branch :: =rage/680-todo-delete-verb=
+- RAGE start commit :: =24161628bcb0b527b47469481d18c7e75cbfc500=
+
+* Iteration 1 — research
+:PROPERTIES:
+:START_COMMIT: 24161628bcb0b527b47469481d18c7e75cbfc500
+:END:
+
+** Contradiction check (machine-task guard)
+=zara/tasks/store.py= line 6 states it is "deliberately separate from =TodoStore=
+(human GTD todos)". The issue targets the human todo toolkit, not machine task
+transitions. No protected-seam conflict; proceeding.
+
+** How the todo toolkit is wired (verified at start commit)
+- =zara/todo_skills.py= — skill functions (capture/list/edit/complete/reopen/
+  search/schedule/export/open_org/brief); =_todo_store()= selects =OrgTodoStore=
+  (default canonical backend) or SQLite =TodoStore= via =[todo].backend=.
+- =zara/agent/tools/todo_tools.py= — ten LangChain tools; =build_todo_tools()=
+  marks a =destructive= tuple (=edit_todo=, =export_todos=, =open_org_todos=)
+  with =zara_requires_approval: True= (canonical approval lifecycle).
+- =zara/python_skills.py= — =TODO_SKILLS= frozenset + dispatch dict; one-surface
+  =[todo].enabled= toggle filters skills and tools.
+- =zara/agent/tools/registry.py= — =TODO_TOOL_NAMES= filters todo tools out when
+  the surface is disabled.
+- =kb/tool_effects.pl= — KB-owned classification; the approval-gated todo trio is
+  class =effect=, benign mutations =write=, reads =read=. Verified
+  =PRAGMA foreign_keys = ON= in =zara/database.py=, so the schema's
+  =ON DELETE CASCADE= on todo_tags/todo_occurrences/todo_reminders is live.
+- Prolog intent path: =kb/intents.pl= maps capture/list/edit/schedule/export/
+  open/brief verbs through gated =todo_python_skill_intent/3=. Crucially,
+  =complete_todo= and =reopen_todo= — the closest analogues, id-targeted
+  mutations — have NO =kb/intents.pl= verb mapping and no
+  =intent_resolver.pl= missing-slot entry. Durable Prolog KB
+  (=.prolog/kb/slice_contract.pl=) queried: no open tasks, no conflicting
+  milestone; no prior todo-delete findings.
+- Issue acceptance (from Forgejo #680): delete by stable ID or unique prefix;
+  subsequent list_todos no longer returns it; Org round-trip test;
+  =zara_requires_approval= metadata.
+
+** Design decision — hard delete
+- =TodoStore.delete_todo(todo_id)=: =DELETE FROM todos WHERE id = ?=; rowcount
+  != 1 raises =ValueError("Todo not found")=; children cascade (foreign_keys on).
+- =OrgTodoStore.delete_todo(todo_id)=: =_find_task= (exact id or unique prefix,
+  existing machinery), remove =lines[task.start:task.end]= (the parsed task
+  block: heading + drawers + planning lines + notes), =_atomic_write=. Same
+  ValueError contract. Granularity matches =update_todo='s block model.
+- Skill =delete_todo(args)= mirrors =_set_todo_status= error style
+  ("Invalid todo id." / "Todo not found." / "Todo deleted.").
+- LangChain =delete_todo_tool= joins the =destructive= tuple (approval-gated,
+  issue acceptance #4; delete is strictly more destructive than edit).
+- =TODO_SKILLS=, python-skills dispatch dict, =TODO_TOOL_NAMES=, and
+  =kb/tool_effects.pl= (=tool_effect(delete_todo, effect, [durable_state])=)
+  updated so the disabled-surface toggle, approval gating, and KB-owned
+  classification all stay coherent. No =kb/intents.pl= change: no intents added.
+
+** Rejected alternatives
+- Tombstone / cancelled-with-history: redundant with existing status mutations
+  (=update_todo= already supports CANCELED/KILL + CLOSED stamps); fails the
+  issue's "verify the original row is gone rather than mutated" requirement;
+  needs new store machinery (tombstone filtering in every read path) — not
+  minimal. Org's own idiom for a misfiled capture is deleting the heading;
+  durability/history belongs to the version control backing the Org agenda
+  (the gpt-todos checkout is git-backed). The operator's concrete demand
+  (duplicate "study opencode instructions" todos) is clutter removal, not
+  archival.
+- Prolog voice intents (=todo_python_skill_intent(delete, delete_todo, rest)=):
+  rejected. complete/reopen set the precedent that id-targeted mutations stay
+  off the deterministic voice surface; a bare "delete" verb is a misfire hazard
+  ("delete that file") that the #363 ambiguous-verb gate exists to prevent;
+  the issue's acceptance criteria are all toolkit-side. Not adding intents means
+  the kb/intents.pl + intent_resolver + pending-question sync rule is not
+  triggered.
+
+* TDD plan
+New =t/test_todo_delete.py=: TodoStore happy path + cascade cleanup; unknown-id
+and double-delete ValueErrors; delete-after-DONE works; Org round-trip (full id
+and unique prefix), surviving sibling blocks and prose, unknown and ambiguous
+prefix ValueErrors; skill-layer messages; patching =zara.todo_skills.get_config=
+to an org backend. Extend =t/test_todo_tool_gating.py= DESTRUCTIVE with
+=delete_todo= (drives approval + KB-effect assertions).
+
+* Iteration 1 — TDD evidence
+
+** RED (before implementation)
+Command: =nix develop -c pytest -q t/test_todo_delete.py t/test_todo_tool_gating.py=
+Result: =13 failed, 2 passed in 6.19s=
+- 9x =t/test_todo_delete.py= failures: =AttributeError: ... has no attribute
+  'delete_todo'= (both stores), =ImportError: cannot import name 'delete_todo'
+  from 'zara.todo_skills'=, assertion failures for missing tool registration /
+  =TODO_SKILLS= membership.
+- 3x =t/test_todo_tool_gating.py= failures: =delete_todo= missing from
+  =build_todo_tools()=, =registry.requires_approval= set, and the KB effect
+  registry.
+All failures are for exactly the expected reasons (missing capability), none for
+harness errors.
+
+** GREEN (after implementation)
+Same command: =15 passed in 5.08s=.
+
+Focused gates (todo tool suite + store suites + surface toggle + KB effects +
+skill wiring + intent suites + slice-contract):
+=nix develop -c pytest -q t/test_todo_delete.py t/test_todo_tool_gating.py
+t/test_todos.py t/test_org_todos.py t/test_org_todo_subtrees.py
+t/test_org_todo_recursive_roots.py t/test_todo_surface_toggle.py
+t/test_kb_tool_effects.py t/test_skill_wiring.py t/test_intent_adapter.py
+t/test_daemon_intent_router.py t/test_runtime_intent_routing.py
+t/test_voice_mode_intents.py t/test_user_skill_intents.py
+t/test_prolog_todo_contract.py=
+Result: =171 passed in 11.88s= (Prolog thread-teardown warning is pre-existing
+noise, not a failure).
+
+Kiban state untouched → =t/test_kiban_board.py= not applicable.
+
+* Iteration 1 — implementation
+Files changed:
+- =zara/todo_storage.py= — =TodoStore.delete_todo= (SQL DELETE, rowcount guard,
+  children cascade under =foreign_keys=ON=).
+- =zara/org_todos.py= — =OrgTodoStore.delete_todo= (find task, splice out the
+  parsed block, atomic write).
+- =zara/todo_skills.py= — =delete_todo= skill (mirrors =_set_todo_status=
+  error style).
+- =zara/python_skills.py= — =TODO_SKILLS= + dispatch dict entry.
+- =zara/agent/tools/todo_tools.py= — =delete_todo_tool=, joined the
+  =destructive= approval tuple.
+- =zara/agent/tools/registry.py= — =TODO_TOOL_NAMES= += delete_todo.
+- =kb/tool_effects.pl= — =tool_effect(delete_todo, effect, [durable_state]).
+- =t/test_todo_delete.py= — new deterministic suite (10 tests).
+- =t/test_todo_tool_gating.py= — DESTRUCTIVE set += delete_todo.
+- =CHANGELOG.md=, =wiki/org-todos.org= — user-facing docs.
+
+* Iteration 1 — outcome
+- Full battery at candidate head =32facd09a=
+  (=nix develop -c bash scripts/test-all.sh=, run once): =ALL PHASES PASSED=,
+  13/13 phases, exit 0. The pre-push hook re-ran and passed at push time.
+- Battery classification: clean pass — no branch-caused failures, no #611-class
+  master drift encountered in this run.
+- Kiban state untouched; =t/test_kiban_board.py= not applicable.
+- Push: =origin/rage/680-todo-delete-verb= at =32facd09a=
+  (branch cut from master =24161628b=).
+- PR: https://git.starintel.actor/nsaspy/zara/pulls/682
+  "feat(todos): delete verb for the todo toolkit (#680)", body starts with
+  =Closes #680= for Forgejo auto-close on merge.
+- Mergeability verified via =tea pulls ls=: #682 open, =mergeable ✔= against
+  master. Cross-PR overlap check: diffed every open PR head (#660 #628 #622
+  #612) against origin/master — none touch any of this branch's files
+  (todo tooling seams, CHANGELOG, wiki/org-todos.org). #660/#622/#612 show
+  =mergeable ✖= against master itself; predates and is unrelated to this work.
+- Status: merged → pending operator review; issue #680 auto-closes on merge.
+
+
+
