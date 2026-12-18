@@ -129,3 +129,97 @@
   (3) pin auto-dismiss/lamp consistency with only missing assertions;
   fences: no bar move (#666), no always-allow semantics change (#668),
   no conversation models/store edits (#646), no wire changes, no new deps.
+
+** Research findings (read-only, at =2924d67a6=)
+
+- =RejectTool= is fully plumbed: =zara/runtime/commands.py:210=
+  (=tool_run_id= + =reason: str = ""=), ZMQ transport encoding
+  (=zara/zmq_transport.py:1481,3341=), runtime host dispatch
+  (=zara/runtime/host.py:1302=), backend
+  (=zara/runtime/backend.py:1442=), agent approval controller
+  (=zara/agent/approval.py:207= → =_resolve= emits =UserResponded= then
+  =ToolCancelled(reason="tool rejected")=). No wire work needed, as fenced.
+- Auto-dismiss already exists and is already pinned at the service layer
+  (=zara/desktop/conversation/service.py:640= =_track_approval_event=
+  pops =pending_approvals= on ToolStarted/Completed/Failed/Cancelled;
+  =:663= =_clear_turn_approvals= drops stale asks). Existing tests
+  =test_tool_started_clears_the_pending_approval=,
+  =test_turn_terminal_events_clear_that_turns_approvals=,
+  =test_window_resolves_bar_on_runtime_terminal= pin it — no new
+  service assertions required beyond what the deny path exercises.
+- Lamp gap found (genuinely unpinned and broken): the desktop status
+  reducer =zara/desktop/state.py= =reduce_runtime_event= has no
+  =ToolCancelled= clause, so after a deny the lamp stays =NEEDS_INPUT=
+  ("Waiting for your input") until an unrelated event arrives. Exactly
+  the "lamp/state consistency after decisions" concern.
+- History precedent: nothing desktop-side records past decisions; the
+  permission chip shows only current always-allow grants. No
+  conversation models/store overlap needed — the record lives in its own
+  module and renders from its own widget.
+
+** Design decisions
+
+- Deny mirrors the existing button pattern exactly: =ApprovalBar= row
+  gains a third button (objectName =zaraApprovalDeny=, destructive theme
+  via the =danger= outline convention used by =zaraDangerAction=), emits
+  =approval_decided(run_id, "reject")=, first decision disables the row.
+  The mixin branch constructs =RejectTool(tool_run_id=...)= with the
+  reason left empty (optional; no prompt UI per dispatch), through the
+  unchanged =_approval_requests= receipt/failure path.
+- History stays OUT of =ApprovalBar=: the bar must keep hiding itself
+  when nothing is pending (pinned by =test_approval_bar_hides_without_requests=
+  and =test_window_resolves_bar_on_runtime_terminal= — "decision → bar
+  item gone" is the behavior to preserve), so embedding a persistent
+  history inside it would fight those contracts. Instead:
+  =zara/desktop/approval_history.py= holds =ApprovalDecisionRecord=
+  (timestamp, tool_name, decision, run_id), =ApprovalHistory= (cap 50,
+  oldest dropped), and =ApprovalHistoryBar= (compact collapsible strip:
+  chevron toggle + "Recent decisions (N)" header + body; hidden until
+  the first decision). Windows place it directly above the composer
+  shell — adjacent to the approval card, no ApprovalBar move.
+- Decision tokens canonicalized at the record boundary:
+  once→allow, always→always, reject→deny.
+- Persistence: intentionally NOT built (in-memory only) — the issue asks
+  for a small decision record, restart-empty history is acceptable per
+  dispatch, and persistence would drag in store/schema decisions that
+  belong to the #646 conversation-store owner. Recorded here as a
+  judgment call; if operators later want durable history it should ride
+  the conversation store's own migration path, not an ad-hoc file.
+- Reducer fix kept minimal: =ToolCancelled → IDLE(reason or "Cancelled")=,
+  mirroring the existing =TurnCancelled → IDLE= clause.
+
+** TDD evidence (red → green, one behavior at a time)
+
+All commands run via =nix develop -c python -m pytest=; machine-observed
+runs are journaled in =.prolog/= (=prolog-verify observe=).
+
+1. Bar-level Deny: new
+   =t/test_desktop_approval_prompt.py::test_approval_bar_renders_deny_and_emits_reject_decision=
+   RED (=AttributeError: 'ApprovalBar' object has no attribute
+   'deny_button'=) → GREEN with the button + row-disable + docstring fix
+   ("There is no deny action" removed) + =zaraApprovalDeny= theme styles.
+2. Window reject wiring: =test_window_submits_reject_tool_on_deny= +
+   =test_window_surfaces_failed_deny_and_reenables= RED (=StopIteration=
+   — no =RejectTool= submitted; decision treated as approve) → GREEN with
+   the =_decide_approval= reject branch; failure path reused unchanged.
+3. History model+widget: new =t/test_desktop_approval_history.py= (6
+   tests) RED (collection error — module absent) → GREEN with
+   =approval_history.py= (record, cap, bar, toggle).
+4. Window history wiring: =test_window_decisions_record_recent_history=,
+   =test_window_approval_bar_resolves_on_reject_while_history_remains=,
+   =test_copilot_deny_submits_reject_and_records_history= RED
+   (=AttributeError: no attribute 'approval_history_bar'=) → GREEN with
+   window construction + layout placement + mixin recording.
+   Correction during the cycle: the copilot surface under test is
+   =QuickCopilotWindow= (=windows/quick.py=); =CopilotWindow= is a
+   different presentation surface, and the quick window syncs via
+   =sync_from_shared_state()= instead of =apply_conversation_update=.
+5. Lamp: =t/test_desktop_state.py::test_tool_cancelled_releases_the_needs_input_lamp=
+   RED (=AssertionError= — reducer returned the stale =NEEDS_INPUT=
+   status) → GREEN with the =ToolCancelled= clause.
+
+Focused gate at the candidate head: t/test_desktop_approval_prompt.py +
+t/test_desktop_approval_history.py + t/test_desktop_state.py +
+t/test_tool_activity_collapse.py + t/test_transcript_expansion.py +
+t/test_runtime_tool_approval.py → 111 passed. Full battery once at the
+final head — see the Outcome below.
