@@ -1,0 +1,118 @@
+* Run identity
+- Consumed issue :: #512
+- Branch :: =rage/512-approval-card=
+- RAGE start commit :: =2924d67a64e37101ecefe1e964d122da3e2b8fba=
+- Worktree :: =/home/unseen/git/worktrees/zarathushtra-feat-512-approval-card=
+
+* Iteration 1 — STOPPED at the dispatch premise gate (no implementation)
+
+- Outcome :: STOPPED before any design or TDD work, per the dispatch's
+  explicit stop condition: =#526='s evidence and current master contradict
+  the issue's premise — a desktop approval surface already exists.
+  No production files were changed; no commits beyond this log.
+
+** Why: the premise check (mandatory first step)
+
+- Dispatch premise (from issue #512, filed 2026-12-10 17:39): "Desktop is
+  passive only … NO ApproveTool/RejectTool is ever constructed in
+  =zara/desktop/=."
+- Master reality at start commit =2924d67a6= (post-#660):
+  - =zara/desktop/chat_widgets.py:804= =ApprovalBar= — a full inline
+    approval card in the composer row of BOTH =FullChatWindow=
+    (=windows/chat.py:239=) and =CopilotWindow= (=windows/quick.py:298=):
+    shield glyph, tool name, prompt text, expandable on-demand inputs
+    (=FetchApprovalInputs= receipt path), and two decision buttons,
+    =Allow once= and =Always allow=.
+  - =zara/desktop/approval_actions.py:56= =_decide_approval= constructs and
+    submits =ApproveTool(tool_run_id=...)= (=:69=) and
+    =AllowToolAlways(...) (=:63=) through =bridge.submit=, tracking
+    =request_id → tool_run_id= in =_approval_requests= with receipt
+    (=ApprovalPolicyReceipt=/=ApprovalInputsReceipt=) and failure
+    (=handle_command_failed=) handling. The issue's "NO ApproveTool is ever
+    constructed" is factually false at HEAD.
+  - The enabling commit =2d70dd328= "feat(desktop): approval bar +
+    lock-person permission chip scoped per chat" is dated 2026-12-10 — the
+    same day the issue was filed (17:39), i.e. the premise was stale within
+    hours of filing. Test surface: =t/test_desktop_approval_prompt.py=
+    (17 tests) drives real =FullChatWindow=/=CopilotWindow= with a
+    =FakeBridge= and asserts =ApproveTool=/=AllowToolAlways= submission.
+  - Auto-dismiss substantially exists at the state layer:
+    =zara/desktop/conversation/service.py:640= =_track_approval_event=
+    stores =ToolWaitingForUser= into =state.pending_approvals= and pops the
+    run id on =ToolStarted/Completed/Failed/Cancelled= (=:652-660=);
+    =_clear_turn_approvals= (=:663=) drops stale asks whose turn ended;
+    =ApprovalBar.set_requests= + =_sync_visibility= hide the card when
+    nothing is pending.
+  - The #526 rage logs themselves list =t/test_desktop_approval_prompt.py=
+    in their gate suites — the desktop approval surface existed and was
+    tested during #526's own slices.
+- Dispatch stop condition quoted: "If #526's rage logs contradict the
+  issue's premise (e.g. a desktop surface already exists), STOP and
+  report." Both clauses fire.
+
+** What genuinely remains of #512 at HEAD (the real delta)
+
+1. DENY: =RejectTool= (=zara/runtime/commands.py:210=, carries
+   =tool_run_id= + optional =reason=) is never constructed in
+   =zara/desktop/=; the =ApprovalBar= docstring states outright: "There is
+   no deny action; the watchdog timeout still bounds neglected requests."
+   Wiring a Deny button (bar → =_decide_approval= reject branch →
+   =RejectTool=) is the one unambiguous, purely additive gap. This is also
+   the #664 defect restated by the dispatch.
+2. Past-decision history: no bounded recent approve/deny record exists
+   anywhere desktop-side (the permission chip shows only current
+   always-allow grants via =allowed_tools=, #526 slice 3).
+3. Placement "below the pet overlay": the bar deliberately sits in the
+   composer row ("the decision sits where the operator's hands already
+   are", =chat_widgets.py:805=). Moving it is #666 placement-refactor
+   territory, which the dispatch explicitly fenced OUT of this task — so
+   this deliverable as literally written conflicts with the scope fence.
+4. Pet overlay/daemon event gap and one-way pet IPC (issue sections about
+   =zara/wake.py= vs =zara/server.py= sink registration): runtime/event
+   plumbing, outside this desktop-only dispatch.
+5. NEEDS_INPUT lamp consistency on decisions: plausible but unverified
+   either way; would need its own red/green cycle.
+
+** Why stopping rather than adapting
+
+- Building a NEW card below the pet overlay while =ApprovalBar= already
+  resolves the same pending approvals would create exactly the "second
+  approval channel / divergent state" issue #512 itself forbids; whether
+  to extend =ApprovalBar= (add Deny, history) or replace/move it is a
+  design call that also overlaps the fenced-out #666 placement refactor.
+- Half the dispatch's deliverable 2 (wire tool.approve) is already done on
+  master; the coordinator's task description and the repo disagree about
+  the starting state, and the dispatch orders the premise gate to stop
+  work in exactly this case.
+- Open PRs verified unchanged from the dispatch's list (#628/#622/#612,
+  none touch desktop chat) — no hidden in-flight implementation of #512.
+
+** Evidence (all read-only)
+
+- =git worktree add … -b rage/512-approval-card origin/master= → HEAD
+  =2924d67a6= ("Merge pull request … (#660) … expandable tool calls …").
+- =git merge-base --is-ancestor 2d70dd328 origin/master= → on master.
+- =tea issues 512= read in full (motivation + requested behavior +
+  topology constraints as quoted above).
+- =tea pulls --state open= → #628, #622, #612 only.
+- Greps: =ApproveTool= constructed only at
+  =zara/desktop/approval_actions.py:69=; =RejectTool= constructed nowhere
+  in =zara/desktop/=; =approval_bar= wired in =windows/chat.py:239-240=
+  and =windows/quick.py:298-299=.
+
+** Handoff notes for the coordinator (option A/B)
+
+- Option A (recommended, minimal): keep =ApprovalBar= where it is; land the
+  real delta as a small slice — (1) Deny button emitting a reject decision
+  through =_decide_approval(run_id, "reject")= → =RejectTool(tool_run_id,
+  reason="denied by operator")=; (2) auto-dismiss is already correct at
+  state level, pin it with a stale-turn test if missing; (3) bounded
+  recent-decision list in its own module (per the sibling-worker
+  constraint, avoid =conversation/service.py= restructure). Re-scope #512's
+  "below the pet overlay" wording to the composer card or split placement
+  into #666.
+- Option B (literal issue text): treat the composer =ApprovalBar= as
+  superseded, build the pet-overlay card — but then decide explicitly what
+  happens to the existing bar (remove? hide? both channels resolve the
+  same =pending_approvals=?) and lift the #666 fence; that is a larger
+  design decision than this dispatch authorized.
