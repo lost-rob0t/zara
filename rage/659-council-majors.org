@@ -302,3 +302,44 @@ Focused suites at the working head (all nix develop -c python -m pytest -q):
   test_zara1_tool_approvals): 115 + 59 passed.
 
 Full battery: see Outcome below.
+
+** Outcome
+
+Candidate head: b21dea911 (branch rage/659-council-majors, based on
+27d850019 = origin/master).
+
+Full battery at the candidate head, observed:
+=nix develop -c bash scripts/test-all.sh= →
+=Phases run: 13 / Phases passed: 13 / Phases failed: 0 — ALL PHASES
+PASSED= (pytest shards, script/syntax gates, Prolog load, wrappers,
+wire-floor replay, packaging).
+
+Red→green classification (honest):
+
+- MAJOR 1: red observed exactly as predicted (diff leaked across the
+  boundary; EACCES overwrite failed) → minimal fix → green, plus the
+  end-to-end events pin.
+- MAJOR 2: inputs repro red at both 400 CJK (the issue's case) and
+  exactly-at-clamp 1024 CJK → validator raised to the Android accept
+  set → green; approval receipt byte clamp red (ImportError → 1200
+  bytes) → green. The issue's thought repro did NOT reproduce on
+  current master (chars end-to-end since the #660 rebase) — adaptation
+  recorded, thought covered by green baseline boundary tests instead of
+  a fix.
+- Punch list: 6 fixed in-PR (1, 2, 4-daemon-half, 5, 6, 8), 2 pinned
+  (item 9's constant pin + FIFO pin), 2 already resolved by the #660
+  rebase (item 7 dead code, item 9's closeProviderThought twin — both
+  verified gone), 1 stale (item 9's thought_segments concern), 2
+  deferred with provenance → issues #693, #694.
+
+Byte-unit decision (recorded for the wire contract): chars remain the
+producer unit for every v4 text field (matching diff/result which were
+already chars end-to-end); the tool.started inputs validator gains the
+Android codec's exact accept set (chars ≤1024 ∧ bytes ≤4096) so
+producer-legal payloads are never dropped; the approval-inputs receipt
+is the one bytes-at-producer seam because Android fixes that field at
+1024 bytes and android/ is out of scope — byte-clamping the producer
+(1024 UTF-8 bytes, codepoint-safe) is the only Python-side change that
+guarantees delivery there.
+
+Merged: PR opened against master with =Closes #659=.
