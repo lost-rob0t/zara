@@ -1047,7 +1047,9 @@ def create_tools_node(
                     tool_run_id=tool_run_id,
                     tool_name=tool_name,
                     inputs=approval_inputs_preview(
-                        tool_call.get("args"), limit=events.MAX_TOOL_INPUTS_CHARS
+                        tool_call.get("args"),
+                        limit=events.MAX_TOOL_INPUTS_CHARS,
+                        max_bytes=None,
                     ),
                 )
             )

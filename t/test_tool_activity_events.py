@@ -148,6 +148,50 @@ def test_write_file_of_a_new_file_carries_inputs_without_diff(tmp_path):
     assert completed[0].diff == ""
 
 
+def test_writable_only_overwrite_events_carry_no_diff(tmp_path):
+    # #659 MAJOR 1: in the writable-but-not-readable configuration the
+    # pre-overwrite content is outside the read policy, so no diff may be
+    # captured — the write succeeds unchanged without a diff section.
+    base = tmp_path / "base"
+    readable = tmp_path / "readable"
+    writable = tmp_path / "writable"
+    base.mkdir()
+    readable.mkdir()
+    writable.mkdir()
+    (writable / "secret.txt").write_text("prior content")
+    registry = FileToolRegistry(
+        build_file_tools(
+            base_dir=base, readable_roots=(readable,), writable_roots=(writable,)
+        )
+    )
+    published = []
+    node = create_tools_node(registry, publisher=published.append)
+
+    asyncio.run(
+        node(
+            _state(
+                [
+                    _call(
+                        "write_file",
+                        "call-split-1",
+                        {
+                            "path": str(writable / "secret.txt"),
+                            "content": "replaced",
+                            "allow_overwrite": True,
+                        },
+                    )
+                ]
+            ),
+            _tool_node_config(),
+        )
+    )
+
+    completed = _published(published, events.ToolCompleted, "call-split-1")
+    assert len(completed) == 1
+    assert completed[0].diff == ""
+    assert (writable / "secret.txt").read_text() == "replaced"
+
+
 def test_read_tool_events_carry_inputs_without_diff(tmp_path):
     (tmp_path / "plain.txt").write_text("body")
     registry = FileToolRegistry(build_file_tools(base_dir=tmp_path))

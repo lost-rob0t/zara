@@ -37,6 +37,7 @@ AUDIO_OUTPUT_CODEC = "pcm_s16le"
 MAX_CONTEXT_WIRE_TEXT_BYTES = 8192
 MAX_TOOL_RESULT_CHARS = 280
 MAX_TOOL_INPUTS_CHARS = 1024
+MAX_TOOL_INPUTS_BYTES = MAX_TOOL_INPUTS_CHARS * 4
 MAX_TOOL_DIFF_CHARS = 4096
 IMPORT_UPLOAD_ID_MAX_BYTES = 64
 IMPORT_NAME_MAX_BYTES = 256
@@ -618,7 +619,11 @@ def _validate_tool_result(value: Any) -> str:
 
 
 def _validate_tool_inputs(value: Any) -> str:
-    return _bounded_safe_text("tool inputs preview", value, max_bytes=MAX_TOOL_INPUTS_CHARS)
+    if not isinstance(value, str):
+        raise ProtocolValidationError("tool inputs preview must be a string")
+    if len(value) > MAX_TOOL_INPUTS_CHARS:
+        raise ProtocolValidationError("tool inputs preview exceeds character limit")
+    return _bounded_safe_text("tool inputs preview", value, max_bytes=MAX_TOOL_INPUTS_BYTES)
 
 
 def _validate_tool_diff(value: Any) -> str:
@@ -2068,6 +2073,7 @@ __all__ = [
     "KNOWN_MESSAGE_TYPES",
     "MAX_IMPORT_RESULT_JSON_BYTES",
     "MAX_TOOL_DIFF_CHARS",
+    "MAX_TOOL_INPUTS_BYTES",
     "MAX_TOOL_INPUTS_CHARS",
     "MAX_TOOL_RESULT_CHARS",
     "PROTOCOL_MARKER",

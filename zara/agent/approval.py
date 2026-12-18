@@ -16,9 +16,11 @@ from zara.runtime import events
 MAX_TOOL_RUN_ID_LENGTH = 256
 MAX_TOOL_NAME_LENGTH = 128
 MAX_APPROVAL_INPUTS_CHARS = 400
+MAX_APPROVAL_INPUTS_BYTES = 1024
 _MAX_INPUT_VALUE_CHARS = 120
 _MAX_INPUT_ENTRIES = 8
 _TOOL_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.:-]+\Z")
+
 
 def valid_tool_name(name: object) -> bool:
     return (
@@ -42,6 +44,13 @@ def _truncate_bounded(text: str, limit: int) -> str:
     return text
 
 
+def _truncate_utf8_bytes(text: str, limit: int) -> str:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= limit:
+        return text
+    return encoded[:limit].decode("utf-8", errors="ignore")
+
+
 def _render_input_value(value) -> str:
     if isinstance(value, str):
         rendered = value
@@ -55,12 +64,22 @@ def _render_input_value(value) -> str:
     )
 
 
-def approval_inputs_preview(args, *, limit: int = MAX_APPROVAL_INPUTS_CHARS) -> str:
+def approval_inputs_preview(
+    args,
+    *,
+    limit: int = MAX_APPROVAL_INPUTS_CHARS,
+    max_bytes: Optional[int] = MAX_APPROVAL_INPUTS_BYTES,
+) -> str:
     """Render one bounded, control-free mapping preview of tool-call args.
 
     The preview feeds the approval controller, the FetchApprovalInputs
     receipt, and (since #643) the optional tool.started ``inputs`` wire
-    field; the caller picks the bound. It is never logged or persisted.
+    field. It is not secret-redacted: paired clients receive it and the
+    Android conversation store persists it, so the bounds are wire
+    contracts — the strict codec and the Android peer validate the
+    approval receipt at ``max_bytes`` UTF-8 bytes (#659). Pass
+    ``max_bytes=None`` where the destination validates characters at
+    ``limit`` instead (the tool.started path).
     """
 
     if not isinstance(args, Mapping):
@@ -71,7 +90,10 @@ def approval_inputs_preview(args, *, limit: int = MAX_APPROVAL_INPUTS_CHARS) -> 
         if not name:
             continue
         parts.append(f"{name}={_render_input_value(value)}")
-    return _truncate_bounded(", ".join(parts), limit)
+    preview = _truncate_bounded(", ".join(parts), limit)
+    if max_bytes is not None:
+        preview = _truncate_utf8_bytes(preview, max_bytes)
+    return preview
 
 
 class ToolApprovalError(RuntimeError):

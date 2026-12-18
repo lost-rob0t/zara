@@ -1344,6 +1344,52 @@ def test_sidecar_pending_approval_exposes_bounded_inputs_preview(sidecar, tmp_pa
         Handler.do_POST = original
 
 
+def test_sidecar_pending_approval_preview_is_bounded_in_bytes(sidecar, tmp_path):
+    # #659 MAJOR 2 (approval seam): the approval.inputs.accepted receipt is
+    # validated at 1024 BYTES by both the strict codec and the Android peer,
+    # so the producer preview must be byte-bounded and codepoint-safe.
+    from zara.agent.approval import MAX_APPROVAL_INPUTS_BYTES, ToolApprovalError
+    from zara.agent.approval_policy import ChatApprovalPolicy
+    from zara.runtime.events import ToolWaitingForUser
+
+    cjk_arg = "界" * 400
+    state, original = _scripted_effect_handler()
+    try:
+        async def run():
+            store = ChatApprovalPolicy(default_enabled=True)
+            backend = _effect_backend(sidecar, tmp_path, approval_policy=store)
+            waiting = asyncio.Event()
+
+            def publish(event):
+                state["events"].append(event)
+                if isinstance(event, ToolWaitingForUser):
+                    waiting.set()
+
+            backend.bind_event_publisher(publish)
+            await backend.start()
+            try:
+                lease = TurnCapabilityLease("turn-inputs-cjk")
+                with bind_turn_capability_lease(lease):
+                    task = asyncio.create_task(backend.submit_turn(
+                        "run it", turn_id="turn-inputs-cjk", conversation_id="chat-inputs-cjk"))
+                    await asyncio.wait_for(waiting.wait(), timeout=5)
+                    tool_name, preview = backend.approval_inputs("approval-1")
+                    await backend.approve_tool("approval-1")
+                    await asyncio.wait_for(task, timeout=5)
+                return tool_name, preview
+            finally:
+                await backend.stop()
+
+        state["args"] = {"tasks": cjk_arg}
+        tool_name, preview = asyncio.run(run())
+        assert tool_name == "code_tasks"
+        assert len(preview.encode("utf-8")) <= MAX_APPROVAL_INPUTS_BYTES
+        preview.encode("utf-8").decode("utf-8")
+        assert "tasks=" in preview
+    finally:
+        Handler.do_POST = original
+
+
 def test_sidecar_prompts_despite_allow_all_without_conversation_id(sidecar, tmp_path):
     from zara.agent.approval_policy import ChatApprovalPolicy
     from zara.runtime.events import ToolWaitingForUser

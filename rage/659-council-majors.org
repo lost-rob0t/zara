@@ -1,0 +1,304 @@
+* Run identity
+- Consumed issue :: #659
+- Branch :: =rage/659-council-majors=
+- RAGE start commit :: =27d850019e15b3838a2893489d3b6e907caed8fc=
+
+* Iteration 1
+
+** Start
+
+Start commit: 27d850019 (origin/master, merge of #688). Fresh branch;
+the stale stacked branch =issues/659-majors= (74adffc52, based on the
+pre-rebase #660 head cdcc3d51d) is read for its council findings only
+and explicitly not continued.
+
+** Research
+
+*** MAJOR 1 — diff capture crosses the read boundary
+
+- =FileTooling.write_file= (zara/agent/tools/file_tools.py:289-292)
+  reads pre-overwrite content via =_read_text(target)= solely to feed
+  =_record_diff=; =_read_text= resolves nothing against
+  =readable_roots= — the write seam already resolved against
+  =writable_roots=. In the writable-but-not-readable configuration
+  pinned by =t/test_file_tools.py::test_readable_and_writable_roots_are_independent=
+  the prior file content is surfaced into =tool.completed.diff=
+  (desktop UI, paired v4 phone, Android conversation store).
+- Diff flow: =_record_diff= → =pop_last_diff= →
+  =graph.py::_consumed_tool_diff= → =ToolCompleted.diff= → wire
+  =tool.completed.diff= (v4 only). Skipping capture at the seam removes
+  the field end-to-end.
+- The read/writable independence is a deliberate boundary; the durable
+  KB records the audit stance (=file_access_audit(..., no_content)=).
+  Local =.prolog/kb/= holds only =slice_contract.pl= here; the #643
+  audit facts live in the merged PR evidence, quoted in #659.
+- =edit_file= has the same observational surface: it functionally reads
+  the target (required to match =old_text=) and records a diff from
+  that content. On a writable-but-not-readable target the diff leaks
+  surrounding content the read policy denies. The functional read
+  itself cannot be removed without removing the tool's operation; the
+  council direction (skip diff capture) applies to both seams.
+- FULL mode resolves every path without root confinement
+  (=_resolve_path= early-return), so "readable" must mean FULL mode or
+  within a readable root; a naive root-membership check would break
+  diff capture in =full= mode (pinned by
+  =test_full_mode_escapes_root_confinement_but_keeps_file_checks=).
+- Punch item 2 folds in here: the pre-overwrite read catches only
+  =FilePolicyError=; an =OSError= (EACCES on a read-protected file)
+  fails the whole overwrite where pre-#643 it succeeded.
+
+*** MAJOR 2 — char-vs-byte bound mismatch
+
+Producer clamps and validator bounds as of 27d850019:
+
+| wire field                    | producer clamp (chars)         | Python validator            | Android codec (ZaraTextCodec.kt) |
+|-------------------------------+--------------------------------+-----------------------------+----------------------------------|
+| tool.started =inputs=         | 1024 chars (events.py:263 + =_wire_tool_inputs=) | =_bounded_safe_text(max_bytes=1024)= BYTES | chars ≤1024 ∧ bytes ≤4096 (=1024*4=) |
+| approval.inputs.accepted =inputs= | 400 chars (=MAX_APPROVAL_INPUTS_CHARS= via =approval_inputs_preview=) | =_bounded_safe_text(max_bytes=1024)= BYTES (protocol.py:789) | bytes ≤1024 (=maxApprovalInputsBytes=), no char cap |
+| tool.completed =diff=         | 4096 chars (=MAX_TOOL_DIFF_CHARS= ×3 copies) | chars ≤4096                 | chars ≤4096 ∧ bytes ≤16384       |
+| tool.* =result=               | 280 chars                      | chars ≤280                  | chars ≤280 ∧ bytes ≤1120         |
+| assistant.thought =text=      | 4096 chars (=MAX_THOUGHT_CHARS=) | (no byte validator)         | chars ≤4096                      |
+
+Live repros at 27d850019 (executed, =/tmp/opencode/repro_659.py=):
+
+- tool.started inputs, 400 CJK chars (1200 bytes): producer-legal,
+  =encode_message= raises =ProtocolValidationError: tool inputs
+  preview exceeds byte limit= → gateway logs "Dropping undeliverable
+  tool.started" → v4 peers get nothing. Even exactly-at-clamp 1024 CJK
+  chars (3072 bytes) is rejected. CONFIRMED LIVE.
+- assistant.thought, 3000 CJK chars (9000 bytes): DELIVERED intact.
+  The thought half of MAJOR 2 was fixed transitively by the #660
+  rebase — =MAX_THOUGHT_TEXT_CHARS= (protocol byte-check) is gone;
+  =_wire_thought_text= slices chars, Android caps chars only. Chars
+  end-to-end, consistent. ADAPTATION recorded: the issue's thought
+  repro no longer reproduces; no code change needed there.
+- approval.inputs.accepted (same class, discovered in research): the
+  receipt ships =approval_inputs_preview(args)= at 400 chars; CJK
+  content (e.g. 400 CJK chars = 1200 bytes) exceeds BOTH the Python
+  and Android validators' 1024-byte caps → the receipt is dropped
+  gateway-side (Python) today. Android cannot change in this task (no
+  android/ changes), so bytes-at-producer is the only Python-side fix
+  that guarantees delivery.
+
+**** Byte-unit decision
+
+Per-seam, with the goal "every producer-legal payload is delivered to
+every negotiated peer, never silently dropped":
+
+1. *tool.started inputs*: keep the producer clamp in CHARS (1024);
+   raise the Python validator to the Android accept set — chars ≤1024
+   ∧ bytes ≤4096 (=MAX_TOOL_INPUTS_BYTES = MAX_TOOL_INPUTS_CHARS * 4=).
+   Rationale: chars-worst-case (4× UTF-8) is bloat tolerance — zero
+   content loss, desktop store and phone preview stay identical, and
+   the validator accept set becomes byte-identical to the Android
+   strict codec (one model everywhere). Bytes-at-producer here would
+   double-truncate multibyte previews (1024 bytes = 341 CJK chars) and
+   risk mid-codepoint slicing.
+2. *approval.inputs.accepted inputs*: BYTES at the producer. Android
+   caps this field at 1024 bytes and android/ is out of scope, so
+   raising only the Python validator would move the drop client-side —
+   the exact failure MAJOR 2 bans. =approval_inputs_preview= gains a
+   codepoint-safe byte clamp (default =MAX_APPROVAL_INPUTS_BYTES=1024=)
+   applied after the char clamp; ASCII content is unchanged (400 chars
+   ≤ 400 bytes), CJK truncates identically in-process and on the wire.
+   The Python validator stays bytes ≤1024, matching Android exactly.
+3. *diff / result / thought*: already chars end-to-end; no change,
+   pinned with multibyte boundary tests.
+
+Multibyte boundary tests pin, per bound: exactly-at-limit valid, one
+char over clamped at the producer (never dropped), and the issue's CJK
+repro cases delivered.
+
+*** Punch list triage
+
+(item numbering per #659)
+
+1. Privacy-posture operator note (inputs ship to v4 clients, persist in
+   the Android conversation store; diff truncated at 4096 chars
+   producer-side — item 4's disclosure) → FIX NOW as docs:
+   CHANGELOG Unreleased entries + wiki/tool-approvals.org sentence.
+2. write_file pre-read catches only FilePolicyError; OSError fails the
+   whole overwrite → FIX NOW, folded into MAJOR 1 (catch OSError as
+   best-effort; write proceeds, no diff).
+3. Cross-turn diff mispairing via shared =_last_diff= (narrow race,
+   two turns on one registry) → DEFER (needs per-turn diff state and
+   registry plumbing; not small). Filed as follow-up.
+4. Producer diff truncation undisclosed → FIX NOW as docs (folded into
+   item 1's changelog/wiki sentence). Android's 200-line render cap
+   disclosure is Android UI — out of scope, noted in the follow-up.
+5. Stale approval.py docstring ("never logged or persisted" false for
+   the Android surface) → FIX NOW (docstring wording).
+6. Weak Android-half thinking parity pins → FIXED-ADJACENT: strengthen
+   the weakest Android-half source pins to the actual bound strings
+   (codec bound constants) where they pin nothing today; recorded in
+   the parity test.
+7. Dead code ThoughtChip.segments() / _THOUGHT_BLOCK_KEYS → ALREADY
+   RESOLVED by the #660 rebase (symbols no longer exist on master;
+   verified by grep). No action.
+8. Control-char stripping parity for =_wire_tool_diff= → FIX NOW
+   (folded into MAJOR 2): strip the thought-class control set
+   (everything except \t\n\r) at the producer so no validator or peer
+   can reject a producer-legal diff; newlines are the diff format and
+   survive. Pinned by test.
+9. Misc:
+   - MAX_TOOL_DIFF_CHARS triple copy unpinned → FIX NOW (pin test:
+     file_tools == protocol == events constant).
+   - closeProviderThought twin (android TurnActivity.kt) → DEFER,
+     android/ out of scope; filed as follow-up.
+   - Blank-line churn approval.py:23 → FIX NOW (one blank line).
+   - Desktop thought_segments unbounded across turns → STALE: the
+     symbol no longer exists on master (rebase restructured it); the
+     live slice at service.py:768 is bounded by
+     =len(_THOUGHT_PREFIX) + events.MAX_THOUGHT_CHARS=. No action.
+   - Dedicated assistant.thought turn.accepted FIFO pin → see design;
+     pin if the existing transport harness supports it cheaply,
+     otherwise defer with provenance.
+
+** Design
+
+Invariants:
+
+- I1: no file content read-denied by the read policy ever reaches
+  =tool.completed.diff= (fail-closed: absent diff section, write
+  unchanged).
+- I2: every producer-legal v4 payload (inputs/diff/result/thought)
+  encodes, decodes, and is accepted by the Python strict codec and the
+  Android codec at every supported negotiated version.
+- I3: writes/edits succeed unchanged in the writable-but-not-readable
+  configuration (the boundary stays independent; only the observation
+  is suppressed).
+- I4: FULL mode keeps diff capture for overwritten files.
+
+Changes:
+
+- zara/agent/tools/file_tools.py: add =_target_is_readable= (FULL mode
+  or within readable_roots); write_file pre-reads only when readable
+  and catches (FilePolicyError, OSError) as best-effort; edit_file
+  skips =_record_diff= when the target is not readable.
+- zara/agent/approval.py: =approval_inputs_preview= gains
+  =max_bytes: Optional[int]= (default =MAX_APPROVAL_INPUTS_BYTES=1024=)
+  with a codepoint-safe UTF-8 byte clamp applied after the char clamp;
+  fix the stale docstring; blank-line churn.
+- zara/runtime/prolog_rlm.py: receipt render passes the byte clamp
+  explicitly (default already correct; make the seam explicit).
+- zara/protocol.py: =MAX_TOOL_INPUTS_BYTES = MAX_TOOL_INPUTS_CHARS * 4=
+  (exported); =_validate_tool_inputs= = chars cap + =_bounded_safe_text=
+  byte cap at 4096.
+- zara/protocol_runtime.py: =_wire_tool_diff= strips the thought-class
+  control set (keep \t\n\r).
+- Tests: t/test_file_tools.py (writable-only no-diff + write succeeds;
+  read-protected overwrite succeeds no-diff; FULL mode diff kept;
+  bound-constant pin), t/test_protocol.py (inputs exactly 1024 chars /
+  4096 bytes valid; over rejected; CJK boundary), t/test_protocol_runtime.py
+  (400/1024 CJK inputs delivered; thought/diff/result multibyte
+  boundaries; diff control-strip), t/test_prolog_rlm_backend.py
+  (approval receipt inputs ≤1024 bytes, codepoint-safe), parity pins.
+
+Acceptance mapped to tests: I1→file_tools+tool_activity tests; I2→
+protocol/protocol_runtime multibyte boundary tests; I3→independence
+test extension; I4→full-mode test.
+
+Gate: focused suites (t/test_file_tools.py t/test_protocol.py
+t/test_protocol_runtime.py t/test_tool_activity_events.py
+t/test_wire_floor.py t/test_zmq_transport.py t/test_prolog_rlm_backend.py
+t/test_desktop_mobile_parity.py t/test_reasoning_stream.py) then the
+full battery once at the candidate head.
+
+** Implementation
+
+Red-first evidence (all observed failing at 27d850019 + tests, before
+the production change):
+
+- test_writable_only_overwrite_succeeds_without_a_diff — FAILED (diff
+  captured across the boundary).
+- test_writable_only_edit_succeeds_without_a_diff — FAILED (diff
+  captured from the functional read).
+- test_read_protected_overwrite_succeeds_without_a_diff — FAILED with
+  "Error: atomic write failed" (the punch-item-2 OSError regression).
+- test_protocol_v4_constants_are_pinned — FAILED (no
+  MAX_TOOL_INPUTS_BYTES).
+- test_tool_started_inputs_round_trip_multibyte_at_the_char_bound —
+  FAILED (ProtocolValidationError: tool inputs preview exceeds byte
+  limit).
+- test_tool_started_cjk_inputs_reach_v4_peers_at_the_issue_repro (400
+  CJK), ..._at_the_producer_clamp..., ..._one_char_past_the_clamp... —
+  FAILED (same ProtocolValidationError).
+- test_wire_tool_diff_strips_control_characters_but_keeps_diff_whitespace
+  — FAILED (\x0b passed through).
+- test_sidecar_pending_approval_preview_is_bounded_in_bytes — FAILED
+  (ImportError: no MAX_APPROVAL_INPUTS_BYTES; then the byte bound).
+- Green baselines kept: full-mode diff capture, thought/diff multibyte
+  at-clamp delivery (consistent since the rebase), constant-equality
+  pin.
+
+Production change (minimal):
+
+- zara/agent/tools/file_tools.py: `_target_is_readable` (FULL mode or
+  within readable_roots); write_file pre-reads only when readable and
+  catches (FilePolicyError, OSError) best-effort; edit_file records
+  its diff only when readable; pop_last_diff docstring states the
+  read scoping.
+- zara/protocol.py: MAX_TOOL_INPUTS_BYTES = MAX_TOOL_INPUTS_CHARS * 4
+  (exported); `_validate_tool_inputs` = char cap + byte cap — the
+  accept set is now byte-identical to the Android codec
+  (optionalBoundedToolInputs: chars ≤1024 ∧ bytes ≤4096).
+- zara/protocol_runtime.py: `_wire_tool_diff` strips the same
+  thought-class control set (keeps \t\n\r — newlines are the diff
+  format).
+- zara/agent/approval.py: MAX_APPROVAL_INPUTS_BYTES = 1024;
+  codepoint-safe `_truncate_utf8_bytes`; `approval_inputs_preview`
+  gains `max_bytes` (default = the byte bound, applied after the char
+  clamp; None skips); honest docstring (args are not secret-redacted,
+  persist in the Android store; bounds are wire contracts); blank-line
+  churn fixed.
+- zara/agent/graph.py: the ToolStarted preview caller passes
+  max_bytes=None — its destination validates chars at 1024 (raised
+  validator + Android 4× headroom), so multibyte previews keep the
+  full char budget.
+- zara/runtime/prolog_rlm.py: the FetchApprovalInputs receipt render
+  passes max_bytes explicitly (the approval.inputs.accepted wire
+  contract is 1024 bytes on both the strict codec and Android).
+- Tests: new regression/boundary pins in t/test_file_tools.py,
+  t/test_protocol.py, t/test_protocol_runtime.py,
+  t/test_tool_activity_events.py (end-to-end writable-only overwrite
+  emits diff==""), t/test_zmq_transport.py (thought held until
+  turn.accepted, released FIFO), t/test_prolog_rlm_backend.py
+  (receipt preview ≤1024 bytes, codepoint-safe), t/test_desktop_mobile_parity.py
+  (Android-half bound constants pinned, not just helper names).
+
+Punch-list disposition (final): item 1 fixed (CHANGELOG privacy
+sentence + wiki/tool-approvals.org corrected — its "arguments never
+ride events" claim was stale since #643); item 2 fixed (OSError
+best-effort); item 3 deferred → issue #693; item 4 daemon half fixed
+(CHANGELOG/wiki), Android half deferred → issue #694; item 5 fixed
+(docstring); item 6 fixed (bound-constant pins); item 7 already
+resolved by the #660 rebase (ThoughtChip.segments and
+_THOUGHT_BLOCK_KEYS no longer exist on master — verified by grep);
+item 8 fixed (diff control-strip parity); item 9: constant-equality
+pin added, closeProviderThought twin already resolved by the rebase
+(symbol gone, verified), blank line fixed, thought_segments concern
+stale (the live slice is bounded by
+len(_THOUGHT_PREFIX) + MAX_THOUGHT_CHARS), assistant.thought FIFO
+pinned end-to-end in t/test_zmq_transport.py.
+
+Follow-up issues filed: #693 (per-turn diff pairing race), #694
+(Android diff truncation disclosure).
+
+** Green evidence
+
+Focused suites at the working head (all nix develop -c python -m pytest -q):
+
+- t/test_file_tools.py + t/test_protocol.py + t/test_protocol_runtime.py:
+  209 passed.
+- t/test_prolog_rlm_backend.py -k bounded_in_bytes: 1 passed.
+- t/test_tool_activity_events.py (8 passed), t/test_desktop_mobile_parity.py,
+  t/test_reasoning_stream.py, t/test_wire_floor.py: 121 passed combined.
+- t/test_zmq_transport.py: 28 passed (27 + the new FIFO pin).
+- Approval/file-access/plugin-approval suites (test_runtime_tool_approval,
+  test_tool_approval_policy, test_desktop_approval_prompt,
+  test_file_access_config, test_file_access_policy,
+  test_desktop_file_access_ui, test_plugin_tool_approval,
+  test_plugin_tool_approval_live_policy, test_task_approval_flow,
+  test_zara1_tool_approvals): 115 + 59 passed.
+
+Full battery: see Outcome below.

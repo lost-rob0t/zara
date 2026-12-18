@@ -1179,6 +1179,15 @@ def test_provider_reasoning_is_captured_and_wire_gated_on_both_surfaces() -> Non
     assert "is TurnActivityEvent.Thought ->" in android_tracker
     assert "TurnActivityEvent.Thought(event.text)" in android_actor
 
+    # #659: the Android-half v4 bound constants themselves, not just the
+    # validator helper names — the char/byte pair is the accept-set contract
+    # the producer clamps are checked against.
+    assert "maxToolInputsChars = 1024" in android_codec
+    assert "maxToolInputsBytes = 1024 * 4" in android_codec
+    assert "maxToolDiffChars = 4096" in android_codec
+    assert "maxToolDiffBytes = 4096 * 4" in android_codec
+    assert "maxApprovalInputsBytes = 1024" in android_codec
+
 
 def test_desktop_thinking_blocks_use_the_activity_expansion_layers() -> None:
     widgets = DESKTOP_CHAT_WIDGETS.read_text(encoding="utf-8")

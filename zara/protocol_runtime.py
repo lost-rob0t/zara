@@ -316,7 +316,12 @@ def _wire_tool_inputs(value: Any) -> str:
 def _wire_tool_diff(value: Any) -> str:
     if not isinstance(value, str):
         return ""
-    return value[:MAX_TOOL_DIFF_CHARS]
+    clean = "".join(
+        character
+        for character in value
+        if ord(character) not in _THOUGHT_CONTROL_CHARS
+    )
+    return clean[:MAX_TOOL_DIFF_CHARS]
 
 
 def _closed_body(

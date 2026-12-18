@@ -740,6 +740,78 @@ def receive_routed(socket: zmq.Socket, *, timeout_ms: int = 1000):
     return frames[0], decode_message(frames[1:]).message
 
 
+def test_assistant_thought_is_held_until_turn_accept_and_released_in_fifo_order(
+    zmq_context,
+    transport_config,
+):
+    # #659 punch item 9: the turn.accepted barrier holds pre-accept turn
+    # events (assistant.thought included) and releases them in FIFO order —
+    # pinned here end-to-end instead of resting on construction alone.
+    class ThoughtBeforeAcceptSupervisor(FakeSupervisor):
+        def submit(self, principal, command):
+            if isinstance(command, SubmitTurn):
+                self.bus.publish(
+                    events.ReasoningDelta(
+                        turn_id="turn-canonical",
+                        conversation_id=command.conversation_id,
+                        text="weighing it",
+                    )
+                )
+                self.bus.publish(
+                    events.ResponseText(
+                        turn_id="turn-canonical",
+                        conversation_id=command.conversation_id,
+                        text="done",
+                        truncated=False,
+                    )
+                )
+            return super().submit(principal, command)
+
+    endpoint = unique_endpoint("thought-fifo")
+    supervisor = ThoughtBeforeAcceptSupervisor()
+    principal = PrincipalContext("local-owner")
+    gateway = ZaraZmqGateway(
+        endpoint,
+        supervisor=supervisor,
+        principal=principal,
+        context=zmq_context,
+        config=transport_config,
+    )
+    gateway.start().result(timeout=1.0)
+    client = ZmqZaraClient(endpoint, context=zmq_context, config=transport_config)
+    subscription = client.subscribe(maxsize=8)
+    client.start().result(timeout=1.0)
+    try:
+        conversation_id = client.open_conversation("conversation-fifo").result(timeout=1.0)
+        receipt = client.submit(
+            SubmitTurn(
+                request_id="request-thought",
+                text="think",
+                conversation_id=conversation_id,
+            )
+        ).result(timeout=1.0)
+        assert receipt == CommandReceipt(
+            request_id="request-thought", turn_id="turn-canonical"
+        )
+
+        first = subscription.get(timeout=1.0)
+        second = subscription.get(timeout=1.0)
+        assert first.event == events.ReasoningDelta(
+            turn_id="turn-canonical",
+            conversation_id="conversation-fifo",
+            text="weighing it",
+        )
+        assert second.event == events.ResponseText(
+            turn_id="turn-canonical",
+            conversation_id="conversation-fifo",
+            text="done",
+            truncated=False,
+        )
+    finally:
+        client.close(timeout=1.0)
+        gateway.close(timeout=1.0)
+
+
 def test_submit_during_handshake_is_delivered_after_ready(zmq_context, transport_config):
     endpoint = unique_endpoint("handshake-queue")
     router = zmq_context.socket(zmq.ROUTER)
