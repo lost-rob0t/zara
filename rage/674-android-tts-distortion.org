@@ -1,0 +1,233 @@
+* Run identity
+- Consumed issue :: #674
+- Branch :: =rage/674-android-tts-distortion=
+- RAGE start commit :: =24161628bcb0b527b47469481d18c7e75cbfc500=
+
+* Iteration 1
+
+** Analyze (research)
+
+Consumed issue #674 (Forgejo, read via =tea issues 674=): operator reports
+two Android defects observed live 2026-12-17 — (1) TTS playback distorted /
+cracking, (2) other audio volume lowered ("ducks") while the agent chats,
+for the whole agent turn. Issue suspects audio focus and points at a
+"BargeInMonitor / VAD echo suppression" path.
+
+Sources examined (exact code, master =24161628b=):
+
+- =android/app/src/main/java/ai/zara/app/voice/AndroidAudioFocusPlatform.kt=
+  :: the only audio-focus consumer in the app. Builds
+  =AudioFocusRequest(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)= with
+  =USAGE_ASSISTANT/CONTENT_TYPE_SPEECH=. Per Android audio-focus semantics,
+  while this focus is held the system attenuates every other app's audio.
+- =android/app/src/main/java/ai/zara/app/voice/VoicePlaybackController.kt=
+  :: acquires focus on =AudioStarted=, releases on =AudioDone=/interrupt/close.
+- =zara/runtime/tts_output.py= :: =_publish_in_order= publishes
+  =AudioOutputStarted= ONCE per agent turn (first phrase of the turn,
+  =if not state.started=) and streams every phrase's PCM afterwards; the
+  turn ends with the final =audio.output.done=. So on the wire an agent
+  turn is ONE continuous audio region.
+- =android/.../voice/ZaraVoiceStreamCodec.kt= / =ZaraVoiceHelloCodec.kt=
+  :: Android offers exactly one output format (24 kHz mono pcm_s16le,
+  =AndroidAppSession.kt:216=), daemon selects it, =AudioOutputStarted=
+  carries the same rate, and =AndroidPcmOutput.start= builds the
+  =AudioTrack= at the event's rate. Sample-rate mismatch is ruled out.
+- =android/.../voice/AndroidPcmOutput.kt= :: playback buffer sized
+  =maxOf(minimumBuffer, sampleRate / 5 * 2)= — exactly 200 ms of mono
+  s16le — and =created.play()= fires inside =start()= BEFORE any PCM is
+  queued, so the track begins life underrunning on an empty buffer.
+- =zara/runtime/tts_output.py= chunk cadence :: PCM is published as
+  per-phrase blobs, ordered, with =pipeline_depth=2= synthesis; a phrase
+  boundary can stall while the next phrase synthesizes. The only jitter
+  absorber on Android is that 200 ms buffer.
+- =wiki/voice-output-pipeline.org= :: the desktop speaker contract
+  explicitly documents underrun resilience (bounded playback queue,
+  underrun accounting, bounded prebuffer "for underrun resilience").
+  The Android speaker has none of these — parity gap.
+- =android/.../voice/AudioRouteController.kt= (+ =AndroidAudioRoutePlatform=)
+  :: route interruptions (headset/BT changes) already interrupt playback
+  independently of audio focus.
+- Durable KB (.prolog/kb/) :: no prior audio-focus/duck/underrun findings;
+  =slice_contract.pl= only records wf3/wf6 battery evidence. Related fixed
+  issues confirmed: #466 (fail-loud TTS errors, daemon side), #175-era
+  commits (Android focus hardening: abandon-on-loss, retry) — historical
+  context for the focus subsystem that this run removes.
+- =t/test_daemon_tts_output.py=, =t/test_desktop_mobile_parity.py= :: no
+  assertions on Android focus or playback buffer; desktop daemon TTS suite
+  is untouched by this run (out of scope per task).
+- "BargeInMonitor" :: does not exist anywhere in =android/= — the issue's
+  echo-suppression suspicion has no code behind it. Nothing in the app
+  ever changes Zara's own playback volume either.
+
+Findings:
+
+1. Duck-for-whole-turn is structurally verified. The app requests
+   =AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK= — an explicit instruction to the
+   system to attenuate other apps' audio — and holds it from the turn's
+   first =AudioStarted= to the final =AudioDone=, i.e. the entire agent
+   speech region. This is exactly "volume is lowered while the agent is
+   chatting". It is not scoped to any barge-in window and is not
+   user-controllable, violating the issue's acceptance. There is no
+   Android focus gain type that avoids attenuation of others
+   (GAIN = others stop, GAIN_TRANSIENT = others pause,
+   MAY_DUCK = others duck); desktop playback requests nothing and mixes
+   over other audio, which is the behavior the operator wants by default.
+2. Distortion: the only deterministic Android-side defect on the playback
+   path is the underrun-prone speaker contract: a 200 ms buffer, started
+   =play()= on an empty track, fed by bursty per-phrase ZMQ chunks whose
+   gaps are unbounded at phrase-synthesis stalls. Underruns present as
+   crackle/"distortion". Device-specific candidates (Bluetooth codec,
+   DSP) cannot be excluded remotely and are noted as residual risk.
+3. Premise check: the duck half reproduces structurally in code; the
+   distortion half has a verified structural contributor (empty-buffer
+   start + 200 ms margin) but no on-device repro available to this run.
+   Proceeding with the Android-side fix, recording residual uncertainty.
+
+** Design (decisions)
+
+- D1. TTS playback must not request audio focus. Other audio keeps
+  playing at unchanged volume while Zara speaks (desktop parity; #674
+  acceptance "volume does not drop during agent chat"). The "deliberate
+  ducking mode" toggle named in the acceptance is NOT built here (that is
+  settings-surface work adjacent to #675; git history preserves the
+  removed subsystem for re-introduction).
+- D2. The focus subsystem becomes dead code and is removed per the
+  repo cleanup policy: =AudioFocusController=, =AndroidAudioFocusPlatform=,
+  the =audioFocus= plumbing on =VoicePlaybackController=, the
+  =AndroidAppSession= wiring, and the focus-specific tests
+  (=AudioFocusControllerTest=, =AudioFocusReleaseFailureTest=,
+  =AudioFocusSynchronousLossTest=, =VoicePlaybackAudioFocusTest=,
+  =VoicePlaybackStartFailurePrecedenceTest=, the latter being purely about
+  focus-abandon failure precedence). Playback interruption continues to
+  work through barge-in (=SpeechStarted= → =interrupt()=), audio-route
+  interruptions (=AudioRouteController=), and explicit stop. Known
+  trade-off recorded: the app no longer learns about competing focus
+  grabs (e.g. phone calls) and no longer pauses for them — accepted
+  because it matches desktop behavior and the operator's acceptance.
+- D3. A source-level wiring contract test guards the no-duck policy:
+  no file under =app/voice/= or =AndroidAppSession.kt= may reference
+  audio focus again (repo-idiomatic contract-test pattern, cf.
+  =VoiceDiagnosticWiringContractTest=).
+- D4. Speaker underrun resilience (Android side of the documented
+  desktop speaker contract): the =AudioTrack= buffer must hold a ≥500 ms
+  margin (=sampleRate= bytes for mono s16le) above the framework minimum,
+  and playback must not start until the first PCM chunk is queued
+  (prebuffer-on-first-write instead of =play()= on an empty track).
+- D5. To make D4 deterministically testable on the JVM (no Robolectric in
+  this repo), =AndroidPcmOutput= gains one narrow seam: a
+  =VoiceTrackFactory= that owns every =AudioTrack= framework interaction
+  (min-buffer query, builder, state checks, play/write/stop/release).
+  Production behavior keeps the default factory so =AndroidAppSession=
+  wiring is unchanged. Tests drive a fake track and assert the actual
+  policy: buffer size passed to the factory, play deferred until first
+  write, blocking-write loop, stop/close semantics.
+- D6. Scope fences: no desktop/daemon changes; no playback toggle
+  (#675); no new dependencies; no linters. Diff limited to Android voice
+  audio files, their tests, CHANGELOG, wiki.
+- D7. Verification gates: focused red→green gradle unit tests
+  (=:app:testDebugUnitTest --tests=), Python suites
+  =t/test_daemon_tts_output.py= + =t/test_desktop_mobile_parity.py=
+  (desktop must stay untouched green), then the full battery
+  =nix develop -c bash scripts/test-all.sh= once at the candidate head.
+  Acceptance mapping: "no distortion" → D4 tests; "no volume drop during
+  agent chat" → D3 contract test + D1/D2 removal.
+
+** Red / Green (TDD evidence)
+
+New deterministic JVM tests (no Robolectric in this repo; the seam is the
+minimal harness change that makes the speaker policy testable):
+
+- =android/app/src/test/java/ai/zara/app/voice/AndroidPcmOutputTest.kt=
+  (12 tests, fake =VoiceTrackFactory=) — required behavior: ≥500 ms jitter
+  margin above the framework minimum; playback never starts before the
+  first PCM chunk; ordered blocking-write loop incl. partial writes;
+  stop-before-playback still releases; loud failure paths (double start,
+  write/stop before start, invalid rate/channels, odd/empty PCM, failed
+  init, failed play) leave the output idle/releasable.
+- =android/app/src/test/java/ai/zara/app/voice/TtsAudioFocusContractTest.kt=
+  (2 tests, repo-idiomatic source-contract pattern) — required behavior:
+  no file under =app/voice/= and not =AndroidAppSession.kt= references
+  audio focus again (no-duck policy is structural, not incidental).
+
+Seam note: =VoiceTrackFactory=/=VoiceTrackHandle= were introduced first as
+a pure harness refactor with the OLD policy unchanged (200 ms buffer,
+=play()= in =start()=), so the red evidence below is behavioral, not
+compile-level. One test-side expectation bug (partial-write total counted
+as 10 instead of 8 bytes) was fixed before the green run; it never
+masked a production defect.
+
+RED evidence — =nix develop . -c gradle :app:testDebugUnitTest --tests
+"ai.zara.app.voice.AndroidPcmOutputTest" --tests
+"ai.zara.app.voice.TtsAudioFocusContractTest"= (android flake devshell,
+worktree at post-harness-refactor state):
+=15 tests completed, 7 failed, BUILD FAILED=, each for the expected old
+behavior:
+
+- =speaker buffer holds at least half a second of mono s16le pcm= —
+  =expected:<24000> but was:<9600>= (old 200 ms policy).
+- =speaker stays silent until the first pcm chunk is queued= —
+  =playback started on an empty buffer expected:<0> but was:<1>= (old
+  =play()= in =start()=).
+- =stop before playback still releases the track= — =expected:<0> but
+  was:<1>= (play already happened in start).
+- =play failure on the first chunk...= — =IllegalStateException: Android
+  speaker failed to start= thrown from =start()= (old lifecycle), not
+  from =write()=.
+- =TtsAudioFocusContractTest= both tests failed — audio focus references
+  present in =AndroidAudioFocusPlatform.kt= / =AudioFocusController.kt= /
+  =AndroidAppSession.kt= wiring.
+
+GREEN evidence — after the policy change (500 ms margin, deferred play)
+and the focus removal: same gradle invocation including
+=ai.zara.app.voice.VoicePlaybackControllerTest=: =BUILD SUCCESSFUL=
+(15/15). Full =:app:testDebugUnitTest=: =BUILD SUCCESSFUL= (all modules'
+app suite green with the focus subsystem removed and its five focus-only
+test files deleted). Python suites recorded via =prolog-verify observe=
+at this worktree: =nix develop -c python3 -m pytest -q
+t/test_daemon_tts_output.py t/test_desktop_mobile_parity.py= →
+=60 passed=, desktop untouched green.
+
+** Outcome
+
+- Implementation commit :: =f9d64eead= — fix(android): undistorted TTS
+  playback, no whole-turn audio ducking (#674). Diff scope: Android voice
+  audio files, their tests, CHANGELOG, =wiki/voice-output-pipeline.org=
+  only (14 files, +366/−615; the negative count is the removed dead focus
+  subsystem). Desktop/daemon untouched. No new dependencies, no linters,
+  #675 playback toggle not implemented.
+- Focused gates :: =:app:testDebugUnitTest= (full app unit suite)
+  BUILD SUCCESSFUL at =f9d64eead=; =nix develop -c python3 -m pytest -q
+  t/test_daemon_tts_output.py t/test_desktop_mobile_parity.py= → 60
+  passed (machine-observed via =prolog-verify observe=, run
+  =.prolog/runs/= in this worktree).
+- Full battery :: =nix develop -c bash scripts/test-all.sh= at =f9d64eead=
+  → =Phases passed: 13, Phases failed: 0, ALL PHASES PASSED=, exit 0.
+  No failures to classify: zero branch-caused failures, zero master drift
+  observed in this run.
+- Gate coverage note :: =scripts/test-all.sh= does not run the separate
+  Android device gate (=scripts/test-android.sh=; needs the android
+  devshell + APK builds). The touched-module surface is the =:app= JVM
+  unit suite, which is green at the candidate head; the on-device
+  underrun/distortion acceptance ("clean at all volumes across a
+  representative device set") remains an operator device-validation step,
+  as the structural fixes here cannot exercise a real speaker.
+- PR :: https://git.starintel.actor/nsaspy/zara/pulls/683 — Forgejo
+  =git.starintel.actor/nsaspy/zara=, branch =rage/674-android-tts-distortion=,
+  head =4d046ed7d=, single implementation commit =f9d64eead= on top of
+  =origin/master= =24161628b= (merge-base verified), titled
+  =fix(android): undistorted TTS playback, no whole-turn audio ducking
+  (#674)=, body carries =Closes #674= for auto-close; =tea= confirms the
+  PR is open and mergeable (No Conflicts with master).
+- Residual risks / follow-ups :: (1) distortion root cause is fixed
+  structurally (underrun margin + no empty-buffer start); device-specific
+  causes (Bluetooth codec, DSP) cannot be excluded remotely — if the
+  operator still hears distortion on-device, capture a reference-tone
+  repro per the issue's test oracle. (2) The acceptance's "deliberate
+  ducking mode" user toggle is deliberately NOT built here (settings
+  surface, adjacent to #675); the removed focus subsystem is preserved in
+  git history for that re-introduction. (3) The app no longer pauses TTS
+  during phone calls (no focus ⇒ no loss notifications); desktop-parity
+  behavior per the issue acceptance, but worth an explicit operator nod.
+- Run ledger :: this run's verification state lives in this worktree's
+  =.prolog/= (=init --task 674-android-tts=); the primary checkout's
+  slice ledger is untouched (no milestone task claims #674).

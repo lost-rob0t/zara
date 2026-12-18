@@ -94,11 +94,9 @@ import ai.zara.app.prolog.PrologSource
 import ai.zara.app.prolog.PrologSourceAnalyzer
 import ai.zara.app.prolog.PrologWorkspace
 import ai.zara.app.prolog.PrologWorkspaceCatalog
-import ai.zara.app.voice.AndroidAudioFocusPlatform
 import ai.zara.app.voice.AndroidAudioRoutePlatform
 import ai.zara.app.voice.AndroidPcmOutput
 import ai.zara.app.voice.AndroidPcmRecorder
-import ai.zara.app.voice.AudioFocusController
 import ai.zara.app.voice.AudioRouteController
 import ai.zara.app.voice.AudioRouteSnapshot
 import ai.zara.app.voice.AuthenticatedVoiceIngress
@@ -267,14 +265,9 @@ class AndroidAppSession(context: Context) : AutoCloseable {
         )
         voiceStreamSink = VoiceStreamSinkActor(
             playbackFactory = { sessionId ->
-                val audioFocus = AudioFocusController(
-                    platform = AndroidAudioFocusPlatform(context.applicationContext),
-                    onLoss = { interruptVoicePlayback() },
-                )
                 VoicePlaybackController(
                     output = AndroidPcmOutput(),
                     sessionId = sessionId,
-                    audioFocus = audioFocus,
                 )
             },
             stateObserver = { streamState ->

@@ -10,7 +10,6 @@ interface PcmOutput : AutoCloseable {
 class VoicePlaybackController(
     private val output: PcmOutput,
     sessionId: String,
-    private val audioFocus: AudioFocusController? = null,
 ) : AutoCloseable {
     private var state = VoiceStreamState.connected(sessionId)
     private var outputActive = false
@@ -25,22 +24,16 @@ class VoicePlaybackController(
             is VoiceStreamEvent.AudioStarted -> {
                 val next = reduceVoiceStream(state, event)
                 if (outputActive) {
-                    val stopFailure = runCatching { stopOutputAndReleaseFocus() }.exceptionOrNull()
+                    val stopFailure = runCatching { stopOutput() }.exceptionOrNull()
                     if (stopFailure != null) {
                         state = clearAudioState()
                         throw stopFailure
                     }
                 }
-                if (audioFocus?.acquire() == false) {
-                    state = clearAudioState()
-                    throw IllegalStateException("Android assistant audio focus was denied")
-                }
                 try {
                     output.start(event.sampleRate, event.channels)
                 } catch (error: Throwable) {
-                    val focusFailure = runCatching { audioFocus?.release() }.exceptionOrNull()
                     state = clearAudioState()
-                    if (focusFailure != null) error.addSuppressed(focusFailure)
                     throw error
                 }
                 outputActive = true
@@ -52,7 +45,7 @@ class VoicePlaybackController(
                 try {
                     output.write(event.pcm.copyOf())
                 } catch (error: Throwable) {
-                    val cleanupError = runCatching { stopOutputAndReleaseFocus() }.exceptionOrNull()
+                    val cleanupError = runCatching { stopOutput() }.exceptionOrNull()
                     state = clearAudioState()
                     if (cleanupError != null) error.addSuppressed(cleanupError)
                     throw error
@@ -62,7 +55,7 @@ class VoicePlaybackController(
             is VoiceStreamEvent.AudioDone -> {
                 val next = reduceVoiceStream(state, event)
                 val stopFailure = if (outputActive) {
-                    runCatching { stopOutputAndReleaseFocus() }.exceptionOrNull()
+                    runCatching { stopOutput() }.exceptionOrNull()
                 } else {
                     null
                 }
@@ -79,9 +72,9 @@ class VoicePlaybackController(
         check(!closed) { "voice playback is closed" }
         val interrupted = state.audio ?: return null
         val stopFailure = if (outputActive) {
-            runCatching { stopOutputAndReleaseFocus() }.exceptionOrNull()
+            runCatching { stopOutput() }.exceptionOrNull()
         } else {
-            runCatching { audioFocus?.release() }.exceptionOrNull()
+            null
         }
         state = clearAudioState()
         if (stopFailure != null) throw stopFailure
@@ -92,9 +85,9 @@ class VoicePlaybackController(
         if (closed) return
         closed = true
         val stopFailure = if (outputActive) {
-            runCatching { stopOutputAndReleaseFocus() }.exceptionOrNull()
+            runCatching { stopOutput() }.exceptionOrNull()
         } else {
-            runCatching { audioFocus?.release() }.exceptionOrNull()
+            null
         }
         val closeFailure = runCatching { output.close() }.exceptionOrNull()
         state = clearAudioState()
@@ -105,12 +98,11 @@ class VoicePlaybackController(
         if (closeFailure != null) throw closeFailure
     }
 
-    private fun stopOutputAndReleaseFocus() {
+    private fun stopOutput() {
         try {
             output.stop()
         } finally {
             outputActive = false
-            audioFocus?.release()
         }
     }
 
