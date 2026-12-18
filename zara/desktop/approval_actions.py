@@ -16,6 +16,7 @@ from zara.runtime.commands import (
     ClearToolAlways,
     FetchApprovalInputs,
     FileAccessReceipt,
+    RejectTool,
 )
 
 
@@ -65,6 +66,8 @@ class ApprovalDecisionSupport:
                 tool_name=request.tool_name,
                 tool_run_id=tool_run_id,
             )
+        elif decision == "reject":
+            command = RejectTool(tool_run_id=tool_run_id)
         else:
             command = ApproveTool(tool_run_id=tool_run_id)
         self._approval_requests[command.request_id] = tool_run_id

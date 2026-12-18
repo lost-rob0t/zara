@@ -116,3 +116,16 @@
   happens to the existing bar (remove? hide? both channels resolve the
   same =pending_approvals=?) and lift the #666 fence; that is a larger
   design decision than this dispatch authorized.
+
+* Iteration 2 — Option A implementation (coordinator re-scope accepted)
+
+- Consumed issue :: #512 (same run identity; branch =rage/512-approval-card=)
+- RAGE continuation commit :: =84c4f3b39= (this log's iteration-1 commit),
+  rebased target =origin/master= =2924d67a6= (unchanged; rebase no-op).
+- Scope from the coordinator: (1) Deny button mirroring "Allow once" via
+  =_decide_approval(run_id, "reject")= → =RejectTool= through the same
+  =bridge.submit= path, no reason prompt; (2) bounded in-memory
+  recent-decision history in its own module, surfaced near the bar;
+  (3) pin auto-dismiss/lamp consistency with only missing assertions;
+  fences: no bar move (#666), no always-allow semantics change (#668),
+  no conversation models/store edits (#646), no wire changes, no new deps.
