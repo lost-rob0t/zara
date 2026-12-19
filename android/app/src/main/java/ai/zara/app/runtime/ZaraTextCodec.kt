@@ -24,6 +24,7 @@ sealed interface TextServerMessage {
         val maxPayloadFrames: Int,
         val maxPayloadFrameBytes: Int,
         val maxPayloadBytes: Int,
+        val turnEventWaitMillis: Int? = null,
     ) : TextServerMessage
 
     data class TurnAccepted(
@@ -179,12 +180,16 @@ object ZaraTextCodec {
         "payload_count", "flags", "body",
     )
 
-    fun encodeHello(requestId: String, timestampNs: Long): List<ByteArray> {
+    fun encodeHello(requestId: String, timestampNs: Long, turnEventWaitMillis: Int): List<ByteArray> {
         val id = token("id", requestId)
         requireTimestamp(timestampNs)
+        require(turnEventWaitMillis > 0) { "turn event wait must be positive" }
         return frames(
             linkedMapOf(
-                "body" to linkedMapOf("versions" to listOf(1L)),
+                "body" to linkedMapOf(
+                    "turn_event_wait_ms" to turnEventWaitMillis.toLong(),
+                    "versions" to listOf(1L, 2L),
+                ),
                 "id" to id,
                 "payload_count" to 0L,
                 "timestamp_ns" to timestampNs,
@@ -256,22 +261,33 @@ object ZaraTextCodec {
 
         return when (type) {
             "hello.ok" -> {
-                rejectUnknown(
-                    body,
+                val negotiatedVersion = requireProtocolVersion(body)
+                val allowedHelloKeys = if (negotiatedVersion >= 2) {
+                    setOf(
+                        "version", "max_payload_frames", "max_payload_frame_bytes",
+                        "max_payload_bytes", "audio_output_format", "turn_event_wait_ms",
+                    )
+                } else {
                     setOf(
                         "version", "max_payload_frames", "max_payload_frame_bytes",
                         "max_payload_bytes", "audio_output_format",
-                    ),
-                    "hello.ok body",
-                )
+                    )
+                }
+                rejectUnknown(body, allowedHelloKeys, "hello.ok body")
+                val turnEventWaitMillis = if (negotiatedVersion >= 2) {
+                    optionalPositiveInt(body, "turn_event_wait_ms")
+                } else {
+                    null
+                }
                 TextServerMessage.HelloOk(
                     id = id,
                     replyTo = wireRequired(replyTo, "hello.ok requires reply_to"),
                     sessionId = wireRequired(sessionId, "hello.ok requires session_id"),
-                    version = requireProtocolVersion(body),
+                    version = negotiatedVersion,
                     maxPayloadFrames = requirePositiveInt(body, "max_payload_frames"),
                     maxPayloadFrameBytes = requirePositiveInt(body, "max_payload_frame_bytes"),
                     maxPayloadBytes = requirePositiveInt(body, "max_payload_bytes"),
+                    turnEventWaitMillis = turnEventWaitMillis,
                 )
             }
             "turn.accepted" -> {
@@ -478,12 +494,19 @@ object ZaraTextCodec {
     private fun requireProtocolVersion(body: Map<String, Any?>): Int {
         val raw = body["version"] as? Long
             ?: throw ZaraWireException("version must be integer", code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_VERSION_MISMATCH)
-        if (raw != 1L) {
+        if (raw != 1L && raw != 2L) {
             throw ZaraWireException(
                 "server protocol version $raw is not supported",
                 code = ai.zara.app.telemetry.ZaraFailureCodes.PROTOCOL_VERSION_MISMATCH,
             )
         }
+        return raw.toInt()
+    }
+
+    private fun optionalPositiveInt(body: Map<String, Any?>, key: String): Int? {
+        val raw = body[key] ?: return null
+        if (raw !is Long) throw ZaraWireException("$key must be integer")
+        if (raw < 1 || raw > Int.MAX_VALUE) throw ZaraWireException("$key is out of range")
         return raw.toInt()
     }
 

@@ -106,7 +106,7 @@ def test_ci_installs_and_launches_code_editor_on_emulator():
     workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
     smoke = (ROOT / "scripts/test-android-emulator-install.sh").read_text()
 
-    assert 'bash scripts/test-android-emulator-install.sh "$serial" "$SOURCE_SHA"' in workflow
+    assert 'bash scripts/test-android-emulator-install.sh "emulator-5554" "$SOURCE_SHA"' in workflow
     assert 'adb -s "$serial" install -r "$code_apk"' in smoke
     assert 'cmd package path ai.zara.code.editor' in smoke
     assert 'am start -W -n ai.zara.code.editor/.MainActivity' in smoke
@@ -129,14 +129,25 @@ def test_android_latest_reports_build_failures_to_issue_383():
 
 
 def test_android_latest_caps_gradle_memory_like_the_proven_gate():
-    # Four consecutive android-latest builds lost their gradle daemons
-    # ("disappeared unexpectedly", runs 388/394/397/400 on 2026-12-01)
-    # while org-android-ui passed repeatedly with a bounded heap. The
-    # rolling-channel build must carry the same proven cap.
+    # Run 479's ceilings dump measured the android job container at a
+    # hard 2 GiB cgroup (memory.max 2147483648) with memory.peak at the
+    # wall — a 1536m daemon plus workers alone crossed it during Kotlin
+    # compilation (runs 444/454/461/474/479). Gradle sizing is now owned
+    # per-phase by the gate script against that measured budget: 1g
+    # assembly, 768m fixture-free tests, 512m per interop phase, one
+    # test JVM at a time, and in-process Kotlin so no second JVM exists.
+    gate = (ROOT / "scripts/test-android.sh").read_text()
+
+    assert 'export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx1g -Dorg.gradle.workers.max=2' in gate
+    assert 'export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx768m -Dorg.gradle.workers.max=1' in gate
+    assert gate.count('export GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx512m -Dorg.gradle.workers.max=1') == 2
+    assert gate.count("-Dkotlin.compiler.execution.strategy=in-process") == 4
+
     workflow = (ROOT / ".github/workflows/android-latest.yml").read_text()
-    build_job = workflow.split("\n  build-android-latest:", 1)[1].split("\n  publish-android-latest:", 1)[0]
-    assert "-Xmx1536m" in build_job
-    assert "org.gradle.workers.max" in build_job
+    build_job = workflow.split("\n  build-android-latest:", 1)[1].split(
+        "\n  publish-android-latest:", 1
+    )[0]
+    assert "GRADLE_OPTS" not in build_job
 
 
 def test_android_latest_verifies_code_editor_stable_signer_before_publish():

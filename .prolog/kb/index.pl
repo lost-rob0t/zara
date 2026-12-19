@@ -2,11 +2,13 @@
 :- ensure_loaded(daemon_startup).
 :- ensure_loaded(voice_ingress_stt).
 :- ensure_loaded(desktop_copilot_ui).
+:- ensure_loaded(agent_steering).
 :- ensure_loaded(org_fleet_delivery).
 :- ensure_loaded(android_toolchain).
 :- ensure_loaded(android_model_providers).
 :- ensure_loaded(android_pairing).
 :- ensure_loaded(android_automation_docs).
+:- ensure_loaded(remote_transport_selfheal).
 :- ensure_loaded(desktop_prolog_ide).
 :- ensure_loaded(desktop_selfmod_wave).
 :- ensure_loaded(desktop_pairing_host).
@@ -15,6 +17,7 @@
 :- ensure_loaded(plugin_catalog).
 :- ensure_loaded(slice_contract).
 :- ensure_loaded(expert_tools_surface).
+:- ensure_loaded(skill_system).
 :- ensure_loaded(coding_agents).
 :- ensure_loaded(ci_forgejo_gate).
 :- ensure_loaded(forgejo_ci_platform).

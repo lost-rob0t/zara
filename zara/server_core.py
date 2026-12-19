@@ -194,6 +194,7 @@ class RuntimeSupervisor:
 
         backend_name = str(config.get("agent", "backend", "langgraph")).strip().lower()
         if backend_name in {"prolog_rlm", "prolog-rlm"}:
+            from zara.context import ContextAttachmentStore
             from zara.runtime.prolog_rlm import PrologRLMRuntimeBackend
 
             endpoint = str(config.get("agent", "prolog_rlm_endpoint", "http://127.0.0.1:18765/zara-runtime/v1"))
@@ -222,6 +223,8 @@ class RuntimeSupervisor:
                 return PrologRLMRuntimeBackend(
                     endpoint,
                     principal_id=principal.principal_id,
+                    principal=principal,
+                    attachment_store=ContextAttachmentStore(principal=principal),
                     read_tooling=read_tooling,
                     host_token=os.environ.get("ZARA_RUNTIME_HOST_TOKEN") if read_tooling or effect_journal else None,
                     effect_journal=effect_journal,
@@ -588,11 +591,14 @@ class ZaraServer:
 
         sample_rate = self._audio_output_sample_rate()
         try:
+            tts_section = self._tts_section()
             self._tts_bridge = TtsOutputBridge(
                 subscription=supervisor.subscribe(principal, maxsize=256),
                 publish=lambda event: supervisor.publish(principal, event),
                 engine_factory=self._build_tts_engine,
                 sample_rate=sample_rate,
+                phrase_backlog=int(tts_section.get("phrase_backlog", 32)),
+                pipeline_depth=int(tts_section.get("pipeline_depth", 2)),
             )
         except AttributeError:
             self._tts_bridge = None
@@ -627,15 +633,21 @@ class ZaraServer:
         except Exception:
             return 24000
 
-    def _build_tts_engine(self):
-        from zara.tts.engine import TTSEngine
-
+    def _tts_section(self) -> dict:
         config = self._config
         if config is None:
             from zara.config import get_config
 
             config = get_config()
-        tts_section = config.get_section("tts") or {}
+        try:
+            return config.get_section("tts") or {}
+        except Exception:
+            return {}
+
+    def _build_tts_engine(self):
+        from zara.tts.engine import TTSEngine
+
+        tts_section = self._tts_section()
         provider = str(tts_section.get("provider", "llamacpp"))
         return TTSEngine(provider=provider, config={"tts": tts_section})
 

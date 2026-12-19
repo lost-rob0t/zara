@@ -129,6 +129,15 @@ sample_rate = 16000
 connect_timeout = 5.0
 read_timeout = 20.0
 total_timeout = 30.0
+# Qwen3 streaming provider (used when provider = "qwen3")
+endpoint = "http://localhost:7860"  # or QWEN3_TTS_URL
+voice = "demo_speaker0"  # or QWEN3_VOICE
+# Streaming phrase pipeline (daemon audio output)
+phrase_backlog = 32         # max phrases queued per turn before merge-on-full
+pipeline_depth = 2          # phrases synthesized concurrently; publish stays ordered
+speaker_queue_blocks = 256  # wake listener playback queue; drops tail when stalled
+speaker_prebuffer_blocks = 1   # blocks held before playback starts
+speaker_prebuffer_timeout = 0.25  # seconds before a partial prebuffer flushes
 
 [llm]
 # LLM provider for agent mode
@@ -273,6 +282,17 @@ skill_max_tokens = 6000
 [skills]
 enabled = true
 search_paths = []
+# Prolog-native runtime skills (ZARA-SKILL/1). Project .zara/skills and the
+# XDG global skills directory are scanned by default; extra roots here are
+# additive fallbacks after the project and global roots.
+prolog_enabled = true
+prolog_search_paths = []
+# Repo skill roots (<repo>/.zara/skills and <repo>/skills/runtime) are
+# repository content: consulting them executes Prolog directives as Zara's
+# user. Keep this false unless you trust the selected repository; roots
+# inside the selected repository are dropped unless trusted, wherever
+# they were configured.
+trust_project_skills = false
 
 [memory]
 # Long-term memory settings
@@ -1001,17 +1021,22 @@ class ZaraConfig:
             return None
 
         expanded = os.path.expanduser(os.path.expandvars(str(prompt_value)))
-        prompt_path = Path(expanded)
-        if not prompt_path.is_absolute():
-            candidate = self.config_dir / expanded
-            if candidate.exists():
-                prompt_path = candidate
+        try:
+            prompt_path = Path(expanded)
+            if not prompt_path.is_absolute():
+                candidate = self.config_dir / expanded
+                if candidate.exists():
+                    prompt_path = candidate
 
-        if prompt_path.exists() and prompt_path.is_file():
-            try:
-                return prompt_path.read_text(encoding="utf-8")
-            except Exception:
-                return str(prompt_value)
+            if prompt_path.exists() and prompt_path.is_file():
+                try:
+                    return prompt_path.read_text(encoding="utf-8")
+                except Exception:
+                    return str(prompt_value)
+        except OSError:
+            # The value is not a usable path (long or malformed); treat it as
+            # literal prompt text.
+            pass
 
         return str(prompt_value)
 

@@ -85,6 +85,10 @@ def curve_client_config(config: Optional[ZaraConfig] = None) -> Optional[CurveCl
     )
     if not any(values):
         paired = _paired_profile(config)
+        if paired is None:
+            from zara.pairing import ensure_local_pairing
+
+            paired = ensure_local_pairing(config)
         return None if paired is None else paired.curve_config()
     if not all(values):
         raise ValueError(
@@ -102,6 +106,7 @@ def create_daemon_client(
     endpoint: Optional[str] = None,
     *,
     config: Optional[ZaraConfig] = None,
+    transport: Optional["TransportConfig"] = None,
     **kwargs,
 ) -> "ZmqZaraClient":
     """Construct the canonical configured ZARA/1 client."""
@@ -116,6 +121,8 @@ def create_daemon_client(
     curve_client = curve_client_config(config)
     if curve_client is not None:
         kwargs["curve_client"] = curve_client
+    if transport is not None:
+        kwargs["config"] = transport
 
     return ZmqZaraClient(
         resolve_daemon_endpoint(config, explicit=endpoint),

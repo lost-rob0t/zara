@@ -49,7 +49,7 @@ jobs:
           python3 -m unittest discover -s t -p test_android_local_session_api_contract.py -v
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Run canonical Android gate
         shell: bash
@@ -60,7 +60,7 @@ jobs:
 
       - name: Retain exact source and diagnostic evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: local-cloud-diagnostics-${{ github.sha }}
@@ -73,7 +73,7 @@ jobs:
 
       - name: Retain phone and LLM service debug APKs
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: local-cloud-apks-${{ github.sha }}

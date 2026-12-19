@@ -316,6 +316,12 @@ def test_speak_text_defaults_to_llamacpp_provider(monkeypatch):
                 return {}
             return super().get_section(name)
 
+        def get_agent_system_prompt(self):
+            # Hermetic against the operator's live config: the real
+            # [agent].system_prompt may point at a file that does not exist
+            # here, and build_action_context resolves it during _speak_text.
+            return None
+
     config = EmptyTtsConfig()
     monkeypatch.setattr(agent_mode_module, "get_config", lambda: config)
     monkeypatch.setattr(agent_mode_module, "TTSEngine", FakeEngine)

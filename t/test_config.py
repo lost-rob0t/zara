@@ -402,3 +402,49 @@ def test_set_value_rejects_invalid_provider_and_leaves_file_untouched(tmp_path):
 
     assert config_path.read_text() == original
     assert config.get("tts", "provider") == "llamacpp"
+
+
+def test_inline_json_system_prompt_returns_literal(tmp_path):
+    config_path = tmp_path / "config.toml"
+    evidence = ",".join('"mem-%08d"' % index for index in range(40))
+    blob = (
+        '{"name":"Mara","presentation":"feminine adult",'
+        '"voice":"affectionate, confident","principles":["adult-to-adult"]}\n'
+        '{"organicRelationshipState":{"affinityScore":0.5,'
+        '"evidence":[%s]}}' % evidence
+    )
+    assert len(blob) > 255
+    config_path.write_text(
+        '[agent]\nsystem_prompt = """%s"""\n' % blob, encoding="utf-8"
+    )
+    config = ZaraConfig(str(config_path))
+
+    assert config.get_agent_system_prompt() == blob
+
+
+def test_relative_system_prompt_file_still_resolves(tmp_path):
+    config_path = tmp_path / "config.toml"
+    prompt_file = tmp_path / "zara" / "prompt.md"
+    prompt_file.parent.mkdir()
+    prompt_file.write_text("You are Zara.", encoding="utf-8")
+    config_path.write_text(
+        '[agent]\nsystem_prompt = "zara/prompt.md"\n', encoding="utf-8"
+    )
+    config = ZaraConfig(str(config_path))
+
+    assert config.get_agent_system_prompt() == "You are Zara."
+
+
+def test_agent_system_prompt_that_is_not_a_usable_path_returns_literally(tmp_path):
+    """A system_prompt value that is not a usable file path returns as literal text.
+
+    The operator's live config can carry a persona JSON blob as system_prompt;
+    get_agent_system_prompt used to stat() it as a relative path under
+    config_dir and crash with OSError (name too long) on any caller.
+    """
+    config_path = tmp_path / "config.toml"
+    persona = '{"name":"Mara","presentation":"feminine adult","voice":"affectionate"}'
+    config_path.write_text("[agent]\nsystem_prompt = '" + persona + "'\n")
+    config = ZaraConfig(str(config_path))
+
+    assert config.get_agent_system_prompt() == persona

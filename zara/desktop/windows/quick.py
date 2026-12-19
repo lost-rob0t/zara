@@ -24,12 +24,21 @@ from zara.desktop.chat_widgets import (
     ChatComposer,
     ComposerActionButton,
     MessageWidget,
+    SteeringQueueBar,
 )
 from zara.desktop.conversation import ConversationService, ConversationUpdate, MessageRole
 from zara.desktop.chat_widgets import ChatComposer, ComposerActionButton, MessageWidget
 from zara.desktop.conversation import ConversationService, ConversationUpdate
 from zara.desktop.file_access import FILE_ACCESS_MODE_ITEMS, FileAccessControl
 from zara.desktop.qt_bridge import QtRuntimeBridge
+from zara.desktop.icons import (
+    SpinnerIcon,
+    announcement_for_state,
+    glyph_for_state,
+    icon,
+    make_icon_button,
+    role_for_state,
+)
 from zara.desktop.state import DesktopStatus, INITIAL_STATUS
 from zara.desktop.theme import refresh_dynamic_style
 from zara.runtime.commands import CancelTurn, SubmitTurn
@@ -149,21 +158,27 @@ class QuickCopilotWindow(QWidget):
         self.title_label.setObjectName("zaraQuickTitle")
         self.provider_label = QLabel()
         self.provider_label.setObjectName("zaraQuickProvider")
-        self.new_chat_button = QPushButton("New chat")
+        self.new_chat_button = QPushButton()
         self.new_chat_button.setObjectName("zaraSecondaryAction")
         self.new_chat_button.setAccessibleName("Start a new chat")
         self.new_chat_button.setToolTip("Start a new chat")
-        self.expand_button = QPushButton("History")
+        self.expand_button = QPushButton()
         self.expand_button.setObjectName("zaraSecondaryAction")
         self.expand_button.setAccessibleName("Change conversation view")
-        self.thoughts_button = QPushButton("Expand thoughts")
+        self.expand_button.setToolTip("Conversation history and view")
+        self.thoughts_button = QPushButton()
         self.thoughts_button.setObjectName("zaraThoughtsToggle")
         self.thoughts_button.setAccessibleName("Expand all tool activity")
         self.thoughts_button.setToolTip("Expand or collapse every tool call and thought")
-        self.settings_button = QPushButton("Settings")
+        self.thoughts_button.setCheckable(True)
+        self.settings_button = QPushButton()
         self.settings_button.setObjectName("zaraSecondaryAction")
         self.settings_button.setAccessibleName("Open settings")
         self.settings_button.setToolTip("Settings")
+        make_icon_button(self.new_chat_button, "new-chat")
+        make_icon_button(self.expand_button, "history")
+        make_icon_button(self.thoughts_button, "chevron-down")
+        make_icon_button(self.settings_button, "settings")
 
         self.header_frame = QFrame()
         self.header_frame.setObjectName("zaraQuickHeader")
@@ -192,6 +207,8 @@ class QuickCopilotWindow(QWidget):
 
         self.runtime_status_label = QLabel()
         self.runtime_status_label.setObjectName("zaraQuickRuntimeStatus")
+        self.runtime_status_label.setMinimumWidth(18)
+        self.runtime_status_spinner: SpinnerIcon | None = None
         self.runtime_detail_label = QLabel()
         self.runtime_detail_label.setObjectName("zaraQuickRuntimeDetail")
         self.runtime_detail_label.setWordWrap(True)
@@ -252,6 +269,8 @@ class QuickCopilotWindow(QWidget):
         self.action_button.setEnabled(False)
         self.attach_bar = AttachmentBar()
         self.attach_bar.error_reported.connect(self._show_command_error)
+        self.steering_bar = SteeringQueueBar()
+        self.steering_bar.removal_requested.connect(self._remove_steering_entry)
 
         buttons = QVBoxLayout()
         buttons.addWidget(self.action_button)
@@ -267,7 +286,7 @@ class QuickCopilotWindow(QWidget):
         composer_row = QHBoxLayout()
         composer_row.setSpacing(8)
         composer_row.addWidget(
-            self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignBottom
+            self.attach_bar.attach_button, 0, Qt.AlignmentFlag.AlignVCenter
         )
         composer_row.addWidget(self.composer, 1)
         composer_row.addLayout(buttons)
@@ -279,6 +298,7 @@ class QuickCopilotWindow(QWidget):
         layout.addWidget(self.header_frame)
         layout.addWidget(self.command_error_label)
         layout.addWidget(self.message_scroll, 1)
+        layout.addWidget(self.steering_bar)
         layout.addWidget(self.composer_shell)
 
         self.composer.submit_requested.connect(self.submit_current_text)
@@ -365,6 +385,10 @@ class QuickCopilotWindow(QWidget):
 
     def regenerate_from_message(self, message_id: str) -> None:
         """Resubmit the latest user turn on explicit request from a reply."""
+        # Regenerate stays a no-op while the request's receipt is outstanding:
+        # resubmitting the same text then would duplicate the in-flight turn.
+        if self.conversations.has_pending_request(self.current_conversation_id):
+            return
         state = self.conversations.get_state(self.current_conversation_id)
         last_user = state.latest_message(role=MessageRole.USER)
         if last_user is None:
@@ -382,14 +406,23 @@ class QuickCopilotWindow(QWidget):
     def _sync_thoughts_button(self) -> None:
         expanded = self._tool_activity_expanded
         full = "Collapse thoughts" if expanded else "Expand thoughts"
-        self.thoughts_button.setText("Thoughts" if self.width() < 720 else full)
+        self.thoughts_button.setText("")
+        self.thoughts_button.setIcon(
+            icon("chevron-up" if expanded else "chevron-down")
+        )
         self.thoughts_button.setAccessibleName(
             "Collapse all tool activity" if expanded else "Expand all tool activity"
         )
+        self.thoughts_button.setToolTip(full)
 
     def _submit_turn_text(self, text: str) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
-        if state.active_turn_id or self.conversations.has_pending_request(self.current_conversation_id):
+        if state.active_turn_id:
+            # Steer only for a genuinely active turn. A stale submit receipt
+            # (has_pending_request) with no active turn means the runtime
+            # already finished the work and the host serializes the next
+            # turn; queueing here would strand the text mid-event lag.
+            self._enqueue_steering(text)
             return
 
         try:
@@ -413,6 +446,44 @@ class QuickCopilotWindow(QWidget):
         self.conversation_changed.emit(update)
         self.bridge.submit(command)
 
+    def _enqueue_steering(self, text: str) -> None:
+        """Park one mid-generation message above the prompt for the next turn."""
+        clean_text = text.strip()
+        if not clean_text:
+            return
+        try:
+            self.conversations.enqueue_steering(self.current_conversation_id, clean_text)
+        except ValueError:
+            return
+        self.composer.clear()
+        self.command_error_label.hide()
+        self._refresh_steering_bar()
+
+    def _remove_steering_entry(self, entry_id: str) -> None:
+        self.conversations.remove_steering(self.current_conversation_id, entry_id)
+        self._refresh_steering_bar()
+
+    def _refresh_steering_bar(self) -> None:
+        self.steering_bar.set_entries(
+            self.conversations.steering_entries(self.current_conversation_id)
+        )
+
+    def _flush_steering_when_idle(self) -> None:
+        """Deliver the next queued steering message once no turn is in flight."""
+        if getattr(self, "_steering_flushing", False):
+            return
+        state = self.conversations.get_state(self.current_conversation_id)
+        if state.active_turn_id:
+            return
+        entry = self.conversations.pop_steering(self.current_conversation_id)
+        if entry is None:
+            return
+        self._steering_flushing = True
+        try:
+            self._submit_turn_text(entry.text)
+        finally:
+            self._steering_flushing = False
+
     def cancel_active_turn(self) -> None:
         state = self.conversations.get_state(self.current_conversation_id)
         if not state.active_turn_id or state.cancel_request_id is not None:
@@ -432,9 +503,27 @@ class QuickCopilotWindow(QWidget):
 
     def set_status(self, status: DesktopStatus) -> None:
         self._status = status
-        self.status_lamp.setProperty("runtimeState", status.state.value)
-        self.runtime_status_label.setProperty("runtimeState", status.state.value)
-        self.runtime_status_label.setText(status.state.value.replace("-", " ").title())
+        state_value = status.state.value
+        self.status_lamp.setProperty("runtimeState", state_value)
+        self.runtime_status_label.setProperty("runtimeState", state_value)
+        glyph = glyph_for_state(state_value)
+        role = role_for_state(state_value)
+        self.runtime_status_label.setAccessibleName(
+            announcement_for_state(state_value)
+        )
+        self.runtime_status_label.setAccessibleDescription(status.detail)
+        if self.runtime_status_spinner is None:
+            self.runtime_status_spinner = SpinnerIcon(
+                self.runtime_status_label, glyph=glyph, role=role
+            )
+        self.runtime_status_spinner._glyph = glyph
+        self.runtime_status_spinner._role = role
+        animated = state_value in {"starting", "thinking", "tool-running", "listening"}
+        self.runtime_status_spinner.set_running(animated)
+        if not animated:
+            self.runtime_status_label.setPixmap(
+                icon(glyph, role).pixmap(QSize(16, 16))
+            )
         self.runtime_detail_label.setText(status.detail or "Zara is ready.")
         self.runtime_detail_label.setVisible(status.state.value in {"error", "disconnected"})
         self.status_frame.setToolTip(status.detail or "Zara is ready.")
@@ -453,7 +542,9 @@ class QuickCopilotWindow(QWidget):
                 if widget is not None:
                     widget.set_message(message)
         self._update_provider_label()
+        self._refresh_steering_bar()
         self._sync_controls()
+        self._flush_steering_when_idle()
 
     def handle_command_completed(self, receipt: object) -> None:
         request_id = getattr(receipt, "request_id", None)
@@ -535,8 +626,6 @@ class QuickCopilotWindow(QWidget):
         narrow = self.width() < 720
         self.brand_label.hide()
         self.runtime_status_label.setVisible(not compact)
-        self.new_chat_button.setText("New" if compact else "New chat")
-        self.settings_button.setText("..." if compact else "Settings")
         self._sync_thoughts_button()
 
     def _request_expand(self) -> None:

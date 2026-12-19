@@ -16,3 +16,4 @@ dist/
 .pytest_cache/
 t/fixtures/audio/
 artifacts/
+.local/

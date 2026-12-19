@@ -140,7 +140,7 @@ phase_s1_mini_normalizer() {
 
 # --- Full pytest suite -------------------------------------------------------
 phase_pytest() {
-  python -m pytest -q -o faulthandler_timeout=15 --junit-xml="$ARTIFACT_DIR/junit.xml" t/
+  python -m pytest -q -o faulthandler_timeout=300 --junit-xml="$ARTIFACT_DIR/junit.xml" t/
 }
 
 # --- Config/process/file-tool security scripts ------------------------------
@@ -154,6 +154,7 @@ phase_security_scripts() {
     scripts/test-prolog-engine.sh
     scripts/test-prolog-config.sh
     scripts/test-prolog-command-advice.sh
+    scripts/test-prolog-skills.sh
     scripts/test-expert-contract.sh
     scripts/test-alert-sounds.sh
     scripts/test-dictation-lifecycle.sh

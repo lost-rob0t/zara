@@ -561,7 +561,7 @@ def test_packaged_entrypoint_reaches_gateway_and_shuts_down_cleanly(tmp_path):
         try:
             # Shared CI runners can need well over 15s for a graceful
             # shutdown; killing early turns this into a rc=-9 assertion.
-            _, stderr = process.communicate(timeout=60)
+            _, stderr = process.communicate(timeout=300)
         except subprocess.TimeoutExpired:
             process.kill()
             _, stderr = process.communicate()

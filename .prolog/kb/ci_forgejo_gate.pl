@@ -36,11 +36,76 @@ single_instance_gate('pull_request || refs/heads/master').
 
 % Slow-runner timing-window family: three distinct, remotely-verified
 % constraints, each widened only on remote failure evidence, none weakening
-% an assertion (deadlocks stay bounded by faulthandler_timeout=15).
+% an assertion (deadlocks stay bounded by faulthandler_timeout, 180-300s on
+% CI pytest phases since 2026-12-08; per-test watchdogs still bound hangs).
 timing_window(zara1_protocol_outer_wall, '120s -> 900s', commit('2369b998'), verified_run(232, phase_7_pass)).
 timing_window(zara1_tool_approvals_outer_wall, '120s -> 900s', commit('2369b998'), verified_run(232, phase_8_pass)).
 timing_window(production_host_lifecycle, 'start/shutdown/join 5s -> 60s', commit('7c7c732d'), verified_run(232, phase_8_pass)).
 timing_window(mcp_test_fixture_connect, '5s -> 30s, request 2s -> 10s', commit('42362e72'), verification_pending).
+
+% Second slow-runner widening wave (2026-12-08). Remote evidence: runs
+% 415/416 (master 7a56aee2) and 423/424 (PR 398) failed the same
+% spawn-heavy families on the git-server runners while every failing test
+% passed on a dev host and inside a faithful catthehacker container repro:
+%   - security_process_chaos fork-storm join 8s -> 60s
+%   - security_admin client socket timeout 1s -> 10s (production surface)
+%   - packaged entrypoint shutdown 60s -> 300s
+%   - context_summary drain wait 1s -> 30s, subprocess wall 60s -> 300s
+%   - installed-restart wheel build 120s -> 300s, phase wall 45s -> 120s
+%   - cli context runtime fixture start 5s -> 60s, client start 5s -> 60s
+% Also: ci.yml failure reports now dump runner ceilings (nproc, free,
+% cgroup memory/pids max+peak) into issue 383 so the next red carries
+% the runner's actual limits. Reproduction evidence: full shard-0 file
+% list passed in a cold catthehacker/ubuntu:act-latest container with
+% nix single-user (766 passed, 1:49) - the container image and code are
+% not the variable; the shared runner's budgets are.
+timing_window(security_process_chaos_fork_join, '8s -> 60s', run_evidence([415, 416, 423]), reproduced_container_pass).
+timing_window(security_admin_socket_timeout, '1s -> 10s', run_evidence([423, 424]), reproduced_container_pass).
+timing_window(packaged_entrypoint_shutdown, '60s -> 300s', run_evidence([423]), reproduced_container_pass).
+timing_window(context_summary_drain, '1s -> 30s, subprocess 60s -> 300s', run_evidence([423]), reproduced_container_pass).
+timing_window(installed_restart_walls, '120s -> 300s, 45s -> 120s', run_evidence([424]), reproduced_container_pass).
+% 2026-12-08 CONFIRMED with numbers (run 425 failure report, first
+% ceiling-instrumented report): the git-server runner caps each job
+% container at memory.max = 2147483648 (2 GiB); the shard reported
+% memory.peak = 2179121152 (2.03 GiB) - pinned AT the ceiling while
+% t/test_context_summary_work drained. Host itself: 20 cores, 48 GiB,
+% 43 available - the ceiling is the runner's per-container memory cap,
+% not load. This explains the whole red-shard saga: cgroup OOM kills
+% SIGKILL the fattest spawn-heavy processes (fork-storm children
+% exitcode=-SIGKILL, admin threads mid-request, sqlite locks left held,
+% packaged servers rc=-9) with victims rotating by which tests co-peak
+% per shard. The widening slice (8f896efa) already turned shards 0/2/3
+% green; the remaining red needs the runner container memory raised
+% (server-side runner config, >= 6g recommended) - no test change can
+% fix a hard 2 GiB ceiling.
+timing_window(cli_context_runtime_start, '5s -> 60s', run_evidence([423]), reproduced_container_pass).
+
+% 2026-12-08 CONFIRMED with numbers (run 425 failure report, first
+% ceiling-instrumented report): the git-server runner caps each job
+% container at memory.max = 2147483648 (2 GiB); the shard reported
+% memory.peak = 2179121152 (2.03 GiB) - pinned AT the ceiling while
+% t/test_context_summary_work drained. Host itself: 20 cores, 48 GiB,
+% 43 available - the ceiling is the runner's per-container memory cap,
+% not load. This explains the whole red-shard saga: cgroup OOM kills
+% SIGKILL the fattest spawn-heavy processes (fork-storm children
+% exitcode=-SIGKILL, admin threads mid-request, sqlite locks left held,
+% packaged servers rc=-9) with victims rotating by which tests co-peak
+% per shard. The widening slice (8f896efa) already turned shards 0/2/3
+% green; the remaining red needs the runner container memory raised
+% (server-side runner config, >= 6g recommended) - no test change can
+% fix a hard 2 GiB ceiling.
+% 2026-12-08 CORRECTION (operator called it): run 425 shard 4's real failure
+% was NOT a host-start cascade. The assert list proves the test progressed:
+% first.done() ok, work.state "draining" ok, restart ok, transfer ok,
+% calls == [1] ok - the summarizer callback STARTED but never completed
+% (finished.wait(30) expired with release already set). Measured fact:
+% identical shard-4 file list runs 15x slower on the runner (pytest wall
+% 528s) vs a faithful 2 GiB-capped container repro (34s) - the same files,
+% image, order. The restart-path waits now carry slow-runner margins
+% (finished.wait 120s, host.join 60s) and ci.yml dumps cpu.max +
+% cpu.stat throttle counters + loadavg so CPU-quota throttling is proven
+% or refuted with numbers on the next run.
+runner_budget_diagnosis_corrected(callback_started_never_completed, measured_15x_pytest_wall_delta).
 
 % Failure self-reporting: the test job tees the gate log to ARTIFACT_DIR and,
 % on failure, posts phase markers + log tail to issue #383 via the Actions
@@ -58,6 +123,11 @@ failure_evidence_pattern('tee log + grep markers/error lines + tail, POST /issue
 % the relative '/api/v1', crashing node actions with ERR_INVALID_URL; and
 % exec cannot run while the daemon service holds ~/.cache/actcache/bolt.db
 % (single-writer lock, Open timeout) - stop forgejo-runner-repo.service first.
+% Postscript 2026-12-07: that desktop runner service was registered on the
+% live instance with a job-matching label and stole zara CI jobs (see
+% forgejo_ci_platform.pl rogue_local_runner/2); the operator ordered it
+% removed - service stopped and disabled. Do not re-enable it for exec
+% experiments without unregistering the label first.
 exec_mode_not_faithful(mock_event_skips_steps).
 exec_mode_not_faithful(default_image_node20_bullseye).
 exec_mode_not_faithful(relative_api_url_breaks_node_actions).
@@ -127,3 +197,100 @@ forgejo_ci_known_flake('t/test_server.py::test_supervisor_shutdown_cancels_activ
 forgejo_ci_preexisting_red(master_18e90575, [daemon_lifecycle_security_scripts, pytest_shard_4, android_latest_build]).
 forgejo_ci_merge_rule(operator_authorized_merge_allowed, when_single_failure_is_pre_existing_master_red_and_passes_locally_at_head).
 forgejo_ci_shard_load_effect(seven_concurrent_jobs_on_source_build_ubuntu_latest, job_duration_60m_vs_53m_baseline).
+
+% Verified 2026-12-08: android-latest run 444 (b5416def) and twelve
+% predecessors (388/394/397/400/402/406/408/410/413/415/435/439) died at
+% the same site: the combined gradle invocation compiled and assembled
+% all fifteen APKs while both interop fixtures stayed resident beside
+% the gradle daemon and a second Kotlin compile daemon JVM.
+android_latest_oom_kill_site(gradle_combined_phase, org_core_compile_kotlin).
+android_latest_oom_fix(fixture_teardown_before_assembly, scripts_test_android).
+android_latest_oom_fix(kotlin_in_process_ci, android_latest_gradle_opts).
+regression_test(android_gate_memory_contract, 't/test_android_gate_memory_contract.py').
+
+% Verified 2026-12-08: fast-gates failure reports (PR #411, runs
+% 449/451/453) came back EMPTY on issue #383 because the "Report failure
+% summary" step only greps $ARTIFACT_DIR/test-fast.log; a death in
+% checkout, exact-source, whitespace, or Install Nix leaves no log at
+% all. Fix: Install Nix tees to artifacts/install-nix.log and the report
+% includes its tail (or names the pre-install death); pinned by
+% t/test_ci_action_ref_portability.py::test_fast_gates_capture_the_install_log.
+fast_gates_report_gap(report_step_only_read_test_fast_log, pre_test_fast_deaths_invisible).
+fast_gates_report_fix(install_log_tee_plus_report_tail, 'ci.yml @ 3397d672').
+
+% Verified 2026-12-08: the single-user install path previously only
+% emptied build-users-group; the operator's container recipe also needs
+% the nixbld group to exist with the invoking user as a member. The
+% script now provisions both (guarded, best-effort) before install;
+% pinned by test_single_user_install_provisions_the_build_group.
+single_user_install_recipe(groupadd_system_nixbld_plus_gpasswd_a, 'scripts/install-nix-portable.sh @ 3397d672').
+
+% Verified 2026-12-08: releases.nixos.org publishes install.sha256 as a
+% BARE digest (no "hash  filename" line), so sha256sum -c needs the
+% standard line rebuilt before verifying the pinned installer.
+nix_installer_checksum(bare_digest_format, rebuild_line_before_sha256sum_c).
+
+% Forgejo v17 fact (reconfirmed): no job-log/rerun API (404); verdicts
+% come from /api/v1/repos/nsaspy/zara/commits/<head>/status plus #383
+% report comments - so report completeness is the only failure evidence
+% channel for pre-test-fast step deaths.
+forgejo_ci_evidence_channels([commit_status_api, issue_383_report_comments]).
+
+% Verified 2026-12-08 (review 21716 fix round): the fast-gates first shell
+% step resets $ARTIFACT_DIR (rm -rf before mkdir, before the Install Nix
+% tee), so a reused self-hosted workspace cannot feed the failure report a
+% prior run's install-nix.log or test-fast.log as this run's evidence.
+% Pinned by test_fast_gates_run_starts_from_a_fresh_artifact_dir.
+fast_gates_artifact_dir_reset(first_shell_step_rm_rf_before_mkdir, 'ci.yml @ 535e5c2f').
+
+% Verified 2026-12-08 (review 21716 finding 2): master-era ledgers carry
+% claim/6 and claim_released/4 with an ISO-timestamp last argument; the
+% claim/7 allowlist degraded such a file to error while ProjectKB.__init__
+% discarded the load report, silently dropping all history on upgrade.
+% The loader now migrates legacy terms as data: claim/6 -> occurrence 0,
+% a timestamped release cancels occurrence 0; new claims start at 1
+% (next_claim_occurrence/4 counts prior claims), so 0 never collides.
+% Pinned by test_legacy_master_ledger_loads_with_claims_as_left.
+legacy_claim_migration(claim6_to_occurrence0, 'modules/project_kb.pl @ 5e7e46b1').
+legacy_claim_migration(new_occurrences_start_at_1, next_claim_occurrence_count_plus_1).
+
+% Verified 2026-12-08: slice numbers are only unique inside their own
+% milestone. open_task/3 matches task(Id, Slice, ...) against the ACTIVE
+% milestone's slice list, so an orphaned task fact in a closed milestone
+% whose slice number collides with an active slice is counted as open and
+% can only be cleared by recording its done/3 (append-only; superseded_task/2
+% documents the move). Keep slice numbering collision-aware or expect this.
+slice_number_scope(per_milestone_only, open_task_matches_colliding_slices).
+
+% Verified 2026-12-08: unquoted digit-leading atoms (e.g. 697a7a5a) in
+% done/3 facts are a Prolog syntax error that swipl recovers from at load,
+% so the record silently vanishes from queries while the closed milestone
+% hides the loss. Always quote commit SHAs in ledger facts.
+ledger_atom_quoting(quote_commit_shas, digit_leading_atoms_fail_parse_silently).
+
+% Verified 2026-12-08 (run 454, head 9ba20a5b): the phase-split +
+% in-process-Kotlin mitigation did NOT clear the kill. Phase 1's unit
+% tests still compile every module (testDebugUnitTest), so the daemon
+% died at :org-core:compileDebugKotlin with both fixtures resident,
+% same ~2min-into-compile signature as runs 388-447. The kill condition
+% is compile work resident beside the two server stacks; heap caps and
+% JVM count are secondary.
+android_latest_oom_kill_condition(compile_beside_resident_fixtures, verified_run(454)).
+android_latest_oom_fix_iter2(assemble_before_fixtures_start, scripts_test_android).
+android_latest_oom_fix_iter2(failure_report_carries_ceilings, android_latest_report_step).
+
+% Measured 2026-12-09 (run 479 ceilings dump, head db55b8db): the
+% ubuntu-latest job container is cgroup-capped at exactly 2 GiB —
+% memory.max 2147483648, memory.peak 2151587840. The host has 48 GB;
+% the cap is per-container on the remote runner. Phase A (assembly,
+% zero fixtures) alone crossed it with a 1536m daemon. Both local
+% runners (arh-host-runner, arh-repo-runner) were inactive; android
+% jobs run on the remote 2 GiB runner.
+runner_container_memory_ceiling(two_gib, verified_run(479)).
+android_latest_budget(assembly, daemon_1g_workers_2).
+android_latest_budget(fixture_free_tests, daemon_768m_one_worker).
+android_latest_budget(single_fixture_interop, daemon_512m_one_worker).
+% Run 511 lesson: sizing must be EXPORTED. Plain shell GRADLE_OPTS
+% assignments are invisible to gradle, which then honors
+% android/gradle.properties (-Xmx2g) and dies at the 2 GiB wall.
+android_latest_budget(transport, exported_env_var_not_shell_assignment).

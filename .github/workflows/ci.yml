@@ -44,11 +44,14 @@ jobs:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
+          rm -rf "$ARTIFACT_DIR"
+          mkdir -p "$ARTIFACT_DIR"
           actual="$(git rev-parse HEAD)"
           test "$actual" = "$SOURCE_SHA" || {
             echo "checkout/source mismatch: expected=$SOURCE_SHA actual=$actual" >&2
             exit 1
           }
+          echo "step=exact_source ok" >> "$ARTIFACT_DIR/steps.log"
 
       - name: Check whitespace errors
         shell: bash
@@ -60,9 +63,15 @@ jobs:
           else
             git diff --check HEAD^..HEAD
           fi
+          mkdir -p "$ARTIFACT_DIR"
+          echo "step=whitespace ok" >> "$ARTIFACT_DIR/steps.log"
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: |
+          set -o pipefail
+          mkdir -p "$ARTIFACT_DIR"
+          bash scripts/install-nix-portable.sh 2>&1 | tee "$ARTIFACT_DIR/install-nix.log"
+          echo "step=install_nix ok" >> "$ARTIFACT_DIR/steps.log"
 
       - name: Run fast regression phases
         run: |
@@ -79,6 +88,36 @@ jobs:
           set -euo pipefail
           {
             echo "fast-gates job failed at head ${GITHUB_SHA} (run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT})"
+            echo
+            if [[ -f "$ARTIFACT_DIR/install-nix.log" ]]; then
+              echo "Install Nix log tail:"
+              echo '```'
+              tail -c 2500 "$ARTIFACT_DIR/install-nix.log" || true
+              echo '```'
+              echo
+            else
+              echo "No install-nix.log captured: the job failed before or during the Install Nix step (checkout, exact-source, or whitespace check)."
+              echo
+            fi
+            if [[ -f "$ARTIFACT_DIR/steps.log" ]]; then
+              echo "Completed pre-install steps (first missing marker names the failing step):"
+              echo '```'
+              cat "$ARTIFACT_DIR/steps.log" || true
+              echo '```'
+              echo
+            fi
+            echo "Runner ceilings:"
+            echo '```'
+            nproc || true
+            free -m || true
+            df -h /tmp "$GITHUB_WORKSPACE" || true
+            cat /proc/loadavg || true
+            for ceiling in memory.max memory.peak pids.max pids.current cpu.max; do
+              value="$(cat "/sys/fs/cgroup/$ceiling" 2>/dev/null || true)"
+              echo "$ceiling: ${value:-unavailable}"
+            done
+            grep -E "nr_periods|nr_throttled|throttled_usec" /sys/fs/cgroup/cpu.stat 2>/dev/null || true
+            echo '```'
             echo
             echo "Phase markers:"
             echo '```'
@@ -103,7 +142,7 @@ jobs:
 
       - name: Upload fast-gate artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: fast-gate-artifacts
@@ -151,7 +190,7 @@ jobs:
           }
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Run pytest shard
         run: |
@@ -160,7 +199,7 @@ jobs:
           files="$(python scripts/pytest-shard.py 6 "$SHARD")"
           echo "shard $SHARD files:"
           echo "$files" | tr ' ' '\n' | sed 's/^/  /'
-          nix develop -c bash -c "python -m pytest -q -o faulthandler_timeout=15 --junit-xml=\"$ARTIFACT_DIR/junit-$SHARD.xml\" $files" 2>&1 | tee "$ARTIFACT_DIR/pytest-shard-$SHARD.log"
+          nix develop -c bash -c "python -m pytest -q -o faulthandler_timeout=300 --junit-xml=\"$ARTIFACT_DIR/junit-$SHARD.xml\" $files" 2>&1 | tee "$ARTIFACT_DIR/pytest-shard-$SHARD.log"
 
       - name: Report failure summary
         if: failure()
@@ -171,6 +210,19 @@ jobs:
           set -euo pipefail
           {
             echo "pytest shard $SHARD failed at head ${GITHUB_SHA} (run ${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT})"
+            echo
+            echo "Runner ceilings:"
+            echo '```'
+            nproc || true
+            free -m || true
+            df -h /tmp "$GITHUB_WORKSPACE" || true
+            cat /proc/loadavg || true
+            for ceiling in memory.max memory.peak pids.max pids.current cpu.max; do
+              value="$(cat "/sys/fs/cgroup/$ceiling" 2>/dev/null || true)"
+              echo "$ceiling: ${value:-unavailable}"
+            done
+            grep -E "nr_periods|nr_throttled|throttled_usec" /sys/fs/cgroup/cpu.stat 2>/dev/null || true
+            echo '```'
             echo
             echo "Failure/error lines:"
             echo '```'
@@ -191,7 +243,7 @@ jobs:
 
       - name: Upload shard artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: pytest-shard-${{ matrix.shard }}-artifacts
@@ -214,7 +266,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Run security script battery
         run: |
@@ -251,9 +303,39 @@ jobs:
 
       - name: Upload integration artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: integration-artifacts
           path: artifacts/
           if-no-files-found: warn
+
+  notify-discord:
+    name: publish result to discord
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs: [fast-gates, pytest, integration-scripts]
+    steps:
+      - name: Publish run result to Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          NEED_RESULTS: fast-gates=${{ needs.fast-gates.result }} pytest=${{ needs.pytest.result }} integration-scripts=${{ needs.integration-scripts.result }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "notify-discord: no DISCORD_WEBHOOK_URL secret configured; skipping"
+            exit 0
+          fi
+          verdict="PASS"; icon="✅"
+          for pair in $NEED_RESULTS; do
+            case "${pair##*=}" in
+              success|skipped) ;;
+              *) verdict="FAIL"; icon="❌" ;;
+            esac
+          done
+          payload="$(jq -n --arg content "${icon} zara ${GITHUB_WORKFLOW}: ${verdict} on ${GITHUB_REF_NAME} @ ${GITHUB_SHA:0:10} (${NEED_RESULTS}) ${GITHUB_RUN_URL}" '{content: $content, allowed_mentions: {parse: []}}')"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary "$payload" "$DISCORD_WEBHOOK_URL")"
+          echo "notify-discord: delivery HTTP ${code}"
+          case "$code" in 20*) exit 0 ;; *) exit 1 ;; esac

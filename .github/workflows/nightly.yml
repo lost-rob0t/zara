@@ -41,7 +41,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Run formal AGENTIC-15 verification
         run: |
@@ -103,7 +103,7 @@ jobs:
           fetch-depth: 0
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Build packaged Zara
         run: nix build
@@ -127,7 +127,7 @@ jobs:
 
       - name: Upload test artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: regression-artifacts
@@ -162,13 +162,13 @@ jobs:
 
       - name: Install Nix
         id: nix_install
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Run full Python suite under adversarial runtime settings
         id: suite
         run: |
           set -o pipefail
-          nix develop -c python -m pytest -q -o faulthandler_timeout=15 t/ 2>&1 | tee "$ARTIFACT_DIR/deep-regression.log"
+          nix develop -c python -m pytest -q -o faulthandler_timeout=300 t/ 2>&1 | tee "$ARTIFACT_DIR/deep-regression.log"
 
       - name: Report failure summary
         if: failure()
@@ -329,7 +329,7 @@ jobs:
           }
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Load update-compatible Android signing key for rolling master builds
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
@@ -377,7 +377,7 @@ jobs:
 
       - name: Upload Android parity diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: android-semantic-parity-diagnostics
@@ -465,18 +465,14 @@ jobs:
 
       - name: Capture Android screenshot evidence and verify Zara Code install
         id: android_acceptance
-        uses: https://github.com/reactivecircus/android-emulator-runner@v2
+        shell: bash
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          disable-animations: true
-          script: |
-            serial="emulator-5554"
-            bash scripts/test-android-emulator-install.sh "$serial" "$SOURCE_SHA"
+        run: |
+          set -euo pipefail
+          bash scripts/android-emulator-boot.sh
+          trap 'adb -s emulator-5554 emu kill >/dev/null 2>&1 || true' EXIT
+          bash scripts/test-android-emulator-install.sh "emulator-5554" "$SOURCE_SHA"
 
       - name: Validate dual-surface screenshot evidence
         env:
@@ -505,7 +501,7 @@ jobs:
 
       - name: Upload Android UI evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: android-ui-evidence
@@ -521,7 +517,7 @@ jobs:
 
       - name: Upload unverified Android test APKs
         if: always() && steps.android_build.outcome == 'success'
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: android-test-unverified-${{ github.event.pull_request.head.sha || github.sha }}
@@ -548,7 +544,7 @@ jobs:
 
       - name: Upload exact-SHA phone debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: zara-android-debug-${{ github.event.pull_request.head.sha || github.sha }}
@@ -557,7 +553,7 @@ jobs:
 
       - name: Upload Code Editor debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: zara-code-editor-debug-${{ github.event.pull_request.head.sha || github.sha }}
@@ -566,7 +562,7 @@ jobs:
 
       - name: Upload LLM Serve debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: zara-llm-serve-debug-${{ github.event.pull_request.head.sha || github.sha }}
@@ -575,7 +571,7 @@ jobs:
 
       - name: Upload Wear debug APK
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: zara-wear-debug-${{ github.event.pull_request.head.sha || github.sha }}
@@ -620,7 +616,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Re-run formal proof after live-app gates
         run: |
@@ -629,3 +625,33 @@ jobs:
             -g "(agentic_fleet_verify:verify -> halt(0); halt(1))" \
             -t "halt(1)"
           echo "AGENTIC-15 formal proof + exact-APK Android automation + dual-surface evidence passed."
+
+  notify-discord:
+    name: publish result to discord
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs: [flake-gates, package-gates, deep-regression, shared-mic, android, agentic-gate]
+    steps:
+      - name: Publish run result to Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          NEED_RESULTS: flake-gates=${{ needs.flake-gates.result }} package-gates=${{ needs.package-gates.result }} deep-regression=${{ needs.deep-regression.result }} shared-mic=${{ needs.shared-mic.result }} android=${{ needs.android.result }} agentic-gate=${{ needs.agentic-gate.result }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "notify-discord: no DISCORD_WEBHOOK_URL secret configured; skipping"
+            exit 0
+          fi
+          verdict="PASS"; icon="✅"
+          for pair in $NEED_RESULTS; do
+            case "${pair##*=}" in
+              success|skipped) ;;
+              *) verdict="FAIL"; icon="❌" ;;
+            esac
+          done
+          payload="$(jq -n --arg content "${icon} zara ${GITHUB_WORKFLOW}: ${verdict} on ${GITHUB_REF_NAME} @ ${GITHUB_SHA:0:10} (${NEED_RESULTS}) ${GITHUB_RUN_URL}" '{content: $content, allowed_mentions: {parse: []}}')"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary "$payload" "$DISCORD_WEBHOOK_URL")"
+          echo "notify-discord: delivery HTTP ${code}"
+          case "$code" in 20*) exit 0 ;; *) exit 1 ;; esac

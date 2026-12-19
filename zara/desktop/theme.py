@@ -771,6 +771,29 @@ QFrame#zaraMessageBubble[messageKind="activity"] {{
 }}
 
 QLabel#zaraMessageRole,
+QPushButton#zaraMessageAction {{
+    background: transparent;
+    border: none;
+    border-radius: 4px;
+    padding: 2px;
+}}
+
+QWidget#zaraReplyActions {{
+    background: transparent;
+    border: none;
+}}
+
+QPushButton#zaraMessageAction:hover {{ background: {colors["panel_lift"]}; }}
+
+QPushButton#zaraMessageAction:pressed {{ background: {colors["panel_deep"]}; }}
+
+QPushButton#zaraInspectorHintDismiss,
+QPushButton#zaraExpandActivity {{
+    background: transparent;
+    border: none;
+    padding: 0px;
+}}
+
 QLabel#zaraMessageStatus {{
     color: {colors["text_muted"]};
     font-family: "Hack Nerd Font Mono";
@@ -829,6 +852,38 @@ QFrame#zaraComposerShell QPlainTextEdit {{
     padding: 7px 8px;
 }}
 
+QFrame#zaraSteeringQueue {{
+    background: {colors["panel_lift"]};
+    border: 1px solid {colors["line"]};
+    border-radius: 12px;
+}}
+
+QLabel#zaraSteeringQueueLabel {{
+    color: {colors["text_muted"]};
+    font-family: "Adwaita Sans";
+    font-size: 11px;
+    font-weight: 600;
+}}
+
+QLabel#zaraSteeringQueueText {{ color: {colors["text"]}; }}
+
+QPushButton#zaraSteeringRemove {{
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    color: {colors["text_muted"]};
+    font-size: 13px;
+    min-width: 20px;
+    max-width: 20px;
+    min-height: 20px;
+    max-height: 20px;
+}}
+
+QPushButton#zaraSteeringRemove:hover {{
+    background: {colors["panel_deep"]};
+    color: {colors["danger"]};
+}}
+
 QFrame#zaraConversationEmptyState {{
     background: transparent;
     border: none;
@@ -855,6 +910,18 @@ QPushButton {{
 
 QPushButton:hover {{ background: {colors["line"]}; }}
 QPushButton:focus {{ border-color: {colors["primary"]}; }}
+
+QPushButton[iconButton="true"] {{
+    min-height: 0;
+    padding: 4px;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+}}
+
+QPushButton[iconButton="true"]:hover {{ background: {colors["panel_lift"]}; }}
+
+QPushButton[iconButton="true"]:pressed {{ background: {colors["panel_deep"]}; }}
 QPushButton:disabled {{
     color: {colors["text_muted"]};
     background: {colors["panel"]};

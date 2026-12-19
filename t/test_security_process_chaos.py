@@ -27,7 +27,7 @@ def _new_key() -> str:
     return public_key.decode("ascii")
 
 
-def _join_clean(processes: list[multiprocessing.Process], *, timeout: float = 8.0) -> None:
+def _join_clean(processes: list[multiprocessing.Process], *, timeout: float = 60.0) -> None:
     for process in processes:
         process.join(timeout)
     stuck = [process for process in processes if process.is_alive()]

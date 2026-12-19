@@ -5,6 +5,7 @@ Uses LangChain tools directly. The old custom registry is deprecated.
 """
 
 import logging
+import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Dict, List, Optional, Any, TYPE_CHECKING
@@ -65,6 +66,38 @@ def ensure_roots_within_repository(file_tool_config: Dict[str, Any], repo_root: 
     for root in (*file_tool_config["readable_roots"], *file_tool_config["writable_roots"]):
         if not root.resolve().is_relative_to(repo_root.resolve()):
             raise ValueError("file tool root must remain within the selected repository")
+
+def drop_untrusted_project_skill_roots(roots: List[Path], repo_root: Path) -> List[Path]:
+    """Keep only skill roots outside the repository (review r4847644968).
+
+    Consulting a repo skill executes its Prolog directives, so repo
+    content (<repo>/.zara/skills and <repo>/skills/runtime) is skipped
+    until skills.trust_project_skills is true. Operator-owned roots —
+    the XDG global directory, the installed prefix, and configured
+    prolog_search_paths — live outside the repository and survive.
+    """
+
+    repo_resolved = repo_root.resolve()
+    trusted = []
+    skipped = []
+    for root in roots:
+        try:
+            inside_repo = root.resolve().is_relative_to(repo_resolved)
+        except OSError:
+            # A resolve failure is unknown state for a security gate:
+            # fail closed and treat the root as inside the repository
+            # (review 21716 finding 7).
+            inside_repo = True
+        if inside_repo:
+            skipped.append(root)
+        else:
+            trusted.append(root)
+    if skipped:
+        logger.warning(
+            "Project skill roots skipped (skills.trust_project_skills=false): %s",
+            [str(root) for root in skipped],
+        )
+    return trusted
 
 class ToolRegistry:
     """Central registry for all agent tools."""
@@ -268,6 +301,52 @@ class ToolRegistry:
                         error,
                     )
 
+        skill_registry = None
+        skills_config = self.config.get_section("skills") if self.config else {}
+        skills_enabled = skills_config.get("enabled", True)
+        if not isinstance(skills_enabled, bool):
+            raise ValueError("skills.enabled must be boolean")
+        prolog_skills_enabled = skills_config.get("prolog_enabled", True)
+        if not isinstance(prolog_skills_enabled, bool):
+            raise ValueError("skills.prolog_enabled must be boolean")
+        trust_project_skills = skills_config.get("trust_project_skills", False)
+        if not isinstance(trust_project_skills, bool):
+            raise ValueError("skills.trust_project_skills must be boolean")
+        if self.prolog_engine is not None and skills_enabled and prolog_skills_enabled:
+            search_paths = skills_config.get("prolog_search_paths", [])
+            if not isinstance(search_paths, list) or any(
+                not isinstance(path, str) or not path.strip()
+                for path in search_paths
+            ):
+                raise ValueError(
+                    "skills.prolog_search_paths must be a list of non-empty strings"
+                )
+            from ...prolog_skills import PrologSkillRegistry, resolve_skill_roots
+
+            try:
+                roots = resolve_skill_roots(repo_root, search_paths)
+                bundled_candidates = [
+                    repo_root / "skills" / "runtime",
+                    Path(sys.prefix) / "share/zarathushtra/skills/runtime",
+                ]
+                for bundled in bundled_candidates:
+                    if not bundled.is_dir():
+                        continue
+                    resolved = bundled.resolve()
+                    if resolved not in roots:
+                        roots.append(resolved)
+                if not trust_project_skills:
+                    roots = drop_untrusted_project_skill_roots(roots, repo_root)
+                skill_registry = PrologSkillRegistry(
+                    self.prolog_engine,
+                    roots,
+                    repo_root=repo_root,
+                )
+                skill_registry.discover()
+            except Exception as error:
+                logger.warning("Skill tools disabled: %r", error)
+                skill_registry = None
+
         todos_enabled = todo_config.get("enabled", True)
         if not isinstance(todos_enabled, bool):
             raise ValueError("todo.enabled must be true or false")
@@ -315,6 +394,7 @@ class ToolRegistry:
             file_access_policy=self._file_access_policy,
             expert_config=expert_config,
             code_session_manager=code_session_manager,
+            skill_registry=skill_registry,
         )
         if file_skill_names is not None:
             all_tools = [

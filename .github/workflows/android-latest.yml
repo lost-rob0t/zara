@@ -21,12 +21,13 @@ jobs:
     timeout-minutes: 60
     env:
       ARTIFACT_DIR: ${{ github.workspace }}/artifacts
-      # The shared runner kills unbounded gradle daemons mid-build
-      # ("daemon disappeared unexpectedly", runs 388/394/397/400). The
-      # proven cap is org-android-ui's: a 1536m heap keeps every module
-      # build inside the container's memory even while nix cold-copies
-      # store paths in the same job.
-      GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx1536m -Dorg.gradle.workers.max=2
+      # Gradle memory is owned per-phase by scripts/test-android.sh:
+      # the runner's job container has a hard 2 GiB cgroup (measured by
+      # run 479's ceilings dump: memory.max 2147483648, memory.peak at
+      # the wall), so a single global heap cannot fit both the
+      # compile-heavy assembly phase and the fixture-hosting interop
+      # phases. Kotlin compilation stays in-process so no second JVM
+      # ever exists on this runner.
 
     steps:
       - name: Check out exact master SHA
@@ -48,7 +49,7 @@ jobs:
           }
 
       - name: Install Nix
-        uses: https://github.com/cachix/install-nix-action@v31
+        run: bash scripts/install-nix-portable.sh
 
       - name: Resolve strict version context
         id: version
@@ -113,6 +114,18 @@ jobs:
             echo "Gate/error lines:"
             echo '```'
             grep -nE "FAIL|FAILED|Error:|ERROR:|Traceback|failure|exit" "$ARTIFACT_DIR/test-android.log" 2>/dev/null | tail -20 || true
+            echo '```'
+            echo "Runner ceilings:"
+            echo '```'
+            nproc || true
+            free -m || true
+            df -h /tmp "$GITHUB_WORKSPACE" || true
+            cat /proc/loadavg || true
+            for ceiling in memory.max memory.peak pids.max pids.current cpu.max; do
+              value="$(cat "/sys/fs/cgroup/$ceiling" 2>/dev/null || true)"
+              echo "$ceiling: ${value:-unavailable}"
+            done
+            grep -E "nr_periods|nr_throttled|throttled_usec" /sys/fs/cgroup/cpu.stat 2>/dev/null || true
             echo '```'
             echo "Gradle what-went-wrong:"
             echo '```'
@@ -264,7 +277,7 @@ jobs:
           } > dist/latest/zara-latest.manifest.txt
 
       - name: Preserve this master SHA's APK payload
-        uses: actions/upload-artifact@v4
+        uses: ./.github/actions/gitea-upload-artifact
         continue-on-error: true
         with:
           name: android-master-${{ github.sha }}
@@ -289,7 +302,7 @@ jobs:
           fetch-depth: 0
 
       - name: Download exact-master rolling payload
-        uses: actions/download-artifact@v4
+        uses: ./.github/actions/gitea-download-artifact
         continue-on-error: true
         with:
           name: android-master-${{ github.sha }}
@@ -375,3 +388,33 @@ jobs:
               --prerelease \
               --notes "$notes"
           fi
+
+  notify-discord:
+    name: publish result to discord
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs: [build-android-latest, publish-android-latest]
+    steps:
+      - name: Publish run result to Discord
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          NEED_RESULTS: build-android-latest=${{ needs.build-android-latest.result }} publish-android-latest=${{ needs.publish-android-latest.result }}
+          GITHUB_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "notify-discord: no DISCORD_WEBHOOK_URL secret configured; skipping"
+            exit 0
+          fi
+          verdict="PASS"; icon="✅"
+          for pair in $NEED_RESULTS; do
+            case "${pair##*=}" in
+              success|skipped) ;;
+              *) verdict="FAIL"; icon="❌" ;;
+            esac
+          done
+          payload="$(jq -n --arg content "${icon} zara ${GITHUB_WORKFLOW}: ${verdict} on ${GITHUB_REF_NAME} @ ${GITHUB_SHA:0:10} (${NEED_RESULTS}) ${GITHUB_RUN_URL}" '{content: $content, allowed_mentions: {parse: []}}')"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data-binary "$payload" "$DISCORD_WEBHOOK_URL")"
+          echo "notify-discord: delivery HTTP ${code}"
+          case "$code" in 20*) exit 0 ;; *) exit 1 ;; esac

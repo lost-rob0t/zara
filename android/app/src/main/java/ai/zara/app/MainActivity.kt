@@ -18,6 +18,7 @@ import ai.zara.app.ui.ConversationExecutionPolicyStore
 import ai.zara.app.ui.LocalEmbeddingPreferenceSaveResult
 import ai.zara.app.ui.LocalEmbeddingPreferenceStore
 import ai.zara.app.ui.RuntimeModePreferenceStore
+import ai.zara.app.ui.SteeringQueue
 import ai.zara.app.ui.ThemePreferenceStore
 import ai.zara.app.projects.ProjectContext
 import ai.zara.app.samsunghealth.SamsungHealthMetric
@@ -27,6 +28,7 @@ import ai.zara.app.samsunghealth.HealthPrologExport
 import ai.zara.app.samsunghealth.OpenPgpHealthExporter
 import ai.zara.app.samsunghealth.SamsungHealthUiController
 import ai.zara.app.samsunghealth.SamsungHealthUiState
+import ai.zara.app.runtime.RemoteBudgetSettings
 import ai.zara.app.runtime.RuntimeMode
 import ai.zara.app.runtime.RuntimeState
 import ai.zara.app.runtime.ServerConnection
@@ -167,6 +169,18 @@ class MainActivity : ComponentActivity() {
     private var localSpeechState by mutableStateOf(LocalTtsState(LocalTtsPhase.STOPPED))
     private var textTurnUiGeneration = 0L
     private var activeTextConversation: String? = null
+    private val steeringQueue = SteeringQueue()
+    private var steeringQueueEntries by mutableStateOf(emptyList<SteeringQueue.Entry>())
+    private var activeTextProject: ProjectContext? = null
+
+    private fun syncSteeringQueueEntries() {
+        val conversationId = conversationState.selectedConversation?.id
+        steeringQueueEntries = if (conversationId == null) {
+            emptyList()
+        } else {
+            steeringQueue.entries(conversationId)
+        }
+    }
     private var localCompanionStatus by mutableStateOf("not installed")
     private var localCompanionTrusted by mutableStateOf(false)
     private var localSpeechUiGeneration = 0L
@@ -237,6 +251,7 @@ class MainActivity : ComponentActivity() {
         var localServerState by mutableStateOf(appSession.localServerState())
         var cloudModelState by mutableStateOf(appSession.cloudModelState())
         var cloudModelBusy by mutableStateOf(false)
+        var remoteBudgets by mutableStateOf(appSession.remoteBudgetSettings())
         var prologSources by mutableStateOf(appSession.prologSources())
         var prologQueryResult by mutableStateOf<ai.zara.app.runtime.LocalQueryResult?>(null)
         var updateState by mutableStateOf(updateManager.state())
@@ -354,11 +369,16 @@ class MainActivity : ComponentActivity() {
                 }
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
-            val submitChatText: (String, ConversationRecord, ProjectContext?) -> Unit = { text, conversation, project ->
+            // Declared before submitChatText so the turn completion paths can
+            // drain; rebound to the real drain below, before the UI can submit.
+            var drainSteeringQueue: (String, ConversationRecord?, ProjectContext?) -> Unit = { _, _, _ -> }
+
+            fun submitChatText(text: String, conversation: ConversationRecord, project: ProjectContext?) {
 
                     operationError = null
                     operationBusy = true
                     val conversationId = conversation.id
+                    activeTextProject = project
                     val runtimeModeAtSubmit = runtimeMode.name.lowercase()
                     val localRequestId = java.util.UUID.randomUUID().toString()
                     try {
@@ -411,6 +431,7 @@ class MainActivity : ComponentActivity() {
                                 remoteConversationId = null,
                             )
                             operationBusy = false
+                            drainSteeringQueue(conversationId, conversation, project)
                         } else {
                             val future = executionPolicyController.submit(
                                 text = text,
@@ -454,6 +475,7 @@ class MainActivity : ComponentActivity() {
                                     if (isDestroyed || turnUiToken != textTurnUiGeneration) return@runOnUiThread
                                     operationBusy = false
                                     activeTextConversation = null
+                                    activeTextProject = null
                                     if (error != null) {
                                         recordTurnFailure(conversationId, error, capturedErrorDetails)
                                     } else if (result != null) {
@@ -481,13 +503,26 @@ class MainActivity : ComponentActivity() {
                                             operationError = UiOperationFailure.summarize(storeError)
                                         }
                                     }
+                                    drainSteeringQueue(conversationId, conversation, project)
                                 }
                             }
                         }
                     } catch (error: Exception) {
                         operationBusy = false
                         recordTurnFailure(conversationId, error)
+                        drainSteeringQueue(conversationId, conversation, project)
                     }
+            }
+
+            drainSteeringQueue = { conversationId, conversation, project ->
+                val next = steeringQueue.drainFirst(conversationId)
+                if (next != null) {
+                    val record = conversation ?: conversationStore.state().conversation(conversationId)
+                    if (record != null) {
+                        syncSteeringQueueEntries()
+                        submitChatText(next.text, record, project)
+                    }
+                }
             }
 
             ZaraApp(
@@ -542,11 +577,32 @@ class MainActivity : ComponentActivity() {
                 onCancelTextReply = {
                     textTurnUiGeneration += 1
                     appSession.cancelModelReply()
+                    val cancelledConversation = activeTextConversation
+                    val cancelledProject = activeTextProject
                     activeTextConversation?.let { id ->
                         conversationState = conversationStore.failTurn(id, "Reply stopped.")
                     }
                     activeTextConversation = null
+                    activeTextProject = null
                     operationBusy = false
+                    if (cancelledConversation != null) {
+                        drainSteeringQueue(cancelledConversation, null, cancelledProject)
+                    }
+                },
+                onSteerText = { text, conversation, project ->
+                    operationError = null
+                    try {
+                        steeringQueue.enqueue(conversation.id, text)
+                        syncSteeringQueueEntries()
+                    } catch (error: IllegalArgumentException) {
+                        operationError = error.message ?: "Message could not be queued"
+                    }
+                },
+                onRemoveSteering = { entryId ->
+                    val conversationId = conversationState.selectedConversation?.id
+                    if (conversationId != null && steeringQueue.remove(conversationId, entryId)) {
+                        syncSteeringQueueEntries()
+                    }
                 },
                 onTestLocalSpeech = {
                     localSpeechState = localSpeechState.copy(phase = LocalTtsPhase.SPEAKING, failure = null)
@@ -678,6 +734,15 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 },
+                remoteBudgets = remoteBudgets,
+                onSaveRemoteBudgets = { requestMillis, turnMillis ->
+                    operationError = null
+                    try {
+                        remoteBudgets = appSession.updateRemoteBudgetSettings(requestMillis, turnMillis)
+                    } catch (error: Exception) {
+                        operationError = UiOperationFailure.summarize(error)
+                    }
+                },
                 onCreateIdentity = {
                     operationError = null
                     try {
@@ -729,6 +794,7 @@ class MainActivity : ComponentActivity() {
                         if (projectState.loadFailure == null) {
                             projectState = projectStore.select(null)
                         }
+                        syncSteeringQueueEntries()
                     } catch (error: Exception) {
                         operationError = UiOperationFailure.summarize(error)
                     }
@@ -742,6 +808,7 @@ class MainActivity : ComponentActivity() {
                                 conversationState.selectedConversation?.projectId,
                             )
                         }
+                        syncSteeringQueueEntries()
                     } catch (error: Exception) {
                         operationError = UiOperationFailure.summarize(error)
                     }
@@ -774,6 +841,7 @@ class MainActivity : ComponentActivity() {
                         ) {
                             projectState = projectStore.select(projectId)
                         }
+                        syncSteeringQueueEntries()
                     } catch (error: Exception) {
                         operationError = UiOperationFailure.summarize(error)
                     }
@@ -786,6 +854,7 @@ class MainActivity : ComponentActivity() {
                         if (conversationId != null && conversationStore.state().conversation(conversationId) != null) {
                             conversationState = conversationStore.select(conversationId)
                         }
+                        syncSteeringQueueEntries()
                     } catch (error: Exception) {
                         operationError = UiOperationFailure.summarize(error)
                     }
